@@ -6,7 +6,7 @@ export type SuperResolutionMode = 'A' | 'B' | 'C';
 export const SUPER_RESOLUTION_SCALES = [1.5, 2, 3, 4] as const;
 const MAX_OUTPUT_PIXELS = 4096 * 4096;
 
-// 参考 MoonTVPlus / Anime4K-WebGPU 的视频纹理管线，独立管理取消和资源释放。
+// 参考 Anime4K-WebGPU 的视频纹理管线，独立管理取消和资源释放。
 const PRESENT_SHADER = `
 struct VertexOutput {
   @builtin(position) position: vec4f,

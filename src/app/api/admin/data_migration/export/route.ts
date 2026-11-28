@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     ).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(
       now.getSeconds(),
     ).padStart(2, '0')}`;
-    const filename = `moontv-backup-${timestamp}.dat`;
+    const filename = `klmtv-backup-${timestamp}.dat`;
 
     // 返回加密的数据作为文件下载
     return new NextResponse(encryptedData, {

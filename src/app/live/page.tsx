@@ -602,7 +602,7 @@ function LivePageClient() {
 
       const targetUrl = `/api/proxy/m3u8?url=${encodeURIComponent(
         videoUrl,
-      )}&moontv-source=${currentSourceRef.current?.key || ''}`;
+      )}&klmtv-source=${currentSourceRef.current?.key || ''}`;
 
       try {
         // 直接使用动态导入，避免竞态条件

@@ -171,24 +171,9 @@ const PlayStatsPage = () => {
     }
   }, [isAdmin, fetchAdminStats, fetchUserStats]);
 
-  const cleanExpiredCache = useCallback(() => {
-    const now = Date.now();
-
-    const watchingUpdateTime = localStorage.getItem('moontv_last_update_check');
-    if (watchingUpdateTime) {
-      const WATCHING_CACHE_DURATION = 30 * 60 * 1000;
-      const age = now - parseInt(watchingUpdateTime);
-      if (age >= WATCHING_CACHE_DURATION) {
-        localStorage.removeItem('moontv_watching_updates');
-        localStorage.removeItem('moontv_last_update_check');
-      }
-    }
-  }, []);
-
   const fetchUpcomingReleases = useCallback(async () => {
     try {
       setUpcomingLoading(true);
-      cleanExpiredCache();
 
       const today = new Date();
       const twoWeeks = new Date(today);
@@ -210,14 +195,11 @@ const PlayStatsPage = () => {
       setUpcomingLoading(false);
       setUpcomingInitialized(true);
     }
-  }, [cleanExpiredCache]);
+  }, []);
 
   const handleRefreshClick = useCallback(async () => {
     setLoading(true);
     try {
-      localStorage.removeItem('moontv_watching_updates');
-      localStorage.removeItem('moontv_last_update_check');
-
       safeCheckWatchingUpdates(true);
       await fetchStats();
       const details = getDetailedWatchingUpdates();

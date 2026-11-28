@@ -98,7 +98,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const imageUrl = searchParams.get('url');
-  const source = searchParams.get('source'); // 注意这里是 'source' 不是 'moontv-source'
+  const source = searchParams.get('source'); // 注意这里是 'source' 不是 'klmtv-source'
 
   if (!imageUrl || !source) {
     logoStats.errors++;

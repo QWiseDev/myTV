@@ -84,7 +84,7 @@ export class DatabaseCacheManager {
         } else if (
           key.startsWith('danmu-cache') ||
           key.startsWith('danmaku-shared-sel:') ||
-          key === 'lunatv_danmu_cache'
+          key === 'klmtv_danmu_cache'
         ) {
           stats.danmu.count++;
           stats.danmu.size += size;
@@ -150,7 +150,7 @@ export class DatabaseCacheManager {
           key.startsWith('youtube-search') ||
           key.startsWith('search-') ||
           key.startsWith('cache-') ||
-          key === 'lunatv_danmu_cache',
+          key === 'klmtv_danmu_cache',
       );
 
       keys.forEach((key) => {
@@ -174,7 +174,7 @@ export class DatabaseCacheManager {
         } else if (
           key.startsWith('danmu-cache') ||
           key.startsWith('danmaku-shared-sel:') ||
-          key === 'lunatv_danmu_cache'
+          key === 'klmtv_danmu_cache'
         ) {
           stats.danmu.count++;
           stats.danmu.size += size;
@@ -234,8 +234,8 @@ export class DatabaseCacheManager {
           clearedCount += sharedKeys.length;
         }
         if (typeof localStorage !== 'undefined') {
-          if (localStorage.getItem('lunatv_danmu_cache') !== null) {
-            localStorage.removeItem('lunatv_danmu_cache');
+          if (localStorage.getItem('klmtv_danmu_cache') !== null) {
+            localStorage.removeItem('klmtv_danmu_cache');
             clearedCount++;
           }
         }

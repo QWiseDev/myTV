@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-卡拉米影视 (KLMTV) 是基于 Next.js 14 构建的全功能影视聚合播放平台，深度二次开发自 MoonTV。这是一个现代化的大规模视频流媒体应用，集成了 YouTube、网盘搜索、AI 推荐、短剧功能、IPTV 直播、Bangumi 动漫等 50+ 项核心功能。
+卡拉米影视 (KLMTV) 是基于 Next.js 15 构建的全功能影视聚合播放平台。这是一个现代化的大规模视频流媒体应用，集成了 YouTube、网盘搜索、AI 推荐、短剧功能、IPTV 直播、Bangumi 动漫等 50+ 项核心功能。
 
 ## Development Commands
 

@@ -51,7 +51,7 @@ function createCustomHlsJsLoader(
         // 所有的请求都带一个 source 参数
         try {
           const url = new URL(context.url);
-          url.searchParams.set('moontv-source', getSourceKey());
+          url.searchParams.set('klmtv-source', getSourceKey());
           context.url = url.toString();
         } catch (error) {
           // ignore

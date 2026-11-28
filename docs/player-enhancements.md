@@ -16,11 +16,8 @@
 
 ## 来源与许可
 
-功能设计及视频纹理管线、弹幕查询协议、短评 DOM 解析参考：
+视频纹理管线参考：
 
-- MoonTVPlus：<https://github.com/mtvpls/MoonTVPlus>
-- 参考版本：`e3d15dcf33518467e1a35936d410740c72e196b2`
-- MoonTVPlus 与本项目的 LICENSE 均为 CC BY-NC-SA 4.0。此移植已按本项目的模块、字段、鉴权和生命周期要求修改，保留来源署名；未迁入其其他业务功能。
 - Anime4K-WebGPU：<https://github.com/Anime4KWebBoost/Anime4K-WebGPU>，安装 `anime4k-webgpu@1.0.0`，MIT 许可；依赖中的原始许可随包保留。
 
 ## 验证

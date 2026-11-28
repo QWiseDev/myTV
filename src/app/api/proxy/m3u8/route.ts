@@ -35,7 +35,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
-  const source = searchParams.get('moontv-source');
+  const source = searchParams.get('klmtv-source');
 
   if (!url) {
     stats.errors++;
@@ -457,7 +457,7 @@ function createProxyUrl(
 ): string {
   const params = new URLSearchParams({ url: targetUrl });
   if (source) {
-    params.set('moontv-source', source);
+    params.set('klmtv-source', source);
   }
   return `${proxyBase}/${endpoint}?${params.toString()}`;
 }

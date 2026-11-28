@@ -13,19 +13,19 @@
   <img src="public/logo.png" alt="卡拉米影视 Logo" width="120">
 </div>
 
-> 🎬 **卡拉米影视 (KLMTV)** is a comprehensive video streaming platform deeply customized from MoonTV. Built on top of the original version, it adds **50+ major feature enhancements** including **YouTube Integration**, **Cloud Drive Search**, **AI Recommendations**, **Short Drama**, **IPTV Live TV**, **Bangumi Anime**, **Playback Statistics**, **Danmaku System**, and more, delivering the ultimate online streaming experience.
+> 🎬 **卡拉米影视 (KLMTV)** is a self-hosted video streaming platform with **50+ major features** including **YouTube Integration**, **Cloud Drive Search**, **AI Recommendations**, **Short Drama**, **IPTV Live TV**, **Bangumi Anime**, **Playback Statistics**, **Danmaku System**, and more, delivering the ultimate online streaming experience.
 
 <div align="center">
 
-![Next.js](https://img.shields.io/badge/Next.js-14.2.23-000?logo=nextdotjs)
-![React](https://img.shields.io/badge/React-18.2.0-61dafb?logo=react)
+![Next.js](https://img.shields.io/badge/Next.js-15.5.29-000?logo=nextdotjs)
+![React](https://img.shields.io/badge/React-18.3.1-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-3178c6?logo=typescript)
 ![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.17-38bdf8?logo=tailwindcss)
-![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.3.0-ff6b6b)
-![HLS.js](https://img.shields.io/badge/HLS.js-1.6.13-ec407a)
+![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.4.0-ff6b6b)
+![HLS.js](https://img.shields.io/badge/HLS.js-1.7.4-ec407a)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey)
 ![Docker Ready](https://img.shields.io/badge/Docker-ready-blue?logo=docker)
-![Version](https://img.shields.io/badge/Version-1.0.0-orange)
+![Version](https://img.shields.io/badge/Version-5.7.0--beta-orange)
 
 </div>
 
@@ -33,7 +33,7 @@
 
 ## 📢 Project Overview
 
-This project is a deeply customized version based on **MoonTV**, continuously developed from **v4.3.1** to the current **v1.0.0**, with **50+ major feature modules** and **300+ detailed optimizations** added. The project was officially renamed **卡拉米影视 (KLMTV)** in 2025, focusing on building a smarter, more convenient, and more efficient video aggregation platform. See [CHANGELOG](CHANGELOG) for all new features.
+This project offers **50+ major feature modules** and **300+ detailed optimizations**, officially named **卡拉米影视 (KLMTV)** and focused on building a smarter, more convenient, and more efficient video aggregation platform. See [CHANGELOG](CHANGELOG) for all new features.
 
 ### 💡 Core Enhancement Highlights
 
@@ -79,7 +79,7 @@ This project is a deeply customized version based on **MoonTV**, continuously de
 
 #### 📱 Interface Experience Optimization
 
-- **Virtual Scrolling**: react-window 2.2.0, smooth loading for massive content, smart container size detection (ResizeObserver)
+- **Virtual Scrolling**: react-window 2.5.4, smooth loading for massive content, smart container size detection (ResizeObserver)
 - **Virtual Scrolling Toggle**: Gradient styles, icons, animations, user switchable display modes
 - **Responsive Grid**: 2-8 column adaptive, auto-calculated optimal layout
 - **Douban Details Enhancement**: Complete rating, cast & crew, premiere date, duration, production info
@@ -177,7 +177,7 @@ This project is licensed under **CC BY-NC-SA 4.0**, with the following terms:
 
 ### 🎨 Interface Experience
 
-- ✅ Virtual scrolling (react-window 2.2.0, ResizeObserver smart detection, progressive loading)
+- ✅ Virtual scrolling (react-window 2.5.4, ResizeObserver smart detection, progressive loading)
 - ✅ Virtual scrolling toggle (gradient styles, icons, animations, user switchable)
 - ✅ Responsive grid (2-8 column adaptive, actual container width dynamic calculation)
 - ✅ Douban details enhancement (rating, cast & crew, premiere date, duration, production info)
@@ -204,7 +204,7 @@ This project is licensed under **CC BY-NC-SA 4.0**, with the following terms:
 
 ### 🛠️ Technical Optimization
 
-- ✅ ArtPlayer 5.3.0 + HLS.js 1.6.13 (official source optimization)
+- ✅ ArtPlayer 5.4.0 + HLS.js 1.7.4 (official source optimization)
 - ✅ Danmaku plugin 5.2.0 (Web Worker acceleration, useWorker: true, lockTime: 2)
 - ✅ Next.js SSR compatibility (dynamic import, client-side loading)
 - ✅ Docker build optimization (no-cache flag, dependency verification)
@@ -227,7 +227,6 @@ This project is licensed under **CC BY-NC-SA 4.0**, with the following terms:
 - [Environment Variables](#-environment-variables)
 - [Feature Configuration](#️-feature-configuration)
 - [Auto Update](#-auto-update)
-- [Mobile App Usage](#-mobile-app-usage)
 - [AndroidTV / Tablet Usage](#-androidtv--tablet-usage)
 - [Changelog](#-changelog)
 - [Security & Privacy Notice](#-security--privacy-notice)
@@ -238,18 +237,18 @@ This project is licensed under **CC BY-NC-SA 4.0**, with the following terms:
 
 ## 🔧 Tech Stack
 
-| Category       | Main Dependencies                                                                                                                                                                              |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Frontend       | [Next.js 14.2.23](https://nextjs.org/) · App Router                                                                                                                                            |
-| UI & Styling   | [Tailwind CSS 3.4.17](https://tailwindcss.com/) · [Framer Motion 12](https://www.framer.com/motion/)                                                                                           |
-| Language       | TypeScript 4.9.5                                                                                                                                                                               |
-| Player         | [ArtPlayer 5.3.0](https://github.com/zhw2590582/ArtPlayer) · [HLS.js 1.6.13](https://github.com/video-dev/hls.js/) · [artplayer-plugin-danmuku 5.2.0](https://github.com/zhw2590582/ArtPlayer) |
-| State Mgmt     | React Context API · React Hooks                                                                                                                                                                |
-| Data Storage   | Kvrocks · Redis · Upstash · localStorage                                                                                                                                                       |
-| Virtualization | [react-window 2.2.0](https://github.com/bvaughn/react-window) · ResizeObserver                                                                                                                 |
-| UI Components  | [@headlessui/react 2](https://headlessui.com/) · [Lucide Icons](https://lucide.dev/) · [React Icons 5](https://react-icons.github.io/react-icons/)                                             |
-| Code Quality   | ESLint · Prettier · Jest · Husky                                                                                                                                                               |
-| Deployment     | Docker · Docker Compose                                                                                                                                                                        |
+| Category       | Main Dependencies                                                                                                                                                                             |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend       | [Next.js 15.5.29](https://nextjs.org/) · App Router                                                                                                                                           |
+| UI & Styling   | [Tailwind CSS 3.4.17](https://tailwindcss.com/) · [Framer Motion 12](https://www.framer.com/motion/)                                                                                          |
+| Language       | TypeScript 4.9.5                                                                                                                                                                              |
+| Player         | [ArtPlayer 5.4.0](https://github.com/zhw2590582/ArtPlayer) · [HLS.js 1.7.4](https://github.com/video-dev/hls.js/) · [artplayer-plugin-danmuku 5.3.0](https://github.com/zhw2590582/ArtPlayer) |
+| State Mgmt     | React Context API · React Hooks                                                                                                                                                               |
+| Data Storage   | Kvrocks · Redis · Upstash (client-side danmaku/continue-watching caches use localStorage)                                                                                                     |
+| Virtualization | [react-window 2.5.4](https://github.com/bvaughn/react-window) · ResizeObserver                                                                                                                |
+| UI Components  | [@headlessui/react 2](https://headlessui.com/) · [Lucide Icons](https://lucide.dev/) · [React Icons 5](https://react-icons.github.io/react-icons/)                                            |
+| Code Quality   | ESLint · Prettier · Jest · Husky                                                                                                                                                              |
+| Deployment     | Docker · Docker Compose                                                                                                                                                                       |
 
 ---
 
@@ -265,9 +264,9 @@ Kvrocks is a persistent Redis-compatible storage based on RocksDB, recommended f
 
 ```yml
 services:
-  moontv-core:
+  klmtv-core:
     image: ghcr.io/QWiseDev/klmtv:latest
-    container_name: moontv-core
+    container_name: klmtv-core
     restart: on-failure
     ports:
       - '3000:3000'
@@ -275,26 +274,26 @@ services:
       - USERNAME=admin
       - PASSWORD=your_secure_password
       - NEXT_PUBLIC_STORAGE_TYPE=kvrocks
-      - KVROCKS_URL=redis://moontv-kvrocks:6666
+      - KVROCKS_URL=redis://klmtv-kvrocks:6666
       # Optional: Site configuration
       - SITE_BASE=https://your-domain.com
       - NEXT_PUBLIC_SITE_NAME=卡拉米影视 (KLMTV)
     networks:
-      - moontv-network
+      - klmtv-network
     depends_on:
-      - moontv-kvrocks
+      - klmtv-kvrocks
 
-  moontv-kvrocks:
+  klmtv-kvrocks:
     image: apache/kvrocks
-    container_name: moontv-kvrocks
+    container_name: klmtv-kvrocks
     restart: unless-stopped
     volumes:
       - kvrocks-data:/var/lib/kvrocks
     networks:
-      - moontv-network
+      - klmtv-network
 
 networks:
-  moontv-network:
+  klmtv-network:
     driver: bridge
 
 volumes:
@@ -307,9 +306,9 @@ Redis default configuration may lead to data loss. Persistence must be enabled.
 
 ```yml
 services:
-  moontv-core:
+  klmtv-core:
     image: ghcr.io/QWiseDev/klmtv:latest
-    container_name: moontv-core
+    container_name: klmtv-core
     restart: on-failure
     ports:
       - '3000:3000'
@@ -317,24 +316,24 @@ services:
       - USERNAME=admin
       - PASSWORD=your_secure_password
       - NEXT_PUBLIC_STORAGE_TYPE=redis
-      - REDIS_URL=redis://moontv-redis:6379
+      - REDIS_URL=redis://klmtv-redis:6379
     networks:
-      - moontv-network
+      - klmtv-network
     depends_on:
-      - moontv-redis
+      - klmtv-redis
 
-  moontv-redis:
+  klmtv-redis:
     image: redis:alpine
-    container_name: moontv-redis
+    container_name: klmtv-redis
     restart: unless-stopped
     command: redis-server --save 60 1 --loglevel warning
     volumes:
       - ./data:/data
     networks:
-      - moontv-network
+      - klmtv-network
 
 networks:
-  moontv-network:
+  klmtv-network:
     driver: bridge
 ```
 
@@ -348,9 +347,9 @@ Suitable for scenarios where self-hosted databases are not available. Fully mana
 
 ```yml
 services:
-  moontv-core:
+  klmtv-core:
     image: ghcr.io/QWiseDev/klmtv:latest
-    container_name: moontv-core
+    container_name: klmtv-core
     restart: on-failure
     ports:
       - '3000:3000'
@@ -453,25 +452,25 @@ You can also enter specific content like "Harry Potter", which works the same as
 
 | Variable        | Description            | Example Value                     |
 | --------------- | ---------------------- | --------------------------------- |
-| `KVROCKS_URL`   | Kvrocks connection URL | `redis://moontv-kvrocks:6666`     |
-| `REDIS_URL`     | Redis connection URL   | `redis://moontv-redis:6379`       |
+| `KVROCKS_URL`   | Kvrocks connection URL | `redis://klmtv-kvrocks:6666`      |
+| `REDIS_URL`     | Redis connection URL   | `redis://klmtv-redis:6379`        |
 | `UPSTASH_URL`   | Upstash endpoint       | `https://xxx.upstash.io`          |
 | `UPSTASH_TOKEN` | Upstash Token          | `AxxxxxxxxxxxxxxxxxxxxxxxxxxxQ==` |
 
 ### Optional Configuration
 
-| Variable                              | Description             | Default  | Options                                                                                 |
-| ------------------------------------- | ----------------------- | -------- | --------------------------------------------------------------------------------------- |
-| `SITE_BASE`                           | Site URL                | Empty    | `https://example.com`                                                                   |
-| `NEXT_PUBLIC_SITE_NAME`               | Site name               | `MoonTV` | Any string                                                                              |
-| `ANNOUNCEMENT`                        | Site announcement       | Default  | Any string                                                                              |
-| `NEXT_PUBLIC_SEARCH_MAX_PAGE`         | Max search pages        | `5`      | `1-50`                                                                                  |
-| `NEXT_PUBLIC_DOUBAN_PROXY_TYPE`       | Douban data proxy type  | `direct` | `direct` / `cors-proxy-zwei` / `cmliussss-cdn-tencent` / `cmliussss-cdn-ali` / `custom` |
-| `NEXT_PUBLIC_DOUBAN_PROXY`            | Custom Douban proxy     | Empty    | URL prefix                                                                              |
-| `NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE` | Douban image proxy type | `direct` | `direct` / `server` / `img3` / `cmliussss-cdn-tencent` / `cmliussss-cdn-ali` / `custom` |
-| `NEXT_PUBLIC_DOUBAN_IMAGE_PROXY`      | Custom image proxy      | Empty    | URL prefix                                                                              |
-| `NEXT_PUBLIC_DISABLE_YELLOW_FILTER`   | Disable adult filter    | `false`  | `true` / `false`                                                                        |
-| `NEXT_PUBLIC_FLUID_SEARCH`            | Streaming search output | `true`   | `true` / `false`                                                                        |
+| Variable                              | Description             | Default      | Options                                                                                 |
+| ------------------------------------- | ----------------------- | ------------ | --------------------------------------------------------------------------------------- |
+| `SITE_BASE`                           | Site URL                | Empty        | `https://example.com`                                                                   |
+| `NEXT_PUBLIC_SITE_NAME`               | Site name               | `卡拉米影视` | Any string                                                                              |
+| `ANNOUNCEMENT`                        | Site announcement       | Default      | Any string                                                                              |
+| `NEXT_PUBLIC_SEARCH_MAX_PAGE`         | Max search pages        | `5`          | `1-50`                                                                                  |
+| `NEXT_PUBLIC_DOUBAN_PROXY_TYPE`       | Douban data proxy type  | `direct`     | `direct` / `cors-proxy-zwei` / `cmliussss-cdn-tencent` / `cmliussss-cdn-ali` / `custom` |
+| `NEXT_PUBLIC_DOUBAN_PROXY`            | Custom Douban proxy     | Empty        | URL prefix                                                                              |
+| `NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE` | Douban image proxy type | `direct`     | `direct` / `server` / `img3` / `cmliussss-cdn-tencent` / `cmliussss-cdn-ali` / `custom` |
+| `NEXT_PUBLIC_DOUBAN_IMAGE_PROXY`      | Custom image proxy      | Empty        | URL prefix                                                                              |
+| `NEXT_PUBLIC_DISABLE_YELLOW_FILTER`   | Disable adult filter    | `false`      | `true` / `false`                                                                        |
+| `NEXT_PUBLIC_FLUID_SEARCH`            | Streaming search output | `true`       | `true` / `false`                                                                        |
 
 ### Douban Proxy Options
 
@@ -658,44 +657,6 @@ services:
 
 ---
 
-## 📱 Mobile App Usage
-
-### Selene - Official Mobile Client
-
-[Selene](https://github.com/MoonTechLab/Selene) is the official mobile app developed by the original MoonTV author, built with Flutter and optimized for mobile phones.
-
-#### Supported Platforms
-
-- **Android**: 5.0+ (API 21), ARM64 architecture only
-- **iOS**: 12.0+
-
-#### Key Features
-
-- 🎨 Modern Material Design 3 interface
-- 🌗 Dark/light theme support
-- 🔍 Multi-source aggregated search (with SSE real-time search)
-- ▶️ High-performance FVP video player
-- 📊 Smart playback tracking
-- ❤️ Personal favorites management
-- 🎬 Support for movies, TV series, anime, variety shows
-
-#### Usage Instructions
-
-1. Download the latest version from [Selene Releases](https://github.com/MoonTechLab/Selene/releases)
-   - Android: Download `.apk` file
-   - iOS: Download `.ipa` file (requires self-signing)
-2. Install the app on your phone
-3. Open the app, fill in your server domain in settings: `https://your-domain.com`
-4. Login with admin or regular user account
-5. All playback records and favorites will sync with the web version automatically
-
-#### Important Notes
-
-- ⚠️ Selene is optimized for mobile phones, **NOT compatible with tablets, TVs, emulators**
-- ⚠️ For Android TV or tablets, please use OrionTV below
-
----
-
 ## 📺 AndroidTV / Tablet Usage
 
 ### OrionTV - Large Screen Client
@@ -713,7 +674,7 @@ This project works with [OrionTV](https://github.com/zimplexing/OrionTV) on Andr
 1. Install OrionTV on your device
 2. Configure backend address in OrionTV: `http://your-domain:3000`
 3. Login with admin or regular user account
-4. Playback records will sync with web and Selene automatically
+4. Playback records will sync with the web automatically
 
 ---
 
@@ -721,35 +682,32 @@ This project works with [OrionTV](https://github.com/zimplexing/OrionTV) on Andr
 
 For complete feature updates and bug fixes, see [CHANGELOG](CHANGELOG).
 
-### Latest Version: v1.0.0 (2025-11-01)
+### Latest Version: v5.7.0-beta (2026-11-29)
 
 #### Added
 
-- 🔐 Telegram Magic Link Authentication: Implemented secure Telegram-based Magic Link authentication for convenient login
-- 🤖 Auto-set Telegram Webhook: Automatically configure Telegram webhook when generating Magic Link, simplifying deployment
-- 🔍 Resource Search Endpoint Authentication: Added user authentication check to /api/search/resources endpoint for enhanced API security
-- 🎯 Source Browser Integration: Added source browser and testing module to admin panel with full source testing and management capabilities
-- 🎨 Enhanced Source Browser UI: Optimized source browser and testing module UI for improved user experience
+- 👤 Guest Mode: login-free home page browsing with route-level signed verification
+- 🔀 Cross-Source Play Record Merge: records merged across sources by douban id or title + year
+- 🎨 Iqiyi-Style UI Restyle: refreshed login, detail panel, source library and episode selector
 
 #### Improved
 
-- 📱 Mobile Source Browser Layout: Improved mobile search controls and responsive layout for various screen sizes
-- 🎯 Side Drawer Replaces Modal: Use side drawer instead of centered modal for source test results, optimizing space utilization
-- 📐 Drawer Card Layout Optimization: Optimized card layout and spacing in drawer mode
+- 🔍 Search Pipeline Refactor: three-state site circuit breaker, background concurrent probes, O(1) LRU cache and 3.5s soft-deadline early exit
+- ▶️ Playback Resilience: slow-source hysteresis, fragment watchdog hedging and cross-episode in-memory feed
+- 🗄️ Storage Overhaul: localStorage backends removed, Redis pipeline and combined reads with EXPIRE NX
+- 🔐 Auth Hardening: HMAC signed cookies and scrypt password storage
+- 💬 Danmaku Matching: three-level fallback matching with episode re-verification
+- 🐳 Docker base image upgraded to Node 24, dependencies upgraded, crypto-js replaced with node:crypto
 
 #### Fixed
 
-- 🔧 Prevent Upstash User Auto-deletion: Fixed user auto-deletion issue in Upstash environment and cleanup login statistics
-- 🎭 Drawer z-index Fix: Increased drawer z-index to prevent mobile navigation overlay
-- 🔄 Prevent Source Jumping: Fixed unexpected source jumping in source browser
-- 🚪 Portal Rendering Viewport Fix: Use Portal to render drawer for proper viewport positioning
-- 📱 Preview Modal z-index Fix: Fixed source browser preview modal z-index to prevent header overlay
-- 🔒 Mobile Bottom Nav Overlay Fix: Prevent mobile bottom navigation from covering preview modal content
-- ✨ Remove Short Drama Button Flicker: Removed flickering animation effect from short drama category buttons
+- 🍪 Login cookie double-encoding regression
+- 🛡️ HLS fragment anti-hotlink parameter forwarding
+- 📈 Access log enable check
 
 ### Major Milestone Versions
 
-- **v1.0.0**: Telegram Magic Link authentication, Source Browser & Testing Module, video source import/export, API duplicate call optimization
+- **v5.7.0-beta**: Search pipeline refactoring, playback resilience, auth hardening, guest mode, Node 24 Docker base
 - **v5.5.0**: User level system, release calendar, inactive user cleanup
 - **v5.4.0**: Complete short drama features, playback statistics system
 - **v5.3.0**: YouTube integration, AI recommendation system, TVBox security config
@@ -757,6 +715,7 @@ For complete feature updates and bug fixes, see [CHANGELOG](CHANGELOG).
 - **v5.1.0**: Bangumi API, IPTV features, virtual scrolling support
 - **v5.0.0**: Douban details engine refactoring
 - **v4.3.1**: User registration, danmaku system foundation
+- **v1.0.0**: Telegram Magic Link authentication, source browser & testing module
 
 View [Complete Changelog](CHANGELOG) for all version changes.
 
@@ -797,16 +756,12 @@ This project is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/lic
 
 © 2025 卡拉米影视 (KLMTV) & Contributors
 
-Based on [MoonTV](https://github.com/MoonTechLab/卡拉米影视) with extensive customization.
-
 ---
 
 ## 🙏 Acknowledgments
 
-### Original Projects
+### Project Ecosystem
 
-- [MoonTV](https://github.com/MoonTechLab/卡拉米影视) — Original project
-- [Selene](https://github.com/MoonTechLab/Selene) — Official mobile app
 - [LibreTV](https://github.com/LibreSpark/LibreTV) — Inspiration source
 
 ### Core Dependencies

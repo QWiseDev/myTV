@@ -13,16 +13,16 @@
   <img src="public/logo.svg" alt="卡拉米影视 Logo" width="120">
 </div>
 
-> **卡拉米影视 (KLMTV)** 是基于 MoonTV 深度二次开发的影视聚合播放平台。项目聚焦自托管使用场景，提供影视聚合搜索、在线播放、网盘搜索、IPTV 直播、AI 推荐、弹幕、播放统计、TVBox 接入和后台配置能力。
+> **卡拉米影视 (KLMTV)** 是聚焦自托管使用场景的影视聚合播放平台，提供影视聚合搜索、在线播放、网盘搜索、IPTV 直播、AI 推荐、弹幕、播放统计、TVBox 接入和后台配置能力。
 
 <div align="center">
 
-![Next.js](https://img.shields.io/badge/Next.js-14.2.23-000?logo=nextdotjs)
-![React](https://img.shields.io/badge/React-18.2.0-61dafb?logo=react)
+![Next.js](https://img.shields.io/badge/Next.js-15.5.29-000?logo=nextdotjs)
+![React](https://img.shields.io/badge/React-18.3.1-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-3178c6?logo=typescript)
 ![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.17-38bdf8?logo=tailwindcss)
-![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.3.0-ff6b6b)
-![HLS.js](https://img.shields.io/badge/HLS.js-1.6.13-ec407a)
+![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.4.0-ff6b6b)
+![HLS.js](https://img.shields.io/badge/HLS.js-1.7.4-ec407a)
 ![Docker Ready](https://img.shields.io/badge/Docker-ready-blue?logo=docker)
 ![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey)
 
@@ -70,7 +70,7 @@
 | 观看记录   | 播放记录、继续观看、新剧集提醒、个人/全局播放统计                |
 | TVBox 接入 | TVBox 配置接口、Token 认证、IP 白名单、普通用户访问              |
 | 管理后台   | 配置文件、视频源、直播源、分类、缓存、数据迁移、日志查看         |
-| 多端使用   | Web、Selene 手机端、OrionTV 大屏端                               |
+| 多端使用   | Web、OrionTV 大屏端                                              |
 | 存储支持   | Kvrocks、Redis、Upstash                                          |
 
 ---
@@ -88,7 +88,7 @@
 
 ### 播放器与观看体验
 
-- **播放器内核**：基于 ArtPlayer 5.3.0、HLS.js 1.6.13 和弹幕插件。
+- **播放器内核**：基于 ArtPlayer 5.4.0、HLS.js 1.7.4 和弹幕插件。
 - **HLS 播放优化**：包含 iPad/iOS 适配、自动播放策略、缓冲和错误提示优化。
 - **Chromecast 投屏**：根据浏览器能力检测投屏支持，避开不兼容厂商浏览器。
 - **跳过片头片尾**：支持实时标记、可拖拽悬浮配置、剩余时间显示和跨集复用。
@@ -164,9 +164,9 @@ Kvrocks 是基于 RocksDB 的持久化 Redis 协议兼容存储，推荐用于�
 
 ```yml
 services:
-  moontv-core:
+  klmtv-core:
     image: ghcr.io/QWiseDev/klmtv:latest
-    container_name: moontv-core
+    container_name: klmtv-core
     restart: on-failure
     ports:
       - '3000:3000'
@@ -174,25 +174,25 @@ services:
       - USERNAME=admin
       - PASSWORD=your_secure_password
       - NEXT_PUBLIC_STORAGE_TYPE=kvrocks
-      - KVROCKS_URL=redis://moontv-kvrocks:6666
+      - KVROCKS_URL=redis://klmtv-kvrocks:6666
       - SITE_BASE=https://your-domain.com
       - NEXT_PUBLIC_SITE_NAME=卡拉米影视
     networks:
-      - moontv-network
+      - klmtv-network
     depends_on:
-      - moontv-kvrocks
+      - klmtv-kvrocks
 
-  moontv-kvrocks:
+  klmtv-kvrocks:
     image: apache/kvrocks
-    container_name: moontv-kvrocks
+    container_name: klmtv-kvrocks
     restart: unless-stopped
     volumes:
       - kvrocks-data:/var/lib/kvrocks
     networks:
-      - moontv-network
+      - klmtv-network
 
 networks:
-  moontv-network:
+  klmtv-network:
     driver: bridge
 
 volumes:
@@ -205,9 +205,9 @@ Redis 默认配置可能导致数据丢失，必须开启持久化。
 
 ```yml
 services:
-  moontv-core:
+  klmtv-core:
     image: ghcr.io/QWiseDev/klmtv:latest
-    container_name: moontv-core
+    container_name: klmtv-core
     restart: on-failure
     ports:
       - '3000:3000'
@@ -215,24 +215,24 @@ services:
       - USERNAME=admin
       - PASSWORD=your_secure_password
       - NEXT_PUBLIC_STORAGE_TYPE=redis
-      - REDIS_URL=redis://moontv-redis:6379
+      - REDIS_URL=redis://klmtv-redis:6379
     networks:
-      - moontv-network
+      - klmtv-network
     depends_on:
-      - moontv-redis
+      - klmtv-redis
 
-  moontv-redis:
+  klmtv-redis:
     image: redis:alpine
-    container_name: moontv-redis
+    container_name: klmtv-redis
     restart: unless-stopped
     command: redis-server --save 60 1 --loglevel warning
     volumes:
       - ./data:/data
     networks:
-      - moontv-network
+      - klmtv-network
 
 networks:
-  moontv-network:
+  klmtv-network:
     driver: bridge
 ```
 
@@ -242,9 +242,9 @@ networks:
 
 ```yml
 services:
-  moontv-core:
+  klmtv-core:
     image: ghcr.io/QWiseDev/klmtv:latest
-    container_name: moontv-core
+    container_name: klmtv-core
     restart: on-failure
     ports:
       - '3000:3000'
@@ -367,8 +367,8 @@ docker compose up -d
 
 | 变量            | 说明             | 示例                              |
 | --------------- | ---------------- | --------------------------------- |
-| `KVROCKS_URL`   | Kvrocks 连接 URL | `redis://moontv-kvrocks:6666`     |
-| `REDIS_URL`     | Redis 连接 URL   | `redis://moontv-redis:6379`       |
+| `KVROCKS_URL`   | Kvrocks 连接 URL | `redis://klmtv-kvrocks:6666`      |
+| `REDIS_URL`     | Redis 连接 URL   | `redis://klmtv-redis:6379`        |
 | `UPSTASH_URL`   | Upstash Endpoint | `https://xxx.upstash.io`          |
 | `UPSTASH_TOKEN` | Upstash Token    | `AxxxxxxxxxxxxxxxxxxxxxxxxxxxQ==` |
 
@@ -398,17 +398,6 @@ docker compose up -d
 
 直接访问部署域名即可使用。首次访问未登录页面会跳转到登录页。
 
-### Selene 手机端
-
-[Selene](https://github.com/MoonTechLab/Selene) 是 MoonTV 原作者开发的移动端应用，适合手机使用。
-
-1. 从 [Selene Releases](https://github.com/MoonTechLab/Selene/releases) 下载安装包
-2. 在应用设置中填入服务器地址：`https://your-domain.com`
-3. 使用站长账号或普通用户账号登录
-4. 播放记录和收藏会与网页端同步
-
-注意：Selene 面向手机优化，不适合电视、平板和模拟器。
-
 ### OrionTV 大屏端
 
 本项目可配合 [OrionTV](https://github.com/zimplexing/OrionTV) 在 Android TV 和平板上使用。
@@ -416,7 +405,7 @@ docker compose up -d
 1. 在设备上安装 OrionTV
 2. 配置后端地址：`http://your-domain:3000`
 3. 使用站长账号或普通用户账号登录
-4. 播放记录会与 Web / Selene 同步
+4. 播放记录会与 Web 同步
 
 ---
 
@@ -452,17 +441,17 @@ services:
 
 ## 技术栈
 
-| 分类      | 主要依赖                                                                                                                                                                                       |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 前端框架  | [Next.js 14.2.23](https://nextjs.org/) · App Router                                                                                                                                            |
-| UI & 样式 | [Tailwind CSS 3.4.17](https://tailwindcss.com/) · [Framer Motion 12](https://www.framer.com/motion/)                                                                                           |
-| 语言      | TypeScript 4.9.5                                                                                                                                                                               |
-| 播放器    | [ArtPlayer 5.3.0](https://github.com/zhw2590582/ArtPlayer) · [HLS.js 1.6.13](https://github.com/video-dev/hls.js/) · [artplayer-plugin-danmuku 5.2.0](https://github.com/zhw2590582/ArtPlayer) |
-| 数据存储  | Kvrocks · Redis · Upstash · localStorage                                                                                                                                                       |
-| 虚拟化    | [react-window 2.2.0](https://github.com/bvaughn/react-window) · ResizeObserver                                                                                                                 |
-| UI 组件   | [@headlessui/react 2](https://headlessui.com/) · [Lucide Icons](https://lucide.dev/) · [React Icons 5](https://react-icons.github.io/react-icons/)                                             |
-| 质量工具  | ESLint · Prettier · Jest · Husky                                                                                                                                                               |
-| 部署      | Docker · Docker Compose                                                                                                                                                                        |
+| 分类      | 主要依赖                                                                                                                                                                                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 前端框架  | [Next.js 15.5.29](https://nextjs.org/) · App Router                                                                                                                                           |
+| UI & 样式 | [Tailwind CSS 3.4.17](https://tailwindcss.com/) · [Framer Motion 12](https://www.framer.com/motion/)                                                                                          |
+| 语言      | TypeScript 4.9.5                                                                                                                                                                              |
+| 播放器    | [ArtPlayer 5.4.0](https://github.com/zhw2590582/ArtPlayer) · [HLS.js 1.7.4](https://github.com/video-dev/hls.js/) · [artplayer-plugin-danmuku 5.3.0](https://github.com/zhw2590582/ArtPlayer) |
+| 数据存储  | Kvrocks · Redis · Upstash（客户端弹幕/追更缓存使用 localStorage）                                                                                                                             |
+| 虚拟化    | [react-window 2.5.4](https://github.com/bvaughn/react-window) · ResizeObserver                                                                                                                |
+| UI 组件   | [@headlessui/react 2](https://headlessui.com/) · [Lucide Icons](https://lucide.dev/) · [React Icons 5](https://react-icons.github.io/react-icons/)                                            |
+| 质量工具  | ESLint · Prettier · Jest · Husky                                                                                                                                                              |
+| 部署      | Docker · Docker Compose                                                                                                                                                                       |
 
 ---
 
@@ -504,10 +493,8 @@ services:
 
 ## 致谢
 
-### 原始项目
+### 项目生态
 
-- [MoonTV](https://github.com/MoonTechLab/卡拉米影视) — 原始项目
-- [Selene](https://github.com/MoonTechLab/Selene) — 手机端客户端
 - [LibreTV](https://github.com/LibreSpark/LibreTV) — 灵感来源
 
 ### 核心依赖与数据服务

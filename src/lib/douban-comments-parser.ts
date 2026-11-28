@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 
 import type { DoubanComment } from './types';
 
-// 参考 MoonTVPlus 的 DOM 解析方式，保留本项目的短评字段契约。
+// 参考社区上游实现的 DOM 解析方式，保留本项目的短评字段契约。
 export function parseDoubanCommentsPage(html: string) {
   const $ = load(html);
   const comments: DoubanComment[] = [];

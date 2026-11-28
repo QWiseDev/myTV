@@ -206,7 +206,7 @@ describe('API security and bug regression suite', () => {
   test('/api/proxy/m3u8 rejects disabled sources, preserves signed %2B queries, uses HTTPS proxy origin and UTF-8 byte Content-Length', async () => {
     const disabledRes = await m3u8GET(
       new Request(
-        'http://internal:3000/api/proxy/m3u8?url=https%3A%2F%2Fcdn.example.com%2Flist.m3u8&moontv-source=live-off',
+        'http://internal:3000/api/proxy/m3u8?url=https%3A%2F%2Fcdn.example.com%2Flist.m3u8&klmtv-source=live-off',
       ),
     );
     expect(disabledRes.status).toBe(404);
@@ -225,7 +225,7 @@ describe('API security and bug regression suite', () => {
       new Request(
         `http://internal:3000/api/proxy/m3u8?url=${encodeURIComponent(
           signedUrl,
-        )}&moontv-source=live-ok`,
+        )}&klmtv-source=live-ok`,
         {
           headers: {
             'x-forwarded-proto': 'https',
