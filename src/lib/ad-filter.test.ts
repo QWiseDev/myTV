@@ -211,4 +211,88 @@ function filterAdsFromM3U8(type, m3u8Content) {
       ].join('\n'),
     );
   });
+
+  test('drops disguised mid-roll ads in a foreign directory (ly166 real sample)', () => {
+    // 线上真实样本（炼气十万年 EP01，2026-11-29）：正片分片伪装成 index*.jpeg
+    // 且广告分片与正片分片均无广告关键词——广告仅凭「DISCONTINUITY 短岛 +
+    // 分片目录与主体不一致」识别：正片 /videos/<date>/<hash>/<ep>/、广告 /stream/<date>/<hash>/<id>/
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:5',
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      '#EXTINF:4.800000,',
+      '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexA1b2C3d4E5f6.jpeg',
+      '#EXTINF:4.800000,',
+      '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexB2c3D4e5F6g7.jpeg',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:4.000000,',
+      '/stream/20261119/6afe980906206cf1f5be2124/2916b8/indexcaf62037.jpeg',
+      '#EXTINF:4.000000,',
+      '/stream/20261119/6afe980906206cf1f5be2124/2916b8/indexgfG883Ec.jpeg',
+      '#EXTINF:4.000000,',
+      '/stream/20261119/6afe980906206cf1f5be2124/2916b8/index83a6fD1D.jpeg',
+      '#EXTINF:1.566667,',
+      '/stream/20261119/6afe980906206cf1f5be2124/2916b8/indexBD73CEba.jpeg',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:4.800000,',
+      '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexC3d4E5f6G7h8.jpeg',
+      '#EXTINF:4.800000,',
+      '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexD4e5F6g7H8i9.jpeg',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    expect(filterAdsFromM3U8(manifest)).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-TARGETDURATION:5',
+        '#EXT-X-MEDIA-SEQUENCE:0',
+        '#EXT-X-PLAYLIST-TYPE:VOD',
+        '#EXTINF:4.800000,',
+        '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexA1b2C3d4E5f6.jpeg',
+        '#EXTINF:4.800000,',
+        '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexB2c3D4e5F6g7.jpeg',
+        '#EXT-X-DISCONTINUITY',
+        '#EXTINF:4.800000,',
+        '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexC3d4E5f6G7h8.jpeg',
+        '#EXTINF:4.800000,',
+        '/videos/20250307/67caba7d5905cdf95bee4b84/g5f550/indexD4e5F6g7H8i9.jpeg',
+        '#EXT-X-ENDLIST',
+      ].join('\n'),
+    );
+  });
+
+  test('keeps long foreign-directory islands (>45s) to avoid false positives', () => {
+    // 目录不一致但岛太长（>45s）：可能是正片第二部分（如片尾/多段合成），不删
+    const segments = [];
+    for (let i = 0; i < 15; i++) {
+      segments.push('#EXTINF:4.000000,', `/stream/other-path/part-${i}.ts`);
+    }
+    const manifest = [
+      '#EXTM3U',
+      '#EXTINF:4.800000,',
+      '/videos/main/ep1.ts',
+      '#EXT-X-DISCONTINUITY',
+      ...segments,
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    expect(filterAdsFromM3U8(manifest)).toBe(manifest);
+  });
+
+  test('keeps mixed directories when there is no discontinuity boundary', () => {
+    // 正片本身就分多目录（无 DISCONTINUITY 边界）：路径指纹差异不作为删除证据
+    const manifest = [
+      '#EXTM3U',
+      '#EXTINF:4.800000,',
+      '/videos/main/ep1-a.ts',
+      '#EXTINF:4.000000,',
+      '/stream/main/ep1-b.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    expect(filterAdsFromM3U8(manifest)).toBe(manifest);
+  });
 });

@@ -8,6 +8,8 @@ type M3u8SectionStats = {
   maxSegmentDuration: number;
   segmentCount: number;
   adUriCount: number;
+  /** 与全站主体路径指纹不一致的分片数（伪装目录的广告分片） */
+  foreignUriCount: number;
   hasExplicitAdMarker: boolean;
 };
 
@@ -536,12 +538,55 @@ function isExplicitAdMarker(line: string): boolean {
   );
 }
 
-function getM3u8SectionStats(lines: string[]): M3u8SectionStats {
+/**
+ * 提取分片 URL 的目录指纹（去掉文件名的完整目录前缀）。
+ * 苹果 CMS 类源的广告分片常伪装成与正片同名的 index*.jpeg/.ts，
+ * 但广告与正片落在不同目录（如正片 /videos/<date>/<hash>/<ep>/、广告 /stream/<date>/<hash>/<id>/），
+ * 目录指纹与全站主体不一致即是强广告证据。
+ */
+function getSegmentDirectoryKey(line: string): string | null {
+  const withoutQuery = line.split(/[?#]/)[0];
+  const slashIndex = withoutQuery.lastIndexOf('/');
+  if (slashIndex < 0 || slashIndex === 0) return null;
+  return withoutQuery.slice(0, slashIndex + 1);
+}
+
+/**
+ * 统计全 manifest 分片目录指纹的多数派（正片主体路径）。
+ */
+function getMajorityDirectoryKey(sections: M3u8Section[]): string | null {
+  const counts = new Map<string, number>();
+  sections.forEach((section) => {
+    section.lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const key = getSegmentDirectoryKey(trimmed);
+      if (!key) return;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+  });
+
+  let majority: string | null = null;
+  let majorityCount = 0;
+  counts.forEach((count, key) => {
+    if (count > majorityCount) {
+      majority = key;
+      majorityCount = count;
+    }
+  });
+  return majority;
+}
+
+function getM3u8SectionStats(
+  lines: string[],
+  baselineDirectoryKey: string | null,
+): M3u8SectionStats {
   let pendingDuration: number | null = null;
   let totalDuration = 0;
   let maxSegmentDuration = 0;
   let segmentCount = 0;
   let adUriCount = 0;
+  let foreignUriCount = 0;
   let hasExplicitAdMarker = false;
 
   lines.forEach((line) => {
@@ -565,6 +610,13 @@ function getM3u8SectionStats(lines: string[]): M3u8SectionStats {
     if (AD_URI_PATTERN.test(trimmed)) {
       adUriCount += 1;
     }
+    if (
+      baselineDirectoryKey !== null &&
+      (getSegmentDirectoryKey(trimmed) ?? baselineDirectoryKey) !==
+        baselineDirectoryKey
+    ) {
+      foreignUriCount += 1;
+    }
 
     const segmentDuration = pendingDuration ?? 0;
     totalDuration += segmentDuration;
@@ -577,6 +629,7 @@ function getM3u8SectionStats(lines: string[]): M3u8SectionStats {
     maxSegmentDuration,
     segmentCount,
     adUriCount,
+    foreignUriCount,
     hasExplicitAdMarker,
   };
 }
@@ -586,7 +639,8 @@ function shouldDropM3u8Section(
   index: number,
   sections: M3u8Section[],
 ): boolean {
-  const stats = getM3u8SectionStats(section.lines);
+  const baselineDirectoryKey = getMajorityDirectoryKey(sections);
+  const stats = getM3u8SectionStats(section.lines, baselineDirectoryKey);
   if (stats.segmentCount === 0) return false;
 
   if (stats.hasExplicitAdMarker) {
@@ -602,8 +656,16 @@ function shouldDropM3u8Section(
     stats.maxSegmentDuration <= 15;
   const hasMostlyAdUris =
     stats.adUriCount > 0 && stats.adUriCount / stats.segmentCount >= 0.5;
+  // 伪装目录特征：广告分片无广告关键词但目录指纹与主体不一致（如正片 /videos/、广告 /stream/）
+  const hasMostlyForeignUris =
+    baselineDirectoryKey !== null &&
+    stats.foreignUriCount / stats.segmentCount >= 0.5;
 
-  return isDiscontinuityBounded && isShortIsland && hasMostlyAdUris;
+  return (
+    isDiscontinuityBounded &&
+    isShortIsland &&
+    (hasMostlyAdUris || hasMostlyForeignUris)
+  );
 }
 
 function filterAdsFromM3U8Default(m3u8Content: string): string {
