@@ -69,7 +69,7 @@ export function ContinueWatchingSkeletonRow({
     <>
       {Array.from({ length: count }).map((_, index) => (
         <div key={index} className={CONTINUE_WATCHING_CARD_WIDTH_CLASS}>
-          <div className='relative aspect-video w-full overflow-hidden rounded-xl border border-[#e8e8e8] bg-[#ececec] dark:border-[#2e2e2e] dark:bg-[#242424]'>
+          <div className='relative aspect-video w-full overflow-hidden rounded-xl border border-[#e5e8ee] bg-[#ececec] dark:border-[#2e3138] dark:bg-[#242424]'>
             <div
               className='absolute inset-0 -translate-x-full motion-safe:animate-shimmer bg-gradient-to-r from-transparent via-white/25 to-transparent'
               style={{
@@ -177,14 +177,14 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
     <div
       className={`${CONTINUE_WATCHING_CARD_WIDTH_CLASS} group/cw relative select-none`}
     >
-      <div className='relative aspect-video w-full overflow-hidden rounded-xl border border-[#e5e5e5] bg-[#181818] shadow-sm transition-all duration-300 ease-out group-hover/cw:-translate-y-0.5 group-hover/cw:border-[#00be06]/60 group-hover/cw:shadow-[0_14px_34px_rgba(0,0,0,0.22)] dark:border-[#303030] dark:bg-[#161616] dark:group-hover/cw:border-[#1acd50]/60 dark:group-hover/cw:shadow-[0_14px_34px_rgba(0,0,0,0.48)]'>
+      <div className='relative aspect-video w-full overflow-hidden rounded-xl border border-[#e0e3e8] bg-[#1c1d1f] shadow-sm transition-all duration-300 ease-out group-hover/cw:-translate-y-0.5 group-hover/cw:border-[#00b84d]/60 group-hover/cw:shadow-[0_14px_34px_rgba(0,0,0,0.22)] dark:border-[#303030] dark:bg-[#1c1d1f] dark:group-hover/cw:border-[#00d157]/60 dark:group-hover/cw:shadow-[0_14px_34px_rgba(0,0,0,0.48)]'>
         {/* 主导航覆盖层：支持左键路由跳转、中键/Cmd 新标签页打开与键盘聚焦 */}
         {item.playHref && (
           <a
             href={item.playHref}
             aria-label={`继续播放 ${title}`}
             onClick={handlePrimaryLinkClick}
-            className='absolute inset-0 z-20 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00be06] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#141414]'
+            className='absolute inset-0 z-20 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00b84d] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111214]'
           />
         )}
 
@@ -263,7 +263,7 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
           className='pointer-events-none absolute inset-0 z-10 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover/cw:opacity-100 group-focus-within/cw:opacity-100'
           aria-hidden
         >
-          <span className='flex h-10 w-10 items-center justify-center rounded-full bg-[#00be06]/95 text-white shadow-lg ring-2 ring-white/30'>
+          <span className='flex h-10 w-10 items-center justify-center rounded-full bg-[#00b84d]/95 text-white shadow-lg ring-2 ring-white/30'>
             <Play className='ml-0.5 h-4 w-4 fill-current' />
           </span>
         </div>
@@ -306,7 +306,7 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
           >
             <div
               className={`h-full transition-all duration-300 ${
-                item.isFinished ? 'bg-white/60' : 'bg-[#00be06]'
+                item.isFinished ? 'bg-white/60' : 'bg-[#00b84d]'
               }`}
               style={{ width: `${barWidthPercent}%` }}
             />
@@ -517,7 +517,7 @@ export default function ContinueWatching({
                 role='group'
                 aria-label='确认清空播放记录'
               >
-                <span className='hidden text-xs text-[#8f8f8f] sm:inline'>
+                <span className='hidden text-xs text-[#868c96] sm:inline'>
                   清空全部记录？
                 </span>
                 <button
@@ -531,7 +531,7 @@ export default function ContinueWatching({
                 <button
                   type='button'
                   onClick={() => setConfirmingClear(false)}
-                  className='rounded-full bg-[#f2f2f2] px-2.5 py-1 text-xs text-[#5f5f5f] transition-colors hover:bg-[#e5e5e5] dark:bg-[#2a2a2a] dark:text-[#a8a8a8] dark:hover:bg-[#383838]'
+                  className='rounded-full bg-[#eef0f4] px-2.5 py-1 text-xs text-[#5c626c] transition-colors hover:bg-[#e0e3e8] dark:bg-[#292c33] dark:text-[#9aa0ab] dark:hover:bg-[#383838]'
                 >
                   取消
                 </button>
@@ -562,8 +562,8 @@ export default function ContinueWatching({
             onClick={() => setFilterMode('all')}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               effectiveFilter === 'all'
-                ? 'bg-[#00be06] text-white shadow-sm shadow-[#00be06]/25'
-                : 'bg-[#f2f2f2] text-[#5f5f5f] hover:bg-[#e8e8e8] dark:bg-[#262626] dark:text-[#a8a8a8] dark:hover:bg-[#333333]'
+                ? 'bg-[#00b84d] text-white shadow-sm shadow-[#00b84d]/25'
+                : 'bg-[#eef0f4] text-[#5c626c] hover:bg-[#e5e8ee] dark:bg-[#292c33] dark:text-[#9aa0ab] dark:hover:bg-[#333333]'
             }`}
           >
             全部 {displayItems.length}
@@ -595,8 +595,8 @@ export default function ContinueWatching({
                 onClick={() => setFilterMode('unfinished')}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                   effectiveFilter === 'unfinished'
-                    ? 'bg-[#00be06] text-white shadow-sm shadow-[#00be06]/25'
-                    : 'bg-[#f2f2f2] text-[#5f5f5f] hover:bg-[#e8e8e8] dark:bg-[#262626] dark:text-[#a8a8a8] dark:hover:bg-[#333333]'
+                    ? 'bg-[#00b84d] text-white shadow-sm shadow-[#00b84d]/25'
+                    : 'bg-[#eef0f4] text-[#5c626c] hover:bg-[#e5e8ee] dark:bg-[#292c33] dark:text-[#9aa0ab] dark:hover:bg-[#333333]'
                 }`}
               >
                 未看完 {unfinishedItemCount}

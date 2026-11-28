@@ -209,7 +209,7 @@ export default function HeaderSearchPanel({
 
   return (
     <div
-      className='absolute left-1/2 top-full z-[600] mt-2 w-[640px] max-w-[calc(100vw-3rem)] -translate-x-1/2 rounded-2xl border border-[#e8e8e8] bg-[#ffffff] shadow-2xl shadow-black/10 dark:border-[#3a3a3a] dark:bg-[#181818] dark:shadow-black/50'
+      className='absolute left-1/2 top-full z-[600] mt-2 w-[640px] max-w-[calc(100vw-3rem)] -translate-x-1/2 rounded-2xl border border-[#e5e8ee] bg-[#ffffff] shadow-2xl shadow-black/10 dark:border-[#3a3d44] dark:bg-[#1c1d1f] dark:shadow-black/50'
       role='dialog'
       aria-label='搜索面板'
     >
@@ -217,7 +217,7 @@ export default function HeaderSearchPanel({
         {/* 搜索历史 */}
         <div className='px-5 pt-4 pb-3'>
           <div className='mb-2.5 flex items-center justify-between'>
-            <span className='text-sm font-semibold text-[#111111] dark:text-[#f5f5f5]'>
+            <span className='text-sm font-semibold text-[#111214] dark:text-[#f5f7fc]'>
               搜索历史
             </span>
             {history.length > 0 && (
@@ -226,7 +226,7 @@ export default function HeaderSearchPanel({
                 onClick={clearHistory}
                 title='清空搜索历史'
                 aria-label='清空搜索历史'
-                className='flex h-7 w-7 items-center justify-center rounded-md text-[#9a9a9a] transition-colors hover:bg-[#f2f2f2] hover:text-[#00a304] dark:hover:bg-[#2a2a2a] dark:hover:text-[#1acd50]'
+                className='flex h-7 w-7 items-center justify-center rounded-md text-[#9aa0ab] transition-colors hover:bg-[#eef0f4] hover:text-[#009940] dark:hover:bg-[#292c33] dark:hover:text-[#00d157]'
               >
                 <Trash2 className='h-4 w-4' />
               </button>
@@ -240,20 +240,20 @@ export default function HeaderSearchPanel({
                   key={word}
                   type='button'
                   onClick={() => goSearch(word)}
-                  className='max-w-[220px] truncate rounded-md bg-[#f2f2f2] px-3 py-1.5 text-sm text-[#5f5f5f] transition-colors hover:bg-[#e3f8e3] hover:text-[#008602] dark:bg-[#232323] dark:text-[#a8a8a8] dark:hover:bg-[#123a18] dark:hover:text-[#57e07a]'
+                  className='max-w-[220px] truncate rounded-md bg-[#eef0f4] px-3 py-1.5 text-sm text-[#5c626c] transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
                 >
                   {word}
                 </button>
               ))}
             </div>
           ) : (
-            <p className='py-1 text-sm text-[#9a9a9a] dark:text-[#6f6f6f]'>
+            <p className='py-1 text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
               暂无搜索历史
             </p>
           )}
         </div>
 
-        <div className='mx-5 h-px bg-[#f0f0f0] dark:bg-[#2a2a2a]' />
+        <div className='mx-5 h-px bg-[#eef0f4] dark:bg-[#292c33]' />
 
         {/* 片源分类榜单 */}
         <div className='px-5 pb-4 pt-3'>
@@ -270,13 +270,13 @@ export default function HeaderSearchPanel({
                         onClick={() => setActiveTypeId(cat.type_id)}
                         className={`relative shrink-0 whitespace-nowrap pb-1.5 text-[15px] transition-colors ${
                           isActive
-                            ? 'font-semibold text-[#111111] dark:text-white'
-                            : 'text-[#7a7a7a] hover:text-[#111111] dark:text-[#9a9a9a] dark:hover:text-white'
+                            ? 'font-semibold text-[#111214] dark:text-white'
+                            : 'text-[#7a7a7a] hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-white'
                         }`}
                       >
                         {cat.type_name}
                         {isActive && (
-                          <span className='absolute bottom-0 left-1/2 h-[3px] w-5 -translate-x-1/2 rounded-full bg-[#00be06]' />
+                          <span className='absolute bottom-0 left-1/2 h-[3px] w-5 -translate-x-1/2 rounded-full bg-[#00b84d]' />
                         )}
                       </button>
                     );
@@ -289,7 +289,7 @@ export default function HeaderSearchPanel({
                     router.push('/source-browser');
                   }}
                   title={`进入片源库${sourceName ? `（${sourceName}）` : ''}`}
-                  className='flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#e8e8e8] text-[#7a7a7a] transition-colors hover:border-[#00a304]/50 hover:text-[#00a304] dark:border-[#3a3a3a] dark:text-[#9a9a9a] dark:hover:border-[#1acd50]/50 dark:hover:text-[#1acd50]'
+                  className='flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#e5e8ee] text-[#7a7a7a] transition-colors hover:border-[#009940]/50 hover:text-[#009940] dark:border-[#3a3d44] dark:text-[#9aa0ab] dark:hover:border-[#00d157]/50 dark:hover:text-[#00d157]'
                 >
                   <ChevronRight className='h-4 w-4' />
                 </button>
@@ -299,16 +299,16 @@ export default function HeaderSearchPanel({
                 <div className='grid grid-cols-2 gap-x-6 gap-y-3'>
                   {Array.from({ length: LIST_LIMIT }).map((_, i) => (
                     <div key={i} className='flex items-center gap-3'>
-                      <div className='h-[84px] w-14 shrink-0 animate-pulse rounded-md bg-[#f0f0f0] dark:bg-[#232323]' />
+                      <div className='h-[84px] w-14 shrink-0 animate-pulse rounded-md bg-[#eef0f4] dark:bg-[#232426]' />
                       <div className='flex-1 space-y-2'>
-                        <div className='h-3.5 w-3/4 animate-pulse rounded bg-[#f0f0f0] dark:bg-[#232323]' />
-                        <div className='h-3 w-1/2 animate-pulse rounded bg-[#f0f0f0] dark:bg-[#232323]' />
+                        <div className='h-3.5 w-3/4 animate-pulse rounded bg-[#eef0f4] dark:bg-[#232426]' />
+                        <div className='h-3 w-1/2 animate-pulse rounded bg-[#eef0f4] dark:bg-[#232426]' />
                       </div>
                     </div>
                   ))}
                 </div>
               ) : listError ? (
-                <p className='py-6 text-center text-sm text-[#9a9a9a] dark:text-[#6f6f6f]'>
+                <p className='py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
                   榜单加载失败，请稍后重试
                 </p>
               ) : (
@@ -318,9 +318,9 @@ export default function HeaderSearchPanel({
                       key={item.id}
                       type='button'
                       onClick={() => goPlay(item)}
-                      className='group flex items-center gap-3 rounded-lg p-1 text-left transition-colors hover:bg-[#f7f7f7] dark:hover:bg-[#232323]'
+                      className='group flex items-center gap-3 rounded-lg p-1 text-left transition-colors hover:bg-[#f7f7f7] dark:hover:bg-[#232426]'
                     >
-                      <div className='relative h-[84px] w-14 shrink-0 overflow-hidden rounded-md bg-[#f0f0f0] dark:bg-[#232323]'>
+                      <div className='relative h-[84px] w-14 shrink-0 overflow-hidden rounded-md bg-[#eef0f4] dark:bg-[#232426]'>
                         {/* 占位图标垫底：海报为空或加载失败时露出 */}
                         <div className='flex h-full w-full items-center justify-center text-[#c0c0c0] dark:text-[#4a4a4a]'>
                           <Search className='h-4 w-4' />
@@ -350,16 +350,16 @@ export default function HeaderSearchPanel({
                       </div>
                       <div className='min-w-0 flex-1'>
                         <div className='flex items-center gap-1.5'>
-                          <span className='truncate text-sm font-medium text-[#111111] transition-colors group-hover:text-[#00a304] dark:text-[#f5f5f5] dark:group-hover:text-[#57e07a]'>
+                          <span className='truncate text-sm font-medium text-[#111214] transition-colors group-hover:text-[#009940] dark:text-[#f5f7fc] dark:group-hover:text-[#57e07a]'>
                             {item.title}
                           </span>
                           {item.remarks && (
-                            <span className='shrink-0 rounded border border-[#00a304]/40 px-1 py-px text-[10px] leading-tight text-[#00a304] dark:border-[#1acd50]/50 dark:text-[#1acd50]'>
+                            <span className='shrink-0 rounded border border-[#009940]/40 px-1 py-px text-[10px] leading-tight text-[#009940] dark:border-[#00d157]/50 dark:text-[#00d157]'>
                               {item.remarks}
                             </span>
                           )}
                         </div>
-                        <p className='mt-1 truncate text-xs text-[#9a9a9a] dark:text-[#8a8a8a]'>
+                        <p className='mt-1 truncate text-xs text-[#9aa0ab] dark:text-[#8a8a8a]'>
                           {[item.type_name, item.year]
                             .filter(Boolean)
                             .join(' / ')}
@@ -368,7 +368,7 @@ export default function HeaderSearchPanel({
                     </button>
                   ))}
                   {!listLoading && items.length === 0 && !listError && (
-                    <p className='col-span-2 py-6 text-center text-sm text-[#9a9a9a] dark:text-[#6f6f6f]'>
+                    <p className='col-span-2 py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
                       该分类暂无内容
                     </p>
                   )}
@@ -376,7 +376,7 @@ export default function HeaderSearchPanel({
               )}
             </>
           ) : (
-            <p className='py-6 text-center text-sm text-[#9a9a9a] dark:text-[#6f6f6f]'>
+            <p className='py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
               {categoriesFailed
                 ? '片源分类加载失败，请稍后重试'
                 : '正在加载片源分类…'}

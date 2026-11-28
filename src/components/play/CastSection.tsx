@@ -82,7 +82,7 @@ const CastSection = memo(function CastSection({
             className='w-[96px] shrink-0 group cursor-pointer'
           >
             {/* 爱奇艺式照片卡：圆角竖版照片 + 底部姓名渐变叠字 */}
-            <div className='relative w-[96px] h-[128px] rounded-lg overflow-hidden bg-gray-200 dark:bg-[#2a2a2a] transition-transform duration-300 group-hover:scale-[1.03]'>
+            <div className='relative w-[96px] h-[128px] rounded-lg overflow-hidden bg-gray-200 dark:bg-[#292c33] transition-transform duration-300 group-hover:scale-[1.03]'>
               <CastAvatar avatar={celebrity.avatar} name={celebrity.name} />
               <div className='absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2 pt-5 pb-1.5'>
                 <p

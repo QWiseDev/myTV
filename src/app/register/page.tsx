@@ -200,7 +200,7 @@ function RegisterPageClient() {
   }
 
   return (
-    <div className='relative min-h-screen flex items-center justify-center px-4 overflow-hidden bg-[#0d0d0d]'>
+    <div className='relative min-h-screen flex items-center justify-center px-4 overflow-hidden bg-[#111214]'>
       {/* Bing 每日壁纸背景 */}
       {bingWallpaper && (
         <div
@@ -210,35 +210,35 @@ function RegisterPageClient() {
       )}
 
       {/* 暗色叠加层 */}
-      <div className='absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(0,190,6,0.10),transparent_32rem),linear-gradient(180deg,rgba(13,13,13,0.72)_0%,rgba(13,13,13,0.9)_100%)]' />
+      <div className='absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(0, 184, 77,0.10),transparent_32rem),linear-gradient(180deg,rgba(13,13,13,0.72)_0%,rgba(13,13,13,0.9)_100%)]' />
 
-      <div className='relative z-10 w-full max-w-md rounded-2xl border border-[#2e2e2e] bg-[#161616]/92 backdrop-blur-xl shadow-[0_20px_80px_rgba(0,0,0,0.55)] p-8 sm:p-10 animate-fade-in'>
+      <div className='relative z-10 w-full max-w-md rounded-2xl border border-[#2e3138] bg-[#1c1d1f]/92 backdrop-blur-xl shadow-[0_20px_80px_rgba(0,0,0,0.55)] p-8 sm:p-10 animate-fade-in'>
         {/* 标题区域 */}
         <div className='text-center mb-8'>
-          <div className='inline-flex items-center justify-center w-12 h-12 mb-4 rounded-lg bg-[#00be06]/15'>
-            <span className='h-3.5 w-3.5 rounded-full bg-[#00be06]' />
+          <div className='inline-flex items-center justify-center w-12 h-12 mb-4 rounded-lg bg-[#00b84d]/15'>
+            <span className='h-3.5 w-3.5 rounded-full bg-[#00b84d]' />
           </div>
-          <h1 className='text-3xl font-bold text-[#f5f5f5] mb-2'>{siteName}</h1>
-          <p className='text-sm text-[#a8a8a8]'>创建您的新账户</p>
+          <h1 className='text-3xl font-bold text-[#f5f7fc] mb-2'>{siteName}</h1>
+          <p className='text-sm text-[#9aa0ab]'>创建您的新账户</p>
         </div>
 
         <form onSubmit={handleSubmit} className='space-y-5'>
           <div className='group'>
             <label
               htmlFor='username'
-              className='block text-sm font-medium text-[#d9d9d9] mb-2'
+              className='block text-sm font-medium text-[#d5d9e0] mb-2'
             >
               用户名
             </label>
             <div className='relative'>
               <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <User className='h-5 w-5 text-[#8c8c8c] transition-colors group-focus-within:text-[#00be06]' />
+                <User className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
               </div>
               <input
                 id='username'
                 type='text'
                 autoComplete='username'
-                className='block w-full rounded-lg border border-[#3a3a3a] bg-[#2a2a2a] py-3.5 pl-12 pr-4 text-[#f5f5f5] outline-none transition-colors duration-200 placeholder:text-[#8c8c8c] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 sm:text-base'
+                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
                 placeholder='3-20位字母数字下划线'
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -249,19 +249,19 @@ function RegisterPageClient() {
           <div className='group'>
             <label
               htmlFor='password'
-              className='block text-sm font-medium text-[#d9d9d9] mb-2'
+              className='block text-sm font-medium text-[#d5d9e0] mb-2'
             >
               密码
             </label>
             <div className='relative'>
               <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <Lock className='h-5 w-5 text-[#8c8c8c] transition-colors group-focus-within:text-[#00be06]' />
+                <Lock className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
               </div>
               <input
                 id='password'
                 type='password'
                 autoComplete='new-password'
-                className='block w-full rounded-lg border border-[#3a3a3a] bg-[#2a2a2a] py-3.5 pl-12 pr-4 text-[#f5f5f5] outline-none transition-colors duration-200 placeholder:text-[#8c8c8c] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 sm:text-base'
+                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
                 placeholder='至少6位字符'
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -272,19 +272,19 @@ function RegisterPageClient() {
           <div className='group'>
             <label
               htmlFor='confirmPassword'
-              className='block text-sm font-medium text-[#d9d9d9] mb-2'
+              className='block text-sm font-medium text-[#d5d9e0] mb-2'
             >
               确认密码
             </label>
             <div className='relative'>
               <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <Shield className='h-5 w-5 text-[#8c8c8c] transition-colors group-focus-within:text-[#00be06]' />
+                <Shield className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
               </div>
               <input
                 id='confirmPassword'
                 type='password'
                 autoComplete='new-password'
-                className='block w-full rounded-lg border border-[#3a3a3a] bg-[#2a2a2a] py-3.5 pl-12 pr-4 text-[#f5f5f5] outline-none transition-colors duration-200 placeholder:text-[#8c8c8c] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 sm:text-base'
+                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
                 placeholder='再次输入密码'
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
@@ -300,8 +300,8 @@ function RegisterPageClient() {
           )}
 
           {success && (
-            <div className='flex items-center gap-2 p-3 rounded-lg bg-[#00be06]/10 border border-[#00be06]/30 animate-slide-down'>
-              <CheckCircle className='h-4 w-4 text-[#00be06] flex-shrink-0' />
+            <div className='flex items-center gap-2 p-3 rounded-lg bg-[#00b84d]/10 border border-[#00b84d]/30 animate-slide-down'>
+              <CheckCircle className='h-4 w-4 text-[#00b84d] flex-shrink-0' />
               <p className='text-sm text-[#4fd06a]'>{success}</p>
             </div>
           )}
@@ -311,7 +311,7 @@ function RegisterPageClient() {
             disabled={
               !username || !password || !confirmPassword || loading || !!success
             }
-            className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00be06] py-3.5 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#00a304] disabled:cursor-not-allowed disabled:opacity-50'
+            className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00b84d] py-3.5 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#009940] disabled:cursor-not-allowed disabled:opacity-50'
           >
             <UserPlus className='h-5 w-5' />
             {loading
@@ -321,13 +321,13 @@ function RegisterPageClient() {
                 : '立即注册'}
           </button>
 
-          <div className='pt-5 border-t border-[#2e2e2e]'>
-            <p className='text-center text-[#a8a8a8] text-sm mb-3'>
+          <div className='pt-5 border-t border-[#2e3138]'>
+            <p className='text-center text-[#9aa0ab] text-sm mb-3'>
               已有账户？
             </p>
             <a
               href='/login'
-              className='flex items-center justify-center gap-2 w-full px-6 py-2.5 rounded-lg border border-[#3a3a3a] text-[#f5f5f5] text-sm font-medium hover:border-[#00be06] hover:text-[#00be06] transition-colors'
+              className='flex items-center justify-center gap-2 w-full px-6 py-2.5 rounded-lg border border-[#3a3d44] text-[#f5f7fc] text-sm font-medium hover:border-[#00b84d] hover:text-[#00b84d] transition-colors'
             >
               <Lock className='w-4 h-4' />
               <span>立即登录</span>

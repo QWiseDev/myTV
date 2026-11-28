@@ -17,21 +17,21 @@ const ImagePlaceholder = ({ aspectRatio }: { aspectRatio: string }) => (
       
       /* 亮色模式变量 */
       :root {
-        --skeleton-color: #f2f2f2;
-        --skeleton-highlight: #e8e8e8;
+        --skeleton-color: #eef0f4;
+        --skeleton-highlight: #e5e8ee;
       }
       
       /* 暗色模式变量 */
       @media (prefers-color-scheme: dark) {
         :root {
-          --skeleton-color: #2a2a2a;
-          --skeleton-highlight: #3a3a3a;
+          --skeleton-color: #292c33;
+          --skeleton-highlight: #3a3d44;
         }
       }
       
       .dark {
-        --skeleton-color: #2a2a2a;
-        --skeleton-highlight: #3a3a3a;
+        --skeleton-color: #292c33;
+        --skeleton-highlight: #3a3d44;
       }
     `}</style>
   </div>

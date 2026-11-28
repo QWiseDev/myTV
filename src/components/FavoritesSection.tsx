@@ -60,7 +60,7 @@ export default function FavoritesSection({
                 role='group'
                 aria-label='确认清空收藏'
               >
-                <span className='hidden text-xs text-[#8f8f8f] sm:inline'>
+                <span className='hidden text-xs text-[#868c96] sm:inline'>
                   确定清空收藏？
                 </span>
                 <button
@@ -74,7 +74,7 @@ export default function FavoritesSection({
                 <button
                   type='button'
                   onClick={() => setConfirmingClear(false)}
-                  className='rounded-full bg-[#f2f2f2] px-2.5 py-1 text-xs text-[#5f5f5f] transition-colors hover:bg-[#e5e5e5] dark:bg-[#2a2a2a] dark:text-[#a8a8a8] dark:hover:bg-[#383838]'
+                  className='rounded-full bg-[#eef0f4] px-2.5 py-1 text-xs text-[#5c626c] transition-colors hover:bg-[#e0e3e8] dark:bg-[#292c33] dark:text-[#9aa0ab] dark:hover:bg-[#383838]'
                 >
                   取消
                 </button>

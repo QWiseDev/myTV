@@ -845,7 +845,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                       ${
                         isActive
                           ? 'border-green-400 text-green-600 bg-transparent dark:text-green-400'
-                          : 'border-transparent bg-gray-200/70 text-gray-700 hover:bg-gray-300/70 dark:bg-[#2a2a2a] dark:text-gray-100 dark:hover:bg-[#333]'
+                          : 'border-transparent bg-gray-200/70 text-gray-700 hover:bg-gray-300/70 dark:bg-[#292c33] dark:text-gray-100 dark:hover:bg-[#333]'
                       }`.trim()}
                   >
                     <span className='relative z-10 max-w-full truncate group-hover:opacity-0'>

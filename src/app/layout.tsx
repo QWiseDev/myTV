@@ -28,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export const viewport: Viewport = {
   viewportFit: 'cover',
-  themeColor: '#0d0d0d',
+  themeColor: '#111214',
 };
 
 export default async function RootLayout({
@@ -95,7 +95,7 @@ export default async function RootLayout({
           }}
         />
       </head>
-      <body className='min-h-screen bg-white text-gray-900 dark:bg-black dark:text-gray-200 font-loading'>
+      <body className='min-h-screen bg-white text-gray-900 dark:bg-[#111214] dark:text-gray-200 font-loading'>
         <ThemeProvider
           attribute='class'
           defaultTheme='system'

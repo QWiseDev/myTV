@@ -39,7 +39,7 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
 
   return (
     <nav
-      className='fixed bottom-0 left-0 right-0 z-[600] border-t border-[#e8e8e8] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3a3a] dark:bg-[#0d0d0d]/92 md:hidden'
+      className='fixed bottom-0 left-0 right-0 z-[600] border-t border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 md:hidden'
       style={{
         /* 紧贴视口底部，同时在内部留出安全区高度 */
         bottom: 0,
@@ -68,23 +68,23 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
                 <div
                   className={`relative flex items-center justify-center h-7 w-7 rounded-lg transition-all duration-200 ${
                     active
-                      ? 'bg-[#e3f8e3] dark:bg-[#00a304]/15 scale-105'
-                      : 'group-hover:bg-[#f2f2f2] dark:group-hover:bg-[#2a2a2a]/60 group-hover:scale-105'
+                      ? 'bg-[#e6f9ef] dark:bg-[#009940]/15 scale-105'
+                      : 'group-hover:bg-[#eef0f4] dark:group-hover:bg-[#292c33]/60 group-hover:scale-105'
                   }`}
                 >
                   <item.icon
                     className={`h-5 w-5 transition-colors duration-200 ${
                       active
-                        ? 'text-[#00a304] dark:text-[#57e07a]'
-                        : 'text-[#5f5f5f] dark:text-[#a8a8a8] group-hover:text-[#00a304] dark:group-hover:text-[#57e07a]'
+                        ? 'text-[#009940] dark:text-[#57e07a]'
+                        : 'text-[#5c626c] dark:text-[#9aa0ab] group-hover:text-[#009940] dark:group-hover:text-[#57e07a]'
                     }`}
                   />
                 </div>
                 <span
                   className={
                     active
-                      ? 'text-[#008602] dark:text-[#57e07a] font-medium'
-                      : 'text-[#5f5f5f] dark:text-[#d9d9d9]'
+                      ? 'text-[#009940] dark:text-[#57e07a] font-medium'
+                      : 'text-[#5c626c] dark:text-[#d5d9e0]'
                   }
                 >
                   {item.label}

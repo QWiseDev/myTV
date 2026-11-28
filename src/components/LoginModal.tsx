@@ -185,7 +185,7 @@ export default function LoginModal() {
   if (!shouldRender) return null;
 
   const inputClassName =
-    'block w-full rounded-lg border border-[#3a3a3a]/80 bg-[#2a2a2a]/60 py-3 pl-12 pr-4 text-[#f5f5f5] outline-none transition-colors duration-200 placeholder:text-[#8c8c8c] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 sm:text-base';
+    'block w-full rounded-lg border border-[#3a3d44]/80 bg-[#292c33]/60 py-3 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base';
 
   return (
     <div
@@ -194,7 +194,7 @@ export default function LoginModal() {
       role='presentation'
     >
       <div
-        className='relative w-full max-w-md rounded-2xl border border-[#2e2e2e]/80 bg-[#161616]/75 p-8 shadow-[0_24px_70px_rgba(0,0,0,0.5)] backdrop-blur-2xl animate-scaleIn'
+        className='relative w-full max-w-md rounded-2xl border border-[#2e3138]/80 bg-[#1c1d1f]/75 p-8 shadow-[0_24px_70px_rgba(0,0,0,0.5)] backdrop-blur-2xl animate-scaleIn'
         onClick={(e) => e.stopPropagation()}
         role='dialog'
         aria-modal='true'
@@ -203,14 +203,14 @@ export default function LoginModal() {
         {/* 关闭按钮 */}
         <button
           onClick={closeModal}
-          className='absolute top-4 right-4 p-1 rounded-md hover:bg-[#2a2a2a]/70 transition-colors'
+          className='absolute top-4 right-4 p-1 rounded-md hover:bg-[#292c33]/70 transition-colors'
           aria-label='关闭登录弹窗'
         >
-          <X className='w-5 h-5 text-[#a8a8a8]' />
+          <X className='w-5 h-5 text-[#9aa0ab]' />
         </button>
 
         {/* 登录/注册 Tab（爱奇艺式弹窗双标签） */}
-        <div className='mb-5 flex border-b border-[#2e2e2e]/80'>
+        <div className='mb-5 flex border-b border-[#2e3138]/80'>
           <button
             type='button'
             onClick={() => {
@@ -220,8 +220,8 @@ export default function LoginModal() {
             }}
             className={`flex-1 pb-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
               activeTab === 'login'
-                ? 'border-[#00be06] text-[#00be06]'
-                : 'border-transparent text-[#a8a8a8] hover:text-[#f5f5f5]'
+                ? 'border-[#00b84d] text-[#00b84d]'
+                : 'border-transparent text-[#9aa0ab] hover:text-[#f5f7fc]'
             }`}
           >
             登录
@@ -235,8 +235,8 @@ export default function LoginModal() {
             }}
             className={`flex-1 pb-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
               activeTab === 'register'
-                ? 'border-[#00be06] text-[#00be06]'
-                : 'border-transparent text-[#a8a8a8] hover:text-[#f5f5f5]'
+                ? 'border-[#00b84d] text-[#00b84d]'
+                : 'border-transparent text-[#9aa0ab] hover:text-[#f5f7fc]'
             }`}
           >
             注册
@@ -247,7 +247,7 @@ export default function LoginModal() {
           <form onSubmit={handleLoginSubmit} className='space-y-4'>
             <div className='relative'>
               <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
-                <User className='h-5 w-5 text-[#8c8c8c]' />
+                <User className='h-5 w-5 text-[#8a909a]' />
               </div>
               <input
                 ref={usernameInputRef}
@@ -261,7 +261,7 @@ export default function LoginModal() {
             </div>
             <div className='relative'>
               <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
-                <Lock className='h-5 w-5 text-[#8c8c8c]' />
+                <Lock className='h-5 w-5 text-[#8a909a]' />
               </div>
               <input
                 type='password'
@@ -283,7 +283,7 @@ export default function LoginModal() {
             <button
               type='submit'
               disabled={!password || loading || !username}
-              className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00be06] py-3 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#00a304] disabled:cursor-not-allowed disabled:opacity-50'
+              className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00b84d] py-3 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#009940] disabled:cursor-not-allowed disabled:opacity-50'
             >
               <Lock className='h-5 w-5' />
               {loading ? '登录中...' : '立即登录'}
@@ -293,7 +293,7 @@ export default function LoginModal() {
           <form onSubmit={handleRegisterSubmit} className='space-y-4'>
             <div className='relative'>
               <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
-                <User className='h-5 w-5 text-[#8c8c8c]' />
+                <User className='h-5 w-5 text-[#8a909a]' />
               </div>
               <input
                 type='text'
@@ -306,7 +306,7 @@ export default function LoginModal() {
             </div>
             <div className='relative'>
               <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
-                <Lock className='h-5 w-5 text-[#8c8c8c]' />
+                <Lock className='h-5 w-5 text-[#8a909a]' />
               </div>
               <input
                 type='password'
@@ -319,7 +319,7 @@ export default function LoginModal() {
             </div>
             <div className='relative'>
               <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
-                <Shield className='h-5 w-5 text-[#8c8c8c]' />
+                <Shield className='h-5 w-5 text-[#8a909a]' />
               </div>
               <input
                 type='password'
@@ -339,8 +339,8 @@ export default function LoginModal() {
             )}
 
             {success && (
-              <div className='flex items-center gap-2 rounded-lg border border-[#00be06]/30 bg-[#00be06]/10 p-3 animate-slide-down'>
-                <CheckCircle className='h-4 w-4 flex-shrink-0 text-[#00be06]' />
+              <div className='flex items-center gap-2 rounded-lg border border-[#00b84d]/30 bg-[#00b84d]/10 p-3 animate-slide-down'>
+                <CheckCircle className='h-4 w-4 flex-shrink-0 text-[#00b84d]' />
                 <p className='text-sm text-[#4fd06a]'>{success}</p>
               </div>
             )}
@@ -354,7 +354,7 @@ export default function LoginModal() {
                 loading ||
                 !!success
               }
-              className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00be06] py-3 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#00a304] disabled:cursor-not-allowed disabled:opacity-50'
+              className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00b84d] py-3 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#009940] disabled:cursor-not-allowed disabled:opacity-50'
             >
               <UserPlus className='h-5 w-5' />
               {loading

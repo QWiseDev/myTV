@@ -354,19 +354,19 @@ export default function GuestHome({
             {sourceError}
           </div>
         ) : !source ? (
-          <div className='flex items-center justify-center py-24 text-[#8f8f8f]'>
-            <Loader className='h-6 w-6 animate-spin text-[#00be06]' />
+          <div className='flex items-center justify-center py-24 text-[#868c96]'>
+            <Loader className='h-6 w-6 animate-spin text-[#00b84d]' />
           </div>
         ) : (
           <>
             {/* 访客模式提示条：登录失效/未登录时给出醒目的恢复入口 */}
-            <div className='mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#00be06]/25 bg-[#00be06]/[0.07] px-4 py-2'>
-              <p className='min-w-0 text-xs text-[#5f5f5f] dark:text-[#a8a8a8]'>
+            <div className='mt-3 flex items-center justify-between gap-3 rounded-lg border border-[#00b84d]/25 bg-[#00b84d]/[0.07] px-4 py-2'>
+              <p className='min-w-0 text-xs text-[#5c626c] dark:text-[#9aa0ab]'>
                 当前为访客模式，仅可观看「爱奇艺」片源；登录后可享播放记录、收藏与全部片源
               </p>
               <button
                 onClick={openLoginModal}
-                className='inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs font-semibold text-[#00a304] hover:underline dark:text-[#57e07a]'
+                className='inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs font-semibold text-[#009940] hover:underline dark:text-[#57e07a]'
               >
                 <LogIn className='h-3.5 w-3.5' />
                 立即登录
@@ -376,7 +376,7 @@ export default function GuestHome({
             {/* 分类 chips：单行横向滚动 */}
             {categories.length > 0 && !searchKeyword.trim() && (
               <div className='mt-2 flex items-center justify-between gap-4'>
-                <h2 className='shrink-0 text-base font-bold text-[#111111] dark:text-[#f5f5f5]'>
+                <h2 className='shrink-0 text-base font-bold text-[#111214] dark:text-[#f5f7fc]'>
                   分类
                 </h2>
                 <div className='min-w-0 flex-1 overflow-x-auto scrollbar-hide'>
@@ -387,8 +387,8 @@ export default function GuestHome({
                         onClick={() => setActiveCategory(cat.type_id)}
                         className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition-colors ${
                           activeCategory === cat.type_id
-                            ? 'bg-[#00be06] font-medium text-white shadow-sm shadow-[#00be06]/30'
-                            : 'bg-[#f2f2f2] text-[#5f5f5f] hover:bg-[#e8e8e8] dark:bg-[#2a2a2a] dark:text-[#a8a8a8] dark:hover:bg-[#3d3d3d]'
+                            ? 'bg-[#00b84d] font-medium text-white shadow-sm shadow-[#00b84d]/30'
+                            : 'bg-[#eef0f4] text-[#5c626c] hover:bg-[#e5e8ee] dark:bg-[#292c33] dark:text-[#9aa0ab] dark:hover:bg-[#3d3d3d]'
                         }`}
                       >
                         {cat.type_name}
@@ -402,8 +402,8 @@ export default function GuestHome({
             {/* 小节标题 + 搜索 */}
             <div className='mb-3 mt-5 flex items-center justify-between gap-4'>
               <div className='flex min-w-0 items-center gap-2'>
-                <span className='h-4 w-1 shrink-0 rounded-full bg-[#00be06]' />
-                <h2 className='truncate text-lg font-bold text-[#111111] dark:text-[#f5f5f5]'>
+                <span className='h-4 w-1 shrink-0 rounded-full bg-[#00b84d]' />
+                <h2 className='truncate text-lg font-bold text-[#111214] dark:text-[#f5f7fc]'>
                   {searchKeyword.trim()
                     ? `「${searchKeyword.trim()}」的搜索结果`
                     : '精选内容'}
@@ -421,9 +421,9 @@ export default function GuestHome({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder='搜索片名…'
-                  className='h-9 w-full rounded-full border border-[#e5e5e5] bg-white py-2 pl-9 pr-8 text-sm text-[#111111] outline-none transition-colors placeholder:text-[#9a9a9a] focus:border-[#00be06] dark:border-[#3d3d3d] dark:bg-[#2a2a2a] dark:text-[#f5f5f5] dark:placeholder:text-[#6f6f6f]'
+                  className='h-9 w-full rounded-full border border-[#e0e3e8] bg-white py-2 pl-9 pr-8 text-sm text-[#111214] outline-none transition-colors placeholder:text-[#9aa0ab] focus:border-[#00b84d] dark:border-[#3d3d3d] dark:bg-[#292c33] dark:text-[#f5f7fc] dark:placeholder:text-[#6b727c]'
                 />
-                <Search className='pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8f8f8f]' />
+                <Search className='pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#868c96]' />
                 {(query || searchKeyword) && (
                   <button
                     type='button'
@@ -432,7 +432,7 @@ export default function GuestHome({
                       setQuery('');
                       setSearchKeyword('');
                     }}
-                    className='absolute right-2.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-[#8f8f8f] transition-colors hover:bg-[#f2f2f2] hover:text-[#111111] dark:hover:bg-[#3a3a3a] dark:hover:text-[#f5f5f5]'
+                    className='absolute right-2.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-[#868c96] transition-colors hover:bg-[#eef0f4] hover:text-[#111214] dark:hover:bg-[#3a3d44] dark:hover:text-[#f5f7fc]'
                   >
                     <X className='h-3.5 w-3.5' />
                   </button>
@@ -445,8 +445,8 @@ export default function GuestHome({
               <div className='grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8'>
                 {Array.from({ length: 16 }).map((_, i) => (
                   <div key={i}>
-                    <div className='aspect-[2/3] animate-pulse rounded-lg bg-[#e8e8e8] dark:bg-[#2a2a2a]' />
-                    <div className='mt-2 h-3.5 animate-pulse rounded bg-[#e8e8e8] dark:bg-[#2a2a2a]' />
+                    <div className='aspect-[2/3] animate-pulse rounded-lg bg-[#e5e8ee] dark:bg-[#292c33]' />
+                    <div className='mt-2 h-3.5 animate-pulse rounded bg-[#e5e8ee] dark:bg-[#292c33]' />
                   </div>
                 ))}
               </div>
@@ -456,10 +456,10 @@ export default function GuestHome({
               </div>
             ) : items.length === 0 ? (
               <div className='py-12 text-center'>
-                <div className='mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#e8e8e8] dark:bg-[#2a2a2a]'>
-                  <Tv className='h-7 w-7 text-[#8f8f8f]' />
+                <div className='mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#e5e8ee] dark:bg-[#292c33]'>
+                  <Tv className='h-7 w-7 text-[#868c96]' />
                 </div>
-                <p className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                   {searchKeyword.trim() ? '没有找到相关影片' : '暂无内容'}
                 </p>
               </div>
@@ -480,7 +480,7 @@ export default function GuestHome({
                         }
                       }}
                     >
-                      <div className='relative aspect-[2/3] overflow-hidden rounded-lg bg-[#e8e8e8] shadow-sm transition-all duration-300 group-hover:scale-[1.03] group-hover:shadow-lg group-hover:shadow-black/15 dark:bg-[#2a2a2a]'>
+                      <div className='relative aspect-[2/3] overflow-hidden rounded-lg bg-[#e5e8ee] shadow-sm transition-all duration-300 group-hover:scale-[1.03] group-hover:shadow-lg group-hover:shadow-black/15 dark:bg-[#292c33]'>
                         {item.poster && !brokenPosterIds.has(item.id) ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -498,13 +498,13 @@ export default function GuestHome({
                             }}
                           />
                         ) : (
-                          <div className='flex h-full w-full flex-col items-center justify-center text-[#8f8f8f]'>
+                          <div className='flex h-full w-full flex-col items-center justify-center text-[#868c96]'>
                             <Tv className='mb-1 h-8 w-8 opacity-50' />
                             <span className='text-xs'>无封面</span>
                           </div>
                         )}
                         {item.remarks && (
-                          <span className='absolute left-1.5 top-1.5 max-w-[85%] truncate rounded bg-[#00be06] px-1.5 py-0.5 text-[10px] font-medium text-white'>
+                          <span className='absolute left-1.5 top-1.5 max-w-[85%] truncate rounded bg-[#00b84d] px-1.5 py-0.5 text-[10px] font-medium text-white'>
                             {item.remarks}
                           </span>
                         )}
@@ -520,10 +520,10 @@ export default function GuestHome({
                           </span>
                         </div>
                       </div>
-                      <p className='mt-1.5 line-clamp-1 text-sm font-medium text-[#111111] transition-colors group-hover:text-[#00a304] dark:text-[#f5f5f5] dark:group-hover:text-[#57e07a]'>
+                      <p className='mt-1.5 line-clamp-1 text-sm font-medium text-[#111214] transition-colors group-hover:text-[#009940] dark:text-[#f5f7fc] dark:group-hover:text-[#57e07a]'>
                         {item.title}
                       </p>
-                      <p className='mt-0.5 truncate text-xs text-[#8f8f8f]'>
+                      <p className='mt-0.5 truncate text-xs text-[#868c96]'>
                         {item.type_name || ' '}
                       </p>
                     </div>
@@ -535,7 +535,7 @@ export default function GuestHome({
                   className='mt-6 flex items-center justify-center py-3'
                 >
                   {loadingMore ? (
-                    <div className='h-5 w-5 animate-spin rounded-full border-2 border-[#00be06] border-t-transparent'></div>
+                    <div className='h-5 w-5 animate-spin rounded-full border-2 border-[#00b84d] border-t-transparent'></div>
                   ) : loadMoreError ? (
                     <button
                       type='button'
@@ -545,27 +545,27 @@ export default function GuestHome({
                       {loadMoreError}，点击重试
                     </button>
                   ) : hasMore ? (
-                    <div className='text-xs text-[#8f8f8f]'>下拉加载更多</div>
+                    <div className='text-xs text-[#868c96]'>下拉加载更多</div>
                   ) : (
-                    <div className='text-xs text-[#8f8f8f]'>没有更多了</div>
+                    <div className='text-xs text-[#868c96]'>没有更多了</div>
                   )}
                 </div>
               </>
             )}
 
             {/* 底部登录引导条 */}
-            <div className='mt-8 flex flex-col items-center justify-between gap-4 rounded-2xl border border-[#00be06]/20 bg-[#00be06]/[0.06] px-6 py-5 sm:flex-row dark:border-[#1acd50]/20 dark:bg-[#1acd50]/[0.06]'>
+            <div className='mt-8 flex flex-col items-center justify-between gap-4 rounded-2xl border border-[#00b84d]/20 bg-[#00b84d]/[0.06] px-6 py-5 sm:flex-row dark:border-[#00d157]/20 dark:bg-[#00d157]/[0.06]'>
               <div className='text-center sm:text-left'>
-                <p className='text-sm font-semibold text-[#111111] dark:text-[#f5f5f5]'>
+                <p className='text-sm font-semibold text-[#111214] dark:text-[#f5f7fc]'>
                   想要播放记录、收藏夹和全部片源？
                 </p>
-                <p className='mt-0.5 text-xs text-[#8f8f8f]'>
+                <p className='mt-0.5 text-xs text-[#868c96]'>
                   登录后自动同步观看进度，解锁完整功能
                 </p>
               </div>
               <button
                 onClick={openLoginModal}
-                className='inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#00be06] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#00a304] active:scale-95'
+                className='inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#00b84d] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940] active:scale-95'
               >
                 <LogIn className='h-4 w-4' />
                 立即登录

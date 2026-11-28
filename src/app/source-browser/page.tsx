@@ -785,11 +785,11 @@ function SourceBrowserPageClient() {
         {!isAdultModule && (
           <section>
             <div className='flex items-center justify-between gap-3 mb-2.5'>
-              <div className='flex items-center gap-2 text-sm font-semibold text-[#111111] dark:text-[#f5f5f5]'>
-                <Server className='w-4 h-4 text-[#00a304] dark:text-[#1acd50]' />
+              <div className='flex items-center gap-2 text-sm font-semibold text-[#111214] dark:text-[#f5f7fc]'>
+                <Server className='w-4 h-4 text-[#009940] dark:text-[#00d157]' />
                 选择来源站
                 {!loadingSources && sources.length > 0 && (
-                  <span className='text-xs px-2 py-0.5 rounded-full bg-[#00be06]/10 dark:bg-[#00be06]/15 text-[#00a304] dark:text-[#1acd50] font-medium'>
+                  <span className='text-xs px-2 py-0.5 rounded-full bg-[#00b84d]/10 dark:bg-[#00b84d]/15 text-[#009940] dark:text-[#00d157] font-medium'>
                     {sources.length}
                   </span>
                 )}
@@ -801,16 +801,16 @@ function SourceBrowserPageClient() {
                     value={sourceFilter}
                     onChange={(e) => setSourceFilter(e.target.value)}
                     placeholder='筛选来源站...'
-                    className='w-full pl-8 pr-3 py-1.5 text-sm rounded-lg border border-[#e8e8e8] dark:border-[#3a3a3a] bg-white dark:bg-[#2a2a2a] text-[#111111] dark:text-[#f5f5f5] placeholder:text-[#8f8f8f] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 outline-none transition-colors'
+                    className='w-full pl-8 pr-3 py-1.5 text-sm rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-[#111214] dark:text-[#f5f7fc] placeholder:text-[#868c96] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 outline-none transition-colors'
                   />
-                  <Search className='absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#8f8f8f] pointer-events-none' />
+                  <Search className='absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#868c96] pointer-events-none' />
                 </div>
               )}
             </div>
 
             {loadingSources ? (
-              <div className='flex items-center gap-2 text-sm text-[#5f5f5f] dark:text-[#a8a8a8] py-3'>
-                <div className='w-4 h-4 border-2 border-[#00be06] border-t-transparent rounded-full animate-spin'></div>
+              <div className='flex items-center gap-2 text-sm text-[#5c626c] dark:text-[#9aa0ab] py-3'>
+                <div className='w-4 h-4 border-2 border-[#00b84d] border-t-transparent rounded-full animate-spin'></div>
                 加载中...
               </div>
             ) : sourceError ? (
@@ -819,10 +819,10 @@ function SourceBrowserPageClient() {
               </div>
             ) : sources.length === 0 ? (
               <div className='text-center py-8'>
-                <div className='w-14 h-14 mx-auto mb-3 rounded-full bg-[#e8e8e8] dark:bg-[#2a2a2a] flex items-center justify-center'>
-                  <Server className='w-6 h-6 text-[#8f8f8f]' />
+                <div className='w-14 h-14 mx-auto mb-3 rounded-full bg-[#e5e8ee] dark:bg-[#292c33] flex items-center justify-center'>
+                  <Server className='w-6 h-6 text-[#868c96]' />
                 </div>
-                <p className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                   暂无可用来源
                 </p>
               </div>
@@ -855,15 +855,15 @@ function SourceBrowserPageClient() {
                       }}
                       className={`shrink-0 px-3.5 py-1.5 rounded-full text-sm font-medium border transition-colors whitespace-nowrap ${
                         activeSourceKey === s.key
-                          ? 'bg-[#00be06] border-[#00be06] text-white'
-                          : 'bg-transparent border-[#d9d9d9] dark:border-[#3a3a3a] text-[#5f5f5f] dark:text-[#a8a8a8] hover:border-[#00be06] hover:text-[#00a304] dark:hover:text-[#1acd50]'
+                          ? 'bg-[#00b84d] border-[#00b84d] text-white'
+                          : 'bg-transparent border-[#d5d9e0] dark:border-[#3a3d44] text-[#5c626c] dark:text-[#9aa0ab] hover:border-[#00b84d] hover:text-[#009940] dark:hover:text-[#00d157]'
                       }`}
                     >
                       {s.name}
                     </button>
                   ))}
                   {filteredSources.length === 0 && sourceFilter && (
-                    <div className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8] py-1.5 px-1'>
+                    <div className='text-sm text-[#5c626c] dark:text-[#9aa0ab] py-1.5 px-1'>
                       未找到匹配 &quot;{sourceFilter}&quot; 的来源
                     </div>
                   )}
@@ -884,10 +884,10 @@ function SourceBrowserPageClient() {
               </div>
             ) : (
               <div className='text-center py-12'>
-                <div className='w-14 h-14 mx-auto mb-3 rounded-full bg-[#e8e8e8] dark:bg-[#2a2a2a] flex items-center justify-center'>
-                  <Server className='w-6 h-6 text-[#8f8f8f]' />
+                <div className='w-14 h-14 mx-auto mb-3 rounded-full bg-[#e5e8ee] dark:bg-[#292c33] flex items-center justify-center'>
+                  <Server className='w-6 h-6 text-[#868c96]' />
                 </div>
-                <p className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                   暂无可用来源
                 </p>
               </div>
@@ -899,7 +899,7 @@ function SourceBrowserPageClient() {
         {activeSource && (
           <section className='flex flex-col sm:flex-row gap-2.5'>
             <div className='relative flex-1 min-w-0'>
-              <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8f8f8f] pointer-events-none' />
+              <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#868c96] pointer-events-none' />
               <input
                 value={query}
                 onChange={(e) => {
@@ -923,7 +923,7 @@ function SourceBrowserPageClient() {
                   }
                 }}
                 placeholder='输入关键词搜索当前源；清空回车恢复分类浏览'
-                className='w-full pl-9 pr-9 py-2 rounded-lg border border-[#e8e8e8] dark:border-[#3a3a3a] bg-white dark:bg-[#2a2a2a] text-sm text-[#111111] dark:text-[#f5f5f5] placeholder:text-[#8f8f8f] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 outline-none transition-colors'
+                className='w-full pl-9 pr-9 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-sm text-[#111214] dark:text-[#f5f7fc] placeholder:text-[#868c96] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 outline-none transition-colors'
               />
               {query && (
                 <button
@@ -933,7 +933,7 @@ function SourceBrowserPageClient() {
                     if (activeCategory)
                       fetchItems(activeSourceKey, activeCategory, 1);
                   }}
-                  className='absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full text-[#8f8f8f] hover:text-[#111111] dark:hover:text-[#f5f5f5] hover:bg-[#e8e8e8] dark:hover:bg-[#3a3a3a] transition-colors'
+                  className='absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full text-[#868c96] hover:text-[#111214] dark:hover:text-[#f5f7fc] hover:bg-[#e5e8ee] dark:hover:bg-[#3a3d44] transition-colors'
                   title='清除搜索'
                   aria-label='清除搜索'
                 >
@@ -966,7 +966,7 @@ function SourceBrowserPageClient() {
                       | 'year-desc',
                   )
                 }
-                className='px-2.5 py-2 rounded-lg border border-[#e8e8e8] dark:border-[#3a3a3a] bg-white dark:bg-[#2a2a2a] text-xs sm:text-sm text-[#111111] dark:text-[#f5f5f5] focus:border-[#00be06] outline-none transition-colors'
+                className='px-2.5 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-xs sm:text-sm text-[#111214] dark:text-[#f5f7fc] focus:border-[#00b84d] outline-none transition-colors'
                 title='排序'
               >
                 <option value='default'>默认排序</option>
@@ -978,7 +978,7 @@ function SourceBrowserPageClient() {
               <select
                 value={filterYear}
                 onChange={(e) => setFilterYear(e.target.value)}
-                className='px-2.5 py-2 rounded-lg border border-[#e8e8e8] dark:border-[#3a3a3a] bg-white dark:bg-[#2a2a2a] text-xs sm:text-sm text-[#111111] dark:text-[#f5f5f5] focus:border-[#00be06] outline-none transition-colors'
+                className='px-2.5 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-xs sm:text-sm text-[#111214] dark:text-[#f5f7fc] focus:border-[#00b84d] outline-none transition-colors'
                 title='年份'
               >
                 <option value=''>全部年份</option>
@@ -1000,7 +1000,7 @@ function SourceBrowserPageClient() {
                   }
                 }}
                 placeholder='地区/关键词'
-                className='px-2.5 py-2 rounded-lg border border-[#e8e8e8] dark:border-[#3a3a3a] bg-white dark:bg-[#2a2a2a] text-xs sm:text-sm text-[#111111] dark:text-[#f5f5f5] placeholder:text-[#8f8f8f] focus:border-[#00be06] focus:ring-2 focus:ring-[#00be06]/20 outline-none transition-colors min-w-0'
+                className='px-2.5 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-xs sm:text-sm text-[#111214] dark:text-[#f5f7fc] placeholder:text-[#868c96] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 outline-none transition-colors min-w-0'
               />
             </div>
           </section>
@@ -1013,8 +1013,8 @@ function SourceBrowserPageClient() {
             {mode === 'category' && (
               <div className='flex flex-wrap gap-2 pb-1 mb-4'>
                 {loadingCategories ? (
-                  <div className='flex items-center gap-2 text-sm text-[#5f5f5f] dark:text-[#a8a8a8] py-1'>
-                    <div className='w-4 h-4 border-2 border-[#00be06] border-t-transparent rounded-full animate-spin'></div>
+                  <div className='flex items-center gap-2 text-sm text-[#5c626c] dark:text-[#9aa0ab] py-1'>
+                    <div className='w-4 h-4 border-2 border-[#00b84d] border-t-transparent rounded-full animate-spin'></div>
                     加载分类...
                   </div>
                 ) : categoryError ? (
@@ -1022,7 +1022,7 @@ function SourceBrowserPageClient() {
                     {categoryError}
                   </div>
                 ) : categories.length === 0 ? (
-                  <p className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8] py-1'>
+                  <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab] py-1'>
                     暂无分类
                   </p>
                 ) : (
@@ -1041,8 +1041,8 @@ function SourceBrowserPageClient() {
                       }}
                       className={`shrink-0 px-3.5 py-1.5 rounded-full text-sm font-medium border transition-colors whitespace-nowrap ${
                         activeCategory === c.type_id
-                          ? 'bg-[#00be06] border-[#00be06] text-white'
-                          : 'bg-transparent border-[#d9d9d9] dark:border-[#3a3a3a] text-[#5f5f5f] dark:text-[#a8a8a8] hover:border-[#00be06] hover:text-[#00a304] dark:hover:text-[#1acd50]'
+                          ? 'bg-[#00b84d] border-[#00b84d] text-white'
+                          : 'bg-transparent border-[#d5d9e0] dark:border-[#3a3d44] text-[#5c626c] dark:text-[#9aa0ab] hover:border-[#00b84d] hover:text-[#009940] dark:hover:text-[#00d157]'
                       }`}
                     >
                       {c.type_name}
@@ -1057,8 +1057,8 @@ function SourceBrowserPageClient() {
               <div className='grid gap-x-3 gap-y-5 grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6'>
                 {Array.from({ length: 12 }).map((_, i) => (
                   <div key={i}>
-                    <div className='aspect-[2/3] rounded-lg bg-[#e8e8e8] dark:bg-[#2a2a2a] animate-pulse' />
-                    <div className='mt-2 h-3.5 rounded bg-[#e8e8e8] dark:bg-[#2a2a2a] animate-pulse' />
+                    <div className='aspect-[2/3] rounded-lg bg-[#e5e8ee] dark:bg-[#292c33] animate-pulse' />
+                    <div className='mt-2 h-3.5 rounded bg-[#e5e8ee] dark:bg-[#292c33] animate-pulse' />
                   </div>
                 ))}
               </div>
@@ -1068,10 +1068,10 @@ function SourceBrowserPageClient() {
               </div>
             ) : items.length === 0 ? (
               <div className='text-center py-12'>
-                <div className='w-16 h-16 mx-auto mb-3 rounded-full bg-[#e8e8e8] dark:bg-[#2a2a2a] flex items-center justify-center'>
-                  <Tv className='w-7 h-7 text-[#8f8f8f]' />
+                <div className='w-16 h-16 mx-auto mb-3 rounded-full bg-[#e5e8ee] dark:bg-[#292c33] flex items-center justify-center'>
+                  <Tv className='w-7 h-7 text-[#868c96]' />
                 </div>
-                <p className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                   暂无内容
                 </p>
               </div>
@@ -1132,7 +1132,7 @@ function SourceBrowserPageClient() {
                         }
                       }}
                     >
-                      <div className='relative aspect-[2/3] rounded-lg overflow-hidden bg-[#e8e8e8] dark:bg-[#2a2a2a] transition-transform duration-300 group-hover:scale-[1.02]'>
+                      <div className='relative aspect-[2/3] rounded-lg overflow-hidden bg-[#e5e8ee] dark:bg-[#292c33] transition-transform duration-300 group-hover:scale-[1.02]'>
                         {item.poster ? (
                           <img
                             src={item.poster}
@@ -1141,14 +1141,14 @@ function SourceBrowserPageClient() {
                             loading='lazy'
                           />
                         ) : (
-                          <div className='w-full h-full flex flex-col items-center justify-center text-[#8f8f8f]'>
+                          <div className='w-full h-full flex flex-col items-center justify-center text-[#868c96]'>
                             <Tv className='w-8 h-8 opacity-50 mb-1' />
                             <span className='text-xs'>无封面</span>
                           </div>
                         )}
                         {/* 备注角标（集数/状态） */}
                         {item.remarks && (
-                          <span className='absolute top-1.5 left-1.5 max-w-[85%] px-1.5 py-0.5 rounded bg-[#00be06] text-white text-[10px] font-medium truncate'>
+                          <span className='absolute top-1.5 left-1.5 max-w-[85%] px-1.5 py-0.5 rounded bg-[#00b84d] text-white text-[10px] font-medium truncate'>
                             {item.remarks}
                           </span>
                         )}
@@ -1159,10 +1159,10 @@ function SourceBrowserPageClient() {
                           </span>
                         )}
                       </div>
-                      <p className='mt-1.5 text-sm font-medium text-[#111111] dark:text-[#f5f5f5] line-clamp-1 group-hover:text-[#00a304] dark:group-hover:text-[#57e07a] transition-colors'>
+                      <p className='mt-1.5 text-sm font-medium text-[#111214] dark:text-[#f5f7fc] line-clamp-1 group-hover:text-[#009940] dark:group-hover:text-[#57e07a] transition-colors'>
                         {item.title}
                       </p>
-                      <p className='text-xs text-[#8f8f8f] truncate mt-0.5'>
+                      <p className='text-xs text-[#868c96] truncate mt-0.5'>
                         {item.type_name || ' '}
                       </p>
                     </div>
@@ -1174,11 +1174,11 @@ function SourceBrowserPageClient() {
                   className='mt-6 flex items-center justify-center py-3'
                 >
                   {loadingMore ? (
-                    <div className='w-5 h-5 border-2 border-[#00be06] border-t-transparent rounded-full animate-spin'></div>
+                    <div className='w-5 h-5 border-2 border-[#00b84d] border-t-transparent rounded-full animate-spin'></div>
                   ) : hasMore ? (
-                    <div className='text-xs text-[#8f8f8f]'>下拉加载更多</div>
+                    <div className='text-xs text-[#868c96]'>下拉加载更多</div>
                   ) : (
-                    <div className='text-xs text-[#8f8f8f]'>没有更多了</div>
+                    <div className='text-xs text-[#868c96]'>没有更多了</div>
                   )}
                 </div>
               </>
@@ -1195,16 +1195,16 @@ function SourceBrowserPageClient() {
             onClick={() => setPreviewOpen(false)}
           >
             <div
-              className='w-full max-w-4xl bg-white dark:bg-[#141414] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] md:max-h-[88vh] border border-[#e8e8e8] dark:border-[#3a3a3a] animate-scaleIn'
+              className='w-full max-w-4xl bg-white dark:bg-[#111214] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] md:max-h-[88vh] border border-[#e5e8ee] dark:border-[#3a3d44] animate-scaleIn'
               onClick={(e) => e.stopPropagation()}
             >
               {/* 头部：标题 + 关闭 */}
-              <div className='flex items-center justify-between px-5 sm:px-6 py-3.5 border-b border-[#e8e8e8] dark:border-[#3a3a3a] shrink-0'>
-                <h3 className='text-lg font-bold text-[#111111] dark:text-[#f5f5f5] truncate'>
+              <div className='flex items-center justify-between px-5 sm:px-6 py-3.5 border-b border-[#e5e8ee] dark:border-[#3a3d44] shrink-0'>
+                <h3 className='text-lg font-bold text-[#111214] dark:text-[#f5f7fc] truncate'>
                   详情预览
                 </h3>
                 <button
-                  className='w-8 h-8 flex items-center justify-center rounded-lg text-[#8f8f8f] hover:text-[#111111] dark:hover:text-[#f5f5f5] hover:bg-[#e8e8e8] dark:hover:bg-[#2a2a2a] transition-colors'
+                  className='w-8 h-8 flex items-center justify-center rounded-lg text-[#868c96] hover:text-[#111214] dark:hover:text-[#f5f7fc] hover:bg-[#e5e8ee] dark:hover:bg-[#292c33] transition-colors'
                   onClick={() => setPreviewOpen(false)}
                   title='关闭'
                   aria-label='关闭'
@@ -1229,8 +1229,8 @@ function SourceBrowserPageClient() {
               <div className='p-5 sm:p-6 overflow-auto flex-1'>
                 {previewLoading ? (
                   <div className='flex flex-col items-center justify-center py-12'>
-                    <div className='w-10 h-10 border-[3px] border-[#00be06] border-t-transparent rounded-full animate-spin mb-3'></div>
-                    <div className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                    <div className='w-10 h-10 border-[3px] border-[#00b84d] border-t-transparent rounded-full animate-spin mb-3'></div>
+                    <div className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                       加载详情...
                     </div>
                   </div>
@@ -1240,10 +1240,10 @@ function SourceBrowserPageClient() {
                   </div>
                 ) : !previewData ? (
                   <div className='text-center py-12'>
-                    <div className='w-16 h-16 mx-auto mb-3 rounded-full bg-[#e8e8e8] dark:bg-[#2a2a2a] flex items-center justify-center'>
-                      <Tv className='w-7 h-7 text-[#8f8f8f]' />
+                    <div className='w-16 h-16 mx-auto mb-3 rounded-full bg-[#e5e8ee] dark:bg-[#292c33] flex items-center justify-center'>
+                      <Tv className='w-7 h-7 text-[#868c96]' />
                     </div>
-                    <div className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                    <div className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                       暂无详情
                     </div>
                   </div>
@@ -1252,7 +1252,7 @@ function SourceBrowserPageClient() {
                     {/* 左侧海报 */}
                     <div className='shrink-0 md:w-[200px]'>
                       {previewItem?.poster ? (
-                        <div className='relative w-[132px] md:w-full aspect-[2/3] rounded-lg overflow-hidden bg-[#e8e8e8] dark:bg-[#2a2a2a]'>
+                        <div className='relative w-[132px] md:w-full aspect-[2/3] rounded-lg overflow-hidden bg-[#e5e8ee] dark:bg-[#292c33]'>
                           <img
                             src={previewItem.poster}
                             alt={previewItem.title}
@@ -1260,7 +1260,7 @@ function SourceBrowserPageClient() {
                           />
                         </div>
                       ) : (
-                        <div className='w-[132px] md:w-full aspect-[2/3] bg-[#e8e8e8] dark:bg-[#2a2a2a] rounded-lg flex flex-col items-center justify-center text-[#8f8f8f]'>
+                        <div className='w-[132px] md:w-full aspect-[2/3] bg-[#e5e8ee] dark:bg-[#292c33] rounded-lg flex flex-col items-center justify-center text-[#868c96]'>
                           <Tv className='w-10 h-10 opacity-50 mb-1.5' />
                           <span className='text-xs'>暂无封面</span>
                         </div>
@@ -1270,30 +1270,30 @@ function SourceBrowserPageClient() {
                     {/* 右侧信息 */}
                     <div className='flex-1 min-w-0'>
                       <div className='flex items-center gap-2.5 flex-wrap'>
-                        <span className='text-lg font-bold text-[#111111] dark:text-[#f5f5f5]'>
+                        <span className='text-lg font-bold text-[#111214] dark:text-[#f5f7fc]'>
                           {previewData.title || previewItem?.title}
                         </span>
                         {previewDouban?.rate && (
-                          <span className='px-2 py-0.5 rounded bg-[#00be06] text-white text-xs font-bold'>
+                          <span className='px-2 py-0.5 rounded bg-[#00b84d] text-white text-xs font-bold'>
                             豆瓣 {previewDouban.rate}
                           </span>
                         )}
                         {!previewDouban?.rate &&
                           previewBangumi?.rating?.score && (
-                            <span className='px-2 py-0.5 rounded bg-[#00be06] text-white text-xs font-bold'>
+                            <span className='px-2 py-0.5 rounded bg-[#00b84d] text-white text-xs font-bold'>
                               Bangumi {previewBangumi.rating.score}
                             </span>
                           )}
                       </div>
 
                       {/* 元信息行 */}
-                      <div className='mt-2 text-sm text-[#5f5f5f] dark:text-[#a8a8a8] space-y-1'>
+                      <div className='mt-2 text-sm text-[#5c626c] dark:text-[#9aa0ab] space-y-1'>
                         <div>
-                          <span className='text-[#8f8f8f]'>年份 </span>
+                          <span className='text-[#868c96]'>年份 </span>
                           {previewData.year || previewItem?.year || '—'}
                         </div>
                         <div>
-                          <span className='text-[#8f8f8f]'>来源 </span>
+                          <span className='text-[#868c96]'>来源 </span>
                           {activeSource?.name}
                         </div>
                       </div>
@@ -1302,12 +1302,12 @@ function SourceBrowserPageClient() {
                       {(previewItem?.type_name || previewData?.class) && (
                         <div className='mt-2.5 flex flex-wrap gap-2'>
                           {previewItem?.type_name && (
-                            <span className='px-2 py-0.5 rounded border border-[#d9d9d9] dark:border-[#3a3a3a] text-xs text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                            <span className='px-2 py-0.5 rounded border border-[#d5d9e0] dark:border-[#3a3d44] text-xs text-[#5c626c] dark:text-[#9aa0ab]'>
                               {previewItem.type_name}
                             </span>
                           )}
                           {previewData?.class && (
-                            <span className='px-2 py-0.5 rounded border border-[#d9d9d9] dark:border-[#3a3a3a] text-xs text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                            <span className='px-2 py-0.5 rounded border border-[#d5d9e0] dark:border-[#3a3d44] text-xs text-[#5c626c] dark:text-[#9aa0ab]'>
                               {previewData.class}
                             </span>
                           )}
@@ -1322,7 +1322,7 @@ function SourceBrowserPageClient() {
                             String(previewSearchPick.desc).trim()) ||
                           (previewItem?.remarks && previewItem.remarks.trim());
                         return desc ? (
-                          <p className='mt-3.5 text-sm leading-6 text-[#5f5f5f] dark:text-[#a8a8a8] max-h-36 overflow-auto whitespace-pre-line'>
+                          <p className='mt-3.5 text-sm leading-6 text-[#5c626c] dark:text-[#9aa0ab] max-h-36 overflow-auto whitespace-pre-line'>
                             {desc}
                           </p>
                         ) : null;
@@ -1331,7 +1331,7 @@ function SourceBrowserPageClient() {
                       {/* 豆瓣 / Bangumi 扩展信息 */}
                       <div className='mt-4 space-y-3'>
                         {previewDoubanLoading && !previewBangumiLoading && (
-                          <div className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                          <div className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                             加载豆瓣信息...
                           </div>
                         )}
@@ -1342,20 +1342,20 @@ function SourceBrowserPageClient() {
                               <div className='text-sm space-y-1'>
                                 {d.directors && d.directors.length > 0 && (
                                   <div className='flex'>
-                                    <span className='w-11 shrink-0 text-[#8f8f8f]'>
+                                    <span className='w-11 shrink-0 text-[#868c96]'>
                                       导演
                                     </span>
-                                    <span className='flex-1 min-w-0 text-[#5f5f5f] dark:text-[#a8a8a8] line-clamp-1'>
+                                    <span className='flex-1 min-w-0 text-[#5c626c] dark:text-[#9aa0ab] line-clamp-1'>
                                       {d.directors.join(' / ')}
                                     </span>
                                   </div>
                                 )}
                                 {d.cast && d.cast.length > 0 && (
                                   <div className='flex'>
-                                    <span className='w-11 shrink-0 text-[#8f8f8f]'>
+                                    <span className='w-11 shrink-0 text-[#868c96]'>
                                       主演
                                     </span>
-                                    <span className='flex-1 min-w-0 text-[#5f5f5f] dark:text-[#a8a8a8] line-clamp-2'>
+                                    <span className='flex-1 min-w-0 text-[#5c626c] dark:text-[#9aa0ab] line-clamp-2'>
                                       {d.cast.slice(0, 8).join(' / ')}
                                     </span>
                                   </div>
@@ -1365,7 +1365,7 @@ function SourceBrowserPageClient() {
                                     {d.genres.map((g: string) => (
                                       <span
                                         key={g}
-                                        className='px-2 py-0.5 rounded border border-[#d9d9d9] dark:border-[#3a3a3a] text-xs text-[#5f5f5f] dark:text-[#a8a8a8]'
+                                        className='px-2 py-0.5 rounded border border-[#d5d9e0] dark:border-[#3a3d44] text-xs text-[#5c626c] dark:text-[#9aa0ab]'
                                       >
                                         {g}
                                       </span>
@@ -1373,7 +1373,7 @@ function SourceBrowserPageClient() {
                                   </div>
                                 )}
                                 {d.plot_summary && (
-                                  <p className='text-xs leading-6 text-[#5f5f5f] dark:text-[#a8a8a8] pt-1'>
+                                  <p className='text-xs leading-6 text-[#5c626c] dark:text-[#9aa0ab] pt-1'>
                                     {d.plot_summary}
                                   </p>
                                 )}
@@ -1382,7 +1382,7 @@ function SourceBrowserPageClient() {
                           })()}
 
                         {previewBangumiLoading && (
-                          <div className='text-sm text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                          <div className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                             加载 Bangumi 信息...
                           </div>
                         )}
@@ -1390,10 +1390,10 @@ function SourceBrowserPageClient() {
                           <div className='text-sm space-y-1'>
                             {previewBangumi.date && (
                               <div className='flex'>
-                                <span className='w-11 shrink-0 text-[#8f8f8f]'>
+                                <span className='w-11 shrink-0 text-[#868c96]'>
                                   首播
                                 </span>
-                                <span className='flex-1 min-w-0 text-[#5f5f5f] dark:text-[#a8a8a8]'>
+                                <span className='flex-1 min-w-0 text-[#5c626c] dark:text-[#9aa0ab]'>
                                   {previewBangumi.date}
                                 </span>
                               </div>
@@ -1404,7 +1404,7 @@ function SourceBrowserPageClient() {
                                   {previewBangumi.tags.slice(0, 10).map((t) => (
                                     <span
                                       key={t.name}
-                                      className='px-2 py-0.5 rounded border border-[#d9d9d9] dark:border-[#3a3a3a] text-xs text-[#5f5f5f] dark:text-[#a8a8a8]'
+                                      className='px-2 py-0.5 rounded border border-[#d5d9e0] dark:border-[#3a3d44] text-xs text-[#5c626c] dark:text-[#9aa0ab]'
                                     >
                                       {t.name}
                                     </span>
@@ -1412,7 +1412,7 @@ function SourceBrowserPageClient() {
                                 </div>
                               )}
                             {previewBangumi.summary && (
-                              <p className='text-xs leading-6 text-[#5f5f5f] dark:text-[#a8a8a8] pt-1'>
+                              <p className='text-xs leading-6 text-[#5c626c] dark:text-[#9aa0ab] pt-1'>
                                 {previewBangumi.summary}
                               </p>
                             )}
@@ -1425,14 +1425,14 @@ function SourceBrowserPageClient() {
               </div>
 
               {/* 底部操作栏 */}
-              <div className='px-5 sm:px-6 py-3.5 border-t border-[#e8e8e8] dark:border-[#3a3a3a] flex items-center justify-between gap-3 shrink-0'>
-                <div className='text-xs sm:text-sm text-[#5f5f5f] dark:text-[#a8a8a8] truncate'>
+              <div className='px-5 sm:px-6 py-3.5 border-t border-[#e5e8ee] dark:border-[#3a3d44] flex items-center justify-between gap-3 shrink-0'>
+                <div className='text-xs sm:text-sm text-[#5c626c] dark:text-[#9aa0ab] truncate'>
                   {previewData?.class || previewItem?.type_name}
                 </div>
                 <div className='flex items-center gap-2.5 shrink-0'>
                   <button
                     onClick={() => setPreviewOpen(false)}
-                    className='px-4 py-2 rounded-lg border border-[#d9d9d9] dark:border-[#3a3a3a] text-[#5f5f5f] dark:text-[#a8a8a8] hover:bg-[#e8e8e8] dark:hover:bg-[#2a2a2a] text-sm font-medium transition-colors'
+                    className='px-4 py-2 rounded-lg border border-[#d5d9e0] dark:border-[#3a3d44] text-[#5c626c] dark:text-[#9aa0ab] hover:bg-[#e5e8ee] dark:hover:bg-[#292c33] text-sm font-medium transition-colors'
                   >
                     取消
                   </button>
@@ -1440,7 +1440,7 @@ function SourceBrowserPageClient() {
                     onClick={() => {
                       if (previewItem) goPlay(previewItem);
                     }}
-                    className='inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#00be06] hover:bg-[#00a304] text-white text-sm font-semibold transition-colors'
+                    className='inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#00b84d] hover:bg-[#009940] text-white text-sm font-semibold transition-colors'
                   >
                     <svg
                       className='w-4 h-4'

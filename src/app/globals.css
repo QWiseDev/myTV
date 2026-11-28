@@ -56,7 +56,7 @@
 }
 
 :root {
-  --foreground-rgb: 17, 17, 17;
+  --foreground-rgb: 17, 18, 20;
   --claude-bg: #ffffff;
 }
 
@@ -71,8 +71,11 @@ body {
 body {
   color: rgb(var(--foreground-rgb));
   background: var(--claude-bg);
+  /* 爱奇艺官网字体栈：HarmonyOS Sans → PingFang → Microsoft YaHei */
   font-family:
-    'Anthropic Sans',
+    'HarmonyOS Sans SC',
+    'PingFang SC',
+    'Microsoft YaHei',
     ui-sans-serif,
     system-ui,
     -apple-system,
@@ -81,27 +84,19 @@ body {
     sans-serif;
 }
 
+/* 亮色模式与爱奇艺官网一致：纯白底，左侧栏与内容区同色 */
 html:not(.dark) body {
-  background:
-    radial-gradient(circle at 14% 0%, rgba(0, 190, 6, 0.1), transparent 24rem),
-    linear-gradient(180deg, #ffffff 0%, #f7f7f7 52%, #efefef 100%);
-  background-attachment: fixed;
+  background: #ffffff;
 }
 
 html.dark {
   --foreground-rgb: 245, 245, 245;
-  --claude-bg: #0d0d0d;
+  /* 爱奇艺官方暗色底 */
+  --claude-bg: #111214;
 }
 
 html.dark body {
-  background:
-    radial-gradient(
-      circle at 12% 0%,
-      rgba(26, 205, 80, 0.12),
-      transparent 24rem
-    ),
-    linear-gradient(180deg, #0d0d0d 0%, #161616 56%, #101010 100%);
-  background-attachment: fixed;
+  background: #111214;
 }
 
 /* 自定义滚动条样式 */
@@ -115,12 +110,12 @@ html.dark body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 163, 4, 0.4);
+  background: rgba(0, 184, 77, 0.4);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 163, 4, 0.6);
+  background: rgba(0, 184, 77, 0.6);
 }
 
 /* 视频卡片悬停效果 */

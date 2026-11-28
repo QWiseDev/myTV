@@ -30,7 +30,7 @@ export const EpisodeBadge = memo(function EpisodeBadge({
 
   return (
     <div
-      className='pointer-events-none absolute top-2 left-2 z-30 rounded-full bg-[#111111]/88 px-3 py-1.5 text-xs font-bold text-[#ffffff] shadow-sm ring-1 ring-white/25 backdrop-blur-md transition-all duration-300 ease-out group-hover:scale-105 dark:bg-[#f5f5f5]/90 dark:text-[#111111]'
+      className='pointer-events-none absolute top-2 left-2 z-30 rounded-full bg-[#111214]/88 px-3 py-1.5 text-xs font-bold text-[#ffffff] shadow-sm ring-1 ring-white/25 backdrop-blur-md transition-all duration-300 ease-out group-hover:scale-105 dark:bg-[#f5f7fc]/90 dark:text-[#111214]'
       style={noSelectStyle}
       onContextMenu={preventContextMenu}
     >
@@ -58,7 +58,7 @@ export const YearBadge = memo(function YearBadge({
 
   return (
     <div
-      className={`absolute left-2 rounded-full bg-[#00be06]/92 px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/25 backdrop-blur-md transition-all duration-300 ease-out group-hover:scale-105 dark:bg-[#1acd50]/92 dark:text-[#111111] ${
+      className={`absolute left-2 rounded-full bg-[#00b84d]/92 px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/25 backdrop-blur-md transition-all duration-300 ease-out group-hover:scale-105 dark:bg-[#00d157]/92 dark:text-[#111214] ${
         hasEpisodeBadge ? 'top-[48px]' : 'top-2'
       }`}
       style={noSelectStyle}
@@ -86,7 +86,7 @@ export const CompletedBadge = memo(function CompletedBadge({
 
   return (
     <div
-      className='absolute bottom-2 left-2 rounded-full bg-[#5f5f5f]/92 px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/25 backdrop-blur-md transition-all duration-300 ease-out group-hover:scale-105 dark:bg-[#d9d9d9]/92 dark:text-[#111111]'
+      className='absolute bottom-2 left-2 rounded-full bg-[#5c626c]/92 px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/25 backdrop-blur-md transition-all duration-300 ease-out group-hover:scale-105 dark:bg-[#d5d9e0]/92 dark:text-[#111214]'
       style={noSelectStyle}
       onContextMenu={preventContextMenu}
     >

@@ -90,7 +90,7 @@ export default function PlayerAndEpisodeSection({
         </div>
 
         {!isCollapsed && (
-          <div className='md:col-span-1 flex flex-col h-full min-h-0 overflow-hidden relative bg-gray-50 dark:bg-[#111111]'>
+          <div className='md:col-span-1 flex flex-col h-full min-h-0 overflow-hidden relative bg-gray-50 dark:bg-[#111214]'>
             {/* 常态：片名 + 信息行 + 选集 */}
             <div className='flex-1 min-h-0 flex flex-col'>
               {/* 片名 + 详情入口 */}
@@ -138,7 +138,7 @@ export default function PlayerAndEpisodeSection({
 
             {/* 详情覆盖面板（点击「详情 >」展开，× 关闭；首次展开后再挂载详情与短评，避免首屏额外请求） */}
             <div
-              className={`absolute inset-0 z-30 bg-white dark:bg-[#0d0d0d] transition-transform duration-300 ease-out ${
+              className={`absolute inset-0 z-30 bg-white dark:bg-[#111214] transition-transform duration-300 ease-out ${
                 showInfoOverlay ? 'translate-x-0' : 'translate-x-full'
               }`}
               aria-hidden={!showInfoOverlay}
@@ -181,7 +181,7 @@ export default function PlayerAndEpisodeSection({
               className='absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm'
               onClick={() => setShowDanmuModal(false)}
             />
-            <div className='relative w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto rounded-xl bg-white shadow-2xl dark:bg-[#111111]'>
+            <div className='relative w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto rounded-xl bg-white shadow-2xl dark:bg-[#111214]'>
               <button
                 onClick={() => setShowDanmuModal(false)}
                 className='absolute top-2 right-2 z-10 flex h-7 w-7 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-200'

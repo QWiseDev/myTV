@@ -1,23 +1,22 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import {
-  Cat,
-  Citrus,
-  Clover,
-  Film,
-  Globe,
-  Heart,
-  Home,
-  Radio,
-  Search,
-  Star,
-  Tv,
-  Video,
-} from 'lucide-react';
+import { Citrus, Search, Star } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
+
+import {
+  IqiyiAnimeIcon,
+  IqiyiCloudIcon,
+  IqiyiFollowIcon,
+  IqiyiHomeIcon,
+  IqiyiLiveIcon,
+  IqiyiMovieIcon,
+  IqiyiTvIcon,
+  IqiyiVarietyIcon,
+  IqiyiVideoIcon,
+} from '@/components/icons/IqiyiNavIcons';
 
 export interface NavMenuItem {
   icon: any;
@@ -25,6 +24,8 @@ export interface NavMenuItem {
   href: string;
   /** primary：全局入口（首页/收藏夹/搜索）；channel：内容频道 */
   group: 'primary' | 'channel';
+  /** 爱奇艺官方图标：激活态自动切换为官方绿渐变样式 */
+  iqiyi?: boolean;
   onClick?: () => void;
 }
 
@@ -32,41 +33,49 @@ const CONTENT_MENU_ITEMS: Array<{
   icon: any;
   label: string;
   href: string;
+  iqiyi?: boolean;
 }> = [
   {
-    icon: Globe,
+    icon: IqiyiCloudIcon,
     label: '片源库',
     href: '/source-browser',
+    iqiyi: true,
   },
   {
-    icon: Film,
+    icon: IqiyiMovieIcon,
     label: '电影',
     href: '/douban?type=movie',
+    iqiyi: true,
   },
   {
-    icon: Tv,
+    icon: IqiyiTvIcon,
     label: '剧集',
     href: '/douban?type=tv',
+    iqiyi: true,
   },
   {
-    icon: Video,
+    icon: IqiyiVideoIcon,
     label: '短视频',
     href: '/shortvideo',
+    iqiyi: true,
   },
   {
-    icon: Cat,
+    icon: IqiyiAnimeIcon,
     label: '动漫',
     href: '/douban?type=anime',
+    iqiyi: true,
   },
   {
-    icon: Clover,
+    icon: IqiyiVarietyIcon,
     label: '综艺',
     href: '/douban?type=show',
+    iqiyi: true,
   },
   {
-    icon: Radio,
+    icon: IqiyiLiveIcon,
     label: '直播',
     href: '/live',
+    iqiyi: true,
   },
 ];
 
@@ -87,12 +96,19 @@ export function useNavMenuItems(): NavMenuItem[] {
   }, []);
 
   const items: NavMenuItem[] = [
-    { icon: Home, label: '首页', href: '/', group: 'primary' },
     {
-      icon: Heart,
+      icon: IqiyiHomeIcon,
+      label: '首页',
+      href: '/',
+      group: 'primary',
+      iqiyi: true,
+    },
+    {
+      icon: IqiyiFollowIcon,
       label: '收藏夹',
       href: '/?tab=favorites',
       group: 'primary',
+      iqiyi: true,
     },
     {
       icon: Search,

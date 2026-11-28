@@ -49,19 +49,19 @@ const PageLayout = ({
       <Suspense
         fallback={
           <header
-            className={`fixed left-0 right-0 top-0 z-50 border-b border-[#e8e8e8] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3a3a] dark:bg-[#0d0d0d]/92 ${
+            className={`fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 ${
               theater || guest ? '' : 'md:left-44'
             }`}
           >
             <div className='relative h-16 px-3 lg:px-6'>
               <div className='flex h-full max-w-full items-center justify-between mx-auto xl:max-w-7xl'>
                 <div className='flex items-center gap-2'>
-                  <div className='h-2.5 w-2.5 animate-pulse rounded-full bg-[#e8e8e8] dark:bg-[#3a3a3a]' />
-                  <div className='h-6 w-24 animate-pulse rounded bg-[#e8e8e8] dark:bg-[#3a3a3a]' />
+                  <div className='h-2.5 w-2.5 animate-pulse rounded-full bg-[#e5e8ee] dark:bg-[#3a3d44]' />
+                  <div className='h-6 w-24 animate-pulse rounded bg-[#e5e8ee] dark:bg-[#3a3d44]' />
                 </div>
                 <div className='flex items-center gap-2'>
-                  <div className='h-8 w-20 animate-pulse rounded-md bg-[#e8e8e8] dark:bg-[#3a3a3a]' />
-                  <div className='h-8 w-8 animate-pulse rounded-md bg-[#e8e8e8] dark:bg-[#3a3a3a]' />
+                  <div className='h-8 w-20 animate-pulse rounded-md bg-[#e5e8ee] dark:bg-[#3a3d44]' />
+                  <div className='h-8 w-8 animate-pulse rounded-md bg-[#e5e8ee] dark:bg-[#3a3d44]' />
                 </div>
               </div>
             </div>

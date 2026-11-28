@@ -730,7 +730,7 @@ const VideoCard = memo(function VideoCard({
           <a
             href={playUrl}
             aria-label={`播放 ${actualTitle}`}
-            className='absolute inset-0 z-20 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00be06] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#141414]'
+            className='absolute inset-0 z-20 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00b84d] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111214]'
             onClick={handlePrimaryLinkClick}
             onDragStart={preventDragStart}
             {...longPressProps}
@@ -740,8 +740,8 @@ const VideoCard = memo(function VideoCard({
         {/* 海报容器 */}
         <div
           className={`relative aspect-[2/3] overflow-hidden rounded-lg ${
-            isLiveCard ? 'ring-1 ring-[#d9d9d9] dark:ring-[#464646]' : ''
-          } border border-[#e8e8e8] bg-[#f2f2f2] shadow-sm transition-all duration-300 group-hover:border-[#c4ecc8] group-hover:shadow-[0_18px_45px_rgba(48,48,46,0.16)] dark:border-[#3a3a3a] dark:bg-[#2a2a2a] dark:group-hover:border-[#1f4a26] dark:group-hover:shadow-[0_18px_45px_rgba(0,0,0,0.34)]`}
+            isLiveCard ? 'ring-1 ring-[#d5d9e0] dark:ring-[#464646]' : ''
+          } border border-[#e5e8ee] bg-[#eef0f4] shadow-sm transition-all duration-300 group-hover:border-[#c4ecc8] group-hover:shadow-[0_18px_45px_rgba(48,48,46,0.16)] dark:border-[#3a3d44] dark:bg-[#292c33] dark:group-hover:border-[#1f4a26] dark:group-hover:shadow-[0_18px_45px_rgba(0,0,0,0.34)]`}
           style={noSelectStyle}
           onContextMenu={preventContextMenu}
         >
@@ -801,7 +801,7 @@ const VideoCard = memo(function VideoCard({
               <PlayCircleIcon
                 size={50}
                 strokeWidth={0.8}
-                className='text-white fill-transparent transition-all duration-300 ease-out hover:fill-[#00be06] hover:scale-[1.1]'
+                className='text-white fill-transparent transition-all duration-300 ease-out hover:fill-[#00b84d] hover:scale-[1.1]'
                 style={noSelectStyle}
                 onContextMenu={preventContextMenu}
               />
@@ -821,7 +821,7 @@ const VideoCard = memo(function VideoCard({
                   data-button='true'
                   aria-label={`删除 ${actualTitle} 的播放记录`}
                   onClick={handleDeleteRecord}
-                  className='inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-300 ease-out hover:text-[#00be06] hover:scale-[1.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white'
+                  className='inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-300 ease-out hover:text-[#00b84d] hover:scale-[1.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white'
                   style={noSelectStyle}
                   onContextMenu={preventContextMenu}
                 >
@@ -881,7 +881,7 @@ const VideoCard = memo(function VideoCard({
               onContextMenu={preventContextMenu}
             >
               <div
-                className='bg-[#00be06] text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-[#00a304] hover:scale-[1.1] transition-all duration-300 ease-out'
+                className='bg-[#00b84d] text-white text-xs font-bold w-7 h-7 rounded-full flex items-center justify-center shadow-md hover:bg-[#009940] hover:scale-[1.1] transition-all duration-300 ease-out'
                 style={noSelectStyle}
                 onContextMenu={preventContextMenu}
               >
@@ -906,12 +906,12 @@ const VideoCard = memo(function VideoCard({
         {/* 进度条 */}
         {config.showProgress && progress !== undefined && (
           <div
-            className='mt-1 h-1 w-full bg-[#e8e8e8] rounded-full overflow-hidden dark:bg-[#3a3a3a]'
+            className='mt-1 h-1 w-full bg-[#e5e8ee] rounded-full overflow-hidden dark:bg-[#3a3d44]'
             style={noSelectStyle}
             onContextMenu={preventContextMenu}
           >
             <div
-              className='h-full bg-[#00be06] transition-all duration-500 ease-out dark:bg-[#1acd50]'
+              className='h-full bg-[#00b84d] transition-all duration-500 ease-out dark:bg-[#00d157]'
               style={{ ...noSelectStyle, width: `${progress}%` }}
               onContextMenu={preventContextMenu}
             />
@@ -926,11 +926,11 @@ const VideoCard = memo(function VideoCard({
         >
           <div className='relative px-1' style={noSelectStyle}>
             {/* 背景高亮效果 */}
-            <div className='absolute inset-0 bg-gradient-to-r from-transparent via-[#e3f8e3]/0 to-transparent group-hover:via-[#e3f8e3]/45 dark:via-[#123a18]/0 dark:group-hover:via-[#123a18]/45 transition-all duration-300 rounded-md'></div>
+            <div className='absolute inset-0 bg-gradient-to-r from-transparent via-[#e6f9ef]/0 to-transparent group-hover:via-[#e6f9ef]/45 dark:via-[#172e25]/0 dark:group-hover:via-[#172e25]/45 transition-all duration-300 rounded-md'></div>
 
             <span
               title={actualTitle}
-              className='block text-sm font-semibold line-clamp-2 text-[#111111] dark:text-[#f5f5f5] transition-all duration-300 ease-in-out group-hover:text-[#00a304] dark:group-hover:text-[#57e07a] relative z-10'
+              className='block text-sm font-semibold line-clamp-2 text-[#111214] dark:text-[#f5f7fc] transition-all duration-300 ease-in-out group-hover:text-[#009940] dark:group-hover:text-[#57e07a] relative z-10'
               style={{
                 ...noSelectStyle,
                 display: '-webkit-box',
@@ -947,7 +947,7 @@ const VideoCard = memo(function VideoCard({
           {/* 副标题：年份 · 类型 */}
           {subtitleParts.length > 0 && (
             <div
-              className='mt-1 px-1 text-xs text-[#5f5f5f] dark:text-[#a8a8a8] line-clamp-1'
+              className='mt-1 px-1 text-xs text-[#5c626c] dark:text-[#9aa0ab] line-clamp-1'
               style={noSelectStyle}
               onContextMenu={preventContextMenu}
             >
@@ -961,27 +961,27 @@ const VideoCard = memo(function VideoCard({
               onContextMenu={preventContextMenu}
             >
               <span
-                className='relative inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-full border border-[#d9d9d9] dark:border-[#464646] text-[#5f5f5f] dark:text-[#a8a8a8] transition-all duration-300 ease-out overflow-hidden group-hover:border-[#00be06]/80 group-hover:text-[#00a304] dark:group-hover:text-[#57e07a] group-hover:shadow-sm group-hover:scale-105'
+                className='relative inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-full border border-[#d5d9e0] dark:border-[#464646] text-[#5c626c] dark:text-[#9aa0ab] transition-all duration-300 ease-out overflow-hidden group-hover:border-[#00b84d]/80 group-hover:text-[#009940] dark:group-hover:text-[#57e07a] group-hover:shadow-sm group-hover:scale-105'
                 style={noSelectStyle}
                 onContextMenu={preventContextMenu}
               >
                 {/* 背景渐变效果 */}
-                <span className='absolute inset-0 bg-gradient-to-r from-transparent via-[#e3f8e3]/0 to-transparent group-hover:via-[#e3f8e3]/60 dark:via-[#123a18]/0 dark:group-hover:via-[#123a18]/50 transition-all duration-300'></span>
+                <span className='absolute inset-0 bg-gradient-to-r from-transparent via-[#e6f9ef]/0 to-transparent group-hover:via-[#e6f9ef]/60 dark:via-[#172e25]/0 dark:group-hover:via-[#172e25]/50 transition-all duration-300'></span>
 
                 {/* 左侧装饰点 */}
-                <span className='relative w-1.5 h-1.5 rounded-full bg-[#8f8f8f] dark:bg-[#6e6e6e] group-hover:bg-[#00be06] dark:group-hover:bg-[#1acd50] transition-all duration-300'></span>
+                <span className='relative w-1.5 h-1.5 rounded-full bg-[#868c96] dark:bg-[#6e6e6e] group-hover:bg-[#00b84d] dark:group-hover:bg-[#00d157] transition-all duration-300'></span>
 
                 {isLiveCard && (
                   <Radio
                     size={12}
-                    className='relative inline-block transition-all duration-300 group-hover:text-[#00be06] dark:group-hover:text-[#1acd50]'
+                    className='relative inline-block transition-all duration-300 group-hover:text-[#00b84d] dark:group-hover:text-[#00d157]'
                   />
                 )}
 
                 <span className='relative font-semibold'>{source_name}</span>
 
                 {/* 右侧装饰点 */}
-                <span className='relative w-1.5 h-1.5 rounded-full bg-[#8f8f8f] dark:bg-[#6e6e6e] group-hover:bg-[#00be06] dark:group-hover:bg-[#1acd50] transition-all duration-300'></span>
+                <span className='relative w-1.5 h-1.5 rounded-full bg-[#868c96] dark:bg-[#6e6e6e] group-hover:bg-[#00b84d] dark:group-hover:bg-[#00d157] transition-all duration-300'></span>
               </span>
             </div>
           )}

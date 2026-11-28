@@ -1,6 +1,6 @@
 'use client';
 
-import { Heart, Menu as MenuIcon, Search, X } from 'lucide-react';
+import { Menu as MenuIcon, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -8,6 +8,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
+
+import { IqiyiFollowIcon } from '@/components/icons/IqiyiNavIcons';
 
 import HeaderSearchPanel from './HeaderSearchPanel';
 import Logo from './Logo';
@@ -96,7 +98,7 @@ const Header = ({
 
   return (
     <header
-      className={`fixed left-0 right-0 top-0 z-50 border-b border-[#e8e8e8] bg-[#ffffff]/92 shadow-none backdrop-blur-xl transition-all duration-300 dark:border-[#3a3a3a] dark:bg-[#0d0d0d]/92 ${
+      className={`fixed left-0 right-0 top-0 z-50 bg-[#ffffff]/92 shadow-none backdrop-blur-xl transition-all duration-300 dark:bg-[#111214]/92 ${
         theater || !effectiveLoggedIn ? '' : 'md:left-44'
       }`}
       style={{
@@ -138,14 +140,14 @@ const Header = ({
                       onClick={(e) =>
                         handleNavLinkClick(e, item.href, item.onClick)
                       }
-                      className='group relative flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-[#2c2c2c] hover:bg-[#f2f2f2] hover:text-[#111111] data-[active=true]:bg-[#e3f8e3] data-[active=true]:text-[#008602] dark:text-[#d9d9d9] dark:hover:bg-[#2a2a2a] dark:hover:text-[#f5f5f5] dark:data-[active=true]:bg-[#123a18] dark:data-[active=true]:text-[#57e07a] lg:px-2.5'
+                      className='group relative flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:bg-[#e6f9ef] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#292c33] dark:hover:text-[#f5f7fc] dark:data-[active=true]:bg-[#172e25] dark:data-[active=true]:text-[#57e07a] lg:px-2.5'
                     >
                       {/* 激活状态底部指示条 */}
                       {isActive && (
-                        <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#00a304] transition-all duration-200 dark:bg-[#1acd50]' />
+                        <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#009940] transition-all duration-200 dark:bg-[#00d157]' />
                       )}
 
-                      <div className='relative flex h-4 w-4 items-center justify-center rounded-md text-[#5f5f5f] transition-colors duration-200 group-hover:bg-[#e3f8e3]/60 group-hover:text-[#00a304] dark:text-[#a8a8a8] dark:group-hover:bg-[#123a18]/60 dark:group-hover:text-[#57e07a] dark:data-[active=true]:text-[#57e07a]'>
+                      <div className='relative flex h-4 w-4 items-center justify-center rounded-md text-[#5c626c] transition-colors duration-200 group-hover:bg-[#e6f9ef]/60 group-hover:text-[#009940] dark:text-[#9aa0ab] dark:group-hover:bg-[#172e25]/60 dark:group-hover:text-[#57e07a] dark:data-[active=true]:text-[#57e07a]'>
                         <Icon className='h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110 group-active:scale-95 lg:h-4 lg:w-4' />
                       </div>
 
@@ -155,7 +157,7 @@ const Header = ({
 
                       {/* 激活状态光晕 */}
                       {isActive && (
-                        <div className='absolute inset-0 -z-10 rounded-md bg-[#00a304] opacity-10 dark:bg-[#1acd50]' />
+                        <div className='absolute inset-0 -z-10 rounded-md bg-[#009940] opacity-10 dark:bg-[#00d157]' />
                       )}
                     </Link>
                   );
@@ -172,12 +174,12 @@ const Header = ({
                 runSearch();
               }}
               data-search-panel-root
-              className={`relative mx-auto w-full max-w-xl ${
+              className={`relative mx-auto w-full max-w-[500px] ${
                 theater ? 'hidden' : 'hidden md:block'
               }`}
             >
-              <div className='flex h-10 w-full items-center rounded-full border border-[#e8e8e8] bg-[#f5f5f5]/90 pl-4 pr-1 transition-colors focus-within:border-[#00a304]/50 dark:border-[#3a3a3a] dark:bg-[#232323]/90 dark:focus-within:border-[#1acd50]/50'>
-                <Search className='h-4 w-4 shrink-0 text-[#5f5f5f] dark:text-[#a8a8a8]' />
+              {/* 爱奇艺官网搜索框：8px 圆角 + black/40 底 + white/30 边框，按钮内嵌 white/10 区 */}
+              <div className='flex h-9 w-full items-center rounded-lg border border-white/30 bg-black/40 transition-colors focus-within:border-white/60 dark:border-white/30 dark:bg-black/40 dark:focus-within:border-white/60'>
                 <input
                   type='text'
                   value={searchQuery}
@@ -187,12 +189,13 @@ const Header = ({
                   placeholder='搜索你想看的影视内容'
                   aria-label='搜索'
                   autoComplete='off'
-                  className='min-w-0 flex-1 rounded-none border-0 bg-transparent px-2.5 text-sm text-[#111111] shadow-none outline-none placeholder:text-[#9a9a9a] focus:border-transparent focus:shadow-none focus:ring-0 dark:text-[#f5f5f5] dark:placeholder:text-[#6f6f6f]'
+                  className='min-w-0 flex-1 rounded-none border-0 bg-transparent px-3 text-sm text-[#f5f7fc] shadow-none outline-none placeholder:text-white/60 focus:border-transparent focus:shadow-none focus:ring-0 dark:text-[#f5f7fc] dark:placeholder:text-white/60'
                 />
                 <button
                   type='submit'
-                  className='h-8 shrink-0 rounded-lg bg-[#00be06] px-5 text-sm font-medium text-white transition-colors hover:bg-[#00a304] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00be06]'
+                  className='flex h-[34px] shrink-0 items-center gap-1.5 rounded-r-[7px] bg-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00b84d]'
                 >
+                  <Search className='h-4 w-4' />
                   搜索
                 </button>
               </div>
@@ -214,16 +217,17 @@ const Header = ({
               <>
                 {/* 桌面端显示收藏夹入口和用户菜单 */}
                 <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>
-                  <div className='rounded-md border border-[#e8e8e8] bg-[#f2f2f2]/70 p-1 backdrop-blur-sm dark:border-[#3a3a3a] dark:bg-[#2a2a2a]/70'>
+                  <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
                     <Link
                       href='/?tab=favorites'
                       title='收藏夹'
-                      className='flex h-8 w-8 items-center justify-center rounded text-[#5f5f5f] transition-colors hover:text-[#00a304] dark:text-[#a8a8a8] dark:hover:text-[#1acd50]'
+                      className='flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
                     >
-                      <Heart className='h-4 w-4' />
+                      {/* 爱奇艺官方「关注」图标 */}
+                      <IqiyiFollowIcon />
                     </Link>
                   </div>
-                  <div className='rounded-md border border-[#e8e8e8] bg-[#f2f2f2]/70 p-1 backdrop-blur-sm dark:border-[#3a3a3a] dark:bg-[#2a2a2a]/70'>
+                  <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
                     <UserMenu />
                   </div>
                 </div>
@@ -232,7 +236,7 @@ const Header = ({
                 <button
                   onClick={handleSearchClick}
                   aria-label='搜索'
-                  className='rounded-md border border-[#e8e8e8] p-2 text-[#5f5f5f] backdrop-blur-sm transition-all duration-300 hover:bg-[#f2f2f2] hover:text-[#111111] dark:border-[#3a3a3a] dark:text-[#a8a8a8] dark:hover:bg-[#2a2a2a] dark:hover:text-[#f5f5f5] md:hidden'
+                  className='rounded-md border border-[#e5e8ee] p-2 text-[#5c626c] backdrop-blur-sm transition-all duration-300 hover:bg-[#eef0f4] hover:text-[#111214] dark:border-[#3a3d44] dark:text-[#9aa0ab] dark:hover:bg-[#292c33] dark:hover:text-[#f5f7fc] md:hidden'
                 >
                   <Search className='h-4 w-4' />
                 </button>
@@ -240,7 +244,7 @@ const Header = ({
                 {/* 移动端汉堡菜单 */}
                 <button
                   onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                  className='rounded-md border border-[#e8e8e8] p-2 text-[#5f5f5f] backdrop-blur-sm transition-all duration-300 hover:bg-[#f2f2f2] hover:text-[#111111] dark:border-[#3a3a3a] dark:text-[#a8a8a8] dark:hover:bg-[#2a2a2a] dark:hover:text-[#f5f5f5] md:hidden'
+                  className='rounded-md border border-[#e5e8ee] p-2 text-[#5c626c] backdrop-blur-sm transition-all duration-300 hover:bg-[#eef0f4] hover:text-[#111214] dark:border-[#3a3d44] dark:text-[#9aa0ab] dark:hover:bg-[#292c33] dark:hover:text-[#f5f7fc] md:hidden'
                 >
                   {isMobileMenuOpen ? (
                     <X className='h-4 w-4 transition-transform duration-300 rotate-90' />
@@ -251,7 +255,7 @@ const Header = ({
               </>
             ) : (
               /* 访客：仅登录按钮（桌面 + 移动端） */
-              <div className='rounded-md border border-[#e8e8e8] bg-[#f2f2f2]/70 p-1 backdrop-blur-sm dark:border-[#3a3a3a] dark:bg-[#2a2a2a]/70'>
+              <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
                 <UserMenu guest={guest} />
               </div>
             )}
@@ -262,7 +266,7 @@ const Header = ({
       {/* 移动端菜单下拉 */}
       {isMobileMenuOpen && effectiveLoggedIn && (
         <div
-          className='absolute left-0 right-0 top-full border-b border-[#e8e8e8] bg-[#ffffff]/96 shadow-sm backdrop-blur-xl dark:border-[#3a3a3a] dark:bg-[#0d0d0d]/96 md:hidden'
+          className='absolute left-0 right-0 top-full bg-[#ffffff]/96 shadow-sm backdrop-blur-xl dark:bg-[#111214]/96 md:hidden'
           style={{
             backdropFilter: 'blur(20px)',
             WebkitBackdropFilter: 'blur(20px)',
@@ -281,16 +285,16 @@ const Header = ({
                     handleNavLinkClick(e, item.href, item.onClick)
                   }
                   data-active={isActive}
-                  className='group flex items-center gap-3 rounded-md px-3 py-2 text-sm text-[#2c2c2c] transition-all duration-200 hover:bg-[#f2f2f2] data-[active=true]:bg-[#e3f8e3] data-[active=true]:text-[#008602] dark:text-[#d9d9d9] dark:hover:bg-[#2a2a2a] dark:data-[active=true]:bg-[#123a18] dark:data-[active=true]:text-[#57e07a]'
+                  className='group flex items-center gap-3 rounded-md px-3 py-2 text-sm text-[#2c2c2c] transition-all duration-200 hover:bg-[#eef0f4] data-[active=true]:bg-[#e6f9ef] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#292c33] dark:data-[active=true]:bg-[#172e25] dark:data-[active=true]:text-[#57e07a]'
                 >
-                  <Icon className='h-4 w-4 text-[#5f5f5f] group-hover:text-[#00a304] data-[active=true]:text-[#00a304] dark:text-[#a8a8a8] dark:group-hover:text-[#57e07a] dark:data-[active=true]:text-[#57e07a]' />
+                  <Icon className='h-4 w-4 text-[#5c626c] group-hover:text-[#009940] data-[active=true]:text-[#009940] dark:text-[#9aa0ab] dark:group-hover:text-[#57e07a] dark:data-[active=true]:text-[#57e07a]' />
                   <span>{item.label}</span>
                 </Link>
               );
             })}
 
             {/* 移动端用户菜单 */}
-            <div className='flex items-center gap-2 border-t border-[#e8e8e8] pt-2 dark:border-[#3a3a3a]'>
+            <div className='flex items-center gap-2 pt-2'>
               <UserMenu />
             </div>
           </nav>

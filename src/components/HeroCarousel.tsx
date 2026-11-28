@@ -231,7 +231,7 @@ export default function HeroCarousel({
     return (
       <div
         // 高度与真实轮播保持一致，避免数据到达时布局跳动
-        className='mb-6 h-[220px] w-full animate-pulse rounded-xl bg-[#e8e8e8] sm:h-[300px] lg:h-[360px] dark:bg-[#2a2a2a]'
+        className='mb-6 h-[220px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:h-[360px] dark:bg-[#292c33]'
         aria-label='推荐加载中'
       />
     );
@@ -312,7 +312,7 @@ export default function HeroCarousel({
                 <div className='max-w-[68%] text-white sm:max-w-[60%]'>
                   <div className='mb-2 flex items-center gap-2'>
                     {slide.rate && (
-                      <span className='inline-flex items-center rounded bg-[#00be06] px-1.5 py-0.5 text-xs font-bold text-white'>
+                      <span className='inline-flex items-center rounded bg-[#00b84d] px-1.5 py-0.5 text-xs font-bold text-white'>
                         {slide.rate}分
                       </span>
                     )}
@@ -363,7 +363,7 @@ export default function HeroCarousel({
                         slide_kind: slide.kind,
                       });
                     }}
-                    className='mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#00be06] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#00a304] sm:mt-4 sm:px-5'
+                    className='mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#00b84d] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940] sm:mt-4 sm:px-5'
                   >
                     <Play size={16} className='fill-current' />
                     {slide.kind === 'continue' ? '继续播放' : '立即播放'}
@@ -427,7 +427,7 @@ export default function HeroCarousel({
                 onClick={() => setActiveIndex(index)}
                 className={`h-1.5 rounded-full transition-all duration-300 ${
                   index === safeActiveIndex
-                    ? 'w-6 bg-[#00be06]'
+                    ? 'w-6 bg-[#00b84d]'
                     : 'w-1.5 bg-white/50 hover:bg-white/80'
                 }`}
               />
