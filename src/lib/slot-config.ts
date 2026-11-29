@@ -513,9 +513,9 @@ export function getDebugInfo(symbols: SlotSymbol[], userCoins: number) {
 
 // 符号图片路径映射（前端专用）
 export const SYMBOL_IMAGES: Record<string, string> = {
-  j: '/slot-symbols/j.png',
-  n: '/slot-symbols/n.png',
-  t: '/slot-symbols/t.png',
+  j: '/slot-symbols/j.webp',
+  n: '/slot-symbols/n.webp',
+  t: '/slot-symbols/t.webp',
   m: '/slot-symbols/man.png',
   zft: '/slot-symbols/zft.png',
   lq: '/slot-symbols/lq.jpg',

@@ -99,7 +99,7 @@ const skipPaths = [
 
 ```bash
 # 检查图片缓存头
-curl -I http://localhost:3000/slot-symbols/j.png
+curl -I http://localhost:3000/slot-symbols/j.webp
 
 # 检查音频缓存头
 curl -I http://localhost:3000/sounds/mixkit-slot-machine-win-1928.wav
@@ -115,7 +115,7 @@ curl -I http://localhost:3000/sounds/mixkit-slot-machine-win-1928.wav
   "message": "静态资源缓存头测试结果",
   "results": [
     {
-      "url": "/slot-symbols/j.png",
+      "url": "/slot-symbols/j.webp",
       "status": 200,
       "cacheControl": "public, max-age=31536000, immutable",
       "hasCache": true
