@@ -1,0 +1,155 @@
+import {
+  type UserMenuFavoriteRecord,
+  buildUserMenuFavoriteRecords,
+} from './favorite-items';
+import { parseStorageKey } from './storage-key';
+import type { Favorite, PlayRecord } from './types';
+import {
+  buildUserMenuContinueWatchingRecords,
+  calculatePlayRecordProgress,
+} from './user-menu-continue-watching';
+import { buildPlayUrl } from './video-card-utils';
+
+/** 历史页/下拉面板共用的条目结构（爱奇艺式大横图行） */
+export interface HistoryEntry {
+  key: string;
+  title: string;
+  poster: string;
+  /** 图片右下角角标：剧集集数 / 电影剩余时长 */
+  badge: string;
+  /** 右侧灰字：观看状态（如「第2集 已看9%」） */
+  watchLabel: string;
+  /** 播放进度百分比（0-100） */
+  progress: number;
+  /** 记录保存时间戳（「今天/更早」分组） */
+  savedAt: number;
+  href: string;
+}
+
+/** 剩余观看时长 → 爱奇艺式 HH:MM:SS / MM:SS */
+export function formatRemainingClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(sec).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** 今日零点时间戳（历史记录「今天/更早」分组） */
+export function getTodayStart(): number {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
+/**
+ * 播放记录 → 历史条目（按保存时间倒序）。
+ * 复用 UserMenu 继续观看的过滤（播放超 2 分钟）与排序。
+ */
+export function buildHistoryEntries(
+  records: Record<string, PlayRecord>,
+  limit?: number,
+): HistoryEntry[] {
+  return buildUserMenuContinueWatchingRecords(records, {
+    enableProgressFilter: false,
+    minProgress: 0,
+    maxProgress: 100,
+    ...(limit ? { limit } : null),
+  })
+    .map((record) => {
+      const { source, id } = parseStorageKey(record.key) || {
+        id: '',
+        source: '',
+      };
+      const progress = calculatePlayRecordProgress(record);
+      const title = record.title || record.search_title || '';
+      const isMulti = record.total_episodes > 1;
+      const pct = Math.round(progress);
+      return {
+        key: record.key,
+        title,
+        poster: record.cover,
+        badge: isMulti
+          ? record.index >= record.total_episodes
+            ? `${record.total_episodes}集全`
+            : `共 ${record.total_episodes} 集`
+          : record.total_time > record.play_time
+            ? formatRemainingClock(record.total_time - record.play_time)
+            : '',
+        watchLabel: isMulti
+          ? `第${record.index}集 已看${pct}%`
+          : progress > 0
+            ? `已看 ${pct}%`
+            : '待观看',
+        progress,
+        savedAt: record.save_time,
+        href: buildPlayUrl({
+          from: 'playrecord',
+          source,
+          id,
+          title,
+          year: record.year,
+          doubanId: record.douban_id,
+          query: record.search_title,
+        }),
+      };
+    })
+    .filter((entry) => entry.title && entry.poster && entry.href);
+}
+
+/** 收藏 → 「在追」条目 */
+export function buildWatchingEntries(
+  favoritesData: Record<string, Favorite>,
+  limit?: number,
+): HistoryEntry[] {
+  const favorites: UserMenuFavoriteRecord[] =
+    buildUserMenuFavoriteRecords(favoritesData);
+  const trimmed = limit ? favorites.slice(0, limit) : favorites;
+  return trimmed
+    .map((favorite) => {
+      const { source, id } = parseStorageKey(favorite.key) || {
+        id: '',
+        source: '',
+      };
+      return {
+        key: favorite.key,
+        title: favorite.title,
+        poster: favorite.cover,
+        badge:
+          favorite.total_episodes > 1 ? `共 ${favorite.total_episodes} 集` : '',
+        watchLabel:
+          favorite.year ||
+          (favorite.total_episodes > 1
+            ? `共 ${favorite.total_episodes} 集`
+            : ''),
+        progress: 0,
+        savedAt: favorite.save_time,
+        href: buildPlayUrl({
+          from: 'playrecord',
+          source,
+          id,
+          title: favorite.title,
+          year: favorite.year,
+          query: favorite.search_title,
+        }),
+      };
+    })
+    .filter((entry) => entry.title && entry.poster && entry.href);
+}
+
+/** 「今天 / 更早」分组：爱奇艺历史页时间轴 */
+export function groupHistoryEntriesByRecency(entries: HistoryEntry[]): {
+  label: string;
+  entries: HistoryEntry[];
+}[] {
+  const todayStart = getTodayStart();
+  const groups = [
+    { label: '今天', entries: [] as HistoryEntry[] },
+    { label: '更早', entries: [] as HistoryEntry[] },
+  ];
+  for (const entry of entries) {
+    (entry.savedAt >= todayStart ? groups[0] : groups[1]).entries.push(entry);
+  }
+  return groups.filter((group) => group.entries.length > 0);
+}

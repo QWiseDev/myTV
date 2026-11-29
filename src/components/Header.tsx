@@ -9,8 +9,7 @@ import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
 
-import { IqiyiFollowIcon } from '@/components/icons/IqiyiNavIcons';
-
+import HeaderHistoryPanel from './HeaderHistoryPanel';
 import HeaderSearchPanel from './HeaderSearchPanel';
 import Logo from './Logo';
 import { UserMenu } from './UserMenu';
@@ -99,7 +98,7 @@ const Header = ({
   return (
     <header
       className={`fixed left-0 right-0 top-0 z-50 bg-[#ffffff]/92 shadow-none backdrop-blur-xl transition-all duration-300 dark:bg-[#111214]/92 ${
-        theater || !effectiveLoggedIn ? '' : 'md:left-44'
+        theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'
       }`}
       style={{
         backdropFilter: 'blur(18px) saturate(130%)',
@@ -174,7 +173,7 @@ const Header = ({
                 runSearch();
               }}
               data-search-panel-root
-              className={`relative mx-auto w-full max-w-[500px] ${
+              className={`relative w-full max-w-[500px] ${
                 theater ? 'hidden' : 'hidden md:block'
               }`}
             >
@@ -215,17 +214,11 @@ const Header = ({
           <div className='ml-auto flex flex-shrink-0 items-center gap-1.5 lg:gap-2'>
             {effectiveLoggedIn ? (
               <>
-                {/* 桌面端显示收藏夹入口和用户菜单 */}
+                {/* 桌面端显示历史/在追入口和用户菜单 */}
                 <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>
                   <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
-                    <Link
-                      href='/?tab=favorites'
-                      title='收藏夹'
-                      className='flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
-                    >
-                      {/* 爱奇艺官方「关注」图标 */}
-                      <IqiyiFollowIcon />
-                    </Link>
+                    {/* 爱奇艺式历史入口：hover 出历史/在追双 tab 面板 */}
+                    <HeaderHistoryPanel />
                   </div>
                   <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
                     <UserMenu />
