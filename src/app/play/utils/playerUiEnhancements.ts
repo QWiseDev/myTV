@@ -220,11 +220,13 @@ export function optimizeDanmukuControlsCSS(): Cleanup {
       pointer-events: none !important;
     }
 
-    /* 底栏自动隐藏或锁屏时禁用配置按钮事件，避免透明底栏下误触展开隐形面板 */
+    /* 底栏自动隐藏或锁屏时禁用配置与音量按钮事件，避免透明底栏下误触展开隐形面板 */
     .art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-config,
     .art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-style,
+    .art-video-player:not(.art-control-show):not(.art-hover) .art-control-volume,
     .art-video-player.art-lock .artplayer-plugin-danmuku .apd-config,
-    .art-video-player.art-lock .artplayer-plugin-danmuku .apd-style {
+    .art-video-player.art-lock .artplayer-plugin-danmuku .apd-style,
+    .art-video-player.art-lock .art-control-volume {
       pointer-events: none !important;
     }
 
@@ -344,11 +346,13 @@ export function fixDanmakuProgressConflict(
           z-index: 1000 !important;
         }
 
-        /* 拖拽进度条期间彻底屏蔽弹幕配置面板，避免误触 */
+        /* 拖拽进度条期间彻底屏蔽弹幕配置面板与音量面板，避免误触 */
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel,
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel *,
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel,
-        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel * {
+        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel *,
+        .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel,
+        .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel * {
           opacity: 0 !important;
           pointer-events: none !important;
           visibility: hidden !important;

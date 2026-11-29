@@ -90,6 +90,9 @@ describe('playerUiEnhancements', () => {
     expect(css).toContain(
       '.art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-config',
     );
+    expect(css).toContain(
+      '.art-video-player:not(.art-control-show):not(.art-hover) .art-control-volume',
+    );
     expect(css).not.toMatch(
       /\.art-video-player\.art-fullscreen\s+\.artplayer-plugin-danmuku\s+\.apd-config-panel\s+\*/,
     );
@@ -111,6 +114,7 @@ describe('playerUiEnhancements', () => {
     expect(configBtn.style.pointerEvents).toBe('');
     expect(css).not.toContain('.apd-config-panel .apd-mode');
     expect(css).not.toContain('.apd-config-panel .apd-slider');
+    expect(css).toContain('.art-control-volume .art-volume-panel');
 
     cleanup();
   });

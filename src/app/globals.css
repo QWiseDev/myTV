@@ -276,41 +276,76 @@ html:not(.dark)::view-transition-new(root) {
   }
 }
 
-/* 修复音量控制hover区域 - 精确控制触发范围 */
+/* 修复音量控制hover区域：不向上延伸覆盖进度条，且仅在底栏可见非拖拽态允许展开 */
 @media (hover: hover) {
   .art-control-volume {
     position: relative !important;
-    padding: 3px; /* 和弹幕按钮一样的hover区域 */
   }
 
-  /* 缩小hover检测区域，只稍微扩展到面板方向 */
-  .art-control-volume::before {
-    content: '';
-    position: absolute;
-    top: -20px; /* 只扩展20px，避免过早触发 */
-    left: -5px;
-    right: -5px;
-    bottom: -3px;
-    z-index: -1;
-    pointer-events: auto;
+  /* 音量面板默认严格不可见且立即禁止事件穿透，避免未展开或移开后拦截进度条点击 */
+  .art-control-volume .art-volume-panel {
+    opacity: 0;
+    pointer-events: none !important;
+    visibility: hidden !important;
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease !important;
   }
 
-  /* 按钮或面板hover时都显示音量面板 */
-  .art-control-volume:hover .art-volume-panel,
-  .art-volume-panel:hover {
+  .art-control-volume .art-volume-panel * {
+    pointer-events: none !important;
+  }
+
+  /* 仅在底栏可见且未拖拽进度条/未锁屏时，hover 音量按钮或音量面板才展开 */
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume:hover
+    .art-volume-panel,
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume
+    .art-volume-panel:hover,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume:hover
+    .art-volume-panel,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume
+    .art-volume-panel:hover {
     opacity: 1 !important;
     transform: translateY(0) !important;
     pointer-events: auto !important;
+    visibility: visible !important;
     transition:
-      opacity 0.15s ease 0.1s,
-      transform 0.15s ease 0.1s !important; /* 0.1s显示延迟 */
+      opacity 0.15s ease,
+      transform 0.15s ease !important;
   }
 
-  /* 音量面板默认隐藏状态，和弹幕一样的延迟 */
-  .art-volume-panel {
-    transition:
-      opacity 0.15s ease 0.3s,
-      transform 0.15s ease 0.3s !important; /* 0.3s隐藏延迟 */
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume:hover
+    .art-volume-panel
+    *,
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume
+    .art-volume-panel:hover
+    *,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume:hover
+    .art-volume-panel
+    *,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .art-control-volume
+    .art-volume-panel:hover
+    * {
+    pointer-events: auto !important;
+  }
+
+  .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel,
+  .art-video-player[data-dragging='true']
+    .art-control-volume
+    .art-volume-panel
+    * {
+    opacity: 0 !important;
+    pointer-events: none !important;
+    visibility: hidden !important;
+    transition: none !important;
   }
 }
 
