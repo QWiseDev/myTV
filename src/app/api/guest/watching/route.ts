@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { resolveRequestUser } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import {
   buildGuestWatchingField,
   GUEST_VISITOR_ID_REGEX,
@@ -49,6 +50,10 @@ export async function POST(request: NextRequest) {
         { status: 200, headers: NO_CACHE_HEADERS },
       );
     }
+
+    // 访客心跳：管理页关闭「访客访问」后不再收集
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
 
     const ip = getClientIp(request);
     const rate = consumeRateLimit(

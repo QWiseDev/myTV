@@ -519,6 +519,20 @@ export async function configSelfCheck(
     };
   }
 
+  // 确保访客模式配置有默认值（缺省 = 开启访客访问 + 使用默认访客源集合，与历史行为一致）
+  if (!adminConfig.GuestConfig) {
+    adminConfig.GuestConfig = {
+      enabled: true,
+      sources: [],
+    };
+  }
+  if (typeof adminConfig.GuestConfig.enabled !== 'boolean') {
+    adminConfig.GuestConfig.enabled = true;
+  }
+  if (!Array.isArray(adminConfig.GuestConfig.sources)) {
+    adminConfig.GuestConfig.sources = [];
+  }
+
   // 站长变更自检
   const ownerUser = process.env.USERNAME;
 

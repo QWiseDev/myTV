@@ -17,9 +17,16 @@ export async function GET(_request: NextRequest) {
     DoubanImageProxy: config.SiteConfig.DoubanImageProxy,
     DisableYellowFilter: config.SiteConfig.DisableYellowFilter,
     FluidSearch: config.SiteConfig.FluidSearch,
+    // 访客访问开关：登录/注册页据此显隐「游客访问」入口
+    GuestEnabled: config.GuestConfig?.enabled !== false,
     StorageType: process.env.NEXT_PUBLIC_STORAGE_TYPE || 'redis',
     Version: CURRENT_VERSION,
   };
 
-  return NextResponse.json(result);
+  return NextResponse.json(result, {
+    headers: {
+      // 配置可被管理员随时修改（如访客开关），禁止缓存避免登录页入口显隐滞后
+      'Cache-Control': 'no-store',
+    },
+  });
 }

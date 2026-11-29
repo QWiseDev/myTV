@@ -7,7 +7,11 @@ import {
   getAvailableApiSites,
 } from '@/lib/config';
 import { getGuestHomeAggregatedRows } from '@/lib/guest-home.server';
-import { checkGuestRateLimit, getGuestSources } from '@/lib/guest-source';
+import {
+  checkGuestRateLimit,
+  getGuestSources,
+  requireGuestAccessOrResponse,
+} from '@/lib/guest-source';
 import {
   fetchSourceVideoList,
   readAllCachedSourceCategories,
@@ -143,7 +147,9 @@ export async function GET(request: NextRequest) {
     const user = await resolveRequestUser(request);
 
     if (!user) {
-      // 访客：仅返回访客源集合，缺失时返回空列表
+      // 访客：访客访问关闭时直接 401；开启时仅返回访客源集合，缺失时返回空列表
+      const guestDenied = await requireGuestAccessOrResponse(null);
+      if (guestDenied) return guestDenied;
       const rateLimited = checkGuestRateLimit(request, 'sites');
       if (rateLimited) return rateLimited;
 

@@ -16,6 +16,8 @@ jest.mock('@/lib/guest-source', () => ({
   checkGuestRateLimit: (...args: unknown[]) => mockCheckGuestRateLimit(...args),
   isSourceAllowedForRequest: (...args: unknown[]) =>
     mockIsSourceAllowedForRequest(...args),
+  // 访客访问开关不参与本用例，守卫直接放行
+  requireGuestAccessOrResponse: async () => null,
 }));
 
 jest.mock('@/lib/source-browser.server', () => ({

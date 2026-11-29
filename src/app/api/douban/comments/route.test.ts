@@ -1,7 +1,16 @@
 /** @jest-environment node */
 
+import type { NextRequest } from 'next/server';
+
 const mockFetch = jest.fn();
+jest.mock('@/lib/auth', () => ({
+  resolveRequestUser: async () => null,
+}));
 jest.mock('@/lib/config', () => ({ getCacheTime: async () => 300 }));
+jest.mock('@/lib/guest-source', () => ({
+  // 访客访问开关不参与本用例，守卫直接放行
+  requireGuestAccessOrResponse: async () => null,
+}));
 jest.mock('@/lib/douban-anti-crawler', () => ({
   fetchDoubanWithVerification: mockFetch,
 }));
@@ -37,7 +46,9 @@ it.each([
   'id=1&sort=invalid',
 ])('拒绝非法短评参数 %s', async (query) => {
   const response = await GET(
-    new Request(`http://localhost/api/douban/comments?${query}`),
+    new Request(
+      `http://localhost/api/douban/comments?${query}`,
+    ) as unknown as NextRequest,
   );
   expect(response.status).toBe(400);
   expect(mockFetch).not.toHaveBeenCalled();

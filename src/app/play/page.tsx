@@ -1,4 +1,11 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+
+import {
+  buildPathWithQuery,
+  shouldRedirectGuestToLogin,
+} from '@/lib/guest-access.server';
 
 import PlayPage from './PlayPageClient';
 
@@ -18,6 +25,19 @@ export async function generateMetadata({
   };
 }
 
-export default function PlayPageRoute() {
+export default async function PlayPageRoute({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const [headerList, params] = await Promise.all([headers(), searchParams]);
+
+  // 未登录（或登录态失效/被封禁/已吊销）且管理页关闭「访客访问」时，重定向到登录页（回跳保留完整查询）
+  if (await shouldRedirectGuestToLogin(headerList.get('cookie'))) {
+    redirect(
+      `/login?redirect=${encodeURIComponent(buildPathWithQuery('/play', params))}`,
+    );
+  }
+
   return <PlayPage />;
 }

@@ -4,6 +4,7 @@ import { resolveRequestUser } from '@/lib/auth';
 import { getDetailFromApi } from '@/lib/downstream';
 import {
   checkGuestRateLimit,
+  requireGuestAccessOrResponse,
   resolveAllowedSourceForRequest,
 } from '@/lib/guest-source';
 
@@ -24,6 +25,8 @@ function withAdultFlag(data: unknown, isAdult: boolean): unknown {
 export async function GET(request: NextRequest) {
   const user = await resolveRequestUser(request);
   if (!user) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
     const rateLimited = checkGuestRateLimit(request, 'detail');
     if (rateLimited) return rateLimited;
   }

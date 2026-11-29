@@ -14,7 +14,10 @@ import type {
   KlmResolvedEpisode,
   PlatformUrl,
 } from '@/lib/danmu/types';
-import { checkGuestRateLimit } from '@/lib/guest-source';
+import {
+  checkGuestRateLimit,
+  requireGuestAccessOrResponse,
+} from '@/lib/guest-source';
 
 // danmu_api 按「标题+年份+集数」匹配到剧集时的统一响应结构
 function klmEpisodeResponse(result: {
@@ -39,6 +42,8 @@ function klmEpisodeResponse(result: {
 export async function GET(request: NextRequest) {
   const user = await resolveRequestUser(request);
   if (!user) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
     const rateLimited = checkGuestRateLimit(request, 'danmu-external');
     if (rateLimited) return rateLimited;
   }

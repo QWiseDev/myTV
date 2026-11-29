@@ -4,13 +4,15 @@ import {
   type ApiSite,
   getAdultApiSites,
   getAvailableApiSites,
+  getConfig,
 } from '@/lib/config';
 
 import { consumeRateLimit, getClientIp } from './rate-limit';
 
 /**
- * 访客模式限定源集合：未登录用户仅允许浏览与播放这些源（顺序即优先级）。
- * 默认四个精选综合源，可用环境变量 GUEST_SOURCE_KEYS（逗号分隔）覆盖。
+ * 访客模式限定源集合的默认值：未登录用户仅允许浏览与播放这些源（顺序即优先级）。
+ * 管理页「访客模式」可覆盖此集合（AdminConfig.GuestConfig.sources），
+ * 未配置时回退到环境变量 GUEST_SOURCE_KEYS（逗号分隔）或内置四个精选综合源。
  */
 export const GUEST_SOURCE_KEYS: string[] = (
   process.env.GUEST_SOURCE_KEYS ||
@@ -20,12 +22,53 @@ export const GUEST_SOURCE_KEYS: string[] = (
   .map((key) => key.trim())
   .filter(Boolean);
 
-/** 查询全部可用访客源（须未禁用），按配置顺序返回 */
+export interface GuestConfig {
+  enabled: boolean;
+  sources: string[];
+}
+
+const GUEST_CONFIG_DEFAULT: GuestConfig = {
+  enabled: true,
+  sources: [],
+};
+
+/**
+ * 读取管理页「访客模式」配置（带默认值）：
+ * enabled 缺省视为 true、sources 为空回退默认集合，保证旧配置行为不变；
+ * 配置读取失败时按开启处理，避免数据库抖动导致全站访客被锁死。
+ */
+export async function getGuestConfig(): Promise<GuestConfig> {
+  try {
+    const config = await getConfig();
+    const cfg = config.GuestConfig;
+    return {
+      enabled: cfg?.enabled !== false,
+      sources: Array.isArray(cfg?.sources)
+        ? cfg.sources.filter((key) => typeof key === 'string' && key.trim())
+        : [],
+    };
+  } catch (e) {
+    console.error('[GUEST] 读取访客配置失败，按默认开启处理:', e);
+    return { ...GUEST_CONFIG_DEFAULT, sources: [] };
+  }
+}
+
+/** 访客访问是否开启（管理页可关闭；关闭后未登录用户一律引导登录） */
+export async function isGuestModeEnabled(): Promise<boolean> {
+  return (await getGuestConfig()).enabled;
+}
+
+/** 查询全部可用访客源（须未禁用），按管理页配置（顺序=优先级）或默认集合返回 */
 export async function getGuestSources(): Promise<ApiSite[]> {
+  const guestConfig = await getGuestConfig();
+  if (!guestConfig.enabled) return [];
+
+  const keys =
+    guestConfig.sources.length > 0 ? guestConfig.sources : GUEST_SOURCE_KEYS;
   const sites = await getAvailableApiSites();
-  return GUEST_SOURCE_KEYS.map((key) =>
-    sites.find((site) => site.key === key),
-  ).filter((site): site is ApiSite => Boolean(site));
+  return keys
+    .map((key) => sites.find((site) => site.key === key))
+    .filter((site): site is ApiSite => Boolean(site));
 }
 
 /** 查询首个可用访客源（优先级最高者） */
@@ -98,5 +141,21 @@ export function checkGuestRateLimit(
       status: 429,
       headers: { 'Retry-After': String(result.retryAfterSeconds) },
     },
+  );
+}
+
+/**
+ * 访客访问守卫：访客模式下放行（返回 null）；
+ * 访客模式已关闭时，未登录请求返回 401（客户端 fetchWithAuth 收到 401 自动跳登录）。
+ * 登录用户始终放行。
+ */
+export async function requireGuestAccessOrResponse(
+  username: string | null | undefined,
+): Promise<NextResponse | null> {
+  if (username) return null;
+  if (await isGuestModeEnabled()) return null;
+  return NextResponse.json(
+    { error: '访客访问已关闭，请登录后使用' },
+    { status: 401, headers: { 'Cache-Control': 'no-store' } },
   );
 }

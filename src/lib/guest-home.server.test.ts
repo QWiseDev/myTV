@@ -241,6 +241,15 @@ describe('guest-home.server 多源聚合', () => {
     expect(mockReadCachedSourceCategories).not.toHaveBeenCalled();
   });
 
+  it('访客模式关闭（访客源为空）时聚合直接返回空行，不回源也不写缓存', async () => {
+    mockGetGuestSources.mockResolvedValue([]);
+
+    await expect(aggregateGuestHomeRows()).resolves.toEqual([]);
+    expect(mockReadCachedSourceCategories).not.toHaveBeenCalled();
+    expect(mockFetchSourceVideoList).not.toHaveBeenCalled();
+    expect(mockDbSetCache).not.toHaveBeenCalled();
+  });
+
   it('聚合缓存读取停滞时按软超时返回，不阻塞 SSR', async () => {
     jest.useFakeTimers();
     mockDbGetCache.mockReturnValue(new Promise(() => undefined));

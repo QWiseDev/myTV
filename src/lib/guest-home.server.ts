@@ -174,6 +174,8 @@ async function prewarmGuestHomeHeroBackdrops(
 export async function aggregateGuestHomeRows(options?: {
   heroPrewarmTimeoutMs?: number;
 }): Promise<GuestHomeCategoryRow[]> {
+  // 访客模式关闭（或访客源集合为空）时 getGuestSources() 返回空：
+  // 此处直接跳过上游拉取与缓存写入，cron 每小时聚合与 ?only=guest-home-rows 手动触发也随之跳过
   const sources = await getGuestSources();
   const usable = sources.filter((s) => s.api?.trim());
   if (usable.length === 0) return [];

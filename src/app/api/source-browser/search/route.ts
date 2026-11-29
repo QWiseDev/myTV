@@ -5,6 +5,7 @@ import { API_CONFIG } from '@/lib/config';
 import {
   checkGuestRateLimit,
   isSourceAllowedForRequest,
+  requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
 
 export const runtime = 'nodejs';
@@ -13,6 +14,8 @@ export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   const user = await resolveRequestUser(request);
   if (!user) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
     const rateLimited = checkGuestRateLimit(request, 'search');
     if (rateLimited) return rateLimited;
   }

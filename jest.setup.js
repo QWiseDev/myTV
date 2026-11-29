@@ -41,6 +41,16 @@ if (
   });
 }
 
+// jsdom 沙箱没有 fetch：Header 首页热词等组件会在 effect 中直接调用 fetch，
+// 这里给一个安全的默认实现（返回 ok:false 的空响应，调用方按失败分支处理），
+// 需要断言请求行为的用例应自行 mock fetch 覆盖
+if (typeof window !== 'undefined' && typeof window.fetch !== 'function') {
+  window.fetch = () =>
+    Promise.resolve(
+      new Response(null, { status: 204, headers: { 'X-Jest-Stubs': '1' } }),
+    );
+}
+
 // jsdom 未实现 matchMedia（LoginModal 用它区分桌面/触屏的自动聚焦行为）。
 // 宿主 realm 的 matchMedia 在 node 环境同样不存在，这里给一个恒为 false 的最小实现：
 // 测试默认走"触屏不聚焦"分支，需要断言 focus 行为的用例可自行覆盖。

@@ -1,7 +1,9 @@
 import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 
-import { getAuthInfoFromCookieHeader, verifyAuthInfo } from '@/lib/auth';
+import { resolveAuthenticatedUserFromCookieHeader } from '@/lib/guest-access.server';
 import { getServerInitialGuestHomeData } from '@/lib/guest-home.server';
+import { isGuestModeEnabled } from '@/lib/guest-source';
 import {
   getServerInitialHomeData,
   getServerInitialPlaybackData,
@@ -10,52 +12,11 @@ import {
   EMPTY_HOME_DATA,
   EMPTY_INITIAL_PLAYBACK_DATA,
 } from '@/lib/home-data-types';
-import {
-  resolveUserAccess,
-  SessionRevokedError,
-  UserBannedError,
-  UserNotFoundError,
-} from '@/lib/user-access';
 
 import GuestHome from '@/components/GuestHome';
 import HomeClient from '@/components/HomeClient';
 
 export const dynamic = 'force-dynamic';
-
-/**
- * SSR 判断登录态：
- * 1. 解析 user_auth（或旧名 auth）cookie 并严格验证 HMAC 签名与有效期；
- * 2. 联动 resolveUserAccess 检查用户是否已删除、封禁或改密吊销；
- * 伪造、篡改、过期、封禁或吊销会话一律按访客渲染（GuestHome 会同步清理残留 cookie）。
- */
-async function resolveAuthenticatedUser(
-  cookieHeader: string | null,
-): Promise<{ username: string } | null> {
-  const authInfo = getAuthInfoFromCookieHeader(cookieHeader);
-  if (!authInfo) {
-    return null;
-  }
-
-  const verified = await verifyAuthInfo(authInfo, process.env.PASSWORD);
-  if (!verified) {
-    return null;
-  }
-
-  try {
-    await resolveUserAccess(verified.username, verified.timestamp);
-  } catch (error) {
-    if (
-      error instanceof UserNotFoundError ||
-      error instanceof UserBannedError ||
-      error instanceof SessionRevokedError
-    ) {
-      return null;
-    }
-    console.warn('首页 SSR 校验用户状态异常，沿用签名结果:', error);
-  }
-
-  return { username: verified.username };
-}
 
 async function loadInitialHomeData(cookieHeader: string | null) {
   try {
@@ -91,7 +52,14 @@ async function loadInitialGuestData() {
 export default async function Home() {
   const headerList = await headers();
   const cookieHeader = headerList.get('cookie');
-  const authenticatedUser = await resolveAuthenticatedUser(cookieHeader);
+
+  const authenticatedUser =
+    await resolveAuthenticatedUserFromCookieHeader(cookieHeader);
+
+  // 未登录（或登录态失效/被封禁/已吊销）且管理页关闭「访客访问」时，重定向到登录页
+  if (!authenticatedUser && !(await isGuestModeEnabled())) {
+    redirect('/login');
+  }
 
   if (!authenticatedUser) {
     const initialGuestData = await loadInitialGuestData();

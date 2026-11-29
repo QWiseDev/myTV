@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { resolveRequestUser } from '@/lib/auth';
 import { getGuestHomeAggregatedRows } from '@/lib/guest-home.server';
-import { checkGuestRateLimit } from '@/lib/guest-source';
+import {
+  checkGuestRateLimit,
+  requireGuestAccessOrResponse,
+} from '@/lib/guest-source';
 import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
 export const runtime = 'nodejs';
@@ -15,6 +18,8 @@ export async function GET(request: NextRequest) {
   try {
     const user = await resolveRequestUser(request);
     if (!user) {
+      const guestDenied = await requireGuestAccessOrResponse(null);
+      if (guestDenied) return guestDenied;
       const rateLimited = checkGuestRateLimit(request, 'guest-home');
       if (rateLimited) return rateLimited;
     }

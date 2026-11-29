@@ -110,6 +110,10 @@ export interface AdminConfig {
   DanmuConfig?: {
     apiBaseUrl: string; // 弹幕 API 服务地址
   };
+  GuestConfig?: {
+    enabled: boolean; // 是否开启访客访问（未登录可浏览首页/播放/搜索），缺省视为 true
+    sources: string[]; // 访客源 key 列表（顺序=优先级）；为空时回退默认访客源集合
+  };
   TVBoxSecurityConfig?: {
     enableAuth: boolean; // 是否启用Token验证
     token: string; // 访问Token

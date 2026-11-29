@@ -3,6 +3,7 @@
 import {
   AlertCircle,
   CheckCircle,
+  Compass,
   Lock,
   MessageSquare,
   Send,
@@ -10,8 +11,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 
 import { useSite } from '@/components/SiteProvider';
 
@@ -30,7 +32,24 @@ function LoginPageClient() {
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const [feedbackSuccess, setFeedbackSuccess] = useState(false);
 
+  // 访客访问开关：管理页开启时显示「游客访问」入口（默认 false 防关闭态误显示）
+  const [guestEnabled, setGuestEnabled] = useState(false);
+
   const { siteName } = useSite();
+
+  // 登录前可访问（middleware 白名单），据此显隐游客入口
+  useEffect(() => {
+    const fetchGuestEnabled = async () => {
+      try {
+        const res = await fetch('/api/server-config');
+        const data = await res.json();
+        setGuestEnabled(data.GuestEnabled === true);
+      } catch {
+        /* 获取失败不显示游客入口 */
+      }
+    };
+    fetchGuestEnabled();
+  }, []);
 
   /**
    * iOS 钥匙串/QuickType 自动填充可能不派发 React 能捕获的 input 事件，
@@ -227,6 +246,17 @@ function LoginPageClient() {
                 →
               </span>
             </a>
+
+            {/* 游客访问入口：仅管理页开启访客访问时显示 */}
+            {guestEnabled && (
+              <Link
+                href='/'
+                className='group flex items-center justify-center gap-2 w-full mt-3 px-6 py-2.5 rounded-lg text-[#9aa0ab] text-sm font-medium hover:text-[#00b84d] transition-colors'
+              >
+                <Compass className='w-4 h-4' />
+                <span>游客访问，随便逛逛</span>
+              </Link>
+            )}
           </div>
         </form>
       </div>

@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { resolveRequestUser } from '@/lib/auth';
-import { checkGuestRateLimit } from '@/lib/guest-source';
+import {
+  checkGuestRateLimit,
+  requireGuestAccessOrResponse,
+} from '@/lib/guest-source';
 import { resolveHeroInfoByTitle } from '@/lib/hero-info.server';
 
 const MAX_TITLES = 8;
@@ -17,6 +20,8 @@ export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   const user = await resolveRequestUser(request);
   if (!user) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
     const rateLimited = checkGuestRateLimit(request, 'tmdb-hero');
     if (rateLimited) return rateLimited;
   }

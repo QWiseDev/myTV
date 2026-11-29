@@ -4,6 +4,7 @@ import { resolveRequestUser } from '@/lib/auth';
 import {
   checkGuestRateLimit,
   isSourceAllowedForRequest,
+  requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
 import { readCachedSourceCategories } from '@/lib/source-browser.server';
 import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
@@ -16,6 +17,8 @@ export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   const user = await resolveRequestUser(request);
   if (!user) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
     const rateLimited = checkGuestRateLimit(request, 'categories');
     if (rateLimited) return rateLimited;
   }

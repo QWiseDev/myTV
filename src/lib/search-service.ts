@@ -9,7 +9,11 @@ import {
   getAvailableApiSites,
 } from '@/lib/config';
 import { probeSiteSearchHealth, searchFromApi } from '@/lib/downstream';
-import { checkGuestRateLimit, getGuestSources } from '@/lib/guest-source';
+import {
+  checkGuestRateLimit,
+  getGuestSources,
+  requireGuestAccessOrResponse,
+} from '@/lib/guest-source';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
   filterExactSourceMatches,
@@ -74,13 +78,15 @@ export function normalizeSearchQuery(raw: string | null | undefined): string {
 
 /**
  * 统一搜索接口鉴权（合并 requireUser 与账号封禁/吊销校验）：
- * 未登录访客经访客限速后放行（username=null），源范围限定为访客源集合。
+ * 未登录访客经访客访问守卫（管理页可关闭）与访客限速后放行（username=null），源范围限定为访客源集合。
  */
 export async function authenticateSearchRequest(
   request: NextRequest,
 ): Promise<SearchAuthResult> {
   const auth = await requireUser(request);
   if (!auth.authInfo) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return { response: guestDenied };
     const rateLimited = checkGuestRateLimit(request, 'search');
     if (rateLimited) return { response: rateLimited };
     return { username: null };

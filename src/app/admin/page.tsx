@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
+  DoorOpen,
   FileText,
   FolderOpen,
   MessageSquare,
@@ -109,6 +110,14 @@ const SiteConfigPanel = dynamic(() => import('./_components/SiteConfigPanel'), {
   ssr: false,
 });
 
+const GuestConfigPanel = dynamic(
+  () => import('./_components/GuestConfigPanel'),
+  {
+    loading: () => <SectionSkeleton />,
+    ssr: false,
+  },
+);
+
 const CustomAdFilterConfigPanel = dynamic(
   () => import('./_components/CustomAdFilterConfigPanel'),
   { loading: () => <SectionSkeleton />, ssr: false },
@@ -184,6 +193,7 @@ function AdminPageClient() {
     sourceTest: false,
     liveSource: false,
     siteConfig: false,
+    guestConfig: false,
     customAdFilter: false,
     categoryConfig: false,
     netdiskConfig: false,
@@ -340,6 +350,21 @@ function AdminPageClient() {
             onToggle={() => toggleTab('siteConfig')}
           >
             <SiteConfigPanel config={config} refreshConfig={fetchConfig} />
+          </CollapsibleTab>
+
+          {/* 访客模式配置标签 */}
+          <CollapsibleTab
+            title='访客模式'
+            icon={
+              <DoorOpen
+                className='text-gray-600 dark:text-gray-400'
+                size={20}
+              />
+            }
+            isExpanded={expandedTabs.guestConfig}
+            onToggle={() => toggleTab('guestConfig')}
+          >
+            <GuestConfigPanel config={config} refreshConfig={fetchConfig} />
           </CollapsibleTab>
 
           <CollapsibleTab

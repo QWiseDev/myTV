@@ -1,10 +1,19 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
+import { resolveRequestUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 
 export const runtime = 'nodejs';
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   try {
+    // 访客访问关闭时拒绝未登录请求（登录用户不受影响）
+    const user = await resolveRequestUser(request);
+    if (!user) {
+      const guestDenied = await requireGuestAccessOrResponse(null);
+      if (guestDenied) return guestDenied;
+    }
+
     const config = await getConfig();
     const { searchParams } = new URL(request.url);
     const full = searchParams.get('full') === 'true';

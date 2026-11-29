@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { normalizeDanmakuComments } from '@/lib/danmaku';
+import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
@@ -38,6 +39,8 @@ export async function GET(request: Request) {
       ? await resolveRequestUser(request as NextRequest)
       : null;
   if (!user) {
+    const guestDenied = await requireGuestAccessOrResponse(null);
+    if (guestDenied) return guestDenied;
     const rate = consumeRateLimit(
       `guest:danmaku:${extractClientIp(request)}`,
       60,

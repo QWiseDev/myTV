@@ -6,9 +6,21 @@ const mockGetServerInitialHomeData = jest.fn();
 const mockGetServerInitialPlaybackData = jest.fn();
 const mockGetServerInitialGuestHomeData = jest.fn();
 const mockResolveUserAccess = jest.fn();
+const mockIsGuestModeEnabled = jest.fn();
+const mockRedirect = jest.fn();
 
 jest.mock('next/headers', () => ({
   headers: () => mockHeaders(),
+}));
+
+// page.tsx 调用 redirect() 停止渲染；真实现依赖请求作用域，测试里以可断言的抛错替代
+jest.mock('next/navigation', () => ({
+  redirect: (...args: unknown[]) => mockRedirect(...args),
+}));
+
+// 访客访问开关是 guest-access.server 的唯一 guest-source 依赖，mock 掉避免拉起真实 db 链
+jest.mock('@/lib/guest-source', () => ({
+  isGuestModeEnabled: (...args: unknown[]) => mockIsGuestModeEnabled(...args),
 }));
 
 jest.mock('@/lib/home-data.server', () => ({
@@ -128,6 +140,10 @@ describe('Home page initial data', () => {
       .mockResolvedValue(initialPlaybackData);
     mockGetServerInitialGuestHomeData.mockReset().mockResolvedValue(undefined);
     mockResolveUserAccess.mockReset().mockResolvedValue({ role: 'user' });
+    mockIsGuestModeEnabled.mockReset().mockResolvedValue(true);
+    mockRedirect.mockReset().mockImplementation((url: string) => {
+      throw new Error(`NEXT_REDIRECT: ${url}`);
+    });
   });
 
   it('renders GuestHome with SSR preloaded guest data for requests without a cookie', async () => {
@@ -216,6 +232,27 @@ describe('Home page initial data', () => {
     mockResolveUserAccess.mockRejectedValueOnce(new SessionRevokedError());
     const revokedElement = await getRenderedComponents();
     expect(revokedElement.type).toBe(GuestHome);
+  });
+
+  it('redirects to login when the user is a guest and guest access is disabled', async () => {
+    mockHeaders.mockReturnValue({ get: () => null });
+    mockIsGuestModeEnabled.mockResolvedValue(false);
+
+    await expect(getRenderedComponents()).rejects.toThrow('NEXT_REDIRECT');
+    expect(mockRedirect).toHaveBeenCalledWith('/login');
+    // 守卫在数据预取之前生效，不浪费访客首屏数据拉取
+    expect(mockGetServerInitialGuestHomeData).not.toHaveBeenCalled();
+    expect(mockGetServerInitialHomeData).not.toHaveBeenCalled();
+  });
+
+  it('redirects banned users to login when guest access is disabled', async () => {
+    const cookieHeader = await createSignedLoginCookieHeader();
+    mockHeaders.mockReturnValue({ get: () => cookieHeader });
+    mockResolveUserAccess.mockRejectedValueOnce(new UserBannedError());
+    mockIsGuestModeEnabled.mockResolvedValue(false);
+
+    await expect(getRenderedComponents()).rejects.toThrow('NEXT_REDIRECT');
+    expect(mockRedirect).toHaveBeenCalledWith('/login');
   });
 
   it('preloads home data and playback data in parallel for authenticated requests', async () => {

@@ -2,11 +2,13 @@
  * @jest-environment node
  */
 
+const mockGetConfig = jest.fn();
 const mockGetAvailableApiSites = jest.fn();
 const mockGetAdultApiSites = jest.fn();
 
 jest.mock('@/lib/config', () => ({
   // 惰性引用：jest.mock 工厂在模块初始化阶段执行，须等测试体运行时才能拿到 mock 实例
+  getConfig: (...args: unknown[]) => mockGetConfig(...args),
   getAvailableApiSites: (...args: unknown[]) =>
     mockGetAvailableApiSites(...args),
   getAdultApiSites: (...args: unknown[]) => mockGetAdultApiSites(...args),
@@ -14,9 +16,11 @@ jest.mock('@/lib/config', () => ({
 
 import {
   checkGuestRateLimit,
+  getGuestConfig,
   getGuestSources,
   getPrimaryGuestSource,
   isSourceAllowedForRequest,
+  requireGuestAccessOrResponse,
   resolveAllowedSourceForRequest,
 } from './guest-source';
 
@@ -58,9 +62,44 @@ const makeRequest = (ip = '1.2.3.4') =>
 
 describe('guest-source（多访客源）', () => {
   beforeEach(() => {
+    mockGetConfig.mockReset();
+    // 默认无 GuestConfig（旧配置）：enabled 缺省视为 true，sources 缺省回退默认集合
+    mockGetConfig.mockResolvedValue({});
     mockGetAvailableApiSites.mockReset();
     mockGetAdultApiSites.mockReset();
     mockGetAdultApiSites.mockResolvedValue([]);
+  });
+
+  describe('getGuestConfig', () => {
+    it('配置缺省时回退默认值（开启 + 空源集合）', async () => {
+      await expect(getGuestConfig()).resolves.toEqual({
+        enabled: true,
+        sources: [],
+      });
+    });
+
+    it('读取管理页配置并过滤非法 key', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: {
+          enabled: true,
+          sources: ['mtzy.me', '', '  ', 'bfzy.tv', 123 as unknown as string],
+        },
+      });
+
+      await expect(getGuestConfig()).resolves.toEqual({
+        enabled: true,
+        sources: ['mtzy.me', 'bfzy.tv'],
+      });
+    });
+
+    it('getConfig 抛错时按默认开启处理，避免整站访客被锁死', async () => {
+      mockGetConfig.mockRejectedValue(new Error('redis down'));
+
+      await expect(getGuestConfig()).resolves.toEqual({
+        enabled: true,
+        sources: [],
+      });
+    });
   });
 
   describe('getGuestSources', () => {
@@ -93,6 +132,61 @@ describe('guest-source（多访客源）', () => {
       await expect(getPrimaryGuestSource()).resolves.toEqual(MTZY_SITE);
       mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE]);
       await expect(getPrimaryGuestSource()).resolves.toBeNull();
+    });
+
+    it('管理页配置的访客源集合覆盖默认值', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: { enabled: true, sources: ['bfzy.tv', 'other'] },
+      });
+      mockGetAvailableApiSites.mockResolvedValue([
+        MTZY_SITE,
+        IQIYI_SITE,
+        BFZY_SITE,
+        XINLANG_SITE,
+        OTHER_SITE,
+      ]);
+
+      await expect(getGuestSources()).resolves.toEqual([BFZY_SITE, OTHER_SITE]);
+    });
+
+    it('访客访问关闭时返回空集合', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: { enabled: false, sources: ['mtzy.me'] },
+      });
+      mockGetAvailableApiSites.mockResolvedValue([MTZY_SITE, IQIYI_SITE]);
+
+      await expect(getGuestSources()).resolves.toEqual([]);
+      await expect(getPrimaryGuestSource()).resolves.toBeNull();
+    });
+  });
+
+  describe('requireGuestAccessOrResponse', () => {
+    it('访客模式下放行', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: { enabled: true, sources: [] },
+      });
+
+      await expect(requireGuestAccessOrResponse(null)).resolves.toBeNull();
+    });
+
+    it('访客访问关闭时对未登录请求返回 401', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: { enabled: false, sources: [] },
+      });
+
+      const denied = await requireGuestAccessOrResponse(null);
+      expect(denied?.status).toBe(401);
+      expect(await denied?.json()).toEqual({
+        error: '访客访问已关闭，请登录后使用',
+      });
+    });
+
+    it('登录用户不受访客开关影响', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: { enabled: false, sources: [] },
+      });
+
+      await expect(requireGuestAccessOrResponse('alice')).resolves.toBeNull();
     });
   });
 
@@ -170,6 +264,20 @@ describe('guest-source（多访客源）', () => {
       await expect(
         resolveAllowedSourceForRequest(null, ADULT_SITE.key),
       ).resolves.toBeNull();
+    });
+
+    it('访客访问关闭时访客任何源都不可访问（登录用户不受影响）', async () => {
+      mockGetConfig.mockResolvedValue({
+        GuestConfig: { enabled: false, sources: ['mtzy.me'] },
+      });
+      mockGetAvailableApiSites.mockResolvedValue([MTZY_SITE, IQIYI_SITE]);
+
+      await expect(
+        resolveAllowedSourceForRequest(null, MTZY_SITE.key),
+      ).resolves.toBeNull();
+      await expect(
+        resolveAllowedSourceForRequest('alice', MTZY_SITE.key),
+      ).resolves.toEqual({ site: MTZY_SITE, isAdult: false });
     });
   });
 
