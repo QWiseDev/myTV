@@ -245,13 +245,6 @@ const Header = ({
                   autoComplete='off'
                   className='min-w-0 flex-1 rounded-none border-0 bg-transparent px-3 text-sm text-[#f5f7fc] shadow-none outline-none placeholder:text-white/60 focus:border-transparent focus:shadow-none focus:ring-0 dark:text-[#f5f7fc] dark:placeholder:text-white/60'
                 />
-                <button
-                  type='submit'
-                  className='flex h-[34px] shrink-0 items-center gap-1.5 rounded-r-[7px] bg-white/10 px-4 text-sm font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00b84d]'
-                >
-                  <Search className='h-4 w-4' />
-                  搜索
-                </button>
               </div>
 
               {/* 聚焦弹层：搜索历史 + 片源分类榜单（爱奇艺式） */}
@@ -271,14 +264,14 @@ const Header = ({
               <>
                 {/* 桌面端显示历史/在追入口和用户菜单（访客：历史入口点击弹登录引导） */}
                 <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>
-                  <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
+                  <div>
                     {/* 爱奇艺式历史入口：hover 出历史/在追双 tab 面板 */}
                     <HeaderHistoryPanel
                       guest={guest}
                       onGuestTrigger={() => setGuestAuthHintOpen(true)}
                     />
                   </div>
-                  <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
+                  <div>
                     <UserMenu guest={guest} />
                   </div>
                 </div>
@@ -287,7 +280,7 @@ const Header = ({
                 <button
                   onClick={handleSearchClick}
                   aria-label='搜索'
-                  className='rounded-md border border-[#e5e8ee] p-2 text-[#5c626c] backdrop-blur-sm transition-all duration-300 hover:bg-[#eef0f4] hover:text-[#111214] dark:border-[#3a3d44] dark:text-[#9aa0ab] dark:hover:bg-[#292c33] dark:hover:text-[#f5f7fc] md:hidden'
+                  className='p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
                 >
                   <Search className='h-4 w-4' />
                 </button>
@@ -295,7 +288,7 @@ const Header = ({
                 {/* 移动端汉堡菜单 */}
                 <button
                   onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                  className='rounded-md border border-[#e5e8ee] p-2 text-[#5c626c] backdrop-blur-sm transition-all duration-300 hover:bg-[#eef0f4] hover:text-[#111214] dark:border-[#3a3d44] dark:text-[#9aa0ab] dark:hover:bg-[#292c33] dark:hover:text-[#f5f7fc] md:hidden'
+                  className='p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
                 >
                   {isMobileMenuOpen ? (
                     <X className='h-4 w-4 transition-transform duration-300 rotate-90' />
@@ -306,7 +299,7 @@ const Header = ({
               </>
             ) : (
               /* 登录态兜底分支：仅用户菜单 */
-              <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
+              <div>
                 <UserMenu guest={guest} />
               </div>
             )}
