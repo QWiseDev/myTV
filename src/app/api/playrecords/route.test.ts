@@ -127,14 +127,35 @@ describe('POST /api/playrecords', () => {
     );
   }
 
-  test('ignores a stale write that arrives after a newer record', async () => {
-    mockGetAllPlayRecords.mockResolvedValue({
-      'source-a+id-a': createRecord({ save_time: 2000 }),
-    });
+  test('stamps save_time with server time and drops the client-provided value', async () => {
+    const dateSpy = jest.spyOn(Date, 'now').mockReturnValue(2000);
+    mockGetAllPlayRecords.mockResolvedValue({});
 
     const response = await POST(
-      createRequest(createRecord({ play_time: 50, save_time: 1000 })),
+      createRequest(createRecord({ play_time: 250, save_time: 1000 })),
     );
+
+    expect(response.status).toBe(200);
+    expect(mockSavePlayRecord).toHaveBeenCalledWith(
+      'tester',
+      'source-a',
+      'id-a',
+      expect.objectContaining({
+        play_time: 250,
+        save_time: 2000,
+      }),
+    );
+    dateSpy.mockRestore();
+  });
+
+  test('ignores a write blocked by a slightly-newer record within clock-skew tolerance', async () => {
+    const dateSpy = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    // 跨实例时钟偏差场景：已有记录比本次打点新 1 分钟（在容忍偏差内）
+    mockGetAllPlayRecords.mockResolvedValue({
+      'source-a+id-a': createRecord({ save_time: 1060 }),
+    });
+
+    const response = await POST(createRequest(createRecord()));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
@@ -142,18 +163,18 @@ describe('POST /api/playrecords', () => {
       ignored: true,
     });
     expect(mockSavePlayRecord).not.toHaveBeenCalled();
+    dateSpy.mockRestore();
   });
 
   test('saves a record newer than the stored value', async () => {
+    const dateSpy = jest.spyOn(Date, 'now').mockReturnValue(2000);
     mockGetAllPlayRecords.mockResolvedValue({
       'source-a+id-a': createRecord({ original_episodes: 10, save_time: 1000 }),
     });
-    const incomingRecord = createRecord({
-      play_time: 250,
-      save_time: 2000,
-    });
 
-    const response = await POST(createRequest(incomingRecord));
+    const response = await POST(
+      createRequest(createRecord({ play_time: 250, save_time: 999 })),
+    );
 
     expect(response.status).toBe(200);
     expect(mockSavePlayRecord).toHaveBeenCalledWith(
@@ -166,6 +187,7 @@ describe('POST /api/playrecords', () => {
       }),
     );
     expect(mockInvalidateWatchingUpdatesForUser).not.toHaveBeenCalled();
+    dateSpy.mockRestore();
   });
 
   test('invalidates watching updates when episode progress changes', async () => {
@@ -183,6 +205,8 @@ describe('POST /api/playrecords', () => {
 
   test('serializes concurrent writes for the same user and record key', async () => {
     const newerSaveGate = createDeferred<void>();
+    let serverNow = 1000;
+    const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => serverNow);
     let storedRecord = createRecord({ save_time: 500 });
     mockGetAllPlayRecords.mockImplementation(async () => ({
       'source-a+id-a': storedRecord,
@@ -194,7 +218,7 @@ describe('POST /api/playrecords', () => {
         _id: string,
         record: PlayRecord,
       ) => {
-        if (record.save_time === 2000) {
+        if (record.save_time === 1000) {
           await newerSaveGate.promise;
         }
         storedRecord = record;
@@ -202,18 +226,20 @@ describe('POST /api/playrecords', () => {
     );
 
     const newerResponsePromise = POST(
-      createRequest(createRecord({ play_time: 250, save_time: 2000 })),
+      createRequest(createRecord({ play_time: 250, save_time: 999999 })),
     );
     await flushAsyncWork();
     expect(mockGetAllPlayRecords).toHaveBeenCalledTimes(1);
     expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
 
+    // 时间推进：旧进度的请求实际更晚到达，服务端按到达顺序打点
+    serverNow = 2000;
     const olderResponsePromise = POST(
       createRequest(createRecord({ play_time: 50, save_time: 1000 })),
     );
     await flushAsyncWork();
 
-    // 较旧请求必须等较新请求完成保存后，才能重新读取并比较。
+    // 较晚到达的请求必须等较新请求完成保存后，才能重新读取。
     expect(mockGetAllPlayRecords).toHaveBeenCalledTimes(1);
 
     newerSaveGate.resolve();
@@ -224,13 +250,15 @@ describe('POST /api/playrecords', () => {
 
     expect(newerResponse.status).toBe(200);
     expect(olderResponse.status).toBe(200);
+    // 服务端打点后按到达顺序写入：晚到请求覆盖为最新到达值
     await expect(olderResponse.json()).resolves.toEqual({
       success: true,
-      ignored: true,
     });
     expect(mockGetAllPlayRecords).toHaveBeenCalledTimes(2);
-    expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
+    expect(mockSavePlayRecord).toHaveBeenCalledTimes(2);
+    expect(storedRecord.play_time).toBe(50);
     expect(storedRecord.save_time).toBe(2000);
+    dateSpy.mockRestore();
   });
 
   test('orders delete after an in-flight save', async () => {

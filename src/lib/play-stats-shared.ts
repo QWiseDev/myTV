@@ -17,6 +17,24 @@ export interface PlayStatsUserInput {
 const DEFAULT_PROJECT_START_DATE = new Date('2025-09-14').getTime();
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** 未来时间戳容忍偏差：旧客户端时钟错误写入的记录超出该偏差即视为脏数据 */
+export const SAVE_TIME_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * 判断记录的 save_time 是否为「未来脏数据」（超出时钟偏差容忍的未来时间戳）。
+ * 服务端打点后合法写入不可能来自未来；此类记录会霸占所有按 save_time
+ * 倒序的榜单（实时观看/最近播放），统计侧一律剔除，写入侧放行覆盖自愈。
+ */
+export function hasFutureSaveTime(
+  record: Pick<PlayRecord, 'save_time'>,
+  now = Date.now(),
+): boolean {
+  return (
+    typeof record.save_time === 'number' &&
+    record.save_time - now > SAVE_TIME_MAX_FUTURE_SKEW_MS
+  );
+}
+
 function computeNaturalRegistrationDays(
   createdAt: number,
   now: number,
@@ -63,7 +81,11 @@ export function aggregatePlayStats(
   let todayNewUsers = 0;
 
   for (const user of users) {
-    const records = Array.isArray(user.records) ? user.records : [];
+    const allRecords = Array.isArray(user.records) ? user.records : [];
+    // 剔除未来时间戳脏记录，避免其霸占最近播放与污染时长/趋势统计
+    const records = allRecords.filter(
+      (record) => !hasFutureSaveTime(record, now),
+    );
     let earliestRecordTime = Infinity;
     let userLastPlayTime = 0;
     let userWatchTime = 0;

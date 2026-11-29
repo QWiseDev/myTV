@@ -83,7 +83,7 @@ export function buildHistoryEntries(
             ? `已看 ${pct}%`
             : '待观看',
         progress,
-        savedAt: record.save_time,
+        savedAt: record.save_time || 0,
         href: buildPlayUrl({
           from: 'playrecord',
           source,

@@ -19,7 +19,7 @@ interface WatchingHeartbeat {
 
 const REFRESH_INTERVAL_MS = 5000;
 
-/** 心跳距今秒数 → 在线状态：30s 内活跃，2 分钟内刚离开，其余视为停留页 */
+/** 心跳距今秒数 → 在线状态：30s 内活跃，2 分钟内刚停止，其余视为已离开 */
 function getPresenceLevel(
   saveTime: number,
   now: number,
@@ -39,7 +39,7 @@ const PRESENCE_DOT_CLASS: Record<string, string> = {
 const PRESENCE_LABEL: Record<string, string> = {
   active: '在线观看',
   idle: '刚停止',
-  away: '停留在页',
+  away: '已离开',
 };
 
 function formatClock(seconds: number): string {
@@ -52,7 +52,8 @@ function formatClock(seconds: number): string {
 function formatAgo(saveTime: number, now: number): string {
   const age = Math.max(0, Math.floor((now - saveTime) / 1000));
   if (age < 60) return `${age} 秒前`;
-  return `${Math.floor(age / 60)} 分钟前`;
+  if (age < 3600) return `${Math.floor(age / 60)} 分钟前`;
+  return `${Math.floor(age / 3600)} 小时前`;
 }
 
 const WatchingPanel = () => {
@@ -110,7 +111,8 @@ const WatchingPanel = () => {
     <div className='space-y-3'>
       <div className='flex items-center justify-between'>
         <p className='text-sm text-gray-600 dark:text-gray-400'>
-          播放中的用户会持续上报进度；10 分钟无心跳自动从列表消失。
+          展示最近 24 小时内的观看上报（按时间倒序）；30
+          秒内有进度上报视为在线。
         </p>
         <button
           type='button'

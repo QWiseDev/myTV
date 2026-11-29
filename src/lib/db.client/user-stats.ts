@@ -128,8 +128,8 @@ async function calculateStatsFromLocalData(): Promise<UserStats> {
     const totalMovies = new Set(
       records.map((r) => `${r.title}_${r.source_name}_${r.year}`),
     ).size;
-    const firstWatchDate = Math.min(...records.map((r) => r.save_time));
-    const lastPlayTime = Math.max(...records.map((r) => r.save_time));
+    const firstWatchDate = Math.min(...records.map((r) => r.save_time || 0));
+    const lastPlayTime = Math.max(...records.map((r) => r.save_time || 0));
     const totalPlays = records.length;
 
     // 计算最常观看的来源
@@ -145,7 +145,7 @@ async function calculateStatsFromLocalData(): Promise<UserStats> {
 
     // 获取最近的播放记录（最多10条），确保search_title字段存在
     const recentRecords = records
-      .sort((a, b) => b.save_time - a.save_time)
+      .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
       .slice(0, 10)
       .map((record) => ({
         ...record,

@@ -4,13 +4,14 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { db } from '@/lib/db';
+import { hasFutureSaveTime } from '@/lib/play-stats-shared';
 import { PlayRecord } from '@/lib/types';
 
 export const runtime = 'nodejs';
 
-// 「正在观看」判定窗口：播放期间进度上报会持续刷新 save_time，
-// 该窗口内（含暂停停留页）视为正在观看；超过则不列出。
-const WATCHING_WINDOW_MS = 10 * 60 * 1000;
+// 展示窗口：最近 24 小时内的观看上报，按 save_time 倒序；
+// 未来时间戳（旧客户端时钟错误的脏数据）不展示。
+const WATCHING_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface WatchingEntry {
   username: string;
@@ -28,7 +29,7 @@ export interface WatchingEntry {
 // 强制动态渲染，避免在构建时预生成
 /**
  * 实时观看面板数据（管理员）：遍历用户的播放记录（按人存储），
- * 取每人 save_time 最新的一条，窗口内（10 分钟）视为正在观看。
+ * 取每人 save_time 最新的一条，展示最近 24 小时内的上报（倒序）。
  * IP 来自播放上报时写入的 user_ip:<username> 短 TTL 映射。
  */
 export async function GET(request: NextRequest) {
@@ -51,9 +52,11 @@ export async function GET(request: NextRequest) {
             const allRecords = await db.getAllPlayRecords(username);
             let latest: PlayRecord | null = null;
             for (const record of Object.values(allRecords)) {
-              if (!record || typeof record.save_time !== 'number') continue;
-              if (now - record.save_time > WATCHING_WINDOW_MS) continue;
-              if (!latest || record.save_time > latest.save_time) {
+              const saveTime = record?.save_time;
+              if (!record || typeof saveTime !== 'number') continue;
+              if (hasFutureSaveTime(record, now)) continue;
+              if (now - saveTime > WATCHING_WINDOW_MS) continue;
+              if (!latest || saveTime > (latest.save_time ?? 0)) {
                 latest = record;
               }
             }
@@ -73,7 +76,7 @@ export async function GET(request: NextRequest) {
               playTime: latest.play_time,
               totalTime: latest.total_time,
               remarks: latest.remarks || '',
-              saveTime: latest.save_time,
+              saveTime: latest.save_time || 0,
             };
           } catch (error) {
             console.warn(`读取播放记录失败 (${username}):`, error);

@@ -1,6 +1,7 @@
 import { db } from './db';
 import { findCrossKeySameShowRecords } from './play-record-merge';
 import { serializePlayRecordMutation } from './play-record-serialization';
+import { hasFutureSaveTime } from './play-stats-shared';
 import { generateStorageKey, parseStorageKey } from './storage-key';
 import type { PlayRecord } from './types';
 import { invalidateWatchingUpdatesForUser } from './watching-updates-cache';
@@ -29,10 +30,9 @@ export async function savePlayRecordMutation(
   } = {},
 ): Promise<{ ignored: boolean }> {
   return serializePlayRecordMutation(username, async () => {
-    const incomingSaveTime =
-      typeof record.save_time === 'number' && Number.isFinite(record.save_time)
-        ? record.save_time
-        : Date.now();
+    // save_time 一律由服务端打点：客户端时钟不可信（错误时钟会让记录带上
+    // 未来时间戳，霸占所有按 save_time 倒序的榜单并拦截后续写入）
+    const incomingSaveTime = Date.now();
     // 单次全量读取即可同时覆盖"当前记录"与"跨源同名合并"两个用途
     //（原实现 getPlayRecord + getAllPlayRecords 对同一 Hash 双读）
     const allRecords = await db.getAllPlayRecords(username);
@@ -49,10 +49,14 @@ export async function savePlayRecordMutation(
       return { ignored: true };
     }
 
+    // 「已存在更新记录」守卫：忽略过期回写。服务端打点后时间单调，
+    // 仅剩的 existing 更新场景是跨实例小时钟偏差；带未来时间戳的记录
+    // 属旧客户端脏数据，不拦截本次写入，让正常观看自愈覆盖。
     if (
       existingRecord &&
       typeof existingRecord.save_time === 'number' &&
-      existingRecord.save_time > incomingSaveTime
+      existingRecord.save_time > incomingSaveTime &&
+      !hasFutureSaveTime(existingRecord, incomingSaveTime)
     ) {
       return { ignored: true };
     }
@@ -68,7 +72,8 @@ export async function savePlayRecordMutation(
       mergeTargets.some(
         (target) =>
           typeof target.record.save_time === 'number' &&
-          target.record.save_time > incomingSaveTime,
+          target.record.save_time > incomingSaveTime &&
+          !hasFutureSaveTime(target.record, incomingSaveTime),
       )
     ) {
       return { ignored: true };

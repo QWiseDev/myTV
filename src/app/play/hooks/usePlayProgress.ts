@@ -120,7 +120,7 @@ export function buildPlayProgressPayload({
     original_episodes: existingRecord?.original_episodes,
     play_time: Math.floor(currentTime),
     total_time: Math.floor(duration),
-    save_time: Date.now(),
+    // save_time 由服务端打点（客户端时钟不可信），前端不再上报
     search_title: searchTitle || existingRecord?.search_title || titleToSave,
     remarks: remarksToSave,
   };

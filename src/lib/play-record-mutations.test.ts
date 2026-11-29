@@ -49,6 +49,10 @@ function createDeferred() {
 }
 
 describe('play record mutations', () => {
+  // save_time 由服务端打点：固定 Date.now 以断言入库时间戳
+  const SERVER_NOW = 1000;
+  const FUTURE_GARBAGE_SAVE_TIME = SERVER_NOW + 2 * 24 * 60 * 60 * 1000;
+
   beforeAll(async () => {
     ({ savePlayRecordMutation, serializePlayRecordMutation } =
       await import('./play-record-mutations'));
@@ -56,10 +60,15 @@ describe('play record mutations', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.spyOn(Date, 'now').mockReturnValue(SERVER_NOW);
     mockDeleteCache.mockResolvedValue(undefined);
     mockSavePlayRecord.mockResolvedValue(undefined);
     mockGetAllPlayRecords.mockResolvedValue({});
     mockDeletePlayRecord.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it('does not recreate a record deleted before a cron refresh acquires the queue', async () => {
@@ -102,6 +111,59 @@ describe('play record mutations', () => {
     expect(mockSavePlayRecord).not.toHaveBeenCalled();
   });
 
+  it('stamps save_time with server time and drops the client-provided value', async () => {
+    mockGetAllPlayRecords.mockResolvedValue({});
+
+    await savePlayRecordMutation(
+      'server-time-user',
+      'bfzy',
+      'id-new',
+      createRecord({ save_time: 999999 }),
+    );
+
+    expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
+    const stored = mockSavePlayRecord.mock.calls[0][3] as PlayRecord;
+    expect(stored.save_time).toBe(SERVER_NOW);
+  });
+
+  it('ignores the incoming save when the same-key record was saved later', async () => {
+    mockGetAllPlayRecords.mockResolvedValue({
+      [generateStorageKey('bfzy', 'id-new')]: createRecord({
+        save_time: SERVER_NOW + 100,
+      }),
+    });
+
+    const result = await savePlayRecordMutation(
+      'stale-user',
+      'bfzy',
+      'id-new',
+      createRecord(),
+    );
+
+    expect(result).toEqual({ ignored: true });
+    expect(mockSavePlayRecord).not.toHaveBeenCalled();
+  });
+
+  it('overwrites a future-stamped garbage record instead of being blocked by it', async () => {
+    mockGetAllPlayRecords.mockResolvedValue({
+      [generateStorageKey('bfzy', 'id-new')]: createRecord({
+        save_time: FUTURE_GARBAGE_SAVE_TIME,
+      }),
+    });
+
+    const result = await savePlayRecordMutation(
+      'garbage-user',
+      'bfzy',
+      'id-new',
+      createRecord(),
+    );
+
+    expect(result).toEqual({ ignored: false });
+    expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
+    const stored = mockSavePlayRecord.mock.calls[0][3] as PlayRecord;
+    expect(stored.save_time).toBe(SERVER_NOW);
+  });
+
   describe('cross-source same-title merge', () => {
     const otherKey = generateStorageKey('dyttky', 'id-old');
 
@@ -132,7 +194,7 @@ describe('play record mutations', () => {
     it('ignores the incoming save when a newer same-title record exists', async () => {
       mockGetPlayRecord.mockResolvedValue(null);
       mockGetAllPlayRecords.mockResolvedValue({
-        [otherKey]: createRecord({ save_time: 200 }),
+        [otherKey]: createRecord({ save_time: SERVER_NOW + 100 }),
       });
 
       const result = await savePlayRecordMutation(
@@ -145,6 +207,31 @@ describe('play record mutations', () => {
       expect(result).toEqual({ ignored: true });
       expect(mockDeletePlayRecord).not.toHaveBeenCalled();
       expect(mockSavePlayRecord).not.toHaveBeenCalled();
+    });
+
+    it('merges over a future-stamped garbage same-title record', async () => {
+      mockGetPlayRecord.mockResolvedValue(null);
+      mockGetAllPlayRecords.mockResolvedValue({
+        [otherKey]: createRecord({
+          save_time: FUTURE_GARBAGE_SAVE_TIME,
+          source_name: '另一源',
+        }),
+      });
+
+      const result = await savePlayRecordMutation(
+        'merge-garbage-user',
+        'bfzy',
+        'id-new',
+        createRecord(),
+      );
+
+      expect(result).toEqual({ ignored: false });
+      expect(mockDeletePlayRecord).toHaveBeenCalledWith(
+        'merge-garbage-user',
+        'dyttky',
+        'id-old',
+      );
+      expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
     });
 
     it('keeps records of a different year even when titles match', async () => {

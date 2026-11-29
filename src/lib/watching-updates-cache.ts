@@ -1,6 +1,7 @@
 import { db } from './db';
 import { fetchVideoDetail } from './fetchVideoDetail';
 import { serializePlayRecordMutation } from './play-record-serialization';
+import { hasFutureSaveTime } from './play-stats-shared';
 import { generateStorageKey, parseStorageKey } from './storage-key';
 import { SearchResult } from './types';
 import { PlayRecord } from './types';
@@ -316,6 +317,12 @@ export async function buildWatchingUpdatesFromRecordsWithDetails(
     const [recordKey, record] = entry;
     const { source, id } = parseRecordKey(recordKey);
 
+    // 未来时间戳脏记录（旧客户端时钟错误产物）：不为其打源站、不回写，
+    // 展示侧已按脏数据剔除，留待写入侧自愈或人工清理
+    if (hasFutureSaveTime(record)) {
+      return;
+    }
+
     const totalEpisodes = parsePositiveNumber(record.total_episodes);
     const originalEpisodes = normalizeOriginalEpisodes(record);
     const currentEpisode = Math.max(parsePositiveNumber(record.index), 0);
@@ -335,7 +342,7 @@ export async function buildWatchingUpdatesFromRecordsWithDetails(
       recordPatches.push({
         source,
         id,
-        baselineSaveTime: record.save_time,
+        baselineSaveTime: record.save_time || 0,
         nextRecord: recordPatch,
       });
     }

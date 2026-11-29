@@ -45,6 +45,6 @@ export function buildUserMenuContinueWatchingRecords(
       key,
     }))
     .filter((record) => shouldShowContinueWatchingRecord(record, options))
-    .sort((left, right) => right.save_time - left.save_time)
+    .sort((left, right) => (right.save_time || 0) - (left.save_time || 0))
     .slice(0, options.limit ?? USER_MENU_CONTINUE_WATCHING_LIMIT);
 }

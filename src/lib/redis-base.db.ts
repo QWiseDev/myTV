@@ -5,7 +5,11 @@ import { createClient, RedisClientType } from 'redis';
 import { AdminConfig } from './admin.types';
 import { toDateKey } from './date-utils';
 import { hashPassword, isPasswordHash, verifyPassword } from './password';
-import { aggregatePlayStats, PlayStatsUserInput } from './play-stats-shared';
+import {
+  aggregatePlayStats,
+  hasFutureSaveTime,
+  PlayStatsUserInput,
+} from './play-stats-shared';
 import { parseStorageKey } from './storage-key';
 import {
   decodeHashObject,
@@ -1121,9 +1125,11 @@ export abstract class BaseRedisStorage implements IStorage {
   // 纯内存统计计算，供 getUserPlayStatWithRecords 复用
   private buildUserPlayStat(
     userName: string,
-    records: PlayRecord[],
+    playRecords: PlayRecord[],
     loginStats: LoginStats,
   ): UserPlayStat {
+    // 剔除未来时间戳脏记录，避免其霸占最近播放与污染时长统计
+    const records = playRecords.filter((record) => !hasFutureSaveTime(record));
     const totalWatchTime = records.reduce(
       (sum, record) => sum + (record.play_time || 0),
       0,
@@ -1250,7 +1256,7 @@ export abstract class BaseRedisStorage implements IStorage {
             totalWatchTime: data.totalWatchTime,
             averageWatchTime:
               data.playCount > 0 ? data.totalWatchTime / data.playCount : 0,
-            lastPlayed: data.record.save_time,
+            lastPlayed: data.record.save_time || 0,
             uniqueUsers: data.users.size,
           };
         })

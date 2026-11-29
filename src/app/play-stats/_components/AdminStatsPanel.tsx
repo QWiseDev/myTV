@@ -168,7 +168,7 @@ const AdminStatsPanel = ({
                   实时观看
                 </h2>
                 <span className='text-xs text-gray-500 dark:text-gray-400'>
-                  播放中的用户持续上报进度，10 分钟无上报自动消失
+                  展示最近 24 小时内的观看上报，按时间倒序
                 </span>
               </div>
               <WatchingPanel />
@@ -569,7 +569,7 @@ const AdminStatsPanel = ({
                                   </div>
                                   <div className='flex-shrink-0 text-right'>
                                     <div className='text-xs text-gray-500 dark:text-gray-400'>
-                                      {formatDateTime(record.save_time)}
+                                      {formatDateTime(record.save_time || 0)}
                                     </div>
                                   </div>
                                 </div>
@@ -1199,7 +1199,7 @@ const AdminStatsPanel = ({
                           </div>
                         </div>
                         <div className='text-xs text-gray-500 dark:text-gray-400 mt-2'>
-                          {formatDateTime(record.save_time)}
+                          {formatDateTime(record.save_time || 0)}
                         </div>
                       </div>
                     </div>

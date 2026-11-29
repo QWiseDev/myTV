@@ -708,7 +708,7 @@ const PersonalStatsPanel = ({
                       </div>
                     </div>
                     <div className='text-xs text-gray-500 dark:text-gray-400 mt-2'>
-                      {formatDateTime(record.save_time)}
+                      {formatDateTime(record.save_time || 0)}
                     </div>
                   </div>
                 </div>

@@ -427,7 +427,7 @@ describe('PlaybackDataProvider 集成链路', () => {
 
     const latestBefore = Object.values(
       captured.current?.playRecords ?? {},
-    ).sort((a, b) => b.save_time - a.save_time)[0];
+    ).sort((a, b) => (b.save_time || 0) - (a.save_time || 0))[0];
     expect(latestBefore?.title).toBe('最新');
 
     act(() => {
@@ -439,7 +439,7 @@ describe('PlaybackDataProvider 集成链路', () => {
     });
 
     const latestAfter = Object.values(captured.current?.playRecords ?? {}).sort(
-      (a, b) => b.save_time - a.save_time,
+      (a, b) => (b.save_time || 0) - (a.save_time || 0),
     )[0];
     expect(latestAfter?.title).toBe('较旧');
     // loadingPlayRecords 全程未回 true（补拉/删除不闪骨架）

@@ -283,13 +283,20 @@ export async function savePlayRecord(
         record,
       );
 
+      // 服务端不接收客户端 save_time；乐观快照仅本地展示排序用，
+      // 临时补齐本地时间戳，权威值以后续 GET 的服务端打点为准
+      const optimisticRecord: PlayRecord = {
+        ...record,
+        save_time: record.save_time ?? Date.now(),
+      };
+
       const applied = applyOptimisticPlayRecordsMutation(
         username,
         (records) => {
-          records[key] = record;
+          records[key] = optimisticRecord;
           // 镜像服务端跨源同名合并：乐观快照里同步移除旧源记录，避免界面残留
           for (const target of findCrossKeySameShowRecords(
-            record,
+            optimisticRecord,
             key,
             records,
           )) {

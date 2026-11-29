@@ -4,7 +4,11 @@ import { Redis } from '@upstash/redis';
 
 import { AdminConfig } from './admin.types';
 import { hashPassword, isPasswordHash, verifyPassword } from './password';
-import { aggregatePlayStats, PlayStatsUserInput } from './play-stats-shared';
+import {
+  aggregatePlayStats,
+  hasFutureSaveTime,
+  PlayStatsUserInput,
+} from './play-stats-shared';
 import {
   decodeHashObject,
   EMPTY_PLAY_STATS,
@@ -863,14 +867,16 @@ export class UpstashRedisStorage implements IStorage {
     playRecords: PlayRecord[],
     loginStats: LoginStats,
   ): UserPlayStat {
+    // 剔除未来时间戳脏记录，避免其霸占最近播放与污染时长统计
+    const records = playRecords.filter((record) => !hasFutureSaveTime(record));
     let totalWatchTime = 0;
     let lastPlayTime = 0;
     const sourceCount: Record<string, number> = {};
 
-    playRecords.forEach((record) => {
+    records.forEach((record) => {
       totalWatchTime += record.play_time || 0;
-      if (record.save_time > lastPlayTime) {
-        lastPlayTime = record.save_time;
+      if ((record.save_time || 0) > lastPlayTime) {
+        lastPlayTime = record.save_time || 0;
       }
       const sourceName = record.source_name || '未知来源';
       sourceCount[sourceName] = (sourceCount[sourceName] || 0) + 1;
@@ -878,16 +884,16 @@ export class UpstashRedisStorage implements IStorage {
 
     // 计算观看影片总数（去重）
     const totalMovies = new Set(
-      playRecords.map((r) => `${r.title}_${r.source_name}_${r.year}`),
+      records.map((r) => `${r.title}_${r.source_name}_${r.year}`),
     ).size;
 
     // 计算首次观看时间
-    const firstWatchDate = playRecords.length
-      ? Math.min(...playRecords.map((r) => r.save_time || Date.now()))
+    const firstWatchDate = records.length
+      ? Math.min(...records.map((r) => r.save_time || Date.now()))
       : Date.now();
 
     // 获取最近播放记录
-    const recentRecords = playRecords
+    const recentRecords = records
       .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
       .slice(0, 10);
 
@@ -904,11 +910,10 @@ export class UpstashRedisStorage implements IStorage {
     return {
       username: userName,
       totalWatchTime,
-      totalPlays: playRecords.length,
+      totalPlays: records.length,
       lastPlayTime,
       recentRecords,
-      avgWatchTime:
-        playRecords.length > 0 ? totalWatchTime / playRecords.length : 0,
+      avgWatchTime: records.length > 0 ? totalWatchTime / records.length : 0,
       mostWatchedSource,
       totalMovies,
       firstWatchDate,
@@ -980,8 +985,8 @@ export class UpstashRedisStorage implements IStorage {
           stat.playCount += 1;
           stat.totalWatchTime += record.play_time || 0;
           stat.uniqueUsers.add(username);
-          if (record.save_time > stat.lastPlayed) {
-            stat.lastPlayed = record.save_time;
+          if ((record.save_time || 0) > stat.lastPlayed) {
+            stat.lastPlayed = record.save_time || 0;
           }
         });
       }

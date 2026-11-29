@@ -16,7 +16,7 @@ export interface PlayRecord {
   original_episodes?: number; // 首次观看时的原始集数
   play_time: number; // 播放进度（秒）
   total_time: number; // 总进度（秒）
-  save_time: number; // 记录保存时间（时间戳）
+  save_time?: number; // 记录保存时间（服务端打点生成；客户端不传，仅本地乐观快照临时补齐用于排序）
   search_title: string; // 搜索时使用的标题
   remarks?: string; // 备注信息（如"已完结"、"更新至20集"等）
 }
