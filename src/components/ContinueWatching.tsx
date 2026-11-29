@@ -444,7 +444,7 @@ export default function ContinueWatching({
     }
 
     const controller = new AbortController();
-    fetchTMDBHeroInfoBatch(candidates, controller.signal)
+    fetchTMDBHeroInfoBatch(candidates)
       .then((infoMap) => {
         if (controller.signal.aborted) return;
         const next: Record<string, string> = {};

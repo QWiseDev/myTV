@@ -103,7 +103,6 @@ export default function HomeTabContent({
         continueItems={heroContinueItems}
         movies={hotMovies}
         loading={criticalLoading || continueWatching.loading}
-        deferEnrich={continueWatching.loading}
       />
 
       {/* 继续观看（首屏同步直出，无二次 chunk 阻塞） */}

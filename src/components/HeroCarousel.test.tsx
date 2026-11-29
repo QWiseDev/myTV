@@ -218,15 +218,15 @@ describe('HeroCarousel', () => {
 
     render(<HeroCarousel movies={MOVIES} />);
 
-    // 副标题带本地化类型
-    expect(await screen.findByText('2026 · 科幻 / 冒险')).toBeInTheDocument();
-    expect(screen.getByText('这是一段剧情简介。')).toBeInTheDocument();
-    expect(screen.getByText(/导演：导演甲/)).toBeInTheDocument();
+    // 爱奇艺式文案：类型行 + 年份行独立显示
+    expect(await screen.findByText('科幻 · 冒险 · 动作')).toBeInTheDocument();
+    expect(screen.getByText('2026')).toBeInTheDocument();
+    // 主演 ｜ 简介合并为一行（导演行并入后台数据不直接展示）
     expect(
-      screen.getByText(/主演：演员甲 \/ 演员乙 \/ 演员丙/),
+      screen.getByText(/演员甲 演员乙 演员丙 ｜ 这是一段剧情简介。/),
     ).toBeInTheDocument();
-    // 无信息帧降级为"电影"占位类型
-    expect(screen.getByText('2025 · 电影')).toBeInTheDocument();
+    // 无信息帧降级：仅显示年份
+    expect(screen.getByText('2025')).toBeInTheDocument();
   });
 
   it('shows skeleton while loading without data and nothing when idle-empty', () => {

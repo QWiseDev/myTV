@@ -316,6 +316,20 @@ html:not(.dark)::view-transition-new(root) {
   }
 }
 
+/* 首页 banner 缩略图选中态进度条（时长与 HeroCarousel 自动轮播间隔一致） */
+@keyframes hero-thumb-progress {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.hero-thumb-progress {
+  animation: hero-thumb-progress 5s linear forwards;
+}
+
 .animate-fade-in {
   animation: fade-in 0.4s ease-out;
 }

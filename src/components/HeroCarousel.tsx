@@ -184,7 +184,7 @@ export default function HeroCarousel({
       const cached = peekCachedTMDBHeroInfo(item.title, item.year);
       if (cached !== undefined) {
         fetchedTitlesRef.current.add(item.title);
-        if (cached?.backdrop) {
+        if (cached) {
           cachedHits[item.title] = cached;
         }
       } else {
@@ -198,7 +198,10 @@ export default function HeroCarousel({
     if (uncachedItems.length === 0) return;
 
     const controller = new AbortController();
-    fetchTMDBHeroInfoBatch(uncachedItems, controller.signal)
+    // 不把 signal 传给批量请求：组件重渲染只抑制 setState，
+    // 请求本身继续完成并写入内存缓存，避免 abort 竞态下 inflight
+    // 复用死请求导致整批结果被丢弃（简介偶发不显示的根因）。
+    fetchTMDBHeroInfoBatch(uncachedItems)
       .then((infoMap) => {
         if (controller.signal.aborted) return;
         for (const item of uncachedItems) {
@@ -231,7 +234,7 @@ export default function HeroCarousel({
     return (
       <div
         // 高度与真实轮播保持一致，避免数据到达时布局跳动
-        className='mb-6 h-[220px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:h-[360px] dark:bg-[#292c33]'
+        className='mb-6 h-[220px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:h-[520px] xl:h-[600px] dark:bg-[#292c33]'
         aria-label='推荐加载中'
       />
     );
@@ -253,7 +256,7 @@ export default function HeroCarousel({
         }
       }}
     >
-      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[360px]'>
+      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[520px] xl:h-[600px]'>
         {slides.map((slide, index) => {
           const info = infoByTitle[slide.title.trim()];
           const isActive = index === safeActiveIndex;
@@ -302,15 +305,22 @@ export default function HeroCarousel({
                   aria-hidden
                 />
               )}
-              {/* 文案可读性遮罩 */}
+              {/* 文案可读性遮罩：左侧横向 + 底部纵向（缩略图条可读性） */}
               <div
                 className='pointer-events-none absolute inset-0 bg-gradient-to-r from-black/55 via-black/15 to-transparent'
                 aria-hidden
               />
-              {/* 前景：左侧文案 + 右侧海报卡 */}
-              <div className='relative flex h-full items-end justify-between gap-6 px-5 pb-12 sm:items-center sm:px-8 sm:pb-6 lg:px-10'>
-                <div className='max-w-[68%] text-white sm:max-w-[60%]'>
-                  <div className='mb-2 flex items-center gap-2'>
+              <div
+                className='pointer-events-none absolute inset-x-0 bottom-0 hidden h-44 bg-gradient-to-t from-black/85 via-black/35 to-transparent lg:block'
+                aria-hidden
+              />
+              {/* 前景：爱奇艺式左侧文案（大标题 + 徽章行 + 类型 + 主演｜简介） */}
+              <div className='relative flex h-full items-end px-5 pb-12 sm:px-8 sm:pb-6 lg:px-10 lg:pb-[168px]'>
+                <div className='max-w-[70%] text-white sm:max-w-[62%] lg:max-w-[52%]'>
+                  <h2 className='line-clamp-2 text-xl font-bold drop-shadow-md sm:text-2xl lg:text-4xl xl:text-[42px] xl:leading-[1.15]'>
+                    {slide.title}
+                  </h2>
+                  <div className='mt-2 flex flex-wrap items-center gap-2 sm:mt-3'>
                     {slide.rate && (
                       <span className='inline-flex items-center rounded bg-[#00b84d] px-1.5 py-0.5 text-xs font-bold text-white'>
                         {slide.rate}分
@@ -319,37 +329,27 @@ export default function HeroCarousel({
                     <span className='rounded border border-white/40 px-1.5 py-0.5 text-xs text-white/90'>
                       {slide.kind === 'continue' ? '继续观看' : '电影'}
                     </span>
+                    {info?.genres?.length ? (
+                      <span className='text-xs text-white/85 sm:text-sm'>
+                        {info.genres.slice(0, 3).join(' · ')}
+                      </span>
+                    ) : null}
                   </div>
-                  <h2 className='line-clamp-2 text-xl font-bold sm:text-2xl lg:text-3xl'>
-                    {slide.title}
-                  </h2>
                   <p className='mt-2 line-clamp-1 text-xs text-white/70 sm:text-sm'>
                     {slide.kind === 'continue'
                       ? slide.episodeLabel || '从上次的地方继续'
-                      : [
-                          slide.year,
-                          info?.genres?.length
-                            ? info.genres.slice(0, 2).join(' / ')
-                            : '电影',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+                      : slide.year}
                   </p>
-                  {info?.overview && (
-                    <p className='mt-2 hidden line-clamp-2 text-xs leading-relaxed text-white/75 sm:block sm:text-sm'>
-                      {info.overview}
-                    </p>
-                  )}
-                  {((info?.cast?.length ?? 0) > 0 || info?.director) && (
-                    <p className='mt-2 hidden line-clamp-1 text-xs text-white/60 lg:block'>
+                  {((info?.cast?.length ?? 0) > 0 || info?.overview) && (
+                    <p className='mt-2 line-clamp-2 text-xs leading-relaxed text-white/80 sm:text-sm lg:text-[15px]'>
                       {[
-                        info?.director ? `导演：${info.director}` : '',
                         info?.cast?.length
-                          ? `主演：${info.cast.slice(0, 3).join(' / ')}`
+                          ? info.cast.slice(0, 3).join(' ')
                           : '',
+                        info?.overview,
                       ]
                         .filter(Boolean)
-                        .join('　')}
+                        .join(' ｜ ')}
                     </p>
                   )}
                   <Link
@@ -368,19 +368,6 @@ export default function HeroCarousel({
                     <Play size={16} className='fill-current' />
                     {slide.kind === 'continue' ? '继续播放' : '立即播放'}
                   </Link>
-                </div>
-                <div className='relative hidden aspect-[2/3] w-[150px] shrink-0 overflow-hidden rounded-lg shadow-2xl ring-1 ring-white/20 sm:block lg:w-[180px]'>
-                  {showMedia && (
-                    <Image
-                      src={posterSrc}
-                      alt={slide.title}
-                      fill
-                      unoptimized={posterUnoptimized}
-                      referrerPolicy='no-referrer'
-                      sizes='180px'
-                      className='object-cover'
-                    />
-                  )}
                 </div>
               </div>
             </div>
@@ -415,14 +402,81 @@ export default function HeroCarousel({
           </>
         )}
 
-        {/* 底部指示条（爱奇艺式右下角条状指示） */}
+        {/* 底部指示：爱奇艺式缩略图卡片条（桌面端） */}
         {slides.length > 1 && (
-          <div className='absolute bottom-3 right-4 z-10 flex items-center gap-1.5'>
+          <div className='absolute inset-x-0 bottom-0 z-10 hidden px-6 pb-5 lg:block'>
+            <div className='scrollbar-hide flex gap-3 overflow-x-auto'>
+              {slides.map((slide, index) => {
+                const isActive = index === safeActiveIndex;
+                const thumbInfo = infoByTitle[slide.title.trim()];
+                const thumbSrc = processImageUrl(
+                  thumbInfo?.backdrop || slide.poster,
+                );
+                const thumbUnoptimized = shouldUseUnoptimizedImage(thumbSrc);
+                return (
+                  <button
+                    key={slide.key}
+                    type='button'
+                    aria-label={`切换到 ${slide.title}`}
+                    aria-current={isActive}
+                    onClick={() => setActiveIndex(index)}
+                    className='group w-[180px] shrink-0 text-left'
+                  >
+                    <div
+                      className={`relative aspect-[16/9] overflow-hidden rounded-md border-2 transition-all duration-300 ${
+                        isActive
+                          ? 'border-white shadow-lg shadow-black/40'
+                          : 'border-transparent hover:border-white/40'
+                      }`}
+                    >
+                      <Image
+                        src={thumbSrc}
+                        alt=''
+                        fill
+                        unoptimized={thumbUnoptimized}
+                        referrerPolicy='no-referrer'
+                        sizes='180px'
+                        className={`object-cover transition-all duration-300 ${
+                          isActive
+                            ? ''
+                            : 'brightness-[0.45] group-hover:brightness-75'
+                        }`}
+                      />
+                      {/* 选中态自动轮播进度条 */}
+                      {isActive && (
+                        <div
+                          key={safeActiveIndex}
+                          className='hero-thumb-progress absolute bottom-0 left-0 h-[3px] bg-white'
+                          style={{
+                            animationPlayState: paused ? 'paused' : 'running',
+                          }}
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={`mt-1.5 block truncate text-xs transition-colors ${
+                        isActive
+                          ? 'font-semibold text-white'
+                          : 'text-white/55 group-hover:text-white/85'
+                      }`}
+                    >
+                      {slide.title}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 底部指示条（移动端保留圆点） */}
+        {slides.length > 1 && (
+          <div className='absolute bottom-3 right-4 z-10 flex items-center gap-1.5 lg:hidden'>
             {slides.map((slide, index) => (
               <button
                 key={slide.key}
                 type='button'
-                aria-label={`切换到 ${slide.title}`}
+                aria-label={`帧位${index + 1}：${slide.title}`}
                 aria-current={index === safeActiveIndex}
                 onClick={() => setActiveIndex(index)}
                 className={`h-1.5 rounded-full transition-all duration-300 ${
