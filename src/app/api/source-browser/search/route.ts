@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import { API_CONFIG } from '@/lib/config';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
   isSourceAllowedForRequest,
@@ -12,7 +12,7 @@ export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;

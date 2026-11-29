@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
   requireGuestAccessOrResponse,
@@ -18,7 +18,7 @@ export const runtime = 'nodejs';
  * 返回 { info: { [title]: TMDBHeroInfo | null } }
  */
 export async function GET(request: NextRequest) {
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
@@ -79,10 +79,11 @@ export async function GET(request: NextRequest) {
       >,
     };
 
-    // 浏览器缓存 1 小时：内容只随服务端 24h 缓存更新，配合 stale-while-revalidate
+    // 浏览器私有缓存 1 小时：内容随服务端 24h 缓存更新，避免共享缓存穿透访客开关
     return NextResponse.json(result, {
       headers: {
-        'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
+        'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400',
+        Vary: 'Cookie',
       },
     });
   } catch (error) {

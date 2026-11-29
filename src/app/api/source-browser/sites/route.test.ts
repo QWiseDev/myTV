@@ -3,17 +3,19 @@
  */
 import { NextRequest } from 'next/server';
 
-const mockResolveRequestUser = jest.fn();
+const mockResolveActiveRequestUser = jest.fn();
 const mockGetAdultApiSites = jest.fn();
 const mockGetAvailableApiSites = jest.fn();
 const mockCheckGuestRateLimit = jest.fn();
 const mockGetGuestSource = jest.fn();
+const mockRequireGuestAccessOrResponse = jest.fn();
 const mockFetchSourceVideoList = jest.fn();
 const mockReadAllCachedSourceCategories = jest.fn();
 const mockGetGuestHomeAggregatedRows = jest.fn();
 
-jest.mock('@/lib/auth', () => ({
-  resolveRequestUser: (...args: unknown[]) => mockResolveRequestUser(...args),
+jest.mock('@/lib/guest-access.server', () => ({
+  resolveActiveRequestUser: (...args: unknown[]) =>
+    mockResolveActiveRequestUser(...args),
 }));
 
 jest.mock('@/lib/config', () => ({
@@ -25,8 +27,8 @@ jest.mock('@/lib/config', () => ({
 jest.mock('@/lib/guest-source', () => ({
   checkGuestRateLimit: (...args: unknown[]) => mockCheckGuestRateLimit(...args),
   getGuestSources: (...args: unknown[]) => mockGetGuestSource(...args),
-  // 访客访问开关不参与本用例，守卫直接放行
-  requireGuestAccessOrResponse: async () => null,
+  requireGuestAccessOrResponse: (...args: unknown[]) =>
+    mockRequireGuestAccessOrResponse(...args),
 }));
 
 jest.mock('@/lib/guest-home.server', () => ({
@@ -63,11 +65,12 @@ describe('/api/source-browser/sites', () => {
   });
 
   beforeEach(() => {
-    mockResolveRequestUser.mockReset();
+    mockResolveActiveRequestUser.mockReset();
     mockGetAdultApiSites.mockReset();
     mockGetAvailableApiSites.mockReset();
     mockCheckGuestRateLimit.mockReset().mockReturnValue(null);
     mockGetGuestSource.mockReset();
+    mockRequireGuestAccessOrResponse.mockReset().mockResolvedValue(null);
     mockGetGuestHomeAggregatedRows.mockReset().mockResolvedValue({
       rows: [],
       freshUntil: 0,
@@ -99,7 +102,7 @@ describe('/api/source-browser/sites', () => {
   });
 
   it('bundles categories and default AI短剧 page 1 for logged-in adult module', async () => {
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAdultApiSites.mockResolvedValue([ADULT_SITE]);
     mockReadAllCachedSourceCategories.mockResolvedValue(
       new Map([
@@ -152,7 +155,7 @@ describe('/api/source-browser/sites', () => {
   });
 
   it('still returns sources and categories if initialList prefetch fails', async () => {
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAdultApiSites.mockResolvedValue([ADULT_SITE]);
     mockReadAllCachedSourceCategories.mockResolvedValue(
       new Map([
@@ -184,7 +187,7 @@ describe('/api/source-browser/sites', () => {
   });
 
   it('restricts guests to guest source even when group=adult is passed', async () => {
-    mockResolveRequestUser.mockResolvedValue(null);
+    mockResolveActiveRequestUser.mockResolvedValue(null);
     mockGetGuestSource.mockResolvedValue([GUEST_SITE]);
 
     const req = new NextRequest(
@@ -198,11 +201,30 @@ describe('/api/source-browser/sites', () => {
     expect(body.sources).toEqual([GUEST_SITE]);
     expect(body.initialCategories).toEqual([{ type_id: 1, type_name: '电影' }]);
     expect(body.initialCategory).toBe(1);
-    expect(res.headers.get('cache-control')).toMatch(/^public, max-age=\d+$/);
+    expect(res.headers.get('cache-control')).toMatch(/^private, max-age=\d+$/);
+    expect(res.headers.get('vary')).toBe('Cookie');
+  });
+
+  it('returns 401 when guest access is disabled for unauthenticated requests', async () => {
+    mockResolveActiveRequestUser.mockResolvedValue(null);
+    mockRequireGuestAccessOrResponse.mockResolvedValue(
+      new Response(JSON.stringify({ error: '访客访问已关闭，请登录后使用' }), {
+        status: 401,
+      }),
+    );
+
+    const req = new NextRequest(
+      'http://localhost/api/source-browser/sites?includeCategories=1',
+    );
+    const res = await GET(req);
+
+    expect(res.status).toBe(401);
+    expect(mockGetGuestSource).not.toHaveBeenCalled();
+    expect(mockReadAllCachedSourceCategories).not.toHaveBeenCalled();
   });
 
   it('includeCategories=1 时过滤缓存中无分类的源（且仅 1 次批量读缓存）', async () => {
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAvailableApiSites.mockResolvedValue([ADULT_SITE, GUEST_SITE]);
     mockReadAllCachedSourceCategories.mockResolvedValue(
       new Map([
@@ -242,7 +264,7 @@ describe('/api/source-browser/sites', () => {
   });
 
   it('定时任务缓存未命中时按无能力过滤，不回源且下发 no-store', async () => {
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAvailableApiSites.mockResolvedValue([ADULT_SITE, GUEST_SITE]);
     mockReadAllCachedSourceCategories.mockResolvedValue(new Map());
 

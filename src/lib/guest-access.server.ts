@@ -1,4 +1,11 @@
-import { getAuthInfoFromCookieHeader, verifyAuthInfo } from '@/lib/auth';
+import type { NextRequest } from 'next/server';
+
+import {
+  type AuthInfo,
+  getAuthInfoFromCookie,
+  getAuthInfoFromCookieHeader,
+  verifyAuthInfo,
+} from '@/lib/auth';
 import { isGuestModeEnabled } from '@/lib/guest-source';
 import {
   resolveUserAccess,
@@ -7,16 +14,9 @@ import {
   UserNotFoundError,
 } from '@/lib/user-access';
 
-/**
- * SSR 判断登录态：
- * 1. 解析 user_auth（或旧名 auth）cookie 并严格验证 HMAC 签名与有效期；
- * 2. 联动 resolveUserAccess 检查用户是否已删除、封禁或改密吊销；
- * 伪造、篡改、过期、封禁或吊销会话一律按访客处理。
- */
-export async function resolveAuthenticatedUserFromCookieHeader(
-  cookieHeader: string | null,
+async function resolveAuthenticatedUserFromAuthInfo(
+  authInfo: AuthInfo | null,
 ): Promise<{ username: string } | null> {
-  const authInfo = getAuthInfoFromCookieHeader(cookieHeader);
   if (!authInfo) {
     return null;
   }
@@ -40,6 +40,34 @@ export async function resolveAuthenticatedUserFromCookieHeader(
   }
 
   return { username: verified.username };
+}
+
+/**
+ * SSR 判断登录态：
+ * 1. 解析 user_auth（或旧名 auth）cookie 并严格验证 HMAC 签名与有效期；
+ * 2. 联动 resolveUserAccess 检查用户是否已删除、封禁或改密吊销；
+ * 伪造、篡改、过期、封禁或吊销会话一律按访客处理。
+ */
+export async function resolveAuthenticatedUserFromCookieHeader(
+  cookieHeader: string | null,
+): Promise<{ username: string } | null> {
+  return resolveAuthenticatedUserFromAuthInfo(
+    getAuthInfoFromCookieHeader(cookieHeader),
+  );
+}
+
+/**
+ * API 路由访客感知鉴权：解析并验签登录 Cookie，同时联动 resolveUserAccess
+ * 检查账号是否已删除、被封禁或改密吊销；失效会话一律按访客（null）处理。
+ */
+export async function resolveActiveRequestUser(
+  request: Request | NextRequest,
+): Promise<{ username: string } | null> {
+  const authInfo =
+    'cookies' in request && request.cookies
+      ? getAuthInfoFromCookie(request as NextRequest)
+      : getAuthInfoFromCookieHeader(request.headers.get('cookie'));
+  return resolveAuthenticatedUserFromAuthInfo(authInfo);
 }
 
 /**

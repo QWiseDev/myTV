@@ -3,13 +3,14 @@
 import type { NextRequest } from 'next/server';
 
 const mockFetch = jest.fn();
-jest.mock('@/lib/auth', () => ({
-  resolveRequestUser: async () => null,
+const mockRequireGuestAccessOrResponse = jest.fn();
+jest.mock('@/lib/guest-access.server', () => ({
+  resolveActiveRequestUser: async () => null,
 }));
 jest.mock('@/lib/config', () => ({ getCacheTime: async () => 300 }));
 jest.mock('@/lib/guest-source', () => ({
-  // 访客访问开关不参与本用例，守卫直接放行
-  requireGuestAccessOrResponse: async () => null,
+  requireGuestAccessOrResponse: (...args: unknown[]) =>
+    mockRequireGuestAccessOrResponse(...args),
 }));
 jest.mock('@/lib/douban-anti-crawler', () => ({
   fetchDoubanWithVerification: mockFetch,
@@ -37,7 +38,10 @@ beforeAll(async () => {
   global.Headers = primitives.Headers;
   ({ GET } = await import('./route'));
 });
-beforeEach(() => mockFetch.mockReset());
+beforeEach(() => {
+  mockFetch.mockReset();
+  mockRequireGuestAccessOrResponse.mockReset().mockResolvedValue(null);
+});
 
 it.each([
   'id=..%2F1',
@@ -51,6 +55,22 @@ it.each([
     ) as unknown as NextRequest,
   );
   expect(response.status).toBe(400);
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it('访客访问关闭时直接返回 401 且不请求豆瓣', async () => {
+  mockRequireGuestAccessOrResponse.mockResolvedValue(
+    new Response(JSON.stringify({ error: '访客访问已关闭，请登录后使用' }), {
+      status: 401,
+    }),
+  );
+
+  const response = await GET(
+    new Request(
+      'http://localhost/api/douban/comments?id=123456',
+    ) as unknown as NextRequest,
+  );
+  expect(response.status).toBe(401);
   expect(mockFetch).not.toHaveBeenCalled();
 });
 

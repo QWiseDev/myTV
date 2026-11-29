@@ -3,21 +3,23 @@
  */
 import { NextRequest } from 'next/server';
 
-const mockResolveRequestUser = jest.fn();
+const mockResolveActiveRequestUser = jest.fn();
 const mockCheckGuestRateLimit = jest.fn();
 const mockIsSourceAllowedForRequest = jest.fn();
+const mockRequireGuestAccessOrResponse = jest.fn();
 const mockReadCachedSourceCategories = jest.fn();
 
-jest.mock('@/lib/auth', () => ({
-  resolveRequestUser: (...args: unknown[]) => mockResolveRequestUser(...args),
+jest.mock('@/lib/guest-access.server', () => ({
+  resolveActiveRequestUser: (...args: unknown[]) =>
+    mockResolveActiveRequestUser(...args),
 }));
 
 jest.mock('@/lib/guest-source', () => ({
   checkGuestRateLimit: (...args: unknown[]) => mockCheckGuestRateLimit(...args),
   isSourceAllowedForRequest: (...args: unknown[]) =>
     mockIsSourceAllowedForRequest(...args),
-  // 访客访问开关不参与本用例，守卫直接放行
-  requireGuestAccessOrResponse: async () => null,
+  requireGuestAccessOrResponse: (...args: unknown[]) =>
+    mockRequireGuestAccessOrResponse(...args),
 }));
 
 jest.mock('@/lib/source-browser.server', () => ({
@@ -39,9 +41,12 @@ describe('/api/source-browser/categories（分类纯缓存读）', () => {
   });
 
   beforeEach(() => {
-    mockResolveRequestUser.mockReset().mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser
+      .mockReset()
+      .mockResolvedValue({ username: 'alice' });
     mockCheckGuestRateLimit.mockReset().mockReturnValue(null);
     mockIsSourceAllowedForRequest.mockReset().mockResolvedValue(SOURCE);
+    mockRequireGuestAccessOrResponse.mockReset().mockResolvedValue(null);
     mockReadCachedSourceCategories.mockReset();
   });
 
@@ -70,6 +75,7 @@ describe('/api/source-browser/categories（分类纯缓存读）', () => {
     // 下次刷新时间 - 1 分钟
     expect(Number(RegExp.$1)).toBeGreaterThan(0);
     expect(Number(RegExp.$1)).toBeLessThanOrEqual(10 * 60 - 60);
+    expect(res.headers.get('vary')).toBe('Cookie');
   });
 
   it('缓存未命中返回空数组并以 no-store 防止浏览器缓存空结果', async () => {
@@ -98,5 +104,19 @@ describe('/api/source-browser/categories（分类纯缓存读）', () => {
     const res = await GET(makeRequest('?source=cap'));
 
     expect(res.status).toBe(403);
+  });
+
+  it('访客访问关闭时未登录请求返回 401 且不读分类缓存', async () => {
+    mockResolveActiveRequestUser.mockResolvedValue(null);
+    mockRequireGuestAccessOrResponse.mockResolvedValue(
+      new Response(JSON.stringify({ error: '访客访问已关闭，请登录后使用' }), {
+        status: 401,
+      }),
+    );
+
+    const res = await GET(makeRequest('?source=cap'));
+
+    expect(res.status).toBe(401);
+    expect(mockReadCachedSourceCategories).not.toHaveBeenCalled();
   });
 });

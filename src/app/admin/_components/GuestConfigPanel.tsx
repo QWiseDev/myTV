@@ -22,6 +22,9 @@ interface GuestSettings {
 const DEFAULT_GUEST_SOURCE_HINT =
   'mtzy.me / iqiyizyapi.com / bfzy.tv / xinlangapi.com（可用环境变量 GUEST_SOURCE_KEYS 覆盖）';
 
+/** 与服务端 POST /api/admin/guest 保持一致的访客源数量上限 */
+const MAX_GUEST_SOURCES = 20;
+
 const GuestConfigPanel = ({
   config,
   refreshConfig,
@@ -37,65 +40,88 @@ const GuestConfigPanel = ({
     sources: [],
   });
 
-  // 从 config 加载设置
+  // 从 config 加载设置；配置重置后 GuestConfig 缺省时同步复位为默认值
   useEffect(() => {
-    if (config?.GuestConfig) {
-      setGuestSettings({
-        enabled: config.GuestConfig.enabled !== false,
-        sources: Array.isArray(config.GuestConfig.sources)
-          ? [...config.GuestConfig.sources]
-          : [],
-      });
-    }
+    if (!config) return;
+    setGuestSettings({
+      enabled: config.GuestConfig?.enabled !== false,
+      sources: Array.isArray(config.GuestConfig?.sources)
+        ? [...config.GuestConfig.sources]
+        : [],
+    });
   }, [config]);
 
   // 候选源：全部非成人源（含已禁用——已选中的禁用源要展示出来供取消勾选）
   const candidateSources = (config?.SourceConfig || []).filter((s) => !s.adult);
   const candidateKeys = new Set(candidateSources.map((s) => s.key));
 
-  // 已选 key 中已不在源配置里的（源被删除/订阅重写），保存时服务端会自动移除
+  // 将可见已选源与失效 key 拆分：序号与上下移只在可见源内生效，避免被隐藏的失效 key 错位干扰
+  const activeSources = guestSettings.sources.filter((key) =>
+    candidateKeys.has(key),
+  );
+  // 已选 key 中已不在非成人源配置里的（源被删除/订阅重写/改为成人源），保存时自动移除
   const staleKeys = guestSettings.sources.filter(
     (key) => !candidateKeys.has(key),
   );
+  const isAtSourceLimit = activeSources.length >= MAX_GUEST_SOURCES;
 
   // 展示顺序：已选中的按优先级在前，其余候选源按配置顺序殿后
   const orderedCandidates = [
-    ...guestSettings.sources
+    ...activeSources
       .map((key) => candidateSources.find((s) => s.key === key))
       .filter((s): s is (typeof candidateSources)[number] => Boolean(s)),
-    ...candidateSources.filter((s) => !guestSettings.sources.includes(s.key)),
+    ...candidateSources.filter((s) => !activeSources.includes(s.key)),
   ];
 
   const handleToggleSource = (key: string) => {
-    setGuestSettings((prev) => ({
-      ...prev,
-      sources: prev.sources.includes(key)
-        ? prev.sources.filter((k) => k !== key)
-        : [...prev.sources, key],
-    }));
+    setGuestSettings((prev) => {
+      const currentActive = prev.sources.filter((k) => candidateKeys.has(k));
+      const currentStale = prev.sources.filter((k) => !candidateKeys.has(k));
+      if (currentActive.includes(key)) {
+        return {
+          ...prev,
+          sources: [...currentActive.filter((k) => k !== key), ...currentStale],
+        };
+      }
+      if (currentActive.length >= MAX_GUEST_SOURCES) {
+        return prev;
+      }
+      return {
+        ...prev,
+        sources: [...currentActive, key, ...currentStale],
+      };
+    });
   };
 
   const handleMoveSource = (key: string, direction: -1 | 1) => {
     setGuestSettings((prev) => {
-      const index = prev.sources.indexOf(key);
+      const currentActive = prev.sources.filter((k) => candidateKeys.has(k));
+      const currentStale = prev.sources.filter((k) => !candidateKeys.has(k));
+      const index = currentActive.indexOf(key);
       const target = index + direction;
-      if (index < 0 || target < 0 || target >= prev.sources.length) {
+      if (index < 0 || target < 0 || target >= currentActive.length) {
         return prev;
       }
-      const sources = [...prev.sources];
-      [sources[index], sources[target]] = [sources[target], sources[index]];
-      return { ...prev, sources };
+      const nextActive = [...currentActive];
+      [nextActive[index], nextActive[target]] = [
+        nextActive[target],
+        nextActive[index],
+      ];
+      return { ...prev, sources: [...nextActive, ...currentStale] };
     });
   };
 
-  // 保存访客配置
+  // 保存访客配置（仅提交有效非成人源，失效 key 保存即移除）
   const handleSave = async () => {
     await withLoading('saveGuestConfig', async () => {
       try {
         const resp = await fetch('/api/admin/guest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...guestSettings }),
+          body: JSON.stringify({
+            enabled: guestSettings.enabled,
+            sources: activeSources,
+          }),
         });
 
         if (!resp.ok) {
@@ -162,14 +188,26 @@ const GuestConfigPanel = ({
 
       {/* 访客源设置 */}
       <div className='border-t border-gray-200 dark:border-gray-700 pt-6'>
-        <div className='flex items-center gap-2 mb-1'>
-          <Users className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-          <h3 className='text-base font-medium text-gray-900 dark:text-gray-100'>
-            访客源设置（顺序即优先级）
-          </h3>
+        <div className='flex items-center justify-between gap-2 mb-1'>
+          <div className='flex items-center gap-2'>
+            <Users className='w-4 h-4 text-gray-500 dark:text-gray-400' />
+            <h3 className='text-base font-medium text-gray-900 dark:text-gray-100'>
+              访客源设置（顺序即优先级）
+            </h3>
+          </div>
+          <span
+            className={`text-xs ${
+              isAtSourceLimit
+                ? 'text-amber-600 dark:text-amber-400 font-medium'
+                : 'text-gray-500 dark:text-gray-400'
+            }`}
+          >
+            已选 {activeSources.length}/{MAX_GUEST_SOURCES}
+          </span>
         </div>
         <p className='mt-1 mb-4 text-xs text-gray-500 dark:text-gray-400'>
-          访客首页聚合、搜索与换源仅使用勾选的源；未勾选任何源时使用默认访客源集合（
+          访客首页聚合、搜索与换源仅使用勾选的源（最多可选 {MAX_GUEST_SOURCES}{' '}
+          个）；未勾选任何源时使用默认访客源集合（
           {DEFAULT_GUEST_SOURCE_HINT}）。
         </p>
 
@@ -178,7 +216,8 @@ const GuestConfigPanel = ({
           <div className='mb-3 flex items-start gap-2 rounded-lg border border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-900/20 p-3'>
             <AlertTriangle className='w-4 h-4 text-yellow-600 dark:text-yellow-400 flex-shrink-0 mt-0.5' />
             <p className='text-xs text-yellow-700 dark:text-yellow-300'>
-              以下访客源已不在源配置中，保存后自动移除：{staleKeys.join('、')}
+              以下访客源已不在可用非成人源配置中，保存后自动移除：
+              {staleKeys.join('、')}
             </p>
           </div>
         )}
@@ -191,8 +230,9 @@ const GuestConfigPanel = ({
         ) : (
           <div className='rounded-lg border border-gray-200 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-800 max-h-80 overflow-auto'>
             {orderedCandidates.map((site) => {
-              const isSelected = guestSettings.sources.includes(site.key);
-              const priorityIndex = guestSettings.sources.indexOf(site.key);
+              const priorityIndex = activeSources.indexOf(site.key);
+              const isSelected = priorityIndex >= 0;
+              const isDisabledCheck = !isSelected && isAtSourceLimit;
               return (
                 <div
                   key={site.key}
@@ -201,8 +241,9 @@ const GuestConfigPanel = ({
                   <input
                     type='checkbox'
                     checked={isSelected}
+                    disabled={isDisabledCheck}
                     onChange={() => handleToggleSource(site.key)}
-                    className='h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500 dark:border-gray-600'
+                    className='h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500 dark:border-gray-600 disabled:opacity-40 disabled:cursor-not-allowed'
                   />
                   <div className='flex-1 min-w-0'>
                     <div className='flex items-center gap-2'>
@@ -244,9 +285,7 @@ const GuestConfigPanel = ({
                           type='button'
                           aria-label={`下移 ${site.name}`}
                           onClick={() => handleMoveSource(site.key, 1)}
-                          disabled={
-                            priorityIndex === guestSettings.sources.length - 1
-                          }
+                          disabled={priorityIndex === activeSources.length - 1}
                           className='p-1 rounded text-gray-400 hover:text-green-600 dark:hover:text-green-400 disabled:opacity-30 disabled:hover:text-gray-400'
                         >
                           <ArrowDown className='w-4 h-4' />

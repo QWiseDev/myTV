@@ -40,6 +40,7 @@ const ADMIN_CONFIG = {
   SourceConfig: [
     { key: 'mtzy.me', name: '奶茶', disabled: false },
     { key: 'bfzy.tv', name: '暴风', disabled: true },
+    { key: 'jp98.vip', name: '黄果', disabled: false, adult: true },
     { key: 'gone.example', name: '已删源', disabled: false },
   ],
   GuestConfig: { enabled: true, sources: [] },
@@ -86,7 +87,7 @@ it.each([
   expect(mockClearConfigCache).not.toHaveBeenCalled();
 });
 
-it('保存访客配置并过滤源配置中不存在的 key', async () => {
+it('保存访客配置并过滤未知与成人源 key', async () => {
   const response = await POST(
     createJsonRequest({
       enabled: true,
@@ -94,6 +95,7 @@ it('保存访客配置并过滤源配置中不存在的 key', async () => {
         ' mtzy.me ',
         'mtzy.me',
         'unknown.example',
+        'jp98.vip',
         'bfzy.tv',
         '',
         42 as unknown as string,
@@ -106,11 +108,27 @@ it('保存访客配置并过滤源配置中不存在的 key', async () => {
   const saved = mockSaveAdminConfig.mock.calls[0][0];
   expect(saved.GuestConfig).toEqual({
     enabled: true,
-    // trim + 去重 + 过滤未知 key；已禁用源保留（运行时按可用源过滤）
+    // trim + 去重 + 过滤未知/成人源 key；已禁用常规源保留（运行时按可用源过滤）
     sources: ['mtzy.me', 'bfzy.tv'],
   });
   expect(mockClearConfigCache).toHaveBeenCalledTimes(1);
   expect(mockDeleteCache).toHaveBeenCalledWith('guest-home-rows');
+});
+
+it.each([
+  ['畸形 JSON', '{bad json'],
+  ['null 请求体', 'null'],
+  ['数组请求体', '[]'],
+])('拒绝非法请求体并返回 400（%s）', async (_label, rawBody) => {
+  const req = new Request('http://localhost/api/admin/guest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: rawBody,
+  }) as unknown as NextRequest;
+
+  const response = await POST(req);
+  expect(response?.status).toBe(400);
+  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
 });
 
 it('关闭访客访问同样生效', async () => {

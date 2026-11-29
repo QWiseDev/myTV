@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
   isSourceAllowedForRequest,
@@ -16,7 +16,7 @@ export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
@@ -53,10 +53,7 @@ export async function GET(request: NextRequest) {
       typeId,
       page,
     );
-    const cacheControl = computeBrowserCacheControl(
-      freshUntil,
-      user ? 'private' : 'public',
-    );
+    const cacheControl = computeBrowserCacheControl(freshUntil, 'private');
 
     return NextResponse.json(
       {
@@ -64,7 +61,7 @@ export async function GET(request: NextRequest) {
         meta: result.meta,
         source: { key: source.key, name: source.name },
       },
-      { headers: { 'Cache-Control': cacheControl } },
+      { headers: { 'Cache-Control': cacheControl, Vary: 'Cookie' } },
     );
   } catch (error: unknown) {
     if (error instanceof SourceUpstreamError) {

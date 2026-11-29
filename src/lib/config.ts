@@ -267,6 +267,10 @@ async function getInitConfig(
     DanmuConfig: {
       apiBaseUrl: '',
     },
+    GuestConfig: {
+      enabled: true,
+      sources: [],
+    },
     UserConfig: {
       AllowRegister: true, // 默认允许注册
       Users: [],
@@ -618,7 +622,9 @@ export async function resetConfig() {
     originConfig.ConfigSubscribtion,
   );
   cachedConfig = adminConfig;
+  cachedConfigLoadedAt = Date.now();
   await db.saveAdminConfig(adminConfig);
+  await db.deleteCache?.('guest-home-rows').catch(() => undefined);
 
   return;
 }
@@ -827,6 +833,7 @@ export async function deleteAllVideoSources(): Promise<{
   // 清除缓存并保存
   await setCachedConfig(config);
   await db.saveAdminConfig(config);
+  await db.deleteCache?.('guest-home-rows').catch(() => undefined);
 
   return {
     deletedCount: sourcesToDelete.length,

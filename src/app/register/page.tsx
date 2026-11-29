@@ -13,6 +13,8 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 
+import { useGuestEnabled } from '@/hooks/useGuestEnabled';
+
 import { useSite } from '@/components/SiteProvider';
 
 function RegisterPageClient() {
@@ -30,7 +32,7 @@ function RegisterPageClient() {
   const [bingWallpaper, setBingWallpaper] = useState<string>('');
 
   // 访客访问开关：管理页开启时显示「游客访问」入口（默认 false 防关闭态误显示）
-  const [guestEnabled, setGuestEnabled] = useState(false);
+  const guestEnabled = useGuestEnabled();
 
   const { siteName } = useSite();
 
@@ -49,20 +51,6 @@ function RegisterPageClient() {
     };
 
     fetchBingWallpaper();
-  }, []);
-
-  // 登录前可访问（middleware 白名单），据此显隐游客入口
-  useEffect(() => {
-    const fetchGuestEnabled = async () => {
-      try {
-        const res = await fetch('/api/server-config');
-        const data = await res.json();
-        setGuestEnabled(data.GuestEnabled === true);
-      } catch {
-        /* 获取失败不显示游客入口 */
-      }
-    };
-    fetchGuestEnabled();
   }, []);
 
   // 检查注册是否可用
@@ -210,6 +198,15 @@ function RegisterPageClient() {
               <span className='absolute inset-0 w-full h-full bg-gradient-to-r from-white/0 via-white/20 to-white/0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000' />
               返回登录 →
             </button>
+            {guestEnabled && (
+              <Link
+                href='/'
+                className='flex items-center justify-center gap-2 w-full px-6 py-2.5 rounded-lg text-gray-600 dark:text-gray-300 text-sm font-medium hover:text-green-600 dark:hover:text-green-400 transition-colors'
+              >
+                <Compass className='w-4 h-4' />
+                <span>游客访问，随便逛逛</span>
+              </Link>
+            )}
           </div>
         </div>
       </div>

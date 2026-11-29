@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
   isSourceAllowedForRequest,
@@ -15,7 +15,7 @@ export const runtime = 'nodejs';
 // 分类数据全部走 Redis 缓存（cron 每小时全量核验时刷新），本接口绝不回源；
 // Cache-Control 按缓存下次刷新时间 - 1 分钟派生，浏览器窗口内不再重复请求
 export async function GET(request: NextRequest) {
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
@@ -43,14 +43,11 @@ export async function GET(request: NextRequest) {
     }
 
     const { categories, freshUntil } = await readCachedSourceCategories(source);
-    const cacheControl = computeBrowserCacheControl(
-      freshUntil,
-      user ? 'private' : 'public',
-    );
+    const cacheControl = computeBrowserCacheControl(freshUntil, 'private');
 
     return NextResponse.json(
       { categories },
-      { headers: { 'Cache-Control': cacheControl } },
+      { headers: { 'Cache-Control': cacheControl, Vary: 'Cookie' } },
     );
   } catch {
     return NextResponse.json({ error: '获取分类失败' }, { status: 500 });

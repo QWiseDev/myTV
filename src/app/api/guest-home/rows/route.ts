@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { getGuestHomeAggregatedRows } from '@/lib/guest-home.server';
 import {
   checkGuestRateLimit,
@@ -16,7 +16,7 @@ export const runtime = 'nodejs';
  */
 export async function GET(request: NextRequest) {
   try {
-    const user = await resolveRequestUser(request);
+    const user = await resolveActiveRequestUser(request);
     if (!user) {
       const guestDenied = await requireGuestAccessOrResponse(null);
       if (guestDenied) return guestDenied;
@@ -25,13 +25,10 @@ export async function GET(request: NextRequest) {
     }
 
     const { rows, freshUntil } = await getGuestHomeAggregatedRows();
-    const cacheControl = computeBrowserCacheControl(
-      freshUntil,
-      user ? 'private' : 'public',
-    );
+    const cacheControl = computeBrowserCacheControl(freshUntil, 'private');
     return NextResponse.json(
       { categoryRows: rows },
-      { headers: { 'Cache-Control': cacheControl } },
+      { headers: { 'Cache-Control': cacheControl, Vary: 'Cookie' } },
     );
   } catch {
     return NextResponse.json({ error: '获取聚合内容失败' }, { status: 500 });

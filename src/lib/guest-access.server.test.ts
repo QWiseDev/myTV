@@ -8,6 +8,7 @@ import {
   UserNotFoundError,
 } from '@/lib/user-access';
 
+const mockGetAuthInfoFromCookie = jest.fn();
 const mockGetAuthInfoFromCookieHeader = jest.fn();
 const mockVerifyAuthInfo = jest.fn();
 const mockResolveUserAccess = jest.fn();
@@ -15,6 +16,8 @@ const mockIsGuestModeEnabled = jest.fn();
 
 jest.mock('@/lib/auth', () => ({
   // 惰性引用：jest.mock 工厂在模块初始化阶段执行，须等测试体运行时才能拿到 mock 实例
+  getAuthInfoFromCookie: (...args: unknown[]) =>
+    mockGetAuthInfoFromCookie(...args),
   getAuthInfoFromCookieHeader: (...args: unknown[]) =>
     mockGetAuthInfoFromCookieHeader(...args),
   verifyAuthInfo: (...args: unknown[]) => mockVerifyAuthInfo(...args),
@@ -34,12 +37,14 @@ jest.mock('@/lib/guest-source', () => ({
 
 import {
   buildPathWithQuery,
+  resolveActiveRequestUser,
   resolveAuthenticatedUserFromCookieHeader,
   shouldRedirectGuestToLogin,
 } from './guest-access.server';
 
 describe('guest-access.server（访客页面 SSR 守卫）', () => {
   beforeEach(() => {
+    mockGetAuthInfoFromCookie.mockReset();
     mockGetAuthInfoFromCookieHeader.mockReset();
     mockVerifyAuthInfo.mockReset();
     mockResolveUserAccess.mockReset();
@@ -120,6 +125,51 @@ describe('guest-access.server（访客页面 SSR 守卫）', () => {
       await expect(
         resolveAuthenticatedUserFromCookieHeader('user_auth=xxx'),
       ).resolves.toEqual({ username: 'alice' });
+    });
+  });
+
+  describe('resolveActiveRequestUser', () => {
+    it('NextRequest 有效登录返回用户名，被封禁/吊销按访客（null）处理', async () => {
+      const nextLikeReq = {
+        cookies: { get: jest.fn() },
+        headers: new Headers(),
+      } as unknown as Request;
+      mockGetAuthInfoFromCookie.mockReturnValue({
+        username: 'alice',
+        timestamp: 123,
+      });
+      mockVerifyAuthInfo.mockResolvedValue({
+        username: 'alice',
+        timestamp: 123,
+      });
+      mockResolveUserAccess.mockResolvedValueOnce({ role: 'user' });
+
+      await expect(resolveActiveRequestUser(nextLikeReq)).resolves.toEqual({
+        username: 'alice',
+      });
+
+      mockResolveUserAccess.mockRejectedValueOnce(new UserBannedError());
+      await expect(resolveActiveRequestUser(nextLikeReq)).resolves.toBeNull();
+    });
+
+    it('标准 Request 从 cookie header 解析并联动封禁校验', async () => {
+      const stdReq = new Request('http://localhost/api/danmaku', {
+        headers: { cookie: 'user_auth=xxx' },
+      });
+      mockGetAuthInfoFromCookieHeader.mockReturnValue({
+        username: 'bob',
+        timestamp: 456,
+      });
+      mockVerifyAuthInfo.mockResolvedValue({
+        username: 'bob',
+        timestamp: 456,
+      });
+      mockResolveUserAccess.mockRejectedValueOnce(new SessionRevokedError());
+
+      await expect(resolveActiveRequestUser(stdReq)).resolves.toBeNull();
+      expect(mockGetAuthInfoFromCookieHeader).toHaveBeenCalledWith(
+        'user_auth=xxx',
+      );
     });
   });
 

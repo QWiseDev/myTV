@@ -15,11 +15,23 @@ export async function POST(request: NextRequest) {
   if ('response' in admin) return admin.response;
 
   try {
-    const body = await request.json();
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    }
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: 'Invalid request body' },
+        { status: 400 },
+      );
+    }
 
     const { enabled, sources } = body as {
-      enabled: boolean;
-      sources: string[];
+      enabled: unknown;
+      sources: unknown;
     };
 
     // 参数校验
@@ -36,9 +48,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 源 key 归一化：trim、去空、去重；只保留 SourceConfig 中存在的 key，
-    // 已禁用/成人源不做拦截（运行时 getGuestSources 会按可用源过滤），避免管理端与运行时口径打架
-    const knownKeys = new Set(admin.config.SourceConfig.map((s) => s.key));
+    // 源 key 归一化：trim、去空、去重；只保留非成人 SourceConfig 中存在的 key，
+    // 与管理页候选列表口径对齐（已禁用源保留，运行时按可用源过滤；成人源不允许进入访客源）
+    const knownKeys = new Set(
+      admin.config.SourceConfig.filter((s) => !s.adult).map((s) => s.key),
+    );
     const normalizedSources: string[] = [];
     const seen = new Set<string>();
     for (const raw of sources) {

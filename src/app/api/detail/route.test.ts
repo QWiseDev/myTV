@@ -2,20 +2,20 @@
  * @jest-environment node
  */
 
-const mockResolveRequestUser = jest.fn();
+const mockResolveActiveRequestUser = jest.fn();
 const mockResolveAllowedSourceForRequest = jest.fn();
 const mockCheckGuestRateLimit = jest.fn();
+const mockRequireGuestAccessOrResponse = jest.fn();
 const mockGetDetailFromApi = jest.fn();
 
-jest.mock('@/lib/auth', () => ({
-  resolveRequestUser: mockResolveRequestUser,
+jest.mock('@/lib/guest-access.server', () => ({
+  resolveActiveRequestUser: mockResolveActiveRequestUser,
 }));
 
 jest.mock('@/lib/guest-source', () => ({
   resolveAllowedSourceForRequest: mockResolveAllowedSourceForRequest,
   checkGuestRateLimit: mockCheckGuestRateLimit,
-  // 访客访问开关不参与本用例，守卫直接放行
-  requireGuestAccessOrResponse: async () => null,
+  requireGuestAccessOrResponse: mockRequireGuestAccessOrResponse,
 }));
 
 jest.mock('@/lib/downstream', () => ({
@@ -52,9 +52,10 @@ describe('GET /api/detail 访客感知鉴权', () => {
   });
 
   beforeEach(() => {
-    mockResolveRequestUser.mockReset().mockResolvedValue(null);
+    mockResolveActiveRequestUser.mockReset().mockResolvedValue(null);
     mockResolveAllowedSourceForRequest.mockReset().mockResolvedValue(null);
     mockCheckGuestRateLimit.mockReset().mockReturnValue(null);
+    mockRequireGuestAccessOrResponse.mockReset().mockResolvedValue(null);
     mockGetDetailFromApi.mockReset().mockResolvedValue({
       code: 200,
       title: '测试',
@@ -81,6 +82,10 @@ describe('GET /api/detail 访客感知鉴权', () => {
     expect(mockGetDetailFromApi).toHaveBeenCalledWith(GUEST_SITE, '123');
     const json = await response.json();
     expect(json.adult).toBeUndefined();
+    expect(response.headers.get('Cache-Control')).toMatch(
+      /^private, max-age=\d+$/,
+    );
+    expect(response.headers.get('Vary')).toBe('Cookie');
   });
 
   it('marks adult=true and sets private no-store headers for adult sources', async () => {
@@ -89,7 +94,7 @@ describe('GET /api/detail 访客感知鉴权', () => {
       name: '黄果',
       api: 'https://jp98.vip/api.php/provide/vod/',
     };
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockResolveAllowedSourceForRequest.mockResolvedValue({
       site: adultSite,
       isAdult: true,
@@ -99,6 +104,7 @@ describe('GET /api/detail 访客感知鉴权', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Vary')).toBe('Cookie');
     await expect(response.json()).resolves.toMatchObject({
       title: '测试',
       adult: true,
@@ -115,12 +121,26 @@ describe('GET /api/detail 访客感知鉴权', () => {
   });
 
   it('keeps 400 semantics for logged-in users with an invalid source', async () => {
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockResolveAllowedSourceForRequest.mockResolvedValue(null);
 
     const response = await GET(makeRequest('source=other&id=123'));
 
     expect(response.status).toBe(400);
+  });
+
+  it('returns 401 when guest access is disabled for unauthenticated requests', async () => {
+    mockRequireGuestAccessOrResponse.mockResolvedValue(
+      new Response(JSON.stringify({ error: '访客访问已关闭，请登录后使用' }), {
+        status: 401,
+      }),
+    );
+
+    const response = await GET(makeRequest('source=iqiyizyapi.com&id=123'));
+
+    expect(response.status).toBe(401);
+    expect(mockResolveAllowedSourceForRequest).not.toHaveBeenCalled();
+    expect(mockGetDetailFromApi).not.toHaveBeenCalled();
   });
 
   it('returns 429 when the guest rate limit is exceeded', async () => {

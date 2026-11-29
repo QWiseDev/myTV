@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import {
   buildGuestWatchingField,
@@ -43,7 +43,7 @@ function sanitizeNonNegativeInt(value: unknown, fallback = 0): number {
 export async function POST(request: NextRequest) {
   try {
     // 已登录用户走 /api/playrecords 上报，跳过访客表避免双重记录
-    const user = await resolveRequestUser(request);
+    const user = await resolveActiveRequestUser(request);
     if (user) {
       return NextResponse.json(
         { ok: true, skipped: true },

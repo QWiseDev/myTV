@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import { searchFromCaijiAPI } from '@/lib/danmu/caiji';
 import { extractPlatformUrls } from '@/lib/danmu/douban-platform';
 import {
@@ -14,6 +13,7 @@ import type {
   KlmResolvedEpisode,
   PlatformUrl,
 } from '@/lib/danmu/types';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
   requireGuestAccessOrResponse,
@@ -40,7 +40,7 @@ function klmEpisodeResponse(result: {
 }
 
 export async function GET(request: NextRequest) {
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;

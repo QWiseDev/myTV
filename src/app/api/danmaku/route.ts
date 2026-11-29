@@ -1,8 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { normalizeDanmakuComments } from '@/lib/danmaku';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
@@ -34,10 +34,7 @@ function extractClientIp(request: Request): string {
 
 // 只代理固定的 danmu_api 查询，不接受客户端传入目标地址或任意路径。
 export async function GET(request: Request) {
-  const user =
-    'cookies' in request
-      ? await resolveRequestUser(request as NextRequest)
-      : null;
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;

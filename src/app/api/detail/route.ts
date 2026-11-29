@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import { getDetailFromApi } from '@/lib/downstream';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
   requireGuestAccessOrResponse,
@@ -23,7 +23,7 @@ function withAdultFlag(data: unknown, isAdult: boolean): unknown {
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
@@ -72,7 +72,8 @@ export async function GET(request: NextRequest) {
         headers: {
           'Cache-Control': isAdult
             ? 'private, no-store'
-            : `public, max-age=${Math.floor(remainingTime / 1000)}, s-maxage=${Math.floor(remainingTime / 1000)}`,
+            : `private, max-age=${Math.floor(remainingTime / 1000)}`,
+          Vary: 'Cookie',
           ETag: `"${cacheKey}-${cached.timestamp}${isAdult ? '-adult' : ''}"`,
         },
       });
@@ -101,7 +102,8 @@ export async function GET(request: NextRequest) {
       headers: {
         'Cache-Control': isAdult
           ? 'private, no-store'
-          : `public, max-age=${DETAIL_CACHE_DURATION / 1000}, s-maxage=${DETAIL_CACHE_DURATION / 1000}`,
+          : `private, max-age=${DETAIL_CACHE_DURATION / 1000}`,
+        Vary: 'Cookie',
         ETag: `"${cacheKey}-${now}${isAdult ? '-adult' : ''}"`,
       },
     });

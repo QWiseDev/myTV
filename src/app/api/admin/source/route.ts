@@ -268,6 +268,11 @@ export async function POST(request: NextRequest) {
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();
 
+    // 源启用/禁用/删除变动可能影响访客源，清理访客首页聚合缓存让变更立即生效
+    if (action !== 'sort') {
+      await db.deleteCache?.('guest-home-rows').catch(() => undefined);
+    }
+
     return NextResponse.json(
       { ok: true, configChanged: true },
       {

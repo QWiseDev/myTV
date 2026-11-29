@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import {
   type ApiSite,
   getAdultApiSites,
   getAvailableApiSites,
 } from '@/lib/config';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { getGuestHomeAggregatedRows } from '@/lib/guest-home.server';
 import {
   checkGuestRateLimit,
@@ -144,7 +144,7 @@ export async function GET(request: NextRequest) {
     const includeList = request.nextUrl.searchParams.get('includeList') === '1';
     const includeCategoryRows =
       request.nextUrl.searchParams.get('includeCategoryRows') === '1';
-    const user = await resolveRequestUser(request);
+    const user = await resolveActiveRequestUser(request);
 
     if (!user) {
       // 访客：访客访问关闭时直接 401；开启时仅返回访客源集合，缺失时返回空列表
@@ -161,9 +161,9 @@ export async function GET(request: NextRequest) {
         includeList,
         includeCategoryRows,
       });
-      const cacheControl = computeBrowserCacheControl(minFreshUntil, 'public');
+      const cacheControl = computeBrowserCacheControl(minFreshUntil, 'private');
       return NextResponse.json(payload, {
-        headers: { 'Cache-Control': cacheControl },
+        headers: { 'Cache-Control': cacheControl, Vary: 'Cookie' },
       });
     }
 
@@ -183,7 +183,7 @@ export async function GET(request: NextRequest) {
     });
     const cacheControl = computeBrowserCacheControl(minFreshUntil, 'private');
     return NextResponse.json(payload, {
-      headers: { 'Cache-Control': cacheControl },
+      headers: { 'Cache-Control': cacheControl, Vary: 'Cookie' },
     });
   } catch (error) {
     return NextResponse.json({ error: '获取源列表失败' }, { status: 500 });

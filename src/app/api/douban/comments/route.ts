@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { resolveRequestUser } from '@/lib/auth';
 import { getCacheTime } from '@/lib/config';
 import { fetchDoubanWithVerification } from '@/lib/douban-anti-crawler';
 import {
@@ -8,6 +7,7 @@ import {
   isDoubanChallengePage,
 } from '@/lib/douban-challenge';
 import { parseDoubanCommentsPage } from '@/lib/douban-comments-parser';
+import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 
 // 用户代理池
@@ -35,7 +35,7 @@ export const runtime = 'nodejs';
 // 强制动态渲染
 export async function GET(request: NextRequest) {
   // 豆瓣评论抓取资源昂贵（随机延时+PoW），访客访问关闭时拒绝未登录请求
-  const user = await resolveRequestUser(request);
+  const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
@@ -131,7 +131,8 @@ export async function GET(request: NextRequest) {
           },
           {
             headers: {
-              'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+              'Cache-Control': `private, max-age=${cacheTime}`,
+              Vary: 'Cookie',
             },
           },
         );
@@ -176,7 +177,8 @@ export async function GET(request: NextRequest) {
       },
       {
         headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+          'Cache-Control': `private, max-age=${cacheTime}`,
+          Vary: 'Cookie',
         },
       },
     );

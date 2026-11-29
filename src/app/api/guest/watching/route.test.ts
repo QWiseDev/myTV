@@ -4,13 +4,18 @@
 
 export {};
 
-const mockResolveRequestUser = jest.fn();
+const mockResolveActiveRequestUser = jest.fn();
+const mockRequireGuestAccessOrResponse = jest.fn();
 const mockGetCacheHash = jest.fn();
 const mockSetCacheHashField = jest.fn();
 const mockDeleteCacheHashField = jest.fn();
 
-jest.mock('@/lib/auth', () => ({
-  resolveRequestUser: mockResolveRequestUser,
+jest.mock('@/lib/guest-access.server', () => ({
+  resolveActiveRequestUser: mockResolveActiveRequestUser,
+}));
+
+jest.mock('@/lib/guest-source', () => ({
+  requireGuestAccessOrResponse: mockRequireGuestAccessOrResponse,
 }));
 
 jest.mock('@/lib/db', () => ({
@@ -45,7 +50,8 @@ describe('/api/guest/watching', () => {
   });
 
   beforeEach(() => {
-    mockResolveRequestUser.mockReset().mockResolvedValue(null);
+    mockResolveActiveRequestUser.mockReset().mockResolvedValue(null);
+    mockRequireGuestAccessOrResponse.mockReset().mockResolvedValue(null);
     mockGetCacheHash.mockReset().mockResolvedValue({});
     mockSetCacheHashField.mockReset().mockResolvedValue(undefined);
     mockDeleteCacheHashField.mockReset().mockResolvedValue(undefined);
@@ -83,7 +89,7 @@ describe('/api/guest/watching', () => {
   });
 
   it('已登录用户上报直接跳过，不写入访客表', async () => {
-    mockResolveRequestUser.mockResolvedValue({ username: 'alice' });
+    mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     const req = new NextRequest('http://localhost:3000/api/guest/watching', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -99,6 +105,28 @@ describe('/api/guest/watching', () => {
     const data = await res.json();
     expect(res.status).toBe(200);
     expect(data.skipped).toBe(true);
+    expect(mockSetCacheHashField).not.toHaveBeenCalled();
+  });
+
+  it('访客访问关闭时拒绝未登录心跳且不写入访客表', async () => {
+    mockRequireGuestAccessOrResponse.mockResolvedValue(
+      new Response(JSON.stringify({ error: '访客访问已关闭，请登录后使用' }), {
+        status: 401,
+      }),
+    );
+    const req = new NextRequest('http://localhost:3000/api/guest/watching', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        visitorId: 'abc123456789',
+        title: '三体',
+        sourceName: '奶茶',
+        index: 1,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(401);
     expect(mockSetCacheHashField).not.toHaveBeenCalled();
   });
 

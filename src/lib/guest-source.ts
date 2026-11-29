@@ -146,7 +146,7 @@ export function checkGuestRateLimit(
 
 /**
  * 访客访问守卫：访客模式下放行（返回 null）；
- * 访客模式已关闭时，未登录请求返回 401（客户端 fetchWithAuth 收到 401 自动跳登录）。
+ * 访客模式已关闭时，未登录请求返回 401（页面刷新由 SSR 守卫跳登录，页内接口供客户端按需提示或引导登录）。
  * 登录用户始终放行。
  */
 export async function requireGuestAccessOrResponse(

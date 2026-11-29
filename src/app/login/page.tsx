@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useState } from 'react';
+
+import { useGuestEnabled } from '@/hooks/useGuestEnabled';
 
 import { useSite } from '@/components/SiteProvider';
 
@@ -33,23 +35,9 @@ function LoginPageClient() {
   const [feedbackSuccess, setFeedbackSuccess] = useState(false);
 
   // 访客访问开关：管理页开启时显示「游客访问」入口（默认 false 防关闭态误显示）
-  const [guestEnabled, setGuestEnabled] = useState(false);
+  const guestEnabled = useGuestEnabled();
 
   const { siteName } = useSite();
-
-  // 登录前可访问（middleware 白名单），据此显隐游客入口
-  useEffect(() => {
-    const fetchGuestEnabled = async () => {
-      try {
-        const res = await fetch('/api/server-config');
-        const data = await res.json();
-        setGuestEnabled(data.GuestEnabled === true);
-      } catch {
-        /* 获取失败不显示游客入口 */
-      }
-    };
-    fetchGuestEnabled();
-  }, []);
 
   /**
    * iOS 钥匙串/QuickType 自动填充可能不派发 React 能捕获的 input 事件，
