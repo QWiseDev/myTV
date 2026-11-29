@@ -115,7 +115,22 @@ html.dark .header-glass {
 }
 
 .header-clear {
-  background-color: transparent;
+  /* 顶部渐变（爱奇艺首页式）：跟随主题——浅色白雾、深色黑幕，顶部最深保证入口可读，向下淡出露出 banner */
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(255, 255, 255, 0.55) 55%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+
+html.dark .header-clear {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(10, 11, 12, 0.78) 0%,
+    rgba(10, 11, 12, 0.5) 55%,
+    rgba(10, 11, 12, 0) 100%
+  );
 }
 
 /* 自定义滚动条样式 */

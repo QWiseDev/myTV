@@ -1,9 +1,15 @@
 'use client';
 
-import { Menu as MenuIcon, Search, SlidersHorizontal, X } from 'lucide-react';
+import {
+  ChevronDown,
+  Menu as MenuIcon,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
@@ -14,12 +20,13 @@ import HeaderSearchPanel from './HeaderSearchPanel';
 import Logo from './Logo';
 import { UserMenu } from './UserMenu';
 
+/** 剧场模式导航直显项数上限：其余菜单收进「更多」下拉 */
+const THEATER_NAV_VISIBLE_COUNT = 6;
+
 interface HeaderProps {
   activePath?: string;
   /** 剧场模式（播放页/直播页）：爱奇艺播放页式顶部横向导航（左侧栏仅用于浏览页） */
   theater?: boolean;
-  /** 剧场模式导航中嵌入的当前播放片名（爱奇艺播放页式） */
-  theaterTitle?: string;
   /** 访客模式：即使客户端残留失效 cookie 也按未登录态渲染顶栏 */
   guest?: boolean;
   /** SSR 已校验登录态时透传，避免首屏顶栏布局跳动 */
@@ -35,7 +42,6 @@ interface HeaderProps {
 const Header = ({
   activePath = '/',
   theater = false,
-  theaterTitle,
   guest = false,
   initialLoggedIn = false,
 }: HeaderProps) => {
@@ -48,12 +54,36 @@ const Header = ({
   const [active, setActive] = useState(activePath);
   // 首页顶部透明 header（爱奇艺式）：banner 视频/横图从 header 底下透出
   const [heroAtTop, setHeroAtTop] = useState(true);
-  const [headerHovered, setHeaderHovered] = useState(false);
 
   const menuItems = useNavMenuItems();
+  // 剧场模式导航切分：前 N 项直显，其余收进「更多」下拉（过滤逻辑与 theater nav 一致）
+  const theaterFilteredItems = menuItems.filter(
+    (item) => item.label !== '收藏夹',
+  );
+  const theaterNavItems = theaterFilteredItems.slice(
+    0,
+    THEATER_NAV_VISIBLE_COUNT,
+  );
+  const theaterMoreItems = theaterFilteredItems.slice(
+    THEATER_NAV_VISIBLE_COUNT,
+  );
   // 访客（未登录）：隐藏侧边栏与收藏夹等登录入口，保留搜索、本地历史与登录按钮
   const isLoggedIn = useIsLoggedIn(guest ? false : initialLoggedIn);
   const effectiveLoggedIn = !guest && isLoggedIn;
+
+  // 剧场模式导航：前 N 项直显，剩余收进「更多」下拉（移动端汉堡菜单的桌面版）
+  const [isTheaterMoreOpen, setIsTheaterMoreOpen] = useState(false);
+  const theaterMoreRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!isTheaterMoreOpen) return undefined;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (!theaterMoreRef.current?.contains(e.target as Node)) {
+        setIsTheaterMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [isTheaterMoreOpen]);
 
   // 首页（含登录与访客首页 Banner，非剧场模式）启用「顶部透明」行为；滚动离开顶部即恢复毛玻璃
   const isHeroHeaderCandidate = !theater && pathname === '/';
@@ -68,7 +98,6 @@ const Header = ({
   const heroHeaderTransparent =
     isHeroHeaderCandidate &&
     heroAtTop &&
-    !headerHovered &&
     !isSearchPanelOpen &&
     !isMobileMenuOpen;
 
@@ -120,20 +149,15 @@ const Header = ({
 
   return (
     <header
-      onMouseEnter={() => setHeaderHovered(true)}
-      onMouseLeave={() => setHeaderHovered(false)}
-      onFocusCapture={() => setHeaderHovered(true)}
-      onBlurCapture={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setHeaderHovered(false);
-        }
-      }}
-      className={`fixed left-0 right-0 top-0 z-50 shadow-none transition-all duration-300 ${
+      className={`fixed top-0 z-50 shadow-none transition-all duration-300 ${
         theater
-          ? 'border-b border-white/5 bg-[#101012]/[0.96]'
+          ? 'left-0 right-0 border-b border-white/5 bg-[#101012]/[0.96]'
           : heroHeaderTransparent
-            ? 'header-clear'
-            : 'header-glass'
+            ? // 首页渐变态：显式让出侧栏区（不依赖 left-0 与 md:left-[110px] 的类优先级竞争）
+              `${
+                effectiveLoggedIn ? 'right-0 md:left-[110px]' : 'left-0 right-0'
+              } header-clear`
+            : 'left-0 right-0 header-glass'
       } ${theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'}`}
       // backdrop-filter 需内联：Turbopack 的 CSS 管道会剥离样式表里的该声明
       style={
@@ -165,49 +189,75 @@ const Header = ({
                 scrollbarWidth: 'none',
               }}
             >
-              {menuItems
-                .filter((item) => item.label !== '收藏夹')
-                .map((item, index) => {
-                  const isActive = isNavActive(active, item.href);
-                  const Icon = item.icon;
-                  const showTheaterTitle = index === 0 && Boolean(theaterTitle);
+              {theaterNavItems.map((item) => {
+                const isActive = isNavActive(active, item.href);
+                const Icon = item.icon;
 
-                  return (
-                    <React.Fragment key={item.label}>
-                      <Link
-                        href={item.href}
-                        data-active={isActive}
-                        onClick={(e) =>
-                          handleNavLinkClick(e, item.href, item.onClick)
-                        }
-                        className='group relative flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-white/70 hover:bg-white/10 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold lg:px-2.5'
-                      >
-                        {/* 激活状态底部指示条 */}
-                        {isActive && (
-                          <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#00b84d]' />
-                        )}
+                return (
+                  <Link
+                    key={item.label}
+                    href={item.href}
+                    data-active={isActive}
+                    onClick={(e) =>
+                      handleNavLinkClick(e, item.href, item.onClick)
+                    }
+                    className='group relative flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-white/70 hover:bg-white/10 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold lg:px-2.5'
+                  >
+                    {/* 激活状态底部指示条 */}
+                    {isActive && (
+                      <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#00b84d]' />
+                    )}
 
-                        <div className='relative flex h-4 w-4 items-center justify-center rounded-md text-white/60 transition-colors duration-200 group-hover:text-white'>
-                          <Icon className='h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110 group-active:scale-95 lg:h-4 lg:w-4' />
-                        </div>
+                    <div className='relative flex h-4 w-4 items-center justify-center rounded-md text-white/60 transition-colors duration-200 group-hover:text-white'>
+                      <Icon className='h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110 group-active:scale-95 lg:h-4 lg:w-4' />
+                    </div>
 
-                        <span className='relative font-medium tracking-wide'>
-                          {item.label}
-                        </span>
-                      </Link>
+                    <span className='relative font-medium tracking-wide'>
+                      {item.label}
+                    </span>
+                  </Link>
+                );
+              })}
 
-                      {/* 当前播放片名嵌入导航（爱奇艺播放页式：白色加粗 + 绿色指示条） */}
-                      {showTheaterTitle && (
-                        <span className='relative flex shrink-0 items-center whitespace-nowrap px-1.5 py-1.5 text-sm font-bold text-white lg:px-2.5'>
-                          <span className='max-w-[160px] truncate lg:max-w-[220px]'>
-                            {theaterTitle}
-                          </span>
-                          <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#00b84d]' />
-                        </span>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
+              {/* 更多下拉：收纳剩余菜单（移动端汉堡菜单的桌面版） */}
+              {theaterMoreItems.length > 0 && (
+                <div ref={theaterMoreRef} className='relative shrink-0'>
+                  <button
+                    type='button'
+                    onClick={() => setIsTheaterMoreOpen(!isTheaterMoreOpen)}
+                    className='flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white lg:px-2.5'
+                  >
+                    更多
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        isTheaterMoreOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {isTheaterMoreOpen && (
+                    <div className='absolute right-0 top-full z-[600] mt-1 w-44 overflow-hidden rounded-lg border border-white/10 bg-[#1c1d21]/[0.97] py-1 shadow-xl shadow-black/40 backdrop-blur-xl'>
+                      {theaterMoreItems.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.label}
+                            href={item.href}
+                            data-active={isNavActive(active, item.href)}
+                            onClick={(e) => {
+                              setIsTheaterMoreOpen(false);
+                              handleNavLinkClick(e, item.href, item.onClick);
+                            }}
+                            className='flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-white/70 transition-colors hover:bg-white/10 hover:text-white data-[active=true]:text-[#00d157]'
+                          >
+                            <Icon className='h-4 w-4' />
+                            <span>{item.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </nav>
           )}
 
@@ -282,7 +332,13 @@ const Header = ({
                   <div>
                     {/* 爱奇艺式历史入口：hover 出历史/在追双 tab 面板 */}
                     <HeaderHistoryPanel
-                      variant={theater ? 'dark' : 'light'}
+                      variant={
+                        theater
+                          ? 'dark'
+                          : heroHeaderTransparent
+                            ? 'hero'
+                            : 'light'
+                      }
                       showLabel={theater}
                     />
                   </div>
@@ -298,7 +354,11 @@ const Header = ({
                   className={
                     theater
                       ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
-                      : 'p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                      : `p-2 text-[#5c626c] transition-colors hover:text-[#111214] md:hidden ${
+                          heroHeaderTransparent
+                            ? 'dark:text-white/75 dark:hover:text-white'
+                            : 'dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc]'
+                        }`
                   }
                 >
                   <Search className='h-4 w-4' />
@@ -310,7 +370,11 @@ const Header = ({
                   className={
                     theater
                       ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
-                      : 'p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                      : `p-2 text-[#5c626c] transition-colors hover:text-[#111214] md:hidden ${
+                          heroHeaderTransparent
+                            ? 'dark:text-white/75 dark:hover:text-white'
+                            : 'dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc]'
+                        }`
                   }
                 >
                   {isMobileMenuOpen ? (
@@ -329,7 +393,11 @@ const Header = ({
                   className={
                     theater
                       ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
-                      : 'p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                      : `p-2 text-[#5c626c] transition-colors hover:text-[#111214] md:hidden ${
+                          heroHeaderTransparent
+                            ? 'dark:text-white/75 dark:hover:text-white'
+                            : 'dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc]'
+                        }`
                   }
                 >
                   <Search className='h-4 w-4' />
@@ -337,7 +405,13 @@ const Header = ({
                 <div>
                   <HeaderHistoryPanel
                     guest
-                    variant={theater ? 'dark' : 'light'}
+                    variant={
+                      theater
+                        ? 'dark'
+                        : heroHeaderTransparent
+                          ? 'hero'
+                          : 'light'
+                    }
                     showLabel={theater}
                   />
                 </div>

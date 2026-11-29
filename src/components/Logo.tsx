@@ -8,8 +8,8 @@ import { saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useSite } from './SiteProvider';
 
 /**
- * 站点 Logo：裸绿字标（无底壳胶囊，绿色加粗 KLM 卡拉米），播放页点击时先保存进度再跳回首页。
- * compact 模式只显示 KLM 拉丁部分（窄侧栏避免整粒胶囊溢出换行）。
+ * 站点 Logo：裸绿字标（无底壳胶囊，绿色加粗 KLM 影视），播放页点击时先保存进度再跳回首页。
+ * compact 模式（窄侧栏）用 15px 字号避免溢出换行。
  */
 const Logo = ({ compact = false }: { compact?: boolean }) => {
   const { siteName } = useSite();
@@ -32,14 +32,16 @@ const Logo = ({ compact = false }: { compact?: boolean }) => {
       onClick={handleLogoClick}
     >
       <div className='flex h-9 items-center px-1'>
-        <span className='whitespace-nowrap text-[17px] font-extrabold leading-none tracking-tight text-[#0dc35a] transition-all duration-200 group-hover:brightness-110'>
+        <span className='whitespace-nowrap text-[16px] font-extrabold leading-none tracking-tight text-[#0dc35a] transition-all duration-200 group-hover:brightness-110'>
           KLM
         </span>
-        {!compact && (
-          <span className='ml-3 whitespace-nowrap text-[17px] font-extrabold leading-none text-[#0dc35a] transition-all duration-200 group-hover:brightness-110'>
-            卡拉米
-          </span>
-        )}
+        <span
+          className={`ml-1.5 whitespace-nowrap text-[15px] font-extrabold leading-none text-[#0dc35a] transition-all duration-200 group-hover:brightness-110 ${
+            compact ? 'text-[14px]' : ''
+          }`}
+        >
+          影视
+        </span>
       </div>
     </Link>
   );

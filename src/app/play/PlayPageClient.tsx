@@ -952,7 +952,7 @@ function PlayPageClient() {
   }
 
   return (
-    <PageLayout activePath='/play' fullWidth theater>
+    <PageLayout activePath='/play' fullWidth theater guest={!isLoggedIn}>
       {/* 剧场模式：md 及以上锁视口不滚动，播放器+右侧信息框一屏放下 */}
       <div className='px-0 xl:px-6 md:h-full'>
         {/* 剧场模式：全宽铺满，与爱奇艺一致 */}

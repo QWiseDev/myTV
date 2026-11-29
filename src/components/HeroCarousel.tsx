@@ -479,7 +479,7 @@ export default function HeroCarousel({
   return (
     <section
       aria-label='推荐'
-      className='group relative -mt-1 mb-3 md:-mt-[68px] lg:-mt-[70px]'
+      className='group relative -mx-2 -mt-1 mb-3 md:-mt-[68px] lg:-mx-3 lg:-mt-[70px]'
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       // 键盘聚焦到轮播内（播放按钮/指示条）时暂停自动切换；焦点在容器内部切换时不误重置计时器
@@ -491,7 +491,7 @@ export default function HeroCarousel({
       }}
     >
       <div
-        className='relative h-[220px] touch-pan-y overflow-hidden rounded-xl sm:h-[300px] lg:h-[624px] xl:h-[704px]'
+        className='relative h-[220px] touch-pan-y overflow-hidden rounded-xl sm:h-[300px] lg:h-[624px] lg:rounded-none xl:h-[704px]'
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >

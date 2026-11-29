@@ -86,8 +86,8 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
   };
 
   return (
-    <aside className='fixed inset-y-0 left-0 z-50 hidden w-[110px] flex-col bg-[#ffffff] dark:bg-[#111214] md:flex'>
-      <div className='shrink-0 px-4'>
+    <aside className='fixed inset-y-0 left-0 z-[55] hidden w-[110px] flex-col bg-[#ffffff] dark:bg-[#111214] md:flex'>
+      <div className='shrink-0 px-3 py-1'>
         <Logo compact />
       </div>
 

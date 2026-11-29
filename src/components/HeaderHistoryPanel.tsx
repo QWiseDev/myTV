@@ -38,8 +38,8 @@ export default function HeaderHistoryPanel({
   showLabel = false,
 }: {
   guest?: boolean;
-  /** dark：深色顶栏（剧场模式）浅色字 */
-  variant?: 'light' | 'dark';
+  /** dark：深色顶栏（剧场模式）浅色字；hero：首页渐变态（浅色深字/深色白字自适应） */
+  variant?: 'light' | 'dark' | 'hero';
   /** 竖排文字标签（爱奇艺播放页式：图标上、文字下） */
   showLabel?: boolean;
 } = {}) {
@@ -171,8 +171,10 @@ export default function HeaderHistoryPanel({
         aria-expanded={open}
         className={
           variant === 'dark'
-            ? `flex flex-col items-center justify-center rounded px-2 py-1 text-white/70 transition-colors hover:text-white`
-            : 'flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
+            ? 'flex flex-col items-center justify-center rounded px-2 py-1 text-white/70 transition-colors hover:text-white'
+            : variant === 'hero'
+              ? 'flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-white/75 dark:hover:text-white'
+              : 'flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
         }
       >
         {/* 爱奇艺右上角「历史」时钟图标（剧场模式带竖排文字标签） */}
