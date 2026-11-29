@@ -2,6 +2,7 @@
  * 首页加载骨架屏 — 与桌面端左侧 SideNav + 顶栏 + Hero 轮播 + 16:9 继续观看严丝合缝对齐，消除布局跳动
  */
 import { SKELETON_CONFIG } from '@/lib/constants/home';
+import { SIDEBAR_OFFSET_CLASS } from '@/lib/constants/layout';
 
 import { CONTINUE_WATCHING_CARD_WIDTH_CLASS } from '@/components/ContinueWatching';
 import SectionSkeleton from '@/components/SectionSkeleton';
@@ -22,8 +23,10 @@ export default function HomeLoading() {
         </div>
       </aside>
 
-      {/* Header 骨架（桌面端左偏移 md:left-[110px]） */}
-      <header className='fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 md:left-[110px]'>
+      {/* Header 骨架（桌面端左偏移让出侧栏） */}
+      <header
+        className={`fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 ${SIDEBAR_OFFSET_CLASS}`}
+      >
         <div className='relative h-16 px-3 lg:px-6'>
           <div className='mx-auto flex h-full max-w-full items-center justify-between gap-3'>
             <div className='flex items-center gap-2 md:hidden'>

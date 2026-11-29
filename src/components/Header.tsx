@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import { SIDEBAR_OFFSET_CLASS } from '@/lib/constants/layout';
 import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
@@ -31,7 +32,8 @@ interface HeaderProps {
  * 顶部栏（爱奇艺式）：
  * - 默认（首页/浏览页）：左侧 SideNav 承担导航，顶部为居中搜索框 + 右侧操作区；
  * - 剧场模式（播放/直播页）：深色顶栏 + 横向导航（嵌入当前片名）+ 搜索框 + 右侧操作区，内容全宽；
- * - 移动端：Logo、搜索入口与汉堡下拉菜单。
+ * - 移动端：Logo 左上、搜索入口与右上角用户头像（导航走底部栏）。
+ * 三种形态共享同一份定位几何（headerGeometry），只差底色皮肤与内容。
  */
 const Header = ({
   activePath = '/',
@@ -134,22 +136,22 @@ const Header = ({
     }
   };
 
+  // 定位几何唯一来源：全宽 + 登录非剧场桌面让出侧栏。
+  // 三个形态（剧场/首页渐变/毛玻璃）只差底色皮肤，几何绝不各写各的——
+  // 固定定位缺 left-0 会收缩右锚，曾在登录态移动端首页把 Logo 推到屏幕中部
+  const headerGeometry = `left-0 right-0 ${
+    theater || !effectiveLoggedIn ? '' : SIDEBAR_OFFSET_CLASS
+  }`;
+
   return (
     <header
-      className={`fixed top-0 z-50 shadow-none transition-all duration-300 ${
+      className={`fixed top-0 z-50 shadow-none transition-all duration-300 ${headerGeometry} ${
         theater
-          ? 'left-0 right-0 border-b border-white/5 bg-[#101012]/[0.96]'
+          ? 'border-b border-white/5 bg-[#101012]/[0.96]'
           : heroHeaderTransparent
-            ? // 首页渐变态：显式让出侧栏区（不依赖 left-0 与 md:left-[110px] 的类优先级竞争）
-              // 登录态必须带 left-0：fixed 元素只有 right-0 时在 <md 视口会收缩右锚，
-              // 整条 header 缩成内容宽贴右侧，Logo 被推到屏幕中部（移动端首页实测复现）
-              `${
-                effectiveLoggedIn
-                  ? 'left-0 right-0 md:left-[110px]'
-                  : 'left-0 right-0'
-              } header-clear`
-            : 'left-0 right-0 header-glass'
-      } ${theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'}`}
+            ? 'header-clear'
+            : 'header-glass'
+      }`}
       // backdrop-filter 需内联：Turbopack 的 CSS 管道会剥离样式表里的该声明
       style={
         heroHeaderTransparent

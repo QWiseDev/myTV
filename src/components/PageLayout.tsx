@@ -2,6 +2,7 @@
 
 import { Suspense } from 'react';
 
+import { SIDEBAR_OFFSET_CLASS } from '@/lib/constants/layout';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
 import Header from './Header';
@@ -55,7 +56,7 @@ const PageLayout = ({
           fallback={
             <header
               className={`fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 ${
-                theater || guest ? '' : 'md:left-[110px]'
+                theater || guest ? '' : SIDEBAR_OFFSET_CLASS
               }`}
             >
               <div className='relative h-16 px-3 lg:px-6'>

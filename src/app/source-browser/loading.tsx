@@ -1,3 +1,5 @@
+import { SIDEBAR_OFFSET_CLASS } from '@/lib/constants/layout';
+
 import { SourceBrowserContentSkeleton } from './_components/SourceBrowserSkeleton';
 
 /**
@@ -22,7 +24,9 @@ export default function SourceBrowserLoading() {
       </aside>
 
       {/* 顶栏骨架 */}
-      <header className='fixed top-0 left-0 right-0 md:left-[110px] z-50 bg-[#ffffff]/92 backdrop-blur-xl border-b border-[#e5e8ee] dark:bg-[#111214]/92 dark:border-[#3a3d44]'>
+      <header
+        className={`fixed top-0 left-0 right-0 ${SIDEBAR_OFFSET_CLASS} z-50 bg-[#ffffff]/92 backdrop-blur-xl border-b border-[#e5e8ee] dark:bg-[#111214]/92 dark:border-[#3a3d44]`}
+      >
         <div className='h-16 px-3 lg:px-6 flex items-center justify-between gap-3'>
           <div className='h-6 w-24 rounded bg-[#e5e8ee] dark:bg-[#3a3d44] animate-pulse md:hidden' />
           <div className='hidden md:block mx-auto h-10 w-full max-w-xl rounded-full bg-[#eef0f4] dark:bg-[#232426] animate-pulse' />
