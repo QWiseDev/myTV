@@ -41,6 +41,22 @@ if (
   });
 }
 
+// jsdom 未实现 matchMedia（LoginModal 用它区分桌面/触屏的自动聚焦行为）。
+// 宿主 realm 的 matchMedia 在 node 环境同样不存在，这里给一个恒为 false 的最小实现：
+// 测试默认走"触屏不聚焦"分支，需要断言 focus 行为的用例可自行覆盖。
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+  window.matchMedia = () => ({
+    matches: false,
+    media: '',
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  });
+}
+
 // Allow router mocks.
 // eslint-disable-next-line no-undef
 jest.mock('next/router', () => require('next-router-mock'));

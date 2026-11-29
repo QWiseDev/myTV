@@ -32,31 +32,55 @@ function LoginPageClient() {
 
   const { siteName } = useSite();
 
+  /**
+   * iOS 钥匙串/QuickType 自动填充可能不派发 React 能捕获的 input 事件，
+   * 受控 state 停留为空导致提交按钮一直 disabled（用户看到"按钮点不动"）。
+   * 提交时以表单 DOM 实际值为准兜底（namedItem 按 id 命中），并同步回 state
+   * 避免失败提示触发重渲染时把自动填充的内容清掉。
+   */
+  function readFormInput(form: HTMLFormElement, id: string): string {
+    return (
+      (form.elements.namedItem(id) as HTMLInputElement | null)?.value ?? ''
+    );
+  }
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
-    if (!password || !username) return;
+    if (loading) return;
+
+    const form = e.currentTarget;
+    const inputUsername = readFormInput(form, 'username').trim();
+    const inputPassword = readFormInput(form, 'password');
+    setUsername(inputUsername);
+    setPassword(inputPassword);
+
+    if (!inputUsername || !inputPassword) {
+      setError('请输入用户名和密码');
+      return;
+    }
 
     try {
       setLoading(true);
       const res = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password, username }),
+        body: JSON.stringify({
+          password: inputPassword,
+          username: inputUsername,
+        }),
       });
 
       if (res.ok) {
         // 记录登入时间
-        try {
-          await fetch('/api/user/my-stats', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ loginTime: Date.now() }),
-          });
-        } catch (error) {
-          // 登入时间记录失败不影响正常登录流程
-        }
+        // 不等待、keepalive 绕过路由切换取消：串行等待会多付一个完整回源往返
+        fetch('/api/user/my-stats', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ loginTime: Date.now() }),
+          keepalive: true,
+        }).catch(() => undefined);
 
         const redirect = searchParams.get('redirect') || '/';
         router.replace(redirect);
@@ -109,7 +133,8 @@ function LoginPageClient() {
   };
 
   return (
-    <div className='relative min-h-screen flex items-center justify-center px-4 overflow-hidden bg-[#111214] text-[#f5f7fc]'>
+    // py-10 产生滚动余地：iOS 键盘不收缩布局视口，内容溢出才能滚动到被键盘遮住的按钮
+    <div className='relative min-h-screen flex items-center justify-center px-4 py-10 overflow-y-auto bg-[#111214] text-[#f5f7fc]'>
       {/* 暗色底 + 品牌绿微光 */}
       <div className='absolute inset-0 bg-[radial-gradient(circle_at_20%_0%,rgba(0, 184, 77,0.10),transparent_30rem)]' />
 
@@ -177,10 +202,10 @@ function LoginPageClient() {
             </div>
           )}
 
-          {/* 登录按钮 */}
+          {/* 登录按钮：仅 loading 时禁用，空值提交给出明确提示而非无响应 */}
           <button
             type='submit'
-            disabled={!password || loading || !username}
+            disabled={loading}
             className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00b84d] py-3.5 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#009940] disabled:cursor-not-allowed disabled:opacity-50'
           >
             <Lock className='h-5 w-5' />
