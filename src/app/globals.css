@@ -400,7 +400,7 @@ html:not(.dark)::view-transition-new(root) {
   }
 }
 
-/* 修复桌面端弹幕配置弹窗hover不稳定问题 */
+/* 修复桌面端弹幕配置弹窗hover不稳定与隐形面板误触问题 */
 @media (min-width: 1081px) and (hover: hover) {
   /* 扩大按钮的实际hover区域，但不影响视觉 */
   .artplayer-plugin-danmuku .apd-config {
@@ -408,34 +408,73 @@ html:not(.dark)::view-transition-new(root) {
     padding: 3px; /* 增加一点内边距扩大hover区域 */
   }
 
-  /* 按钮或面板hover时都显示面板 */
-  .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel,
-  .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover {
+  /* 仅在底栏可见且未拖拽/未锁屏时，hover 按钮或面板才显示并允许交互 */
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config:hover
+    .apd-config-panel,
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config
+    .apd-config-panel:hover,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config:hover
+    .apd-config-panel,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config
+    .apd-config-panel:hover {
     opacity: 1 !important;
     pointer-events: auto !important;
     visibility: visible !important;
     transition: opacity 0.15s ease 0.1s !important; /* 添加0.1s显示延迟 */
   }
 
-  /* 确保面板默认状态是隐藏的，隐藏时有延迟 */
+  /* 面板默认严格不可见且立即禁止事件穿透，避免淡出或透明底栏下被误点 */
   .artplayer-plugin-danmuku .apd-config-panel {
     opacity: 0;
-    pointer-events: none;
-    visibility: hidden;
-    transition:
-      opacity 0.15s ease 0.3s,
-      visibility 0s ease 0.45s; /* 0.3s隐藏延迟 */
+    pointer-events: none !important;
+    visibility: hidden !important;
+    transition: opacity 0.15s ease;
   }
 
-  /* 面板内部元素在显示时可交互 */
+  /* 面板内部元素仅在展开态可交互，禁止未展开时拦截视频点击 */
   .artplayer-plugin-danmuku .apd-config-panel * {
-    pointer-events: auto;
+    pointer-events: none !important;
+  }
+
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config:hover
+    .apd-config-panel
+    *,
+  .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config
+    .apd-config-panel:hover
+    *,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config:hover
+    .apd-config-panel
+    *,
+  .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock)
+    .artplayer-plugin-danmuku
+    .apd-config
+    .apd-config-panel:hover
+    * {
+    pointer-events: auto !important;
   }
 
   /* 防止进度条拖拽时弹窗干扰 */
   .art-video-player[data-dragging='true']
     .artplayer-plugin-danmuku
-    .apd-config-panel {
+    .apd-config-panel,
+  .art-video-player[data-dragging='true']
+    .artplayer-plugin-danmuku
+    .apd-config-panel
+    * {
     opacity: 0 !important;
     pointer-events: none !important;
     visibility: hidden !important;

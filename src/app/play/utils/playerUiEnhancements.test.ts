@@ -76,18 +76,43 @@ describe('playerUiEnhancements', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  test('injects and cleans up danmaku controls CSS using real Artplayer classes', () => {
+  test('injects and cleans up danmaku controls CSS without enabling ghost pointer-events on hidden panels', () => {
     const cleanup = optimizeDanmukuControlsCSS();
     const style = document.getElementById('danmuku-controls-optimize');
+    const css = style?.textContent || '';
 
     expect(style).not.toBeNull();
-    expect(style?.textContent).toContain('.art-video-player.art-fullscreen');
-    expect(style?.textContent).toContain(
-      '.art-video-player.art-fullscreen-web',
+    expect(css).toContain('.art-video-player.art-fullscreen');
+    expect(css).toContain('.art-video-player.art-fullscreen-web');
+    // 面板默认必须禁用事件并隐藏，防止未展开或底栏隐藏时劫持画面点击误关滚动弹幕
+    expect(css).toContain('pointer-events: none !important;');
+    expect(css).toContain('visibility: hidden !important;');
+    expect(css).toContain(
+      '.art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-config',
+    );
+    expect(css).not.toMatch(
+      /\.art-video-player\.art-fullscreen\s+\.artplayer-plugin-danmuku\s+\.apd-config-panel\s+\*/,
     );
 
     cleanup();
     expect(document.getElementById('danmuku-controls-optimize')).toBeNull();
+  });
+
+  test('fixDanmakuProgressConflict does not force inline pointer-events on .apd-config or unconditional child pointer-events', () => {
+    const cleanup = fixDanmakuProgressConflict();
+    jest.advanceTimersByTime(2000);
+
+    const configBtn = document.querySelector(
+      '.artplayer-plugin-danmuku .apd-config',
+    ) as HTMLElement;
+    const dragStyle = document.getElementById('danmaku-drag-fix');
+    const css = dragStyle?.textContent || '';
+
+    expect(configBtn.style.pointerEvents).toBe('');
+    expect(css).not.toContain('.apd-config-panel .apd-mode');
+    expect(css).not.toContain('.apd-config-panel .apd-slider');
+
+    cleanup();
   });
 
   test('returns a single cleanup function for all UI enhancements', () => {

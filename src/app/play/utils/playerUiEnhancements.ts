@@ -199,21 +199,53 @@ export function optimizeDanmukuControlsCSS(): Cleanup {
       display: none !important;
     }
 
-    /* 弹幕配置面板优化 - 修复全屏模式下点击问题 */
+    /* 弹幕配置面板优化：默认严格不可见且禁止事件穿透，防止隐形面板劫持画面点击 */
     .artplayer-plugin-danmuku .apd-config {
       position: relative;
     }
 
-    .artplayer-plugin-danmuku .apd-config-panel {
+    .artplayer-plugin-danmuku .apd-config-panel,
+    .artplayer-plugin-danmuku .apd-style-panel {
       position: absolute !important;
       z-index: 2147483647 !important;
-      pointer-events: auto !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
       background: rgba(0, 0, 0, 0.8);
       border-radius: 6px;
       backdrop-filter: blur(10px);
     }
 
-    /* 全屏 / 网页全屏模式下的特殊优化（Artplayer 实际使用 .art-fullscreen / .art-fullscreen-web） */
+    .artplayer-plugin-danmuku .apd-config-panel *,
+    .artplayer-plugin-danmuku .apd-style-panel * {
+      pointer-events: none !important;
+    }
+
+    /* 底栏自动隐藏或锁屏时禁用配置按钮事件，避免透明底栏下误触展开隐形面板 */
+    .art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-config,
+    .art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-style,
+    .art-video-player.art-lock .artplayer-plugin-danmuku .apd-config,
+    .art-video-player.art-lock .artplayer-plugin-danmuku .apd-style {
+      pointer-events: none !important;
+    }
+
+    /* 仅在底栏可见、未拖拽进度条、且 hover 展开时才允许面板及内部控件交互 */
+    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel,
+    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover,
+    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel,
+    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover {
+      opacity: 1 !important;
+      visibility: visible !important;
+      pointer-events: auto !important;
+    }
+
+    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel *,
+    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover *,
+    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel *,
+    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover * {
+      pointer-events: auto !important;
+    }
+
+    /* 全屏 / 网页全屏模式下的定位优化（Artplayer 实际使用 .art-fullscreen / .art-fullscreen-web） */
     .art-video-player.art-fullscreen .artplayer-plugin-danmuku .apd-config-panel,
     .art-video-player.art-fullscreen-web .artplayer-plugin-danmuku .apd-config-panel {
       position: fixed !important;
@@ -222,11 +254,6 @@ export function optimizeDanmukuControlsCSS(): Cleanup {
       right: 20px !important;
       left: auto !important;
       z-index: 2147483647 !important;
-    }
-
-    .art-video-player.art-fullscreen .artplayer-plugin-danmuku .apd-config-panel *,
-    .art-video-player.art-fullscreen-web .artplayer-plugin-danmuku .apd-config-panel * {
-      pointer-events: auto !important;
     }
   `;
   document.head.appendChild(style);
@@ -247,9 +274,22 @@ export function fixDanmakuProgressConflict(
   let playerRoot: HTMLElement | null = null;
   let injectedStyle: HTMLStyleElement | null = null;
   let resetInterval: NodeJS.Timeout | null = null;
-  let restoreTimer: NodeJS.Timeout | null = null;
 
   const resolveRoot = () => playerRoot || getPlayerRoot(artPlayerRef);
+
+  const clearInlinePanelSuppression = () => {
+    const root = resolveRoot() || document;
+    const panels = root.querySelectorAll(
+      '.artplayer-plugin-danmuku .apd-config-panel, .artplayer-plugin-danmuku .apd-style-panel',
+    ) as NodeListOf<HTMLElement>;
+    panels.forEach((panel) => {
+      if (panel.style.opacity === '0') {
+        panel.style.opacity = '';
+        panel.style.pointerEvents = '';
+        panel.style.visibility = '';
+      }
+    });
+  };
 
   const handleProgressMouseDown = (event: MouseEvent) => {
     if (event.button === 0) {
@@ -272,6 +312,7 @@ export function fixDanmakuProgressConflict(
         if (panel.style.opacity !== '0') {
           panel.style.opacity = '0';
           panel.style.pointerEvents = 'none';
+          panel.style.visibility = 'hidden';
         }
       });
     }
@@ -282,6 +323,7 @@ export function fixDanmakuProgressConflict(
 
     isDraggingProgress = false;
     resolveRoot()?.removeAttribute('data-dragging');
+    clearInlinePanelSuppression();
   };
 
   const setupTimer = setTimeout(() => {
@@ -296,33 +338,20 @@ export function fixDanmakuProgressConflict(
       const style = document.createElement('style');
       style.id = 'danmaku-drag-fix';
       style.textContent = `
-        /* 确保控制元素本身可以接收鼠标事件，恢复原生hover机制 */
-        .artplayer-plugin-danmuku .apd-config,
-        .artplayer-plugin-danmuku .apd-style {
-          pointer-events: auto !important;
-        }
-
         /* 确保进度条层级足够高，避免被弹幕面板遮挡 */
         .art-progress {
           position: relative;
           z-index: 1000 !important;
         }
 
-        /* 面板背景在非hover状态下不拦截事件，但允许hover检测 */
-        .artplayer-plugin-danmuku .apd-config-panel:not(:hover),
-        .artplayer-plugin-danmuku .apd-style-panel:not(:hover) {
-          pointer-events: none;
-        }
-
-        /* 面板内的具体控件始终可以交互 */
-        .artplayer-plugin-danmuku .apd-config-panel-inner,
-        .artplayer-plugin-danmuku .apd-style-panel-inner,
-        .artplayer-plugin-danmuku .apd-config-panel .apd-mode,
-        .artplayer-plugin-danmuku .apd-config-panel .apd-other,
-        .artplayer-plugin-danmuku .apd-config-panel .apd-slider,
-        .artplayer-plugin-danmuku .apd-style-panel .apd-mode,
-        .artplayer-plugin-danmuku .apd-style-panel .apd-color {
-          pointer-events: auto !important;
+        /* 拖拽进度条期间彻底屏蔽弹幕配置面板，避免误触 */
+        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel,
+        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel *,
+        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel,
+        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel * {
+          opacity: 0 !important;
+          pointer-events: none !important;
+          visibility: hidden !important;
         }
       `;
       document.head.appendChild(style);
@@ -337,48 +366,17 @@ export function fixDanmakuProgressConflict(
 
     resetInterval = setInterval(() => {
       try {
-        const root = resolveRoot() || document;
-        const controls = root.querySelectorAll(
-          '.artplayer-plugin-danmuku .apd-config, .artplayer-plugin-danmuku .apd-style',
-        ) as NodeListOf<HTMLElement>;
-        const panels = root.querySelectorAll(
-          '.artplayer-plugin-danmuku .apd-config-panel, .artplayer-plugin-danmuku .apd-style-panel',
-        ) as NodeListOf<HTMLElement>;
-
-        controls.forEach((control) => {
-          if (control.style.pointerEvents === 'none') {
-            control.style.pointerEvents = 'auto';
-          }
-        });
-
-        panels.forEach((panel) => {
-          if (!panel.matches(':hover') && panel.style.opacity === '0') {
-            panel.style.opacity = '';
-            panel.style.pointerEvents = '';
-            panel.style.visibility = '';
-          }
-        });
+        if (!isDraggingProgress) {
+          clearInlinePanelSuppression();
+        }
       } catch (error) {
         console.warn('弹幕状态重置失败:', error);
       }
     }, 300000);
-
-    const immediateRestore = () => {
-      const root = resolveRoot() || document;
-      const controls = root.querySelectorAll(
-        '.artplayer-plugin-danmuku .apd-config, .artplayer-plugin-danmuku .apd-style',
-      ) as NodeListOf<HTMLElement>;
-      controls.forEach((control) => {
-        control.style.pointerEvents = 'auto';
-      });
-    };
-
-    restoreTimer = setTimeout(immediateRestore, 100);
   }, 1500);
 
   return () => {
     clearTimeout(setupTimer);
-    if (restoreTimer) clearTimeout(restoreTimer);
     if (resetInterval) clearInterval(resetInterval);
 
     progressControl?.removeEventListener('mousedown', handleProgressMouseDown);
@@ -386,6 +384,7 @@ export function fixDanmakuProgressConflict(
     document.removeEventListener('mouseup', handleDocumentMouseUp);
 
     resolveRoot()?.removeAttribute('data-dragging');
+    clearInlinePanelSuppression();
     injectedStyle?.remove();
   };
 }
