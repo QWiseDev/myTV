@@ -1,7 +1,9 @@
 import {
+  type GuestHomeCategoryRow,
   type SourceCategoryItem,
   type SourceVideoItem,
   pickGuestHomeRowCategoryGroups,
+  selectGuestHeroCandidates,
   sortSourceVideoItemsByLatest,
 } from './source-browser-shared';
 
@@ -141,5 +143,71 @@ describe('sortSourceVideoItemsByLatest 最新更新排序', () => {
   it('全量缺失时保持上游默认序', () => {
     const list = [item('x'), item('a'), item('y')];
     expect(sortSourceVideoItemsByLatest(list)).toEqual(list);
+  });
+});
+
+describe('selectGuestHeroCandidates 访客首页 Banner 候选配比', () => {
+  const makeRow = (
+    typeName: string,
+    count: number,
+    withBackdropIndices: number[] = [],
+  ): GuestHomeCategoryRow => ({
+    typeId: typeName,
+    typeName,
+    items: Array.from({ length: count }).map((_, i) => ({
+      id: `${typeName}-${i + 1}`,
+      title: `${typeName}${i + 1}`,
+      poster: `https://img/${typeName}-${i + 1}.jpg`,
+      type_name: typeName,
+      remarks: '',
+      year: '2026',
+      heroBackdrop: withBackdropIndices.includes(i)
+        ? `https://img/bg-${typeName}-${i + 1}.jpg`
+        : undefined,
+    })),
+  });
+
+  it('正确识别「连续剧」与「综艺」分区，8 帧主槽位以剧集/综艺为主且电影最多 2 帧', () => {
+    // 故意把电影放第 1 行、短剧/动漫放前面、连续剧与综艺放靠后，验证不依赖原始行序
+    const rows = [
+      makeRow('电影', 10),
+      makeRow('短剧', 10),
+      makeRow('动漫', 10),
+      makeRow('连续剧', 10),
+      makeRow('综艺', 10),
+    ];
+
+    const top8 = selectGuestHeroCandidates(rows, { limit: 8 });
+    expect(top8.map((c) => c.item.title)).toEqual([
+      '连续剧1',
+      '综艺1',
+      '连续剧2',
+      '电影1',
+      '综艺2',
+      '连续剧3',
+      '综艺3',
+      '电影2',
+    ]);
+  });
+
+  it('prioritizeBackdrop 开启时各品类桶内优先排已预热清晰横图的影片', () => {
+    const rows = [
+      makeRow('电影', 5, [3]),
+      makeRow('连续剧', 5, [2, 4]),
+      makeRow('综艺', 5, [1]),
+    ];
+
+    const picked = selectGuestHeroCandidates(rows, {
+      limit: 6,
+      prioritizeBackdrop: true,
+    });
+    expect(picked.map((c) => c.item.title)).toEqual([
+      '连续剧3',
+      '综艺2',
+      '连续剧5',
+      '电影4',
+      '综艺1',
+      '连续剧1',
+    ]);
   });
 });

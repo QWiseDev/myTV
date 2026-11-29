@@ -3,14 +3,18 @@ import { render, screen } from '@testing-library/react';
 import type { HomeErrorState, HomeSectionKey } from '@/lib/home-data-client';
 import type { DoubanItem } from '@/lib/types';
 
-import type { HeroContinueItem } from './HeroCarousel';
+import type { HeroContinueItem, HeroRecommendedItem } from './HeroCarousel';
 import type { HomeContinueWatchingState } from './HomeTabContent';
-import HomeTabContent from './HomeTabContent';
+import HomeTabContent, {
+  buildHomeHeroRecommendedItems,
+} from './HomeTabContent';
 
 const mockHeroCarousel = jest.fn(
-  (_props: { continueItems?: HeroContinueItem[] }) => (
-    <div data-testid='hero-carousel' />
-  ),
+  (_props: {
+    continueItems?: HeroContinueItem[];
+    recommendedItems?: HeroRecommendedItem[];
+    deferEnrich?: boolean;
+  }) => <div data-testid='hero-carousel' />,
 );
 const mockVideoCard = jest.fn(({ title }: { title: string }) => (
   <div>{title}</div>
@@ -43,8 +47,11 @@ const mockLazyVideoSection = jest.fn(
 
 jest.mock('./HeroCarousel', () => ({
   __esModule: true,
-  default: (props: { continueItems?: HeroContinueItem[] }) =>
-    mockHeroCarousel(props),
+  default: (props: {
+    continueItems?: HeroContinueItem[];
+    recommendedItems?: HeroRecommendedItem[];
+    deferEnrich?: boolean;
+  }) => mockHeroCarousel(props),
 }));
 
 jest.mock('./ContinueWatching', () => ({
@@ -284,5 +291,112 @@ describe('HomeTabContent', () => {
       ['variety'],
       ['tertiary'],
     ]);
+  });
+
+  it('builds banner recommendations favoring TV and variety shows with at most 2 hottest movies', () => {
+    const makeItems = (prefix: string, count: number): DoubanItem[] =>
+      Array.from({ length: count }).map((_, i) => ({
+        id: `${prefix}-${i + 1}`,
+        title: `${prefix}${i + 1}`,
+        poster: `https://img/${prefix}${i + 1}.jpg`,
+        rate: '8.5',
+        year: '2026',
+      }));
+
+    const recommended = buildHomeHeroRecommendedItems({
+      hotTvShows: makeItems('剧集', 6),
+      hotVarietyShows: makeItems('综艺', 6),
+      hotMovies: makeItems('电影', 6),
+    });
+
+    expect(recommended.map((item) => item.title)).toEqual([
+      '剧集1',
+      '综艺1',
+      '剧集2',
+      '电影1',
+      '综艺2',
+      '剧集3',
+      '综艺3',
+      '电影2',
+    ]);
+    expect(recommended.map((item) => item.badgeLabel)).toEqual([
+      '剧集',
+      '综艺',
+      '剧集',
+      '电影',
+      '综艺',
+      '剧集',
+      '综艺',
+      '电影',
+    ]);
+    // 当仅有 4 个补位槽（4 条继续观看占前 4 位）时，交错取前 4 个为 2 剧集 + 1 综艺 + 1 电影
+    expect(recommended.slice(0, 4).map((item) => item.badgeLabel)).toEqual([
+      '剧集',
+      '综艺',
+      '剧集',
+      '电影',
+    ]);
+  });
+
+  it('defers HeroCarousel enrichment while continue/TV/variety are loading and caps initial movie fallback to 2', () => {
+    const movies: DoubanItem[] = Array.from({ length: 6 }).map((_, i) => ({
+      id: `${i + 1}`,
+      title: `热门电影${i + 1}`,
+      poster: `https://img/m${i + 1}.jpg`,
+      rate: '8.2',
+      year: '2026',
+    }));
+
+    const { rerender } = render(
+      <HomeTabContent
+        continueWatching={{ ...continueWatching, loading: false }}
+        errors={noErrors}
+        homeData={{
+          hotMovies: movies,
+          hotTvShows: [],
+          hotVarietyShows: [],
+          bangumiCalendarData: [],
+        }}
+        loading={{
+          criticalLoading: false,
+          tertiaryLoading: false,
+          tvLoading: true,
+          varietyLoading: true,
+        }}
+        retrySection={retrySection}
+      />,
+    );
+
+    const loadingProps = mockHeroCarousel.mock.calls.at(-1)?.[0];
+    expect(loadingProps?.deferEnrich).toBe(true);
+    expect(loadingProps?.recommendedItems?.map((i) => i.title)).toEqual([
+      '热门电影1',
+      '热门电影2',
+    ]);
+
+    // 剧集与综艺均加载失败/为空时，才允许其余热门电影补足 8 帧，且放开 deferEnrich
+    rerender(
+      <HomeTabContent
+        continueWatching={{ ...continueWatching, loading: false }}
+        errors={noErrors}
+        homeData={{
+          hotMovies: movies,
+          hotTvShows: [],
+          hotVarietyShows: [],
+          bangumiCalendarData: [],
+        }}
+        loading={{
+          criticalLoading: false,
+          tertiaryLoading: false,
+          tvLoading: false,
+          varietyLoading: false,
+        }}
+        retrySection={retrySection}
+      />,
+    );
+
+    const settledProps = mockHeroCarousel.mock.calls.at(-1)?.[0];
+    expect(settledProps?.deferEnrich).toBe(false);
+    expect(settledProps?.recommendedItems).toHaveLength(6);
   });
 });

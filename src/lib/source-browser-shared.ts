@@ -258,3 +258,133 @@ export function sortSourceVideoItemsByLatest(
     })
     .map(({ item }) => item);
 }
+
+type GuestHeroBucket = 'tv' | 'variety' | 'movie' | 'other';
+
+export interface GuestHeroCandidate {
+  item: SourceVideoItem;
+  rowTypeName: string;
+}
+
+export interface SelectGuestHeroCandidatesOptions {
+  limit?: number;
+  prioritizeBackdrop?: boolean;
+  excludeTitles?: ReadonlySet<string>;
+  isExcludedItem?: (item: SourceVideoItem) => boolean;
+}
+
+/**
+ * 访客首页 Banner 交错配比（8 帧主槽位 = 3 连续剧 + 3 综艺 + 2 电影；
+ * 预热 12 槽位额外覆盖 1 剧集 + 1 综艺 + 2 动漫/短剧等兜底），保证剧集与综艺占主力、电影最多 2 帧。
+ */
+const GUEST_HERO_BUCKET_PATTERN: readonly GuestHeroBucket[] = [
+  'tv',
+  'variety',
+  'tv',
+  'movie',
+  'variety',
+  'tv',
+  'variety',
+  'movie',
+  'tv',
+  'variety',
+  'other',
+  'other',
+];
+
+const GUEST_HERO_BACKFILL_ORDER: readonly GuestHeroBucket[] = [
+  'tv',
+  'variety',
+  'other',
+  'movie',
+];
+
+function classifyGuestHeroBucket(typeName: string): GuestHeroBucket {
+  if (/连续剧|剧集|电视/.test(typeName)) return 'tv';
+  if (/综艺/.test(typeName)) return 'variety';
+  if (/电影/.test(typeName)) return 'movie';
+  return 'other';
+}
+
+/**
+ * 从访客首页聚合分类行按「剧集 + 综艺为主、热门电影 1~2 部」的配比挑选 Banner 候选：
+ * - 正确识别聚合组名「连续剧」；
+ * - 客户端可开启 prioritizeBackdrop，在每个品类桶内优先排已预热清晰 16:9 横图的条目；
+ * - 任一品类不足时按 tv → variety → other → movie 顺序平滑补足，避免空窗。
+ */
+export function selectGuestHeroCandidates(
+  rows: GuestHomeCategoryRow[],
+  options: SelectGuestHeroCandidatesOptions = {},
+): GuestHeroCandidate[] {
+  const {
+    limit = 12,
+    prioritizeBackdrop = false,
+    excludeTitles,
+    isExcludedItem,
+  } = options;
+  if (rows.length === 0 || limit <= 0) return [];
+
+  const buckets: Record<GuestHeroBucket, GuestHeroCandidate[]> = {
+    tv: [],
+    variety: [],
+    movie: [],
+    other: [],
+  };
+
+  for (const row of rows) {
+    const bucket = classifyGuestHeroBucket(row.typeName);
+    for (const item of row.items) {
+      const title = item.title?.trim();
+      if (!title || !item.poster) continue;
+      if (excludeTitles?.has(title)) continue;
+      if (isExcludedItem?.(item)) continue;
+      buckets[bucket].push({ item, rowTypeName: row.typeName });
+    }
+  }
+
+  if (prioritizeBackdrop) {
+    for (const bucketKey of GUEST_HERO_BACKFILL_ORDER) {
+      const list = buckets[bucketKey];
+      const withBackdrop = list.filter((c) => Boolean(c.item.heroBackdrop));
+      const withoutBackdrop = list.filter((c) => !c.item.heroBackdrop);
+      buckets[bucketKey] = [...withBackdrop, ...withoutBackdrop];
+    }
+  }
+
+  const cursors: Record<GuestHeroBucket, number> = {
+    tv: 0,
+    variety: 0,
+    movie: 0,
+    other: 0,
+  };
+  const seenTitles = new Set<string>(excludeTitles);
+  const picked: GuestHeroCandidate[] = [];
+
+  const takeNextFrom = (bucket: GuestHeroBucket): boolean => {
+    const list = buckets[bucket];
+    while (cursors[bucket] < list.length) {
+      const candidate = list[cursors[bucket]];
+      cursors[bucket] += 1;
+      const title = candidate.item.title.trim();
+      if (seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      picked.push(candidate);
+      return true;
+    }
+    return false;
+  };
+
+  for (const bucket of GUEST_HERO_BUCKET_PATTERN) {
+    if (picked.length >= limit) break;
+    takeNextFrom(bucket);
+  }
+
+  for (const bucket of GUEST_HERO_BACKFILL_ORDER) {
+    while (picked.length < limit) {
+      if (!takeNextFrom(bucket)) break;
+    }
+    if (picked.length >= limit) break;
+  }
+
+  return picked;
+}

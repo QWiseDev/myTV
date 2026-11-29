@@ -49,8 +49,9 @@ function toProxiedDoubanUrl(rawUrl: string): string {
 async function resolveDoubanSubjectIdByTitle(
   title: string,
   year?: string,
-): Promise<number | null> {
+): Promise<{ id: number | null; definite: boolean }> {
   const variants = buildTMDBTitleVariants(title);
+  let sawDefiniteResponse = false;
   for (const variant of variants) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -69,7 +70,9 @@ async function resolveDoubanSubjectIdByTitle(
       if (!response.ok) continue;
 
       const list = (await response.json()) as DoubanSuggestItem[] | null;
-      if (!Array.isArray(list) || list.length === 0) continue;
+      if (!Array.isArray(list)) continue;
+      sawDefiniteResponse = true;
+      if (list.length === 0) continue;
 
       const mediaOnly = list.filter(
         (item) =>
@@ -93,14 +96,14 @@ async function resolveDoubanSubjectIdByTitle(
         mediaOnly[0];
 
       if (matched?.id) {
-        return Number(matched.id);
+        return { id: Number(matched.id), definite: true };
       }
     } catch {
       clearTimeout(timeoutId);
       continue;
     }
   }
-  return null;
+  return { id: null, definite: sawDefiniteResponse };
 }
 
 /**
@@ -197,20 +200,27 @@ export async function getDoubanBackdropByTitle(
     console.warn('[豆瓣剧照] 缓存读取失败:', cacheErr);
   }
 
-  const resolvedId =
-    doubanId && doubanId > 0
-      ? doubanId
-      : await resolveDoubanSubjectIdByTitle(trimmed, year);
+  let resolvedId: number | null = null;
+  let resolvedDefinite = true;
+  if (doubanId && doubanId > 0) {
+    resolvedId = doubanId;
+  } else {
+    const lookup = await resolveDoubanSubjectIdByTitle(trimmed, year);
+    resolvedId = lookup.id;
+    resolvedDefinite = lookup.definite;
+  }
 
   if (!resolvedId) {
-    try {
-      await db.setCache(
-        cacheKey,
-        BACKDROP_MISS_SENTINEL,
-        BACKDROP_CACHE_TTL_SECONDS,
-      );
-    } catch {
-      // 忽略缓存写入异常
+    if (resolvedDefinite) {
+      try {
+        await db.setCache(
+          cacheKey,
+          BACKDROP_MISS_SENTINEL,
+          BACKDROP_CACHE_TTL_SECONDS,
+        );
+      } catch {
+        // 忽略缓存写入异常
+      }
     }
     return null;
   }

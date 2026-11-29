@@ -213,23 +213,27 @@ export default function HeroCarousel({
   );
 
   // 帧位优先级：
-  // 1. 有预告片视频层的帧优先排前（组内保持原顺序）；
-  // 2. 非预告片帧中：「继续观看」始终在前，推荐补齐帧里有清晰横图的优先于无横图帧。
+  // 1. 「继续观看」始终排在推荐帧前（组内有预告片视频层的优先）；
+  // 2. 推荐补齐帧中：有预告片视频层的优先，其次有清晰横图的帧，最后无横图兜底帧。
   const orderedSlides = useMemo(() => {
-    const withVideo: HeroSlide[] = [];
+    const continueWithVideo: HeroSlide[] = [];
     const continueRest: HeroSlide[] = [];
+    const recWithVideo: HeroSlide[] = [];
     const recWithBackdrop: HeroSlide[] = [];
     const recWithoutBackdrop: HeroSlide[] = [];
 
     for (const slide of slides) {
-      if (
-        enableTrailer &&
-        slide.doubanId &&
-        trailerByDoubanId[slide.doubanId]
-      ) {
-        withVideo.push(slide);
-      } else if (slide.kind === 'continue') {
-        continueRest.push(slide);
+      const hasTrailer = Boolean(
+        enableTrailer && slide.doubanId && trailerByDoubanId[slide.doubanId],
+      );
+      if (slide.kind === 'continue') {
+        if (hasTrailer) {
+          continueWithVideo.push(slide);
+        } else {
+          continueRest.push(slide);
+        }
+      } else if (hasTrailer) {
+        recWithVideo.push(slide);
       } else {
         const hasBackdrop = Boolean(
           slide.backdrop || infoByTitle[slide.title.trim()]?.backdrop,
@@ -242,8 +246,9 @@ export default function HeroCarousel({
       }
     }
     return [
-      ...withVideo,
+      ...continueWithVideo,
       ...continueRest,
+      ...recWithVideo,
       ...recWithBackdrop,
       ...recWithoutBackdrop,
     ];
@@ -340,7 +345,7 @@ export default function HeroCarousel({
     if (uncachedItems.length === 0) return;
 
     const controller = new AbortController();
-    fetchTMDBHeroInfoBatch(uncachedItems)
+    fetchTMDBHeroInfoBatch(uncachedItems, controller.signal)
       .then((infoMap) => {
         if (controller.signal.aborted) return;
         for (const item of uncachedItems) {
@@ -373,7 +378,14 @@ export default function HeroCarousel({
   // 首屏预取全部帧的预告片信息（每批 3 个串行，前端帧先就绪），
   // 支撑「有视频的帧优先排前」；确认无预告片也入客户端缓存，不再重复请求。
   useEffect(() => {
-    if (typeof fetch === 'undefined' || reducedMotion || !enableTrailer) return;
+    if (
+      typeof fetch === 'undefined' ||
+      reducedMotion ||
+      !enableTrailer ||
+      deferEnrich
+    ) {
+      return;
+    }
     const doubanIds = Array.from(
       new Set(
         slides
@@ -411,7 +423,7 @@ export default function HeroCarousel({
     return () => {
       cancelled = true;
     };
-  }, [slides, reducedMotion, enableTrailer]);
+  }, [slides, reducedMotion, enableTrailer, deferEnrich]);
 
   // 页签切后台时暂停视频层，回前台续播，避免后台白耗带宽
   useEffect(() => {
@@ -790,7 +802,7 @@ export default function HeroCarousel({
                           onEnded 切帧），静态帧维持 5s 定时节奏 */}
                       {isActive && (!activeVideoReady || videoDuration > 0) && (
                         <div
-                          key={safeActiveIndex}
+                          key={`${slide.key}:${activeVideoReady ? 'video' : 'static'}`}
                           className='hero-thumb-progress absolute bottom-0 left-0 h-[3px] bg-white'
                           style={{
                             ...(activeVideoReady && videoDuration > 0

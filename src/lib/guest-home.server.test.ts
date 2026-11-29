@@ -294,6 +294,26 @@ describe('guest-home.server 多源聚合', () => {
     expect(movieRow?.items).toHaveLength(8);
     expect(movieRow?.items.every((i) => i.sourceKey === 'mtzy.me')).toBe(true);
   });
+
+  it('单源独占分区同样按 GUEST_HOME_ROW_ITEM_LIMIT 裁剪为 10 条', async () => {
+    mockGetGuestSources.mockResolvedValue([GUEST_SITES[0]]);
+    mockReadCachedSourceCategories.mockResolvedValue({
+      categories: [{ type_id: 2, type_name: '连续剧' }],
+      freshUntil: Date.now() + 3600_000,
+      consecutiveFailures: 0,
+      skipProbeUntil: 0,
+    });
+    mockFetchSourceVideoList.mockResolvedValue({
+      items: Array.from({ length: 16 }).map((_, i) =>
+        videoItem(`tv-${i + 1}`, `连续剧${i + 1}`),
+      ),
+      meta: { page: 1, pagecount: 1, total: 16, limit: 20 },
+    });
+
+    const rows = await aggregateGuestHomeRows();
+    const tvRow = rows.find((r) => r.typeName === '连续剧');
+    expect(tvRow?.items).toHaveLength(10);
+  });
 });
 
 export {};

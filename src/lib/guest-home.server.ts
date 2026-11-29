@@ -13,6 +13,7 @@ import {
   type SourceVideoItem,
   mergeSourceVideoItemsByLatest,
   pickGuestHomeRowCategoryGroups,
+  selectGuestHeroCandidates,
   sortSourceVideoItemsByLatest,
 } from '@/lib/source-browser-shared';
 
@@ -137,23 +138,9 @@ async function prewarmGuestHomeHeroBackdrops(
 ): Promise<void> {
   if (rows.length === 0 || deadlineMs <= 0) return;
 
-  const priorityRows = [
-    ...rows.filter((r) => /电影|剧集|电视/.test(r.typeName)),
-    ...rows.filter((r) => !/电影|剧集|电视/.test(r.typeName)),
-  ];
-
-  const candidates: SourceVideoItem[] = [];
-  const seenTitles = new Set<string>();
-  for (const row of priorityRows) {
-    for (const item of row.items) {
-      const title = item.title?.trim();
-      if (!title || !item.poster || seenTitles.has(title)) continue;
-      seenTitles.add(title);
-      candidates.push(item);
-      if (candidates.length >= HERO_PREWARM_CANDIDATE_LIMIT) break;
-    }
-    if (candidates.length >= HERO_PREWARM_CANDIDATE_LIMIT) break;
-  }
+  const candidates = selectGuestHeroCandidates(rows, {
+    limit: HERO_PREWARM_CANDIDATE_LIMIT,
+  }).map((entry) => entry.item);
 
   if (candidates.length === 0) return;
 
@@ -218,7 +205,10 @@ export async function aggregateGuestHomeRows(options?: {
     for (const row of rows) {
       const existing = rowsByTypeName.get(row.typeName);
       if (!existing) {
-        rowsByTypeName.set(row.typeName, { ...row, items: [...row.items] });
+        rowsByTypeName.set(row.typeName, {
+          ...row,
+          items: row.items.slice(0, GUEST_HOME_ROW_ITEM_LIMIT),
+        });
         continue;
       }
       existing.items = mergeSourceVideoItemsByLatest(

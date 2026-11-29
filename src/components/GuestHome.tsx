@@ -20,6 +20,7 @@ import {
   type GuestHomeCategoryRow,
   type GuestHomeInitialData,
   type SourceVideoItem,
+  selectGuestHeroCandidates,
 } from '@/lib/source-browser-shared';
 import type { PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
@@ -220,6 +221,7 @@ export default function GuestHome({
   const rowsFetchStartedRef = useRef(false);
   /** 点击跳转中的条目（跨源搜索可用源期间显示转圈） */
   const [pendingPlayKey, setPendingPlayKey] = useState<string | null>(null);
+  const pendingPlayKeyRef = useRef<string | null>(null);
   const [brokenPosterIds, setBrokenPosterIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -262,6 +264,8 @@ export default function GuestHome({
   const goPlay = useCallback(
     async (item: SourceVideoItem) => {
       const itemKey = `${item.sourceKey || ''}:${item.id}`;
+      if (pendingPlayKeyRef.current === itemKey) return;
+      pendingPlayKeyRef.current = itemKey;
       setPendingPlayKey(itemKey);
       try {
         // 聚合行条目不固定来源：点击时跨访客源精确搜索，取服务端
@@ -294,6 +298,8 @@ export default function GuestHome({
         }
       } catch {
         // 搜索失败走下方兜底
+      } finally {
+        pendingPlayKeyRef.current = null;
       }
       // 兜底：按聚合条目标注的源直跳（播放页内仍可换源）
       const params = new URLSearchParams();
@@ -352,58 +358,46 @@ export default function GuestHome({
     [guestRecords],
   );
 
-  // 首屏 Banner 推荐补齐帧：优先排已预热确认有清晰 16:9 横图的影片，其次其余电影/剧集条目
+  // 首屏 Banner 推荐补齐帧：剧集与综艺为主、热门电影最多 1~2 帧，各品类内优先排已预热清晰 16:9 横图的影片
   const heroRecommendedItems = useMemo<HeroRecommendedItem[]>(() => {
-    const priorityRows = [
-      ...rows.filter((r) => /电影|剧集|电视/.test(r.typeName)),
-      ...rows.filter((r) => !/电影|剧集|电视/.test(r.typeName)),
-    ];
-    const withBackdrop: HeroRecommendedItem[] = [];
-    const withoutBackdrop: HeroRecommendedItem[] = [];
-    const seenTitles = new Set<string>();
+    const excludeTitles = new Set(
+      heroContinueItems.map((item) => item.title.trim()).filter(Boolean),
+    );
+    const candidates = selectGuestHeroCandidates(rows, {
+      limit: 12,
+      prioritizeBackdrop: true,
+      excludeTitles,
+      isExcludedItem: (item) =>
+        brokenPosterIds.has(`${item.sourceKey || primarySourceKey}:${item.id}`),
+    });
 
-    for (const row of priorityRows) {
-      for (const item of row.items) {
-        const title = item.title?.trim();
-        const itemKey = `${item.sourceKey || primarySourceKey}:${item.id}`;
-        if (!title || !item.poster || brokenPosterIds.has(itemKey)) continue;
-        if (seenTitles.has(title)) continue;
-        seenTitles.add(title);
-
-        const params = new URLSearchParams();
-        if (item.sourceKey || primarySourceKey) {
-          params.set('source', item.sourceKey || primarySourceKey);
-        }
-        params.set('id', item.id);
-        params.set('title', item.title);
-        if (item.year) params.set('year', item.year);
-
-        const candidate: HeroRecommendedItem = {
-          key: itemKey,
-          title: item.title,
-          poster: item.poster,
-          year: item.year,
-          badgeLabel: row.typeName,
-          backdrop: item.heroBackdrop,
-          overview: item.heroOverview,
-          genres: item.heroGenres,
-          cast: item.heroCast,
-          href: `/play?${params.toString()}`,
-          onSelect: () => {
-            void goPlay(item);
-          },
-        };
-
-        if (item.heroBackdrop) {
-          withBackdrop.push(candidate);
-        } else {
-          withoutBackdrop.push(candidate);
-        }
+    return candidates.map(({ item, rowTypeName }) => {
+      const itemKey = `${item.sourceKey || primarySourceKey}:${item.id}`;
+      const params = new URLSearchParams();
+      if (item.sourceKey || primarySourceKey) {
+        params.set('source', item.sourceKey || primarySourceKey);
       }
-    }
+      params.set('id', item.id);
+      params.set('title', item.title);
+      if (item.year) params.set('year', item.year);
 
-    return [...withBackdrop, ...withoutBackdrop].slice(0, 12);
-  }, [rows, primarySourceKey, brokenPosterIds, goPlay]);
+      return {
+        key: itemKey,
+        title: item.title,
+        poster: item.poster,
+        year: item.year,
+        badgeLabel: rowTypeName,
+        backdrop: item.heroBackdrop,
+        overview: item.heroOverview,
+        genres: item.heroGenres,
+        cast: item.heroCast,
+        href: `/play?${params.toString()}`,
+        onSelect: () => {
+          void goPlay(item);
+        },
+      };
+    });
+  }, [rows, primarySourceKey, brokenPosterIds, heroContinueItems, goPlay]);
 
   return (
     <PageLayout activePath='/' guest>

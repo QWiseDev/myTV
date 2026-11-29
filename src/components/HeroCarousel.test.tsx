@@ -356,4 +356,108 @@ describe('HeroCarousel', () => {
       screen.getByRole('heading', { name: '有预告剧' }),
     ).toBeInTheDocument();
   });
+
+  it('keeps continue items ahead of recommended slides even when recommended slide has a trailer', async () => {
+    const trailerClient = jest.requireMock('@/lib/douban-trailer.client') as {
+      __trailerStore: Map<number, string | null>;
+    };
+    trailerClient.__trailerStore.clear();
+
+    render(
+      <HeroCarousel
+        continueItems={[
+          {
+            key: 'srcA+idA',
+            title: '正在追的剧',
+            poster: 'https://img/a.jpg',
+            href: '/play?source=srcA&id=idA',
+          },
+        ]}
+        recommendedItems={[
+          {
+            key: 'rec-no-trailer',
+            title: '无预告综艺',
+            poster: 'https://img/b.jpg',
+            doubanId: 200,
+            badgeLabel: '综艺',
+            href: '/play?title=b',
+          },
+          {
+            key: 'rec-with-trailer',
+            title: '有预告热剧',
+            poster: 'https://img/c.jpg',
+            doubanId: 100,
+            badgeLabel: '剧集',
+            href: '/play?title=c',
+          },
+        ]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(thumbLabels()[1]).toBe('播放 有预告热剧');
+    });
+    // 继续观看始终排在第 1 位，不被带预告片的推荐帧反超；推荐帧内部有预告者优先
+    expect(thumbLabels()).toEqual([
+      '播放 正在追的剧',
+      '播放 有预告热剧',
+      '播放 无预告综艺',
+    ]);
+  });
+
+  it('defers both TMDB hero and trailer requests while deferEnrich is true and passes AbortSignal', async () => {
+    const trailerClient = jest.requireMock('@/lib/douban-trailer.client') as {
+      __trailerStore: Map<number, string | null>;
+    };
+    trailerClient.__trailerStore.clear();
+
+    const { rerender } = render(
+      <HeroCarousel
+        deferEnrich
+        recommendedItems={[
+          {
+            key: 'tv-100',
+            title: '延迟增强热剧',
+            poster: 'https://img/tv100.jpg',
+            doubanId: 100,
+            badgeLabel: '剧集',
+            href: '/play?title=tv100',
+          },
+        ]}
+      />,
+    );
+
+    await Promise.resolve();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(trailerClient.__trailerStore.size).toBe(0);
+
+    rerender(
+      <HeroCarousel
+        deferEnrich={false}
+        recommendedItems={[
+          {
+            key: 'tv-100',
+            title: '延迟增强热剧',
+            poster: 'https://img/tv100.jpg',
+            doubanId: 100,
+            badgeLabel: '剧集',
+            href: '/play?title=tv100',
+          },
+        ]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+    const fetchOptions = (global.fetch as jest.Mock).mock.calls[0]?.[1] as
+      | RequestInit
+      | undefined;
+    expect(fetchOptions?.signal).toBeInstanceOf(AbortSignal);
+    await waitFor(() => {
+      expect(trailerClient.__trailerStore.get(100)).toBe(
+        '/api/douban/trailer/video?id=100',
+      );
+    });
+  });
 });
