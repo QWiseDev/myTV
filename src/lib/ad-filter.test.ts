@@ -295,4 +295,48 @@ function filterAdsFromM3U8(type, m3u8Content) {
 
     expect(filterAdsFromM3U8(manifest)).toBe(manifest);
   });
+
+  test('drops post-roll ad island at the end of the manifest (360zy real sample)', () => {
+    // 线上真实样本（360zy 源剧集片尾广告，2026-11-29）：中插两段广告岛本可删除，
+    // 但片尾广告岛因「最后一节永不删」旧守卫被豁免——正片结束后整段 17.6s
+    // 广告（异域 vod.360zyx.vip）一直播到视频结束。
+    // 结构：正片头 + 广告岛(4×5s 异域) + 正片主体 + 广告岛 + 正片主体 + 片尾广告岛
+    // 注意：正片分片数必须多于广告分片总数，与真实 manifest 比例一致
+    // （广告域名刻意不含 ad 等关键词，走纯目录指纹证据，与线上样本相同）
+    const mainSegs = (prefix: string) =>
+      Array.from({ length: 8 }, (_, i) => [
+        '#EXTINF:2.000000,',
+        `/20261120/ephash/2040kb/hls/${prefix}-${i}.ts`,
+      ]).flat();
+    const adSegs = (prefix: string) =>
+      Array.from({ length: 4 }, (_, i) => [
+        '#EXTINF:5.000000,',
+        `https://media.xcdn-360.example.com/20261119/ODbur2pn/hls/${prefix}-${i}.ts`,
+      ]).flat();
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:5',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      ...mainSegs('open'),
+      '#EXT-X-DISCONTINUITY',
+      ...adSegs('mid1'),
+      '#EXT-X-DISCONTINUITY',
+      ...mainSegs('body1'),
+      '#EXT-X-DISCONTINUITY',
+      ...adSegs('mid2'),
+      '#EXT-X-DISCONTINUITY',
+      ...mainSegs('body2'),
+      '#EXT-X-DISCONTINUITY',
+      ...adSegs('post'),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filtered = filterAdsFromM3U8(manifest);
+    expect(filtered).not.toContain('media.xcdn-360.example.com');
+    expect(filtered).toContain('/20261120/ephash/2040kb/hls/open-0.ts');
+    expect(filtered).toContain('/20261120/ephash/2040kb/hls/body2-2.ts');
+    // 广告岛连同各自的 DISCONTINUITY 标记一并移除；正片段间标记保留（3 段正片 2 个边界）
+    expect(filtered.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(2);
+  });
 });

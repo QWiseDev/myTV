@@ -637,7 +637,6 @@ function getM3u8SectionStats(
 
 function shouldDropM3u8Section(
   section: M3u8Section,
-  index: number,
   sections: M3u8Section[],
 ): boolean {
   const baselineDirectoryKey = getMajorityDirectoryKey(sections);
@@ -648,8 +647,8 @@ function shouldDropM3u8Section(
     return true;
   }
 
-  const isDiscontinuityBounded =
-    section.leadingDiscontinuity !== null && index < sections.length - 1;
+  // 片尾（最后一节）同样适用：部分源的 post-roll 广告岛只在 manifest 末尾出现
+  const isDiscontinuityBounded = section.leadingDiscontinuity !== null;
   const isShortIsland =
     stats.totalDuration > 0 &&
     stats.totalDuration <= 45 &&
@@ -678,8 +677,8 @@ function filterAdsFromM3U8Default(m3u8Content: string): string {
   let droppedAnySection = false;
 
   const filteredLines: string[] = [];
-  sections.forEach((section, index) => {
-    if (shouldDropM3u8Section(section, index, sections)) {
+  sections.forEach((section) => {
+    if (shouldDropM3u8Section(section, sections)) {
       droppedAnySection = true;
       return;
     }
