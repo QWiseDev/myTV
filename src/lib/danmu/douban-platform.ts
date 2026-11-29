@@ -137,11 +137,13 @@ async function extractPlatformUrls(
 
     let html = await response.text();
     if (isDoubanChallengePage(html)) {
+      // 过盾预算收紧到 8s：豆瓣路径只是兜底，超过客户端 30s 总预算的过盾
+      // 成功了弹幕也来不及送达，不如快速失败进 caiji/danmu_api 降级。
       const bypassed = await bypassDoubanPowChallenge({
         challengeUrl: response.url,
         html,
         userAgent,
-        timeoutMs: 15000,
+        timeoutMs: 8000,
       });
       html = bypassed.html;
     }

@@ -98,7 +98,11 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // klm 标题匹配是否已执行过：兜底路径不再重复执行（单次可耗时 15~25s）
+    let klmEpisodeTried = false;
+
     if (title && !doubanId) {
+      klmEpisodeTried = true;
       const directKlmResult = await fetchDanmuFromKlmEpisode(
         title,
         year,
@@ -108,6 +112,23 @@ export async function GET(request: NextRequest) {
 
       if (directKlmResult.danmu.length > 0) {
         return klmEpisodeResponse(directKlmResult);
+      }
+    }
+
+    // 本地集名可用时优先走自建 danmu_api 打分匹配：豆瓣 play_link 按「页面第 N
+    // 个链接」取集，与源站本地集序（综艺回顾特辑/纯享/加更混排）不对齐会错绑，
+    // 且海外机抓豆瓣几乎每次触发反爬挑战（实测 35~49s），远超客户端 30s 预算。
+    // 打分匹配只依赖自建 danmu_api，命中即毫秒级返回；未命中再降级豆瓣/caiji。
+    if (title && doubanId && episodeMeta) {
+      klmEpisodeTried = true;
+      const scoringResult = await fetchDanmuFromKlmEpisode(
+        title,
+        year,
+        episode,
+        episodeMeta,
+      );
+      if (scoringResult.danmu.length > 0) {
+        return klmEpisodeResponse(scoringResult);
       }
     }
 
@@ -127,7 +148,8 @@ export async function GET(request: NextRequest) {
     }
 
     const fallbackToKlmEpisode = async () => {
-      if (title) {
+      // klm 标题/打分匹配已在前置环节尝试过且为空时不再重复执行
+      if (title && !klmEpisodeTried) {
         const fallbackKlmResult = await fetchDanmuFromKlmEpisode(
           title,
           year,

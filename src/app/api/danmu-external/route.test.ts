@@ -280,7 +280,7 @@ describe('GET /api/danmu-external', () => {
     expect(mockBypassDoubanPowChallenge).toHaveBeenCalledWith(
       expect.objectContaining({
         challengeUrl: 'https://movie.douban.com/subject/1234567/',
-        timeoutMs: 15000,
+        timeoutMs: 8000,
       }),
     );
   });
@@ -784,6 +784,142 @@ describe('GET /api/danmu-external', () => {
     // 同为第2期的两个候选（22 日 / 23 日），按本地集名日期选中 22 日
     expect(data.platforms[0].episodeId).toBe('12715');
     expect(data.danmu[0].text).toBe('上期弹幕');
+  });
+
+  it('带 episode_title 且豆瓣前打分命中时不请求豆瓣（线上 35~49s 超时错绑回归）', async () => {
+    // 线上回归：360 源「第20260906期回顾特辑」曾先走豆瓣 play_link（按豆瓣页面
+    // 集序取到先导片）导致错绑 + 海外机过盾拖垮 30s 客户端预算；现在打分匹配
+    // 必须前置命中并完全跳过豆瓣。
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v2/match')) {
+        return jsonResponse({ success: true, isMatched: false });
+      }
+      if (url.includes('/api/v2/search/episodes')) {
+        return jsonResponse({
+          success: true,
+          animes: [
+            {
+              animeTitle: '现在就出发第4季(2026)【综艺】from aiyifan',
+              episodes: [
+                { episodeId: 16729, episodeTitle: '20260906(回顾特辑)' },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v2/comment/16729')) {
+        return jsonResponse({
+          success: true,
+          comments: [{ p: '6.6,1,16777215,16777215', m: '回顾特辑弹幕' }],
+        });
+      }
+      return { ok: false } as Response;
+    });
+
+    const response = await GET(
+      new NextRequest(
+        `http://localhost/api/danmu-external?douban_id=37816990&title=${encodeURIComponent(
+          '现在就出发第四季',
+        )}&year=2026&episode=2&episode_title=${encodeURIComponent(
+          '第20260906期回顾特辑',
+        )}&variant_episode=2`,
+        { headers: { 'x-forwarded-for': '203.0.113.210' } },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.platforms[0]).toMatchObject({
+      platform: 'logvar_episode',
+      episodeId: '16729',
+    });
+    expect(data.danmu[0].text).toBe('回顾特辑弹幕');
+    expect(mockFetchDoubanWithVerification).not.toHaveBeenCalled();
+  });
+
+  it('打分未命中时仍降级豆瓣提链', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    mockFetchDoubanWithVerification.mockResolvedValue({
+      ok: true,
+      url: 'https://movie.douban.com/subject/555/',
+      text: async () => DOUBAN_HTML,
+    });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v2/match')) {
+        return jsonResponse({ success: true, isMatched: false });
+      }
+      if (url.includes('/api/v2/search/episodes')) {
+        return jsonResponse({ success: true, animes: [] });
+      }
+      if (url.includes('/api/v2/comment?url=')) {
+        return jsonResponse({
+          success: true,
+          comments: [{ p: '4.4,1,16777215,16777215', m: '豆瓣降级弹幕' }],
+        });
+      }
+      return { ok: false } as Response;
+    });
+
+    const response = await GET(
+      new NextRequest(
+        `http://localhost/api/danmu-external?douban_id=555&title=${encodeURIComponent(
+          '测试降级剧',
+        )}&year=2026&episode=1&episode_title=${encodeURIComponent('第1集')}`,
+        { headers: { 'x-forwarded-for': '203.0.113.211' } },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.platforms[0]).toMatchObject({
+      platform: 'tencent',
+      count: 1,
+    });
+    expect(data.danmu[0].text).toBe('豆瓣降级弹幕');
+  });
+
+  it('打分未命中且豆瓣/caiji 均空时不再重复执行打分匹配', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    mockFetchDoubanWithVerification.mockResolvedValue({
+      ok: true,
+      url: 'https://movie.douban.com/subject/666/',
+      text: async () => '<html></html>',
+    });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v2/match')) {
+        return jsonResponse({ success: true, isMatched: false });
+      }
+      if (url.includes('/api/v2/search/episodes')) {
+        return jsonResponse({ success: true, animes: [] });
+      }
+      return { ok: false } as Response;
+    });
+
+    const response = await GET(
+      new NextRequest(
+        `http://localhost/api/danmu-external?douban_id=666&title=${encodeURIComponent(
+          '查无此剧',
+        )}&year=2026&episode=1&episode_title=${encodeURIComponent('第1集')}`,
+        { headers: { 'x-forwarded-for': '203.0.113.212' } },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      danmu: [],
+      platforms: [],
+      total: 0,
+      message: '未找到"查无此剧"的视频平台链接，无法获取弹幕数据',
+    });
+    // 打分只允许执行一轮：match 精确一次（前置打分），兜底不再重复
+    const matchCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/api/v2/match'),
+    );
+    expect(matchCalls).toHaveLength(1);
   });
 
   it('正片带日期时序数硬门槛让位：本地全局序数≠danmu正片编号仍选对（真实数据回归）', async () => {
