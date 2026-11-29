@@ -61,3 +61,7 @@ ICON_DESIGN_SUMMARY.md
 LOGO_README.md
 CONVERSION_SUMMARY.md
 .zcode/
+
+# 本地工具目录（不入库）
+.mimosa/
+.pnpm-store/

@@ -35,9 +35,9 @@ describe('withAbortableTimeout', () => {
       100,
       parentController.signal,
     );
-    const rejection = expect(result).rejects.toMatchObject({
-      name: 'AbortError',
-    });
+    // jsdom 26（jest 30 配套）实现规范的 abort(reason)：自定义取消原因
+    // 会原样透传为拒绝值（jsdom 16 时代无 reason，才回退成 AbortError）
+    const rejection = expect(result).rejects.toBe(abortReason);
 
     await Promise.resolve();
     parentController.abort(abortReason);
