@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+
 import {
   ArrowPathIcon,
   ChartBarIcon,
@@ -10,8 +12,7 @@ import {
   FolderIcon,
   TrashIcon,
   VideoCameraIcon,
-} from '@heroicons/react/24/outline';
-import { useEffect, useState } from 'react';
+} from '@/components/OutlineIcons';
 
 interface CacheStats {
   douban: { count: number; size: number; types: Record<string, number> };

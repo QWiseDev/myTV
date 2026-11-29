@@ -1,5 +1,7 @@
 'use client';
 
+import React, { useCallback, useState } from 'react';
+
 import {
   CalendarIcon,
   FireIcon,
@@ -8,8 +10,7 @@ import {
   StarIcon,
   TagIcon,
   XMarkIcon,
-} from '@heroicons/react/24/outline';
-import React, { useCallback, useState } from 'react';
+} from '@/components/OutlineIcons';
 
 export interface TMDBFilterState {
   // 时间筛选

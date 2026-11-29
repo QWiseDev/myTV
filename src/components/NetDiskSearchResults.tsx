@@ -1,12 +1,13 @@
 'use client';
 
+import { useState } from 'react';
+
 import {
   ClipboardIcon,
   EyeIcon,
   EyeSlashIcon,
   LinkIcon,
-} from '@heroicons/react/24/outline';
-import { useState } from 'react';
+} from '@/components/OutlineIcons';
 
 interface NetDiskLink {
   url: string;

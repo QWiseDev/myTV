@@ -1,15 +1,5 @@
 'use client';
 
-import {
-  ArrowPathIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  ExclamationTriangleIcon,
-  MagnifyingGlassIcon,
-  PlayIcon,
-  XCircleIcon,
-  XMarkIcon,
-} from '@heroicons/react/24/outline';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -23,6 +13,16 @@ import {
 import { SearchResult } from '@/lib/types';
 import { PlayTestStatus, usePlayTester } from '@/hooks/usePlayTester';
 
+import {
+  ArrowPathIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  ExclamationTriangleIcon,
+  MagnifyingGlassIcon,
+  PlayIcon,
+  XCircleIcon,
+  XMarkIcon,
+} from '@/components/OutlineIcons';
 import { PlayTesterDrawer } from '@/components/PlayTesterDrawer';
 import VideoCard from '@/components/VideoCard';
 

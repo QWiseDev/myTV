@@ -1,7 +1,8 @@
-import { XMarkIcon } from '@heroicons/react/24/outline';
 import { createPortal } from 'react-dom';
 
 import type { PlayerState, PlayTesterDrawerState } from '@/hooks/usePlayTester';
+
+import { XMarkIcon } from '@/components/OutlineIcons';
 
 export interface PlayTesterDrawerProps {
   /** 客户端挂载标记，未挂载时不渲染 Portal */
