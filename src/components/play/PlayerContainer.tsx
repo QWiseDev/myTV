@@ -1,4 +1,4 @@
-import { MessageSquare } from 'lucide-react';
+import { Film, MessageSquare, RefreshCw } from 'lucide-react';
 import type { MutableRefObject } from 'react';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 
@@ -76,6 +76,24 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
       const timer = setTimeout(() => setShowAdNotice(false), 6000);
       return () => clearTimeout(timer);
     }, [currentSource, currentId, episodeIndex]);
+
+    // 仅在视频缓冲超过 6 秒时再温和提示可切换播放源，避免首秒即制造焦虑
+    const [showSlowBufferTip, setShowSlowBufferTip] = useState(false);
+    useEffect(() => {
+      if (!isVideoLoading) {
+        setShowSlowBufferTip(false);
+        return;
+      }
+      setShowSlowBufferTip(false);
+      const timer = setTimeout(() => setShowSlowBufferTip(true), 6000);
+      return () => clearTimeout(timer);
+    }, [
+      isVideoLoading,
+      videoLoadingStage,
+      currentSource,
+      currentId,
+      episodeIndex,
+    ]);
 
     // 悬停变化时立即同步控制栏显隐（无需等 300ms 轮询）
     useEffect(() => {
@@ -308,40 +326,71 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
             />
           )}
 
-          {/* 换源加载蒙层 */}
+          {/* 缓冲 / 换源加载蒙层 */}
           {isVideoLoading && (
-            <div className='absolute inset-0 bg-black/85 backdrop-blur-sm rounded-xl flex items-center justify-center z-[500] transition-all duration-300'>
-              <div className='text-center max-w-md mx-auto px-6'>
-                {/* 动画影院图标 */}
-                <div className='relative mb-8'>
-                  <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                    <div className='text-white text-4xl'>🎬</div>
-                    {/* 旋转光环 */}
-                    <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-                  </div>
+            <div
+              role='status'
+              aria-live='polite'
+              className='absolute inset-0 z-[500] flex items-center justify-center overflow-hidden rounded-xl bg-[#0b0d10]/88 backdrop-blur-md transition-opacity duration-300'
+            >
+              <div
+                aria-hidden='true'
+                className='pointer-events-none absolute inset-0'
+                style={{
+                  background:
+                    'radial-gradient(58% 54% at 50% 44%, rgba(0, 184, 77, 0.16) 0%, rgba(16, 185, 129, 0.04) 45%, rgba(11, 13, 16, 0) 78%)',
+                }}
+              />
 
-                  {/* 浮动粒子效果 */}
-                  <div className='absolute top-0 left-0 w-full h-full pointer-events-none'>
-                    <div className='absolute top-2 left-2 w-2 h-2 bg-green-400 rounded-full animate-bounce'></div>
-                    <div
-                      className='absolute top-4 right-4 w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce'
-                      style={{ animationDelay: '0.5s' }}
-                    ></div>
-                    <div
-                      className='absolute bottom-3 left-6 w-1 h-1 bg-lime-400 rounded-full animate-bounce'
-                      style={{ animationDelay: '1s' }}
-                    ></div>
+              <div className='relative z-10 mx-auto flex max-w-md flex-col items-center px-6 text-center'>
+                {/* 与 LoadingScreen 统一的光弧圆环 */}
+                <div className='relative mb-5 flex h-[68px] w-[68px] items-center justify-center'>
+                  <div className='absolute inset-0 rounded-full bg-emerald-500/15 blur-xl' />
+                  <div className='absolute inset-0 rounded-full border border-white/10' />
+                  <div
+                    className='absolute inset-0 animate-spin rounded-full border-2 border-transparent border-r-emerald-400/50 border-t-emerald-400'
+                    style={{ animationDuration: '1.1s' }}
+                  />
+                  <div className='relative flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-emerald-400 backdrop-blur-md'>
+                    {videoLoadingStage === 'sourceChanging' ? (
+                      <RefreshCw className='h-5 w-5' strokeWidth={1.9} />
+                    ) : (
+                      <Film className='h-5 w-5' strokeWidth={1.9} />
+                    )}
                   </div>
                 </div>
 
-                {/* 换源消息 */}
-                <div className='space-y-2'>
-                  <p className='text-xl font-semibold text-white animate-pulse'>
-                    {videoLoadingStage === 'sourceChanging'
-                      ? '🔄 切换播放源...如果没播放请切换播放源'
-                      : '🔄 视频加载中...如果没播放请切换播放源'}
+                {/* 当前影片与集数上下文 */}
+                {detailTitle && (
+                  <div className='mb-2 flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-0.5 text-[11px] text-white/75'>
+                    <span className='truncate max-w-[180px] sm:max-w-[240px]'>
+                      {detailTitle}
+                    </span>
+                    <span className='text-white/35'>·</span>
+                    <span className='flex-shrink-0 text-emerald-300/90'>
+                      {episodeName?.trim() || `第 ${episodeIndex + 1} 集`}
+                    </span>
+                  </div>
+                )}
+
+                {/* 主副提示语 */}
+                <p className='text-base font-semibold tracking-tight text-white/95 sm:text-lg'>
+                  {videoLoadingStage === 'sourceChanging'
+                    ? '正在切换播放线路'
+                    : '正在缓冲视频画面'}
+                </p>
+                <p className='mt-1.5 text-xs leading-relaxed text-white/55 sm:text-[13px]'>
+                  {videoLoadingStage === 'sourceChanging'
+                    ? '已为您保留当前播放进度，马上继续播放'
+                    : '正在连接高速媒体流，首帧即将呈现'}
+                </p>
+
+                {/* 慢加载温和提示（缓冲超过 6 秒后淡入） */}
+                {showSlowBufferTip && (
+                  <p className='mt-4 animate-fadeIn rounded-full border border-amber-400/20 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-200/90'>
+                    等待较久？可在右侧「换源」尝试切换其他流畅线路
                   </p>
-                </div>
+                )}
               </div>
             </div>
           )}

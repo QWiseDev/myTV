@@ -559,4 +559,64 @@ describe('useSourceInitialization', () => {
     );
     expect(params.setAvailableSources).not.toHaveBeenCalled();
   });
+
+  test('starts playback immediately without waiting for background detail hydration when search result lacks douban_id', async () => {
+    const searchResultNoDouban: SearchResult = {
+      ...detail,
+      source: 'site-search',
+      id: 'vid-99',
+      douban_id: 0,
+      desc: '',
+    };
+    const hydratedDetail: SearchResult = {
+      ...searchResultNoDouban,
+      douban_id: 778899,
+      desc: '补全后的详细简介',
+    };
+    let resolveDetail!: (value: SearchResult) => void;
+    const detailPromise = new Promise<SearchResult>((resolve) => {
+      resolveDetail = resolve;
+    });
+
+    mockedCachedGet.mockImplementation(async (url) => {
+      if (url === '/api/search') {
+        return mockCachedResult({ results: [searchResultNoDouban] });
+      }
+      if (url === '/api/detail') {
+        return detailPromise;
+      }
+      throw new Error(`unexpected url: ${url}`);
+    });
+
+    const params = createParams({
+      currentSource: '',
+      currentId: '',
+      optimizationEnabled: false,
+      videoDoubanIdRef: { current: 0 },
+    });
+
+    renderHook(() => useSourceInitialization(params));
+
+    // 首屏不必等待 /api/detail 返回即结束 loading 进入播放
+    await waitFor(() => {
+      expect(params.setLoading).toHaveBeenLastCalledWith(false);
+    });
+    expect(params.setDetail).toHaveBeenCalledWith(searchResultNoDouban);
+
+    // 后台 /api/detail 返回后静默回填 douban_id 与详情
+    await act(async () => {
+      resolveDetail(hydratedDetail);
+      await detailPromise;
+    });
+
+    await waitFor(() => {
+      expect(params.setVideoDoubanId).toHaveBeenLastCalledWith(778899);
+    });
+    expect(params.setDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        douban_id: 778899,
+        desc: '补全后的详细简介',
+      }),
+    );
+  });
 });

@@ -8,9 +8,11 @@ import type { SearchResult } from '@/lib/types';
 import { selectUsableImageUrl } from '@/lib/utils';
 
 import { SpeedTestProgress } from '../types';
+import { preconnectMediaUrl } from '../utils/mediaPreconnect';
 import {
   dedupeSources,
   findSourceByIdentity,
+  hasValidDoubanId,
   hydrateSourceDetail,
   isSameSource,
   replaceSourceDetail,
@@ -422,8 +424,8 @@ export function useSourceInitialization({
         setLoadingStage(currentSource && currentId ? 'fetching' : 'searching');
         setLoadingMessage(
           currentSource && currentId
-            ? '🎬 正在获取视频详情...'
-            : '🔍 正在搜索播放源...',
+            ? '正在获取剧集信息'
+            : '正在匹配高清播放线路',
         );
 
         // 链接显式指定了 source + id 时，无论是否携带 prefer=true，都优先直连该源
@@ -496,7 +498,7 @@ export function useSourceInitialization({
           optimizationEnabled
         ) {
           setLoadingStage('preferring');
-          setLoadingMessage('⚡ 正在优选最佳播放源...');
+          setLoadingMessage('正在优选流畅线路');
 
           detailData = await preferBestSource(sourcesInfo, {
             deviceInfo,
@@ -506,26 +508,7 @@ export function useSourceInitialization({
           if (!isActive()) return;
         }
 
-        // 🩹 补全详情：部分视频源的 /api/search 结果可能缺失 douban_id 等字段，
-        // 会导致「演员阵容 / 豆瓣短评」无法加载；此时补一次 /api/detail 进行兜底。
-        const hydratedDetail = await hydrateSourceDetail(
-          detailData,
-          (source, id) =>
-            cachedGet<SearchResult>('/api/detail', {
-              source,
-              id,
-            }),
-          {
-            onError: (error) =>
-              console.warn('补全视频详情失败，继续使用搜索结果:', error),
-          },
-        );
-        if (!isActive()) return;
-        if (hydratedDetail !== detailData) {
-          detailData = hydratedDetail;
-          sourcesInfo = replaceSourceDetail(sourcesInfo, detailData);
-          setAvailableSources(sourcesInfo);
-        }
+        const alreadyFetchedDetail = hasExplicitSource && !ignoreProvidedSource;
 
         setNeedPrefer(false);
         setCurrentSource(detailData.source);
@@ -558,39 +541,108 @@ export function useSourceInitialization({
           douban_id: resolvedDoubanId || detailData.douban_id,
         };
 
+        const targetEpisodeIndex =
+          currentEpisodeIndexRef.current >= resolvedDetail.episodes.length
+            ? 0
+            : currentEpisodeIndexRef.current;
+
+        // 抢在播放器挂载前对即将起播的媒体 CDN 域名做 preconnect，缩短首帧 TTFB
+        preconnectMediaUrl(resolvedDetail.episodes[targetEpisodeIndex]);
+
         setVideoDoubanId(resolvedDoubanId);
         setDetail(resolvedDetail);
         sourceSearchLoaderRef.current = () =>
           enrichAvailableSources(resolvedDetail);
-        if (hasExplicitSource && !ignoreProvidedSource) {
+        if (alreadyFetchedDetail) {
           void enrichAvailableSources(resolvedDetail);
         }
         if (currentEpisodeIndexRef.current >= resolvedDetail.episodes.length) {
           setCurrentEpisodeIndex(0);
         }
 
-        const newUrl = new URL(window.location.href);
-        newUrl.searchParams.set('source', resolvedDetail.source);
-        newUrl.searchParams.set('id', resolvedDetail.id);
-        if (resolvedYear) {
-          newUrl.searchParams.set('year', resolvedYear);
-        }
-        newUrl.searchParams.set('title', resolvedTitle);
-        // 封面不再进地址栏：由详情接口 / 播放记录兜底回填；旧的 poster 参数在此被清掉
-        newUrl.searchParams.delete('poster');
-        if (resolvedDoubanId > 0) {
-          newUrl.searchParams.set('douban_id', String(resolvedDoubanId));
-        } else {
-          newUrl.searchParams.delete('douban_id');
-        }
-        newUrl.searchParams.delete('prefer');
-        replacePlayPageUrl(newUrl.toString());
+        const syncPlayUrl = (nextDoubanId: number) => {
+          const newUrl = new URL(window.location.href);
+          newUrl.searchParams.set('source', resolvedDetail.source);
+          newUrl.searchParams.set('id', resolvedDetail.id);
+          if (resolvedYear) {
+            newUrl.searchParams.set('year', resolvedYear);
+          }
+          newUrl.searchParams.set('title', resolvedTitle);
+          // 封面不再进地址栏：由详情接口 / 播放记录兜底回填；旧的 poster 参数在此被清掉
+          newUrl.searchParams.delete('poster');
+          if (nextDoubanId > 0) {
+            newUrl.searchParams.set('douban_id', String(nextDoubanId));
+          } else {
+            newUrl.searchParams.delete('douban_id');
+          }
+          newUrl.searchParams.delete('prefer');
+          replacePlayPageUrl(newUrl.toString());
+        };
+
+        syncPlayUrl(resolvedDoubanId);
 
         setLoadingStage('ready');
-        setLoadingMessage('✨ 准备就绪，即将开始播放...');
+        setLoadingMessage('线路已就绪，即将开播');
 
         if (isActive()) {
           setLoading(false);
+        }
+
+        // 🚀 非阻塞后台补全详情：/api/search 已有完整可播剧集，不再为缺失 douban_id 阻塞首屏开播；
+        // 后台拉取 /api/detail 后再静默回填演员阵容/短评/简介所需的元数据。
+        if (!alreadyFetchedDetail && !hasValidDoubanId(resolvedDetail)) {
+          const targetSource = detailData.source;
+          const targetId = detailData.id;
+          void hydrateSourceDetail(
+            detailData,
+            (source, id) =>
+              cachedGet<SearchResult>('/api/detail', {
+                source,
+                id,
+              }),
+            {
+              onError: (error) =>
+                console.warn('后台补全视频详情失败，继续使用搜索结果:', error),
+            },
+          ).then((hydrated) => {
+            if (!isActive() || hydrated === detailData) return;
+            if (
+              (currentSourceRef && currentSourceRef.current !== targetSource) ||
+              (currentIdRef && currentIdRef.current !== targetId)
+            ) {
+              return;
+            }
+            const nextDoubanId = resolveDoubanId(
+              hydrated,
+              videoDoubanIdRef.current || fallbackDoubanIdRef.current || null,
+            );
+            const nextCover = selectUsableImageUrl(
+              resolvedCover,
+              hydrated.poster,
+            );
+            const mergedDetail: SearchResult = {
+              ...hydrated,
+              title: resolvedTitle || hydrated.title,
+              year: resolvedYear || hydrated.year,
+              poster: nextCover || hydrated.poster,
+              douban_id: nextDoubanId || hydrated.douban_id,
+              // 保留首屏已采用的播放地址数组，避免后台补全引发播放地址引用抖动
+              episodes:
+                resolvedDetail.episodes.length > 0
+                  ? resolvedDetail.episodes
+                  : hydrated.episodes,
+            };
+            if (nextDoubanId > 0 && nextDoubanId !== resolvedDoubanId) {
+              setVideoDoubanId(nextDoubanId);
+              syncPlayUrl(nextDoubanId);
+            }
+            if (nextCover && nextCover !== resolvedCover) {
+              setVideoCover(nextCover);
+            }
+            setDetail(mergedDetail);
+            const currentList = availableSourcesRef?.current || sourcesInfo;
+            setAvailableSources(replaceSourceDetail(currentList, mergedDetail));
+          });
         }
       } catch (error) {
         if (!isActive()) return;

@@ -47,8 +47,75 @@ const defaultLoaders: ArtplayerModuleLoaders = {
     })),
 };
 
+// 默认 loader 的飞行中 Promise 去重：确保路由级 preload 与播放器初始化复用同一加载任务
+let pendingDefaultArtplayer: Promise<ArtplayerConstructor> | null = null;
+let pendingDefaultDanmuku: Promise<DanmukuPluginFactory> | null = null;
+let pendingDefaultHlsRuntime: Promise<unknown> | null = null;
+
 function canUseWindow() {
   return typeof window !== 'undefined';
+}
+
+function loadArtplayerSingle(
+  loaders: ArtplayerModuleLoaders,
+): Promise<ArtplayerConstructor> {
+  if (canUseWindow() && window.DynamicArtplayer) {
+    return Promise.resolve(window.DynamicArtplayer);
+  }
+  if (loaders === defaultLoaders) {
+    if (!pendingDefaultArtplayer) {
+      pendingDefaultArtplayer = loaders
+        .loadArtplayer()
+        .then((module) => {
+          if (canUseWindow()) {
+            window.DynamicArtplayer = module.default;
+          }
+          return module.default;
+        })
+        .catch((error) => {
+          pendingDefaultArtplayer = null;
+          throw error;
+        });
+    }
+    return pendingDefaultArtplayer;
+  }
+  return loaders.loadArtplayer().then((module) => {
+    if (canUseWindow()) {
+      window.DynamicArtplayer = module.default;
+    }
+    return module.default;
+  });
+}
+
+function loadDanmukuSingle(
+  loaders: ArtplayerModuleLoaders,
+): Promise<DanmukuPluginFactory> {
+  if (canUseWindow() && window.DynamicArtplayerPluginDanmuku) {
+    return Promise.resolve(window.DynamicArtplayerPluginDanmuku);
+  }
+  if (loaders === defaultLoaders) {
+    if (!pendingDefaultDanmuku) {
+      pendingDefaultDanmuku = loaders
+        .loadDanmukuPlugin()
+        .then((module) => {
+          if (canUseWindow()) {
+            window.DynamicArtplayerPluginDanmuku = module.default;
+          }
+          return module.default;
+        })
+        .catch((error) => {
+          pendingDefaultDanmuku = null;
+          throw error;
+        });
+    }
+    return pendingDefaultDanmuku;
+  }
+  return loaders.loadDanmukuPlugin().then((module) => {
+    if (canUseWindow()) {
+      window.DynamicArtplayerPluginDanmuku = module.default;
+    }
+    return module.default;
+  });
 }
 
 export function getCachedArtplayerModules(): ArtplayerRuntimeModules | null {
@@ -75,16 +142,14 @@ export async function loadArtplayerModules(
   }
 
   const [Artplayer, artplayerPluginDanmuku] = await Promise.all([
-    window.DynamicArtplayer
-      ? Promise.resolve(window.DynamicArtplayer)
-      : loaders.loadArtplayer().then((module) => module.default),
-    window.DynamicArtplayerPluginDanmuku
-      ? Promise.resolve(window.DynamicArtplayerPluginDanmuku)
-      : loaders.loadDanmukuPlugin().then((module) => module.default),
+    loadArtplayerSingle(loaders),
+    loadDanmukuSingle(loaders),
   ]);
 
-  window.DynamicArtplayer = Artplayer;
-  window.DynamicArtplayerPluginDanmuku = artplayerPluginDanmuku;
+  if (canUseWindow()) {
+    window.DynamicArtplayer = Artplayer;
+    window.DynamicArtplayerPluginDanmuku = artplayerPluginDanmuku;
+  }
 
   return { Artplayer, artplayerPluginDanmuku };
 }
@@ -97,23 +162,16 @@ export function preloadArtplayerModules(
   }
 
   if (!window.DynamicArtplayer) {
-    void loaders
-      .loadArtplayer()
-      .then((module) => {
-        window.DynamicArtplayer = module.default;
-      })
-      .catch(() => undefined);
+    void loadArtplayerSingle(loaders).catch(() => undefined);
   }
 
   if (!window.DynamicArtplayerPluginDanmuku) {
-    void loaders
-      .loadDanmukuPlugin()
-      .then((module) => {
-        window.DynamicArtplayerPluginDanmuku = module.default;
-      })
-      .catch(() => undefined);
+    void loadDanmukuSingle(loaders).catch(() => undefined);
   }
 }
+
+const defaultLoadHlsRuntime = () =>
+  Promise.all([import('hls.js'), import('@/app/play/utils/hlsConfig')]);
 
 /**
  * 并行预加载播放页关键运行时（Artplayer + 弹幕插件 + hls.js + HLS 配置模块），
@@ -121,11 +179,19 @@ export function preloadArtplayerModules(
  */
 export function preloadPlayerModules(
   loaders: ArtplayerModuleLoaders = defaultLoaders,
-  loadHlsRuntime: () => Promise<unknown> = () =>
-    Promise.all([import('hls.js'), import('@/app/play/utils/hlsConfig')]),
+  loadHlsRuntime: () => Promise<unknown> = defaultLoadHlsRuntime,
 ) {
   preloadArtplayerModules(loaders);
   if (!canUseWindow()) {
+    return;
+  }
+  if (loadHlsRuntime === defaultLoadHlsRuntime) {
+    if (!pendingDefaultHlsRuntime) {
+      pendingDefaultHlsRuntime = loadHlsRuntime().catch(() => {
+        pendingDefaultHlsRuntime = null;
+        return undefined;
+      });
+    }
     return;
   }
   void loadHlsRuntime().catch(() => undefined);

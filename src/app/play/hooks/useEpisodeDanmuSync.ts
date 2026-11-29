@@ -58,8 +58,21 @@ export function useEpisodeDanmuSync({
   resetDanmuLoadState,
 }: UseEpisodeDanmuSyncParams) {
   const syncGenerationRef = useRef(0);
+  // 追踪当前已同步的播放媒体签名：后台元数据补全（douban_id/desc 等）产生新 detail 引用时，
+  // 若实际播放源与当前集地址未变化，则不清空弹幕或误判为切集。
+  const lastSyncedMediaKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const episodeUrl = detail?.episodes?.[currentEpisodeIndex] || '';
+    const mediaKey = detail
+      ? `${detail.source}\u0000${detail.id}\u0000${currentEpisodeIndex}\u0000${episodeUrl}`
+      : `empty\u0000${currentEpisodeIndex}`;
+
+    if (lastSyncedMediaKeyRef.current === mediaKey) {
+      return;
+    }
+    lastSyncedMediaKeyRef.current = mediaKey;
+
     const generation = ++syncGenerationRef.current;
     const isCurrentGeneration = () => syncGenerationRef.current === generation;
 

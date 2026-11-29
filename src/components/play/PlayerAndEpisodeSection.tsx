@@ -54,6 +54,8 @@ interface PlayerAndEpisodeSectionProps {
   infoProps: ComponentProps<typeof VideoDetailsPanelComponent>;
   /** 「详情」覆盖面板内容：弹幕管理 */
   danmakuProps: Omit<ComponentProps<typeof DanmakuPanel>, 'key'>;
+  /** 首次打开「详情」覆盖面板时的回调（用于按需立刻触发豆瓣/Bangumi详情加载） */
+  onOpenInfoOverlay?: () => void;
 }
 
 /**
@@ -66,6 +68,7 @@ export default function PlayerAndEpisodeSection({
   playerRef,
   infoProps,
   danmakuProps,
+  onOpenInfoOverlay,
 }: PlayerAndEpisodeSectionProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [showInfoOverlay, setShowInfoOverlay] = useState(false);
@@ -112,6 +115,7 @@ export default function PlayerAndEpisodeSection({
                       onClick={() => {
                         setHasOpenedInfo(true);
                         setShowInfoOverlay(true);
+                        onOpenInfoOverlay?.();
                       }}
                       className='text-xs text-gray-500 transition-colors hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
                     >

@@ -14,6 +14,8 @@ interface UseBangumiDetailsOptions {
   movieDetails: MovieDetails | null;
   setMovieDetails: (data: MovieDetails | null) => void;
   setLoadingMovieDetails: (loading: boolean) => void;
+  /** 是否允许发起详情请求；首屏加载期可暂缓，待首帧可播或展开详情时再触发 */
+  enabled?: boolean;
 }
 
 /**
@@ -27,11 +29,15 @@ export const useBangumiDetails = ({
   movieDetails,
   setMovieDetails,
   setLoadingMovieDetails,
+  enabled = true,
 }: UseBangumiDetailsOptions) => {
   const activeRequestKeyRef = useRef<string | null>(null);
   const loadedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     if (!videoDoubanId || videoDoubanId === 0) {
       if (loadedKeyRef.current !== null || bangumiDetails || movieDetails) {
         loadedKeyRef.current = null;
@@ -114,6 +120,7 @@ export const useBangumiDetails = ({
     };
   }, [
     bangumiDetails,
+    enabled,
     movieDetails,
     setBangumiDetails,
     setLoadingBangumiDetails,

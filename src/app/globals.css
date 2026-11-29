@@ -53,6 +53,26 @@
   .animate-scaleIn {
     animation: scaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   }
+
+  /* 播放等待页柔和流光进度条 */
+  @keyframes playShimmer {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(220%);
+    }
+  }
+
+  .animate-play-shimmer {
+    animation: playShimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-play-shimmer {
+      animation: none;
+    }
+  }
 }
 
 :root {

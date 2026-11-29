@@ -88,4 +88,43 @@ describe('useBangumiDetails', () => {
       expect(setMovieDetails).toHaveBeenLastCalledWith(null);
     });
   });
+
+  test('defers fetching until enabled becomes true', async () => {
+    const movieData = {
+      rate: '8.2',
+      year: '2026',
+      poster: 'https://douban.example/poster2.jpg',
+      intro: '延迟加载的电影详情',
+    };
+    mockGetDoubanDetails.mockResolvedValue({
+      code: 200,
+      message: 'ok',
+      data: movieData,
+    } as never);
+
+    const setMovieDetails = jest.fn();
+    const { rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        useBangumiDetails({
+          videoDoubanId: 35_000_002,
+          bangumiDetails: null,
+          setBangumiDetails: jest.fn(),
+          setLoadingBangumiDetails: jest.fn(),
+          movieDetails: null,
+          setMovieDetails,
+          setLoadingMovieDetails: jest.fn(),
+          enabled,
+        }),
+      { initialProps: { enabled: false } },
+    );
+
+    expect(mockGetDoubanDetails).not.toHaveBeenCalled();
+
+    rerender({ enabled: true });
+
+    await waitFor(() => {
+      expect(mockGetDoubanDetails).toHaveBeenCalledWith('35000002');
+      expect(setMovieDetails).toHaveBeenCalledWith(movieData);
+    });
+  });
 });

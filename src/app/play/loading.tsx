@@ -1,9 +1,17 @@
 'use client';
 
+import { useEffect } from 'react';
+
 import LoadingScreen from '@/components/play/LoadingScreen';
 
+import { preloadPlayerModules } from './utils/artplayerLoader';
+
 export default function PlayLoading() {
+  useEffect(() => {
+    preloadPlayerModules();
+  }, []);
+
   return (
-    <LoadingScreen loadingStage='fetching' loadingMessage='正在进入播放页...' />
+    <LoadingScreen loadingStage='entering' loadingMessage='正在进入影院' />
   );
 }

@@ -148,4 +148,45 @@ describe('useEpisodeDanmuSync', () => {
     expect(plugin.load).not.toHaveBeenCalled();
     expect(plugin.show).not.toHaveBeenCalled();
   });
+
+  test('skips danmaku reset and reload when detail metadata updates without changing playback media', () => {
+    const loadExternalDanmu = jest.fn().mockResolvedValue([]);
+    const { params, plugin } = createParams(loadExternalDanmu);
+
+    const { rerender } = renderHook(
+      ({ detail }) =>
+        useEpisodeDanmuSync({
+          ...params,
+          detail,
+        }),
+      { initialProps: { detail: params.detail } },
+    );
+
+    act(() => {
+      jest.advanceTimersByTime(800);
+    });
+    expect(loadExternalDanmu).toHaveBeenCalledTimes(1);
+    plugin.reset.mockClear();
+    (params.updateVideoUrl as jest.Mock).mockClear();
+
+    // 模拟后台补全 douban_id/desc 产生的新 detail 引用，当前集地址未变
+    if (!params.detail) {
+      throw new Error('expected detail to be defined');
+    }
+    rerender({
+      detail: {
+        ...params.detail,
+        douban_id: 987654,
+        desc: '后台补全简介',
+      },
+    });
+
+    act(() => {
+      jest.advanceTimersByTime(800);
+    });
+
+    expect(plugin.reset).not.toHaveBeenCalled();
+    expect(loadExternalDanmu).toHaveBeenCalledTimes(1);
+    expect(params.updateVideoUrl).not.toHaveBeenCalled();
+  });
 });

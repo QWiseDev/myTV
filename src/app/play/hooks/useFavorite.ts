@@ -17,6 +17,8 @@ interface UseFavoriteOptions {
   videoTitle: string;
   detail: SearchResult | null;
   searchTitle: string;
+  /** 访客或首屏加载阶段可关闭收藏状态查询，避免无效请求 */
+  enabled?: boolean;
 }
 
 export const useFavorite = ({
@@ -25,13 +27,14 @@ export const useFavorite = ({
   videoTitle,
   detail,
   searchTitle,
+  enabled = true,
 }: UseFavoriteOptions) => {
   const [favorited, setFavorited] = useState(false);
   const togglingRef = useRef(false);
 
   // 检查收藏状态（带取消保护，避免快速换源时旧源异步结果覆盖新源状态）
   useEffect(() => {
-    if (!currentSource || !currentId) {
+    if (!enabled || !currentSource || !currentId) {
       setFavorited(false);
       return;
     }
@@ -53,11 +56,11 @@ export const useFavorite = ({
     return () => {
       cancelled = true;
     };
-  }, [currentSource, currentId]);
+  }, [currentSource, currentId, enabled]);
 
   // 监听收藏数据更新事件
   useEffect(() => {
-    if (!currentSource || !currentId) return;
+    if (!enabled || !currentSource || !currentId) return;
 
     const unsubscribe = subscribeToDataUpdates<Record<string, Favorite>>(
       'favoritesUpdated',
@@ -69,7 +72,7 @@ export const useFavorite = ({
     );
 
     return unsubscribe;
-  }, [currentSource, currentId]);
+  }, [currentSource, currentId, enabled]);
 
   // 切换收藏（防连点重入，并返回真实落库结果供埋点对齐）
   const handleToggleFavorite =
