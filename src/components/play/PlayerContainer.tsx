@@ -284,17 +284,17 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
                   ? '显示选集和换源面板'
                   : '收起选集和换源面板'
               }
-              className={`group absolute right-0 top-1/2 z-20 hidden h-[110px] w-10 -translate-y-1/2 items-center justify-center rounded-l-lg border border-r-0 border-white/10 bg-[#292c33]/60 text-white/85 shadow-lg shadow-black/30 backdrop-blur-md transition-all duration-300 hover:bg-[#292c33]/85 hover:text-white active:scale-95 md:flex ${
+              className={`group absolute right-0 top-1/2 z-20 hidden h-[55px] w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-white/10 bg-[#292c33]/30 text-white/70 shadow-md shadow-black/20 backdrop-blur-sm transition-all duration-300 hover:bg-[#292c33]/70 hover:text-white active:scale-95 md:flex ${
                 showOverlay ? 'opacity-100' : 'pointer-events-none opacity-0'
               }`}
             >
               <svg
-                className={`h-5 w-5 transition-transform duration-300 ${
+                className={`h-3 w-3 transition-transform duration-300 ${
                   isEpisodeSelectorCollapsed ? 'rotate-180' : 'rotate-0'
                 }`}
                 fill='none'
                 stroke='currentColor'
-                strokeWidth={2.5}
+                strokeWidth={3}
                 viewBox='0 0 24 24'
               >
                 <path
