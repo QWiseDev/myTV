@@ -717,7 +717,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   );
 
   return (
-    <div className='px-4 py-2 h-full flex flex-col overflow-hidden'>
+    <div className='px-4 py-2 md:h-full flex flex-col md:overflow-hidden'>
       {/* 主要的 Tab 切换 - 爱奇艺式文字下划线 */}
       <div className='flex mb-3 flex-shrink-0 border-b border-gray-200/60 dark:border-white/10'>
         {totalEpisodes > 1 && (
@@ -758,7 +758,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
       {/* 选集 Tab 内容 */}
       {activeTab === 'episodes' && (
-        <div className='flex flex-col min-h-0 flex-1'>
+        <div className='flex flex-col md:min-h-0 md:flex-1'>
           {/* 分类标签 */}
           <div className='flex items-center gap-4 mb-4 border-b border-gray-300 dark:border-gray-700 -mx-6 px-6 flex-shrink-0'>
             <div className='flex-1 overflow-x-auto' ref={categoryContainerRef}>
@@ -867,7 +867,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
       {/* 换源 Tab 内容 */}
       {activeTab === 'sources' && (
-        <div className='flex flex-col flex-1 mt-2 sm:mt-4 min-h-0'>
+        <div className='flex flex-col md:flex-1 mt-2 sm:mt-4 md:min-h-0'>
           {sourceSearchLoading && (
             <div className='flex items-center justify-center py-8'>
               <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-green-500'></div>
@@ -904,7 +904,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           {!sourceSearchLoading &&
             !sourceSearchError &&
             availableSources.length > 0 && (
-              <div className='flex flex-col flex-1 min-h-0'>
+              <div className='flex flex-col md:flex-1 md:min-h-0'>
                 {/* "检查当前集" 控制条 */}
                 <div className='flex items-center justify-between gap-2 px-2 sm:px-3 py-2 rounded-lg border border-blue-200/30 dark:border-blue-800/30 bg-gradient-to-r from-blue-50/60 via-cyan-50/40 to-sky-50/60 dark:from-blue-900/20 dark:via-cyan-900/10 dark:to-sky-900/20 mb-2'>
                   <div className='min-w-0 flex-1'>
@@ -951,8 +951,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                   </div>
                 </div>
 
-                {/* 固定高度的滚动详情列表 */}
-                <div className='flex-1 min-h-0 overflow-y-auto space-y-1 sm:space-y-2'>
+                {/* 桌面端固定高度内部滚动，移动端跟随整页流式滚动 */}
+                <div className='md:flex-1 md:min-h-0 md:overflow-y-auto space-y-1 sm:space-y-2'>
                   {orderedSources.map((source, index) => {
                     const sourceKey = buildEpisodeSourceKey(source);
                     const isCurrentSource =

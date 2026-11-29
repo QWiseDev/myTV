@@ -76,9 +76,9 @@ export default function PlayerAndEpisodeSection({
   const [showDanmuModal, setShowDanmuModal] = useState(false);
 
   return (
-    <div className='space-y-4 h-full flex flex-col'>
+    <div className='space-y-4 md:h-full flex flex-col'>
       <div
-        className={`grid gap-4 flex-1 min-h-0 transition-all duration-300 ease-in-out ${
+        className={`grid gap-4 md:flex-1 md:min-h-0 transition-all duration-300 ease-in-out ${
           isCollapsed ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-4'
         }`}
       >
@@ -93,9 +93,9 @@ export default function PlayerAndEpisodeSection({
         </div>
 
         {!isCollapsed && (
-          <div className='md:col-span-1 flex flex-col h-full min-h-0 overflow-hidden relative bg-gray-50 dark:bg-[#111214]'>
+          <div className='md:col-span-1 flex flex-col md:h-full md:min-h-0 overflow-x-clip md:overflow-hidden relative bg-gray-50 dark:bg-[#111214]'>
             {/* 常态：片名 + 信息行 + 选集 */}
-            <div className='flex-1 min-h-0 flex flex-col'>
+            <div className='md:flex-1 md:min-h-0 flex flex-col'>
               {/* 片名 + 详情入口 */}
               <div className='px-4 pt-4 pb-1 flex-shrink-0'>
                 <div className='flex items-center justify-between gap-2'>
@@ -131,8 +131,8 @@ export default function PlayerAndEpisodeSection({
                 </div>
               </div>
 
-              {/* 选集（选集/换源，内部滚动） */}
-              <div className='flex-1 min-h-0 flex flex-col'>
+              {/* 选集（选集/换源，桌面端内部滚动、移动端跟随整页流式滚动） */}
+              <div className='md:flex-1 md:min-h-0 flex flex-col'>
                 <EpisodePanel
                   {...episodePanelProps}
                   isCollapsed={isCollapsed}
@@ -142,8 +142,10 @@ export default function PlayerAndEpisodeSection({
 
             {/* 详情覆盖面板（点击「详情 >」展开，× 关闭；首次展开后再挂载详情与短评，避免首屏额外请求） */}
             <div
-              className={`absolute inset-0 z-30 bg-white dark:bg-[#111214] transition-transform duration-300 ease-out ${
-                showInfoOverlay ? 'translate-x-0' : 'translate-x-full'
+              className={`fixed inset-x-0 top-[calc(4rem+env(safe-area-inset-top))] bottom-0 z-40 bg-white dark:bg-[#111214] transition-transform duration-300 ease-out md:absolute md:inset-0 md:z-30 ${
+                showInfoOverlay
+                  ? 'translate-x-0'
+                  : 'translate-x-full pointer-events-none'
               }`}
               aria-hidden={!showInfoOverlay}
             >
@@ -171,7 +173,7 @@ export default function PlayerAndEpisodeSection({
                   </svg>
                 </button>
               </div>
-              <div className='absolute inset-0 top-[52px] overflow-y-auto p-3'>
+              <div className='absolute inset-0 top-[52px] overflow-y-auto p-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-3'>
                 {hasOpenedInfo && <VideoDetailsPanelDynamic {...infoProps} />}
               </div>
             </div>

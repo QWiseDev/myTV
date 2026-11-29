@@ -12,17 +12,11 @@ export default function BackToTopButton({
   return (
     <button
       onClick={onClick}
-      className={`fixed bottom-6 right-6 z-[500] w-12 h-12 rounded-full shadow-lg backdrop-blur-sm transition-all duration-300 ease-in-out flex items-center justify-center group relative overflow-hidden ${
+      className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-6 z-[500] flex h-12 w-12 items-center justify-center overflow-hidden rounded-full shadow-lg backdrop-blur-sm transition-all duration-300 ease-in-out group md:bottom-6 ${
         show
           ? 'opacity-100 translate-y-0 pointer-events-auto'
           : 'opacity-0 translate-y-4 pointer-events-none'
       }`}
-      style={{
-        position: 'fixed',
-        right: '1.5rem',
-        bottom: '1.5rem',
-        left: 'auto',
-      }}
       aria-label='返回顶部'
     >
       <div className='absolute inset-0 bg-gradient-to-r from-green-500 via-emerald-500 to-teal-500 group-hover:from-green-600 group-hover:via-emerald-600 group-hover:to-teal-600 transition-all duration-300'></div>

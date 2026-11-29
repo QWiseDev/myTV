@@ -26,14 +26,22 @@ export function VirtualGrid<T>({
   overscan = 3,
 }: VirtualGridProps<T>) {
   const [scrollTop, setScrollTop] = useState(0);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // 监听容器宽度变化，动态计算列数（无 ResizeObserver 的环境跳过）
+  // 监听容器宽高变化，动态计算列数与可视高度（无 ResizeObserver 的环境跳过）
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const update = () => setContainerWidth(container.clientWidth);
+    const update = () => {
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      setContainerSize((prev) =>
+        prev.width === width && prev.height === height
+          ? prev
+          : { width, height },
+      );
+    };
     update();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(update);
@@ -42,7 +50,7 @@ export function VirtualGrid<T>({
   }, []);
 
   // 容器宽度未测量到时（jsdom/首帧）用合理兜底值，真实浏览器由 ResizeObserver 校正
-  const effectiveWidth = containerWidth || 400;
+  const effectiveWidth = containerSize.width || 400;
   const columns =
     columnsProp ??
     Math.max(
@@ -54,12 +62,12 @@ export function VirtualGrid<T>({
   const totalRows = Math.ceil(items.length / columns);
   const totalHeight = totalRows * rowHeight;
 
+  const visibleHeight =
+    containerSize.height || containerRef.current?.clientHeight || 600;
   const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
   const endRow = Math.min(
     totalRows,
-    Math.ceil(
-      (scrollTop + (containerRef.current?.clientHeight || 600)) / rowHeight,
-    ) + overscan,
+    Math.ceil((scrollTop + visibleHeight) / rowHeight) + overscan,
   );
 
   const visibleItems = items.slice(startRow * columns, endRow * columns);
@@ -80,7 +88,7 @@ export function VirtualGrid<T>({
   return (
     <div
       ref={containerRef}
-      className='overflow-y-auto flex-1 min-h-0 content-start pb-4'
+      className='md:overflow-y-auto md:flex-1 md:min-h-0 content-start pb-4'
       style={{ containerType: 'inline-size' }}
     >
       <div style={{ height: totalHeight, position: 'relative' }}>

@@ -125,4 +125,30 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument();
   });
+
+  it('keeps mobile bottom nav padding in theater mode for logged-in users and clears it at md+', () => {
+    document.cookie = `user_auth=${encodeURIComponent(
+      JSON.stringify({
+        username: 'qiuwei',
+        role: 'owner',
+        signature: 'valid-sig',
+        timestamp: Date.now(),
+      }),
+    )}; path=/`;
+
+    const { container } = render(
+      <PageLayout activePath='/play' fullWidth theater>
+        <div>播放内容</div>
+      </PageLayout>,
+    );
+
+    const main = container.querySelector('main');
+    expect(main).toBeInTheDocument();
+    expect(main?.className).toContain(
+      'pb-[calc(3.5rem+env(safe-area-inset-bottom))]',
+    );
+    expect(main?.className).toContain('md:pb-0');
+    expect(main?.className).toContain('md:h-screen');
+    expect(main?.style.paddingBottom).toBe('');
+  });
 });

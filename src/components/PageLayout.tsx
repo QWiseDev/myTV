@@ -91,22 +91,18 @@ const PageLayout = ({
           hideMobileHeader
             ? 'pt-[env(safe-area-inset-top)] md:pt-[calc(4rem+env(safe-area-inset-top))]'
             : 'pt-[calc(4rem+env(safe-area-inset-top))]'
-        } ${
-          theater || !showChrome ? '' : SIDEBAR_PADDING_CLASS
-        } ${disableMobilePadding || !showChrome ? 'mb-0' : 'mb-14 md:mb-0'} ${
-          theater ? 'md:h-screen md:overflow-hidden' : ''
-        }`}
-        style={{
-          paddingBottom:
-            disableMobilePadding || theater
-              ? 0
-              : 'calc(3.5rem + env(safe-area-inset-bottom))',
-        }}
+        } ${theater || !showChrome ? '' : SIDEBAR_PADDING_CLASS} ${
+          disableMobilePadding || !showChrome
+            ? 'mb-0 pb-0'
+            : theater
+              ? 'mb-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0'
+              : 'mb-14 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:mb-0'
+        } ${theater ? 'md:h-screen md:overflow-hidden' : ''}`}
       >
         <div
           className={`transition-all duration-300 ${
             disableMobilePadding || theater
-              ? 'py-0 h-full'
+              ? 'py-0 md:h-full'
               : 'pt-1 pb-4 lg:pt-1.5 lg:pb-6'
           } ${fullWidth || theater ? 'w-full px-0' : 'w-full px-2 lg:px-3'}`}
         >
