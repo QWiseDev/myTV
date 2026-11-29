@@ -2,8 +2,8 @@ import { DATA_FETCH_TIMEOUTS, HOME_RENDER_LIMITS } from '@/lib/constants/home';
 import { db, generateStorageKey } from '@/lib/db';
 import { fetchDoubanData } from '@/lib/douban';
 import {
-  type DoubanRecentHotResponse,
   buildDoubanCategoryUrl,
+  type DoubanRecentHotResponse,
   mapDoubanRecentHotItems,
 } from '@/lib/douban-shared';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
@@ -11,10 +11,10 @@ import type { DoubanItem } from '@/lib/types';
 import { getCachedWatchingUpdatesForUser } from '@/lib/watching-updates-cache';
 
 import {
-  type HomeData,
-  type HomeInitialPlaybackData,
   EMPTY_HOME_DATA,
   EMPTY_INITIAL_PLAYBACK_DATA,
+  type HomeData,
+  type HomeInitialPlaybackData,
 } from './home-data-types';
 
 /** 进程内短缓存，吸收同实例的连续 SSR 请求 */

@@ -1,9 +1,9 @@
 'use client';
 
 import {
-  type DragEndEvent,
   closestCenter,
   DndContext,
+  type DragEndEvent,
   PointerSensor,
   TouchSensor,
   useSensor,

@@ -18,8 +18,8 @@ import {
   SKELETON_CONFIG,
 } from '@/lib/constants/home';
 import {
-  type ContinueWatchingDisplayItem,
   buildContinueWatchingDisplayState,
+  type ContinueWatchingDisplayItem,
 } from '@/lib/continue-watching-display';
 import {
   fetchTMDBHeroInfoBatch,

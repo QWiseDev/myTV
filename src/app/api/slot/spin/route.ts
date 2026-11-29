@@ -1,4 +1,3 @@
-/* eslint-disable no-console,@typescript-eslint/no-explicit-any */
 import { randomInt } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -674,8 +673,8 @@ export async function POST(req: NextRequest) {
       );
       const result = checkWin(results);
 
-      // 计算金币变化（基于实际投注金额）
-      let coinChange = 0;
+      // 计算金币变化（基于实际投注金额）；三分支全覆盖，无需初始化
+      let coinChange: number;
 
       if (result.type === 'win') {
         // 中奖：扣除实际投注 + 奖励（奖励基于实际投注）

@@ -1,7 +1,7 @@
 import {
-  type PlaybackQualityArtLike,
   buildDecodeLagDiagnosis,
   installPlaybackQualityMonitor,
+  type PlaybackQualityArtLike,
 } from './playbackQualityMonitor';
 
 function createMockVideo(initial?: {

@@ -10,8 +10,11 @@ import { ClientCache } from '@/lib/client-cache';
 import {
   readDanmakuFilters,
   readDanmakuSelection,
+  saveDanmakuFilters,
   saveDanmakuSelection,
 } from '@/lib/danmaku';
+
+import { saveDanmakuConfigToStorage } from '@/app/play/utils/danmakuConfig';
 
 import DanmakuPanel from './DanmakuPanel';
 
@@ -244,5 +247,92 @@ it('弹幕关闭状态下恢复自动匹配只清除绑定，不强制开启弹�
   await flushAsync();
 
   expect(readDanmakuSelection('disabled-movie', 0)).toBeNull();
+  expect(onToggle).not.toHaveBeenCalled();
+});
+
+it('滚动弹幕被屏蔽时展示异常提示，并可一键重置弹幕样式与屏蔽设置', async () => {
+  const onToggle = jest.fn();
+  const onResetDisplaySettings = jest.fn(() => {
+    localStorage.removeItem('danmaku_modes');
+    localStorage.removeItem('danmaku_opacity');
+  });
+  localStorage.setItem('danmaku_modes', '[1,2]');
+  localStorage.setItem('danmaku_opacity', '0');
+  saveDanmakuFilters({
+    keywords: ['剧透'],
+    blockTop: true,
+    blockBottom: true,
+    blockColor: true,
+  });
+  routeFetch([]);
+
+  render(
+    <DanmakuPanel
+      mediaKey='movie'
+      title='两京十五日'
+      episodeIndex={0}
+      enabled
+      onToggle={onToggle}
+      onResetDisplaySettings={onResetDisplaySettings}
+      canUseSharedCache={false}
+    />,
+  );
+
+  expect(
+    screen.getByText(
+      /当前弹幕显示设置：滚动弹幕已屏蔽、不透明度为 0%，可能导致画面看不到弹幕。/,
+    ),
+  ).toBeInTheDocument();
+
+  fireEvent.click(
+    screen.getByRole('button', { name: '重置弹幕样式/屏蔽设置' }),
+  );
+  await flushAsync();
+
+  expect(onResetDisplaySettings).toHaveBeenCalledTimes(1);
+  expect(readDanmakuFilters()).toEqual({
+    keywords: [],
+    blockTop: false,
+    blockBottom: false,
+    blockColor: false,
+  });
+  expect(screen.getByLabelText('屏蔽词')).toHaveValue('');
+  expect(screen.queryByText(/当前弹幕显示设置：/)).not.toBeInTheDocument();
+  expect(screen.getByText('已重置弹幕样式与屏蔽设置')).toBeInTheDocument();
+  expect(onToggle).toHaveBeenCalledWith(true);
+});
+
+it('播放器内修改样式屏蔽滚动弹幕后，面板实时显示提示且关闭状态重置不强制开启弹幕', async () => {
+  const onToggle = jest.fn();
+  routeFetch([]);
+
+  render(
+    <DanmakuPanel
+      mediaKey='movie'
+      title='两京十五日'
+      episodeIndex={0}
+      enabled={false}
+      onToggle={onToggle}
+      canUseSharedCache={false}
+    />,
+  );
+
+  expect(screen.queryByText(/当前弹幕显示设置：/)).not.toBeInTheDocument();
+
+  act(() => {
+    saveDanmakuConfigToStorage({ modes: [1, 2] });
+  });
+
+  expect(
+    screen.getByText(/当前弹幕显示设置：滚动弹幕已屏蔽/),
+  ).toBeInTheDocument();
+
+  fireEvent.click(
+    screen.getByRole('button', { name: '重置弹幕样式/屏蔽设置' }),
+  );
+  await flushAsync();
+
+  expect(localStorage.getItem('danmaku_modes')).toBeNull();
+  expect(screen.queryByText(/当前弹幕显示设置：/)).not.toBeInTheDocument();
   expect(onToggle).not.toHaveBeenCalled();
 });

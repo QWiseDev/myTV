@@ -1,4 +1,4 @@
-/* eslint-disable no-console,@typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -16,8 +16,8 @@ import { getGuestSources } from '@/lib/guest-source';
 import { refreshEnabledLiveChannels } from '@/lib/live';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
-  type SourceWarmTarget,
   probeSourceCapabilities,
+  type SourceWarmTarget,
   warmSourceBrowserSources,
 } from '@/lib/source-browser.server';
 
@@ -254,7 +254,7 @@ async function refreshConfig() {
       try {
         JSON.parse(decodedContent);
       } catch (e) {
-        throw new Error('配置文件格式错误，请检查 JSON 语法');
+        throw new Error('配置文件格式错误，请检查 JSON 语法', { cause: e });
       }
       config.ConfigFile = decodedContent;
       config.ConfigSubscribtion.LastCheck = new Date().toISOString();

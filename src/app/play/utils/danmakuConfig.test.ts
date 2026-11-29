@@ -1,7 +1,10 @@
 import {
+  DANMAKU_CONFIG_UPDATED_EVENT,
+  getDanmakuVisibilityHint,
   getDevicePerformance,
   getOptimizedDanmakuConfig,
   loadDanmakuConfigFromStorage,
+  resetDanmakuConfigInStorage,
   saveDanmakuConfigToStorage,
 } from './danmakuConfig';
 
@@ -56,4 +59,54 @@ it('不再随机丢弃正常弹幕，并确保 beforeEmit 严格返回 true', ()
   expect(config.beforeEmit?.(longEmit)).toBe(true);
   expect(longEmit.text.length).toBe(203);
   jest.restoreAllMocks();
+});
+
+it('检测滚动弹幕被屏蔽或透明度为 0 的隐身配置', () => {
+  expect(getDanmakuVisibilityHint()).toBeNull();
+  expect(getDanmakuVisibilityHint({ modes: [1, 2], opacity: 0.5 })).toBe(
+    '滚动弹幕已屏蔽',
+  );
+  expect(getDanmakuVisibilityHint({ modes: [], opacity: 0.5 })).toBe(
+    '已屏蔽全部弹幕类型',
+  );
+  expect(getDanmakuVisibilityHint({ modes: [0, 1, 2], opacity: 0 })).toBe(
+    '不透明度为 0%',
+  );
+  expect(getDanmakuVisibilityHint({ modes: [1, 2], opacity: 0 })).toBe(
+    '滚动弹幕已屏蔽、不透明度为 0%',
+  );
+
+  localStorage.setItem('danmaku_modes', '[1,2]');
+  expect(getDanmakuVisibilityHint()).toBe('滚动弹幕已屏蔽');
+});
+
+it('resetDanmakuConfigInStorage 清空本地样式配置并派发更新事件', () => {
+  const onUpdate = jest.fn();
+  window.addEventListener(DANMAKU_CONFIG_UPDATED_EVENT, onUpdate);
+  saveDanmakuConfigToStorage({
+    modes: [1, 2],
+    opacity: 0,
+    fontSize: 36,
+    speed: 10,
+  });
+  localStorage.setItem('danmaku_visible', 'false');
+
+  const defaults = resetDanmakuConfigInStorage();
+
+  expect(defaults).toMatchObject({
+    modes: [0, 1, 2],
+    opacity: 0.5,
+    fontSize: 20,
+    speed: 5,
+    margin: [10, '75%'],
+    visible: true,
+    antiOverlap: true,
+    synchronousPlayback: true,
+  });
+  expect(localStorage.getItem('danmaku_modes')).toBeNull();
+  expect(localStorage.getItem('danmaku_opacity')).toBeNull();
+  expect(localStorage.getItem('danmaku_visible')).toBeNull();
+  expect(getDanmakuVisibilityHint()).toBeNull();
+  expect(onUpdate).toHaveBeenCalled();
+  window.removeEventListener(DANMAKU_CONFIG_UPDATED_EVENT, onUpdate);
 });

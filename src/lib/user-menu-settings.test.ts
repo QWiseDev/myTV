@@ -1,7 +1,7 @@
 import {
-  type UserMenuSettingsSnapshot,
   buildDefaultUserMenuSettings,
   readUserMenuSettings,
+  type UserMenuSettingsSnapshot,
   writeUserMenuSettings,
 } from './user-menu-settings';
 

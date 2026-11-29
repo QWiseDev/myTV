@@ -443,7 +443,8 @@ export function runCustomAdFilterCode(
 
   let result: unknown;
   if (isNodeRuntime()) {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // Node 运行时分支按需加载 vm；浏览器分支不会进入此路径
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const vm = require('vm') as typeof import('vm');
     if (vm && typeof vm.createContext === 'function') {
       const sandbox = Object.create(null) as Record<string, unknown>;

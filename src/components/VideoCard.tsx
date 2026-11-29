@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,react-hooks/exhaustive-deps,@typescript-eslint/no-empty-function */
+/* eslint-disable @typescript-eslint/no-explicit-any,react-hooks/exhaustive-deps */
 
 import { Heart, Link, PlayCircleIcon, Radio, Trash2 } from 'lucide-react';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
@@ -24,12 +24,11 @@ import {
 } from '@/lib/db.client';
 import { getImageFallbackUrls, processImageUrl } from '@/lib/utils';
 import {
-  type FavoriteStatusLoadParams,
-  type SearchFavoriteStatusParams,
   buildPlayUrl,
   buildVideoCardSubjectUrl,
   canToggleVideoCardFavorite,
   cardContainerStyle,
+  type FavoriteStatusLoadParams,
   getVideoCardConfig,
   getVideoCardSearchType,
   navigateVideoCardPlayUrl,
@@ -37,6 +36,7 @@ import {
   noSelectStyle,
   preventContextMenu,
   preventDragStart,
+  type SearchFavoriteStatusParams,
   shouldCheckSearchFavoriteStatus,
   shouldLoadVideoCardFavoriteStatus,
   shouldUseUnoptimizedImage,

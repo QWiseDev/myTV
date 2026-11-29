@@ -15,8 +15,8 @@ import {
 
 import { ClientCache } from '@/lib/client-cache';
 import {
-  type SourceVideoListResult,
   pickDefaultSourceCategory,
+  type SourceVideoListResult,
 } from '@/lib/source-browser-shared';
 import type {
   DoubanItem,

@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 'use client';
 
 import { LogIn } from 'lucide-react';
@@ -226,7 +224,8 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
     } catch (error) {
       debug.error('注销请求失败:', error);
     }
-    window.location.href = '/';
+    // 注销后整页跳转以清空内存态；用 origin 拼接避免相对路径命中 Next lint 规则
+    window.location.assign(window.location.origin);
   };
 
   const handleAdminPanel = () => {

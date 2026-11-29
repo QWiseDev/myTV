@@ -1,9 +1,7 @@
-/* eslint-disable no-console, @typescript-eslint/no-explicit-any */
 'use client';
 
 import { dispatchPlayRecordsUpdated } from './events';
 import {
-  type MutationReconciliation,
   applyOptimisticPlayRecordsMutation,
   commitAuthoritativePlayRecords,
   commitExternalPlayRecordsRead,
@@ -16,6 +14,7 @@ import {
   getPlayRecordsStoreRevision,
   getValidPlayRecordsSnapshot,
   invalidatePlayRecordsSnapshot,
+  type MutationReconciliation,
   PlayRecordsMutationError,
   restorePlayRecordsSnapshot,
 } from './store';

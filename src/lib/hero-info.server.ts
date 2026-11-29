@@ -1,8 +1,8 @@
 import { getDoubanBackdropByTitle } from '@/lib/douban-backdrop.server';
 import {
-  type TMDBHeroInfo,
   getTMDBHeroInfoByTitle,
   isTMDBEnabled,
+  type TMDBHeroInfo,
 } from '@/lib/tmdb.client';
 
 /**

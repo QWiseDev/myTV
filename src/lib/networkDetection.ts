@@ -26,9 +26,10 @@ export function detectNetworkEnvironment(req: NextRequest): NetworkEnvironment {
   const xForwardedFor = headers.get('x-forwarded-for') || '';
   const xRealIp = headers.get('x-real-ip') || '';
 
-  let isDomestic = false;
-  let region = 'international';
-  let detectionMethod = 'unknown';
+  // 每个检测分支都会先赋值再 return，末尾 fallback 直接返回字面量，无需初始化
+  let isDomestic: boolean;
+  let region: string;
+  let detectionMethod: string;
 
   // 优先级1: Cloudflare 国家代码（最准确）
   if (cfCountry) {

@@ -102,7 +102,7 @@ async function safeFetch(url: string, options: RequestInit): Promise<Response> {
     return response;
   } catch (error) {
     if (error instanceof TypeError && error.message.includes('fetch')) {
-      throw new Error('网络连接失败，请检查网络设置');
+      throw new Error('网络连接失败，请检查网络设置', { cause: error });
     }
     throw error;
   }

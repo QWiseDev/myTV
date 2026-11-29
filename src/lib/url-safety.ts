@@ -427,7 +427,8 @@ export function getRequestOrigin(req: Request): string {
     ?.trim();
   const hostHeader = req.headers.get('host')?.split(',')[0]?.trim();
 
-  let fallbackUrl: URL | null = null;
+  // try/catch 两路径都会赋值，无需初始化
+  let fallbackUrl: URL | null;
   try {
     fallbackUrl = new URL(req.url);
   } catch {

@@ -1,10 +1,10 @@
-import { type ApiSite, API_CONFIG } from '@/lib/config';
+import { API_CONFIG, type ApiSite } from '@/lib/config';
 import { db } from '@/lib/db';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
+  pickDefaultSourceCategory,
   type SourceCategoryItem,
   type SourceVideoListResult,
-  pickDefaultSourceCategory,
 } from '@/lib/source-browser-shared';
 
 export type {

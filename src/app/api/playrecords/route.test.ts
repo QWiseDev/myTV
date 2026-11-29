@@ -13,7 +13,8 @@ const mockInvalidateWatchingUpdatesForUser = jest.fn();
 const mockSavePlayRecord = jest.fn();
 
 jest.mock('@/lib/auth', () => {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires -- jest 工厂 mock 内无法使用顶层 import
+  // jest.mock 工厂内只能用 require：ESM import 不能出现在函数体内
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { NextResponse } = require('next/server');
 
   return {

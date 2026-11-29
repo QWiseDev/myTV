@@ -1,11 +1,11 @@
-/* eslint-disable no-console, @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-function */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
 import {
   type Favorite,
-  type UserStats,
   fetchFromApi,
   triggerGlobalError,
+  type UserStats,
 } from './core';
 import { dispatchPlayRecordsUpdated } from './play-records/events';
 import {

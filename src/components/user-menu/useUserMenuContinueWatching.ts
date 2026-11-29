@@ -4,8 +4,8 @@ import { getAllPlayRecords } from '@/lib/db.client';
 import { debug } from '@/lib/debug';
 import type { PlayRecord } from '@/lib/types';
 import {
-  type UserMenuContinueWatchingRecord,
   buildUserMenuContinueWatchingRecords,
+  type UserMenuContinueWatchingRecord,
 } from '@/lib/user-menu-continue-watching';
 import {
   getDetailedWatchingUpdates,

@@ -1,8 +1,7 @@
-/* eslint-disable no-console, @typescript-eslint/no-explicit-any, @typescript-eslint/no-empty-function */
 'use client';
 
 import { cacheManager } from './cache-manager';
-import { type UserStats, fetchFromApi, fetchWithAuth } from './core';
+import { fetchFromApi, fetchWithAuth, type UserStats } from './core';
 import { getAllPlayRecords } from './play-records';
 import { getAuthInfoFromBrowserCookie } from '../auth';
 import type { PlayRecord } from '../types';

@@ -3,12 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleIdleTask } from '@/lib/browser-scheduler';
 import { DELAYS } from '@/lib/constants/home';
 import {
-  type HomeErrorState,
-  type HomeLoadingState,
-  type HomeSectionKey,
   createHomeDataSnapshot,
   createHomeErrorState,
   createHomeLoadingState,
+  type HomeErrorState,
+  type HomeLoadingState,
+  type HomeSectionKey,
   patchHomeLoadingState,
 } from '@/lib/home-data-client';
 import {
@@ -17,7 +17,7 @@ import {
   loadSecondaryData,
   loadTertiaryData,
 } from '@/lib/home-data-loader';
-import { type HomeData, getHomeDataAvailability } from '@/lib/home-data-types';
+import { getHomeDataAvailability, type HomeData } from '@/lib/home-data-types';
 import { useWatchingUpdatesRefresh } from '@/hooks/useWatchingUpdatesRefresh';
 
 interface UseHomeDataOptions {

@@ -6,7 +6,9 @@ import {
   DanmakuLoadManager,
   recoverStoppedDanmaku,
   renderDanmakuList,
+  resetDanmakuDisplaySettings,
   resetDanmakuTimeline,
+  showDanmakuLoadNotice,
 } from './danmakuRuntime';
 import { getDanmuCacheItem, setDanmuCacheItem } from './danmuCache';
 
@@ -459,5 +461,74 @@ describe('danmakuRuntime', () => {
 
     expect(recoveredAt).toBe(2000);
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  test('appends visibility hint to load notice when scrolling mode is blocked or opacity is 0', () => {
+    const art = {
+      notice: { show: '' },
+      plugins: {
+        artplayerPluginDanmuku: {
+          option: { modes: [1, 2], opacity: 0.5 },
+        },
+      },
+    };
+
+    showDanmakuLoadNotice(art, 10000);
+    expect(art.notice.show).toBe('已加载 10000 条弹幕（滚动弹幕已屏蔽）');
+
+    art.plugins.artplayerPluginDanmuku.option = {
+      modes: [0, 1, 2],
+      opacity: 0,
+    };
+    showDanmakuLoadNotice(art, 50);
+    expect(art.notice.show).toBe('已加载 50 条弹幕（不透明度为 0%）');
+
+    art.plugins.artplayerPluginDanmuku.option = {
+      modes: [0, 1, 2],
+      opacity: 0.5,
+    };
+    showDanmakuLoadNotice(art, 50);
+    expect(art.notice.show).toBe('已加载 50 条弹幕');
+  });
+
+  test('resetDanmakuDisplaySettings resets storage, plugin config, mount UI, and player dataset', () => {
+    localStorage.setItem('danmaku_modes', '[1,2]');
+    localStorage.setItem('danmaku_opacity', '0');
+
+    const playerEl = document.createElement('div');
+    playerEl.dataset.danmukuMode0 = 'false';
+    const mountTarget = document.createElement('div');
+    const config = jest.fn();
+    const mount = jest.fn();
+    const emit = jest.fn();
+    const art = {
+      playing: true,
+      emit,
+      template: { $player: playerEl },
+      plugins: {
+        artplayerPluginDanmuku: {
+          isStop: true,
+          option: { mount: mountTarget },
+          config,
+          mount,
+        },
+      },
+    };
+
+    resetDanmakuDisplaySettings(art);
+
+    expect(localStorage.getItem('danmaku_modes')).toBeNull();
+    expect(localStorage.getItem('danmaku_opacity')).toBeNull();
+    expect(config).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modes: [0, 1, 2],
+        opacity: 0.5,
+        visible: true,
+      }),
+    );
+    expect(mount).toHaveBeenCalledWith(mountTarget);
+    expect(playerEl.dataset.danmukuMode0).toBe('true');
+    expect(playerEl.dataset.danmukuVisible).toBe('true');
+    expect(emit).toHaveBeenCalledWith('video:playing');
   });
 });

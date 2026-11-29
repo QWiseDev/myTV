@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 import { getAuthInfoFromBrowserCookie } from './auth';
 import { toDateKey } from './date-utils';
 

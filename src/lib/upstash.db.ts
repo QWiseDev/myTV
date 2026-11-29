@@ -1,4 +1,4 @@
-/* eslint-disable no-console, @typescript-eslint/no-explicit-any, @typescript-eslint/no-non-null-assertion */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { Redis } from '@upstash/redis';
 
@@ -546,7 +546,7 @@ export class UpstashRedisStorage implements IStorage {
       this.userStatsCache.clear();
     } catch (error) {
       console.error('清空数据失败:', error);
-      throw new Error('清空数据失败');
+      throw new Error('清空数据失败', { cause: error });
     }
   }
 

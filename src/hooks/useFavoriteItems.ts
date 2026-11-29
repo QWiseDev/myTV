@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { DELAYS } from '@/lib/constants/home';

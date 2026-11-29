@@ -1,6 +1,6 @@
 import {
-  type UserMenuFavoriteRecord,
   buildUserMenuFavoriteRecords,
+  type UserMenuFavoriteRecord,
 } from './favorite-items';
 import { parseStorageKey } from './storage-key';
 import type { Favorite, PlayRecord } from './types';

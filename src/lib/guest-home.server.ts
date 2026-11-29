@@ -8,13 +8,13 @@ import {
 import {
   type GuestHomeCategoryRow,
   type GuestHomeInitialData,
-  type SourceCategoryItem,
-  type SourceSiteItem,
-  type SourceVideoItem,
   mergeSourceVideoItemsByLatest,
   pickGuestHomeRowCategoryGroups,
   selectGuestHeroCandidates,
   sortSourceVideoItemsByLatest,
+  type SourceCategoryItem,
+  type SourceSiteItem,
+  type SourceVideoItem,
 } from '@/lib/source-browser-shared';
 
 /**

@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 import { db } from '@/lib/db';
 
 import { fetchDoubanWithVerification } from './douban-anti-crawler';
@@ -200,7 +198,8 @@ export async function getDoubanBackdropByTitle(
     console.warn('[豆瓣剧照] 缓存读取失败:', cacheErr);
   }
 
-  let resolvedId: number | null = null;
+  // 两分支全覆盖，无需初始化
+  let resolvedId: number | null;
   let resolvedDefinite = true;
   if (doubanId && doubanId > 0) {
     resolvedId = doubanId;

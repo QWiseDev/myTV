@@ -1,7 +1,7 @@
 import {
+  createFragmentPrefetcher,
   type PrefetchHlsLike,
   type PrefetchSignals,
-  createFragmentPrefetcher,
   resolvePrefetchConcurrency,
 } from './fragmentPrefetcher';
 

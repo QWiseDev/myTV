@@ -103,8 +103,8 @@ class SmartCache {
         ? reliability.successCount / reliability.totalCount
         : 0;
 
-    // 高稳定性源使用更长的缓存时间
-    let ttl = this.DEFAULT_CACHE_TTL;
+    // 高稳定性源使用更长的缓存时间；下方分支链全覆盖，无需初始化
+    let ttl: number;
 
     if (stability > 0.9 && successRate > 0.95) {
       // 非常稳定的源，缓存1小时

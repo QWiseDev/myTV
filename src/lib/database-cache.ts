@@ -58,8 +58,8 @@ export class DatabaseCacheManager {
         const data = values[idx];
         if (!data) return;
 
-        // 计算数据大小 - 智能处理不同数据类型
-        let size = 0;
+        // 计算数据大小 - 智能处理不同数据类型；三分支全覆盖，无需初始化
+        let size: number;
         if (typeof data === 'string') {
           size = data.length;
         } else if (typeof data === 'object' && data !== null) {

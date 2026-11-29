@@ -19,8 +19,8 @@ import {
 import {
   type GuestHomeCategoryRow,
   type GuestHomeInitialData,
-  type SourceVideoItem,
   selectGuestHeroCandidates,
+  type SourceVideoItem,
 } from '@/lib/source-browser-shared';
 import type { PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';

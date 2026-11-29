@@ -1,6 +1,6 @@
 import {
-  type EpisodeMatchTarget,
   computeVariantOrdinal,
+  type EpisodeMatchTarget,
   extractEpisodeDate,
   extractEpisodeNumber,
   extractEpisodeSplitDirection,

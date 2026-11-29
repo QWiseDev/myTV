@@ -1,10 +1,10 @@
 import {
   type GuestHomeCategoryRow,
-  type SourceCategoryItem,
-  type SourceVideoItem,
   pickGuestHomeRowCategoryGroups,
   selectGuestHeroCandidates,
   sortSourceVideoItemsByLatest,
+  type SourceCategoryItem,
+  type SourceVideoItem,
 } from './source-browser-shared';
 
 describe('pickGuestHomeRowCategoryGroups 访客首页分区组挑选', () => {

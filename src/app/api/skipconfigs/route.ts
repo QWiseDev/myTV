@@ -25,7 +25,6 @@ export async function GET(request: NextRequest) {
     const allConfigs = await db.getAllSkipConfigs(auth.authInfo.username);
     return NextResponse.json(allConfigs);
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.error('获取全部跳过配置 API 错误:', error);
     return NextResponse.json({ error: '服务器内部错误' }, { status: 500 });
   }
@@ -155,7 +154,6 @@ export async function POST(request: NextRequest) {
         );
     }
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.error('跳过配置 API 错误:', error);
     return NextResponse.json({ error: '服务器内部错误' }, { status: 500 });
   }

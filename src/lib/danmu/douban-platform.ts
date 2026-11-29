@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 import { fetchDoubanWithVerification } from '@/lib/douban-anti-crawler';
 import {
   bypassDoubanPowChallenge,

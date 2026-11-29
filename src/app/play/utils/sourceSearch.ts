@@ -4,13 +4,13 @@ import type { SearchResult } from '@/lib/types';
 import { generateSearchVariants } from './helpers';
 
 export {
-  type StrictSourceMatchContext,
   filterExactSourceMatches,
   fuzzyMatchSources,
   matchesSourceLoosely,
   matchesSourceStrictly,
   normalizeSearchYear,
   normalizeTitleForMatch,
+  type StrictSourceMatchContext,
   titlesMatchStrictly,
 } from '@/lib/search-match';
 

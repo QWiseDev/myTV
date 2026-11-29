@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 import { getConfig } from '@/lib/config';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';

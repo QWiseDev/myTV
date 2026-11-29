@@ -4,8 +4,8 @@ import '@testing-library/jest-dom';
 import type { UserMenuFavoriteRecord } from '@/lib/favorite-items';
 import type { UserMenuSettingsSnapshot } from '@/lib/user-menu-settings';
 import {
-  type UserMenuWatchingUpdatesState,
   buildUserMenuWatchingUpdatesState,
+  type UserMenuWatchingUpdatesState,
 } from '@/lib/user-menu-watching-updates';
 
 import { UserMenuChangePasswordPanel } from './UserMenuChangePasswordPanel';

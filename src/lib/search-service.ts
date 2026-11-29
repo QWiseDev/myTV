@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-console */
-
 import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
@@ -14,21 +12,21 @@ import { probeSiteSearchHealth, searchFromApi } from '@/lib/downstream';
 import { checkGuestRateLimit, getGuestSources } from '@/lib/guest-source';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
-  type StrictSourceMatchContext,
   filterExactSourceMatches,
+  type StrictSourceMatchContext,
 } from '@/lib/search-match';
 import {
-  type SoftDeadlineOptions,
   collectSearchResultsWithSoftDeadline,
+  type SoftDeadlineOptions,
 } from '@/lib/search-soft-deadline';
 import {
-  type SiteHealthBrief,
   getSiteHealthState,
   getSiteSearchTimeoutMs,
   isSearchTimeoutError,
   markSiteSearchFailure,
   SEARCH_SITE_TIMEOUT_MS,
   shouldSkipSiteSearch,
+  type SiteHealthBrief,
 } from '@/lib/site-health';
 import {
   type CachedSourceCategoryRecord,

@@ -5,8 +5,8 @@
 
 import { SearchResult } from '@/lib/types';
 import {
-  type VideoResolutionProbeResult,
   getVideoResolutionFromM3u8,
+  type VideoResolutionProbeResult,
 } from '@/lib/utils';
 
 import { getOptimalProbeConcurrency } from './episodeSourceCheck';

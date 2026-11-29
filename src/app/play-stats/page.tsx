@@ -10,11 +10,11 @@ import { toDateKey } from '@/lib/date-utils';
 import { openLoginModal } from '@/lib/login-modal';
 import { PlayRecord, ReleaseCalendarItem, UserPlayStat } from '@/lib/types';
 import {
-  type WatchingUpdate,
   checkWatchingUpdates,
   forceClearWatchingUpdatesCache,
   getCachedWatchingUpdates,
   getDetailedWatchingUpdates,
+  type WatchingUpdate,
 } from '@/lib/watching-updates';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
 

@@ -66,20 +66,6 @@ import type { PlayerMediaSwitchResult } from './utils/playerSwitch';
 
 const VIDEO_HAVE_CURRENT_DATA = 2;
 
-// Wake Lock API 类型声明
-interface WakeLockSentinel {
-  released: boolean;
-  release(): Promise<void>;
-  addEventListener(type: 'release', listener: () => void): void;
-  removeEventListener(type: 'release', listener: () => void): void;
-}
-
-interface WakeLockNavigator extends Navigator {
-  wakeLock?: {
-    request(type: 'screen'): Promise<WakeLockSentinel>;
-  };
-}
-
 type DanmakuPluginStateSnapshot = Pick<
   DanmakuPluginLike,
   'isHide' | 'isStop' | 'option'
@@ -628,6 +614,7 @@ function PlayPageClient() {
     handleDanmuOperationOptimized,
     loadExternalDanmu,
     resetDanmuLoadState,
+    resetDanmakuSettings,
   } = useDanmuController({
     artPlayerRef,
     danmuOperationTimeoutRef,
@@ -652,7 +639,7 @@ function PlayPageClient() {
       if (wakeLockRef.current && !wakeLockRef.current.released) {
         return;
       }
-      const wakeLock = (navigator as WakeLockNavigator).wakeLock;
+      const wakeLock = navigator.wakeLock;
       if (wakeLock) {
         const sentinel = await wakeLock.request('screen');
         wakeLockRef.current = sentinel;
@@ -1029,6 +1016,7 @@ function PlayPageClient() {
                   episodeIndex: currentEpisodeIndex,
                   enabled: externalDanmuEnabled,
                   onToggle: handleDanmuOperationOptimized,
+                  onResetDisplaySettings: resetDanmakuSettings,
                   canUseSharedCache: isLoggedIn,
                 }}
               />

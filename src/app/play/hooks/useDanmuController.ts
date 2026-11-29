@@ -17,6 +17,7 @@ import {
   DanmakuItemLike,
   isDanmakuAbortError,
   renderDanmakuList,
+  resetDanmakuDisplaySettings,
   showDanmakuErrorNotice,
 } from '../utils/danmakuRuntime';
 import { writeExternalDanmuPref } from '../utils/danmuPreference';
@@ -261,9 +262,19 @@ export function useDanmuController({
     ],
   );
 
+  const resetDanmakuSettings = useCallback(() => {
+    resetDanmakuDisplaySettings(artPlayerRef.current, {
+      preserveHidden: !externalDanmuEnabledRef.current,
+    });
+    if (artPlayerRef.current?.notice) {
+      artPlayerRef.current.notice.show = '已重置弹幕样式与屏蔽设置';
+    }
+  }, [artPlayerRef, externalDanmuEnabledRef]);
+
   return {
     handleDanmuOperationOptimized,
     loadExternalDanmu,
     resetDanmuLoadState,
+    resetDanmakuSettings,
   };
 }

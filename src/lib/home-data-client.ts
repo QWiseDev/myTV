@@ -1,7 +1,7 @@
 import {
-  type HomeData,
   EMPTY_HOME_DATA,
   getHomeDataAvailability,
+  type HomeData,
 } from './home-data-types';
 
 export interface HomeLoadingState {

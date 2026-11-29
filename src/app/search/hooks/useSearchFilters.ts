@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-non-null-assertion -- 与原搜索页实现逐字一致 */
+/* eslint-disable @typescript-eslint/no-explicit-any -- 与原搜索页实现逐字一致 */
 'use client';
 
 import { useMemo } from 'react';

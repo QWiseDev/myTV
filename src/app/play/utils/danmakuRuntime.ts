@@ -4,6 +4,10 @@ import { matchesDanmakuFilters, readDanmakuFilters } from '@/lib/danmaku';
 import { isSupportedDanmuPlatformUrl } from '@/lib/danmu/platform-url';
 
 import {
+  getDanmakuVisibilityHint,
+  resetDanmakuConfigInStorage,
+} from './danmakuConfig';
+import {
   DANMU_CACHE_DURATION_SECONDS,
   DANMU_EMPTY_CACHE_DURATION_SECONDS,
   getDanmuCacheItem,
@@ -20,6 +24,8 @@ export type DanmakuPluginLike = {
   isHide?: boolean;
   isStop?: boolean;
   option?: unknown;
+  config?: (option: Record<string, unknown>) => unknown;
+  mount?: (target: unknown) => void;
   reset?: () => void;
   load?: (danmaku?: DanmakuItemLike[]) => void;
   show?: () => void;
@@ -358,7 +364,59 @@ export function showDanmakuLoadNotice(
   count: number,
 ) {
   if (!art?.notice) return;
-  art.notice.show = count > 0 ? `已加载 ${count} 条弹幕` : '暂无弹幕数据';
+  if (count <= 0) {
+    art.notice.show = '暂无弹幕数据';
+    return;
+  }
+  const pluginOption = getDanmakuPlugin(art)?.option as
+    | { modes?: unknown; opacity?: unknown }
+    | undefined;
+  const visibilityHint = getDanmakuVisibilityHint(pluginOption);
+  art.notice.show = visibilityHint
+    ? `已加载 ${count} 条弹幕（${visibilityHint}）`
+    : `已加载 ${count} 条弹幕`;
+}
+
+export function resetDanmakuDisplaySettings(
+  art: ArtPlayerLike | null | undefined,
+  options: { preserveHidden?: boolean } = {},
+) {
+  const defaults = resetDanmakuConfigInStorage();
+  const plugin = getDanmakuPlugin(art);
+  if (!plugin) return defaults;
+
+  const visible = options.preserveHidden ? false : defaults.visible;
+  plugin.config?.({
+    ...defaults,
+    visible,
+  });
+
+  // artplayer-plugin-danmuku 的 Setting 不监听 config 事件，调用 mount 触发 Setting.reset()
+  // 同步刷新控制栏滑块与 $player.dataset.danmukuMode0/1/2
+  const mountTarget = (plugin.option as { mount?: unknown } | undefined)?.mount;
+  if (mountTarget && typeof plugin.mount === 'function') {
+    try {
+      plugin.mount(mountTarget);
+    } catch {
+      /* 挂载点未就绪时由下方 dataset 兜底 */
+    }
+  }
+
+  const playerEl = art?.template?.$player;
+  if (playerEl?.dataset) {
+    playerEl.dataset.danmukuVisible = String(visible);
+    playerEl.dataset.danmukuMode0 = 'true';
+    playerEl.dataset.danmukuMode1 = 'true';
+    playerEl.dataset.danmukuMode2 = 'true';
+    playerEl.dataset.danmukuAntiOverlap = String(defaults.antiOverlap);
+    playerEl.dataset.danmukuSyncVideo = String(defaults.synchronousPlayback);
+  }
+
+  if (visible && art?.playing && plugin.isStop !== false) {
+    art.emit?.('video:playing');
+  }
+
+  return defaults;
 }
 
 export function showDanmakuErrorNotice(

@@ -1,4 +1,3 @@
-/* eslint-disable react/no-danger */
 /* 爱奇艺官网导航图标（提取自 iqiyi.com 渲染 DOM 的官方 SVG 资源）。
  * 默认态将白色替换为 currentColor 以适配亮暗主题；激活态保留官方选中样式（绿渐变/实心）。
  * follow 无官方渐变激活态，两态均走 currentColor，颜色随文字色变化。 */

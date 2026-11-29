@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  AlertTriangle,
   ArrowLeft,
   MessageSquare,
   RotateCcw,
@@ -13,8 +14,9 @@ import {
   type DanmakuAnime,
   type DanmakuEpisode,
   type DanmakuFilters,
-  type ManualDanmakuSelection,
+  DEFAULT_DANMAKU_FILTERS,
   fetchSharedDanmakuSelection,
+  type ManualDanmakuSelection,
   readDanmakuFilters,
   readDanmakuSelection,
   saveDanmakuFilters,
@@ -22,12 +24,20 @@ import {
   syncSharedDanmakuSelection,
 } from '@/lib/danmaku';
 
+import {
+  DANMAKU_CONFIG_UPDATED_EVENT,
+  getDanmakuVisibilityHint,
+  resetDanmakuConfigInStorage,
+} from '@/app/play/utils/danmakuConfig';
+
 interface Props {
   mediaKey: string;
   title: string;
   episodeIndex: number;
   enabled: boolean;
   onToggle: (enabled: boolean) => void;
+  /** 重置播放器内弹幕样式与模式屏蔽配置（含本地存储与运行期插件状态） */
+  onResetDisplaySettings?: () => void;
   /** 是否允许读写服务端共享选集（未登录访客传 false，避免无意义的 401 请求） */
   canUseSharedCache?: boolean;
 }
@@ -38,6 +48,7 @@ export default function DanmakuPanel({
   episodeIndex,
   enabled,
   onToggle,
+  onResetDisplaySettings,
   canUseSharedCache = true,
 }: Props) {
   const [keyword, setKeyword] = useState(title);
@@ -53,11 +64,30 @@ export default function DanmakuPanel({
     useState<ManualDanmakuSelection | null>(null);
   const [filters, setFilters] = useState(readDanmakuFilters);
   const [words, setWords] = useState(filters.keywords.join('\n'));
+  const [visibilityHint, setVisibilityHint] = useState<string | null>(() =>
+    getDanmakuVisibilityHint(),
+  );
+  const [statusMessage, setStatusMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState('');
   const requestRef = useRef<AbortController | null>(null);
   useEffect(() => () => requestRef.current?.abort(), []);
+
+  useEffect(() => {
+    const syncVisibilityHint = () => {
+      setVisibilityHint(getDanmakuVisibilityHint());
+    };
+    window.addEventListener(DANMAKU_CONFIG_UPDATED_EVENT, syncVisibilityHint);
+    window.addEventListener('storage', syncVisibilityHint);
+    return () => {
+      window.removeEventListener(
+        DANMAKU_CONFIG_UPDATED_EVENT,
+        syncVisibilityHint,
+      );
+      window.removeEventListener('storage', syncVisibilityHint);
+    };
+  }, []);
 
   useEffect(() => {
     setSelection(readDanmakuSelection(mediaKey, episodeIndex));
@@ -153,10 +183,30 @@ export default function DanmakuPanel({
     try {
       saveDanmakuFilters(next);
       setFilters(next);
+      setStatusMessage('');
       setError('');
       if (enabled) onToggle(true);
     } catch {
       setError('无法保存屏蔽设置，请检查浏览器存储权限');
+    }
+  }
+
+  function resetDisplayAndFilters() {
+    try {
+      saveDanmakuFilters(DEFAULT_DANMAKU_FILTERS);
+      setFilters(DEFAULT_DANMAKU_FILTERS);
+      setWords('');
+      if (onResetDisplaySettings) {
+        onResetDisplaySettings();
+      } else {
+        resetDanmakuConfigInStorage();
+      }
+      setVisibilityHint(getDanmakuVisibilityHint());
+      setError('');
+      setStatusMessage('已重置弹幕样式与屏蔽设置');
+      if (enabled) onToggle(true);
+    } catch {
+      setError('无法重置弹幕设置，请检查浏览器存储权限');
     }
   }
 
@@ -180,6 +230,17 @@ export default function DanmakuPanel({
           </span>
         </span>
       </summary>
+      {visibilityHint && (
+        <div
+          role='status'
+          className='mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200'
+        >
+          <span className='flex items-center gap-1.5'>
+            <AlertTriangle size={14} className='shrink-0' />
+            当前弹幕显示设置：{visibilityHint}，可能导致画面看不到弹幕。
+          </span>
+        </div>
+      )}
       <div className='mt-4 grid min-w-0 gap-6 @[420px]:grid-cols-2'>
         <section className='min-w-0'>
           <div className='mb-3 flex flex-wrap items-center justify-between gap-2'>
@@ -332,26 +393,41 @@ export default function DanmakuPanel({
               </label>
             ))}
           </div>
-          <button
-            type='button'
-            className='mt-3 flex items-center gap-2 text-green-600'
-            onClick={() =>
-              updateFilters({
-                ...filters,
-                keywords: Array.from(
-                  new Set(
-                    words
-                      .split(/[\n,，]/)
-                      .map((word) => word.trim())
-                      .filter(Boolean),
-                  ),
-                ).slice(0, 100),
-              })
-            }
-          >
-            <Save size={16} />
-            保存屏蔽词
-          </button>
+          <div className='mt-3 flex flex-wrap items-center gap-4'>
+            <button
+              type='button'
+              className='flex items-center gap-2 text-green-600'
+              onClick={() =>
+                updateFilters({
+                  ...filters,
+                  keywords: Array.from(
+                    new Set(
+                      words
+                        .split(/[\n,，]/)
+                        .map((word) => word.trim())
+                        .filter(Boolean),
+                    ),
+                  ).slice(0, 100),
+                })
+              }
+            >
+              <Save size={16} />
+              保存屏蔽词
+            </button>
+            <button
+              type='button'
+              className='flex items-center gap-1.5 text-gray-600 hover:text-green-600 dark:text-gray-300 dark:hover:text-green-400'
+              onClick={resetDisplayAndFilters}
+            >
+              <RotateCcw size={14} />
+              重置弹幕样式/屏蔽设置
+            </button>
+          </div>
+          {statusMessage && (
+            <p role='status' className='mt-2 text-xs text-green-600'>
+              {statusMessage}
+            </p>
+          )}
         </section>
       </div>
     </details>

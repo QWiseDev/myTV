@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 
 import {
-  type UserMenuRuntimeConfig,
-  type UserMenuSettingsSnapshot,
   buildDefaultUserMenuSettings,
   readUserMenuSettings,
+  type UserMenuRuntimeConfig,
+  type UserMenuSettingsSnapshot,
   writeUserMenuSettings,
 } from '@/lib/user-menu-settings';
 

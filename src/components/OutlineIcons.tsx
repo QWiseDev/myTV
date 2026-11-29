@@ -2,8 +2,6 @@
 // 图标库收敛：全项目统一使用 lucide-react，本文件保留 heroicons 的命名习惯
 // 与 1.5 描边视觉（lucide 默认 2），存量组件只需改 import 来源，JSX 无需变动。
 import {
-  type LucideIcon,
-  type LucideProps,
   AlertTriangle,
   ArrowLeft,
   BarChart,
@@ -20,6 +18,8 @@ import {
   Folder,
   Globe,
   Link,
+  type LucideIcon,
+  type LucideProps,
   Play,
   RefreshCw,
   Search,

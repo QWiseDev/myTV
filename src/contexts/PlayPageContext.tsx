@@ -8,8 +8,8 @@ import type { PlayRecord } from '@/lib/types';
 import type { WatchingUpdate } from '@/lib/watching-updates';
 import {
   type PlayRecordsLoadError,
-  type UseContinueWatchingDataOptions,
   useContinueWatchingData,
+  type UseContinueWatchingDataOptions,
 } from '@/hooks/useContinueWatchingData';
 import { useWatchingUpdatesSnapshot } from '@/hooks/useWatchingUpdatesSnapshot';
 

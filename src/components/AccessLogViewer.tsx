@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 'use client';
 
 import { Activity, Calendar, Filter, Globe, Search, User } from 'lucide-react';

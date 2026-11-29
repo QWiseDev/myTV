@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-console */
-
 import { NextRequest, NextResponse } from 'next/server';
 
 import { AdminConfig } from '@/lib/admin.types';
@@ -106,14 +104,8 @@ async function generateSuggestions(
     }
 
     // 根据匹配程度确定类型
-    let type: 'exact' | 'related' | 'suggestion' = 'related';
-    if (score >= 2.0) {
-      type = 'exact';
-    } else if (score >= 1.5) {
-      type = 'related';
-    } else {
-      type = 'suggestion';
-    }
+    const type: 'exact' | 'related' | 'suggestion' =
+      score >= 2.0 ? 'exact' : score >= 1.5 ? 'related' : 'suggestion';
 
     return {
       text: word,

@@ -33,15 +33,15 @@ import {
 } from '../utils/dynamicBuffer';
 import { prefetchNextEpisodeMedia } from '../utils/episodePrefetch';
 import {
-  type FragmentPrefetcher,
   createFragmentPrefetcher,
+  type FragmentPrefetcher,
 } from '../utils/fragmentPrefetcher';
 import { appendSourceFragmentParam } from '../utils/fragmentUrlParams';
 import { createAdFilterHlsLoader } from '../utils/hlsAdFilterLoader';
 import type { HlsRuntimeInstance } from '../utils/hlsConfig';
 import {
-  type PlaybackQualityMonitor,
   installPlaybackQualityMonitor,
+  type PlaybackQualityMonitor,
 } from '../utils/playbackQualityMonitor';
 import {
   restoreMutedVolumeOnFirstPlay,
@@ -49,9 +49,9 @@ import {
 } from '../utils/playerAutoPlay';
 import { detectPlayerBrowserSupport } from '../utils/playerBrowserSupport';
 import {
-  type PlayerMediaSwitchResult,
   applyPlayerMediaSwitch,
   buildDisplayTitle,
+  type PlayerMediaSwitchResult,
   shouldRebuildPlayerForMediaSwitch,
   switchPlayerMedia,
 } from '../utils/playerSwitch';
@@ -63,9 +63,9 @@ import {
 import type { PlayArtplayer } from '../utils/playerTypes';
 import { applyAllUiEnhancements } from '../utils/playerUiEnhancements';
 import {
-  type QualityControls,
   addSpeedControl,
   createQualityControls,
+  type QualityControls,
 } from '../utils/qualitySelector';
 import { markSourceFailedAndFindNext } from '../utils/sourceFailover';
 import { isSourceHistoricallySlow } from '../utils/sourceSpeedHistory';

@@ -3,12 +3,12 @@ import { Heart, PlayCircle, X } from 'lucide-react';
 import type { UserMenuFavoriteRecord } from '@/lib/favorite-items';
 import { parseStorageKey } from '@/lib/storage-key';
 import {
-  type UserMenuContinueWatchingRecord,
   calculatePlayRecordProgress,
+  type UserMenuContinueWatchingRecord,
 } from '@/lib/user-menu-continue-watching';
 import {
-  type UserMenuWatchingUpdatesState,
   getUserMenuNewEpisodesCount,
+  type UserMenuWatchingUpdatesState,
 } from '@/lib/user-menu-watching-updates';
 
 import {

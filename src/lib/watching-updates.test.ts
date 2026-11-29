@@ -6,12 +6,12 @@ jest.mock('@/lib/auth', () => ({
 }));
 
 import {
-  type WatchingUpdate,
   checkWatchingUpdates,
   forceClearWatchingUpdatesCache,
   getCachedWatchingUpdates,
   getDetailedWatchingUpdates,
   markUpdatesAsViewed,
+  type WatchingUpdate,
 } from './watching-updates';
 
 function createUpdate(overrides: Partial<WatchingUpdate> = {}): WatchingUpdate {

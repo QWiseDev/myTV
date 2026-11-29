@@ -98,7 +98,8 @@ export async function getDoubanTrailerUrl(
     console.warn('[豆瓣预告片] 缓存读取失败:', cacheError);
   }
 
-  let videoUrl: string | null = null;
+  // 立即赋值，无需初始化；catch 分支直接 return null
+  let videoUrl: string | null;
   try {
     videoUrl = await fetchRexarTrailer(doubanId);
   } catch (error) {

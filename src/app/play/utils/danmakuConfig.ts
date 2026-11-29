@@ -41,6 +41,53 @@ interface PerformanceWithMemory extends Performance {
 const MAX_DISPLAY_DANMAKU_LENGTH = 200;
 const MAX_DANMAKU_EMOJI_COUNT = 5;
 
+export const DANMAKU_CONFIG_UPDATED_EVENT = 'klmtv:danmaku-config-updated';
+
+const DANMAKU_PERSISTED_KEYS = [
+  'speed',
+  'opacity',
+  'fontSize',
+  'modes',
+  'margin',
+  'antiOverlap',
+  'synchronousPlayback',
+] as const;
+
+const DANMAKU_STORAGE_KEYS = [...DANMAKU_PERSISTED_KEYS, 'visible'] as const;
+
+export interface DanmakuStorageConfig {
+  speed: number;
+  opacity: number;
+  fontSize: number;
+  modes: Array<0 | 1 | 2>;
+  margin: [number | `${number}%`, number | `${number}%`];
+  visible: boolean;
+  antiOverlap: boolean;
+  synchronousPlayback: boolean;
+}
+
+export function createDefaultDanmakuStorageConfig(): DanmakuStorageConfig {
+  return {
+    speed: 5,
+    opacity: 0.5,
+    fontSize: 20,
+    modes: [0, 1, 2],
+    margin: [10, '75%'],
+    visible: true,
+    antiOverlap: true,
+    synchronousPlayback: true,
+  };
+}
+
+function notifyDanmakuConfigUpdated() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new Event(DANMAKU_CONFIG_UPDATED_EVENT));
+  } catch {
+    /* 忽略自定义事件派发异常 */
+  }
+}
+
 /**
  * 检测设备性能等级
  */
@@ -82,8 +129,9 @@ export function loadDanmakuConfigFromStorage(): Partial<DanmakuPluginConfig> {
       ? Math.min(max, Math.max(min, value))
       : fallback;
   };
-  const modes = read('modes', [0, 1, 2]);
-  const margin = read('margin', [10, '75%']);
+  const defaults = createDefaultDanmakuStorageConfig();
+  const modes = read('modes', defaults.modes);
+  const margin = read('margin', defaults.margin);
   const validMargin =
     Array.isArray(margin) &&
     margin.length === 2 &&
@@ -93,38 +141,79 @@ export function loadDanmakuConfigFromStorage(): Partial<DanmakuPluginConfig> {
         (typeof value === 'string' && /^\d{1,2}%$|^100%$/.test(value)),
     );
   return {
-    speed: number('speed', 5, 1, 10),
-    opacity: number('opacity', 0.5, 0, 1),
-    fontSize: number('fontSize', 20, 12, 60),
+    speed: number('speed', defaults.speed, 1, 10),
+    opacity: number('opacity', defaults.opacity, 0, 1),
+    fontSize: number('fontSize', defaults.fontSize, 12, 60),
     modes: Array.isArray(modes)
       ? modes.filter((mode): mode is 0 | 1 | 2 => [0, 1, 2].includes(mode))
-      : [0, 1, 2],
+      : defaults.modes,
     margin: validMargin
       ? (margin as DanmakuPluginConfig['margin'])
-      : [10, '75%'],
-    visible: read('visible', true) !== false,
-    antiOverlap: read('antiOverlap', true) !== false,
-    synchronousPlayback: read('synchronousPlayback', true) !== false,
+      : defaults.margin,
+    visible: read('visible', defaults.visible) !== false,
+    antiOverlap: read('antiOverlap', defaults.antiOverlap) !== false,
+    synchronousPlayback:
+      read('synchronousPlayback', defaults.synchronousPlayback) !== false,
   };
 }
 
 export function saveDanmakuConfigToStorage(option: Record<string, unknown>) {
   try {
-    for (const key of [
-      'speed',
-      'opacity',
-      'fontSize',
-      'modes',
-      'margin',
-      'antiOverlap',
-      'synchronousPlayback',
-    ]) {
-      if (option[key] !== undefined)
+    let updated = false;
+    for (const key of DANMAKU_PERSISTED_KEYS) {
+      if (option[key] !== undefined) {
         localStorage.setItem(`danmaku_${key}`, JSON.stringify(option[key]));
+        updated = true;
+      }
+    }
+    if (updated) {
+      notifyDanmakuConfigUpdated();
     }
   } catch {
     /* 存储不可用时仍允许本次播放调整。 */
   }
+}
+
+export function resetDanmakuConfigInStorage(): DanmakuStorageConfig {
+  try {
+    for (const key of DANMAKU_STORAGE_KEYS) {
+      localStorage.removeItem(`danmaku_${key}`);
+    }
+  } catch {
+    /* 存储不可用时仍返回默认配置供播放期恢复。 */
+  }
+  notifyDanmakuConfigUpdated();
+  return createDefaultDanmakuStorageConfig();
+}
+
+/**
+ * 检测会导致弹幕「已加载但画面不可见」的显示样式设置
+ */
+export function getDanmakuVisibilityHint(
+  option?: { modes?: unknown; opacity?: unknown } | null,
+): string | null {
+  const storageConfig =
+    option?.modes === undefined || option?.opacity === undefined
+      ? loadDanmakuConfigFromStorage()
+      : null;
+  const modes =
+    option?.modes !== undefined ? option.modes : storageConfig?.modes;
+  const opacity =
+    option?.opacity !== undefined ? option.opacity : storageConfig?.opacity;
+
+  const reasons: string[] = [];
+  if (Array.isArray(modes)) {
+    if (modes.length === 0) {
+      reasons.push('已屏蔽全部弹幕类型');
+    } else if (!modes.includes(0)) {
+      reasons.push('滚动弹幕已屏蔽');
+    }
+  }
+  if (typeof opacity === 'number' && Number.isFinite(opacity) && opacity <= 0) {
+    reasons.push('不透明度为 0%');
+  }
+
+  return reasons.length > 0 ? reasons.join('、') : null;
 }
 
 /**

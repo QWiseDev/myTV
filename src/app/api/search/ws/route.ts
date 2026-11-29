@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 import { NextRequest } from 'next/server';
 
 import { getConfig } from '@/lib/config';

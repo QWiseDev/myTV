@@ -191,7 +191,8 @@ export function fuzzyMatchSources(
     return true;
   };
 
-  let relevantMatches: SearchResult[] = [];
+  // 两分支全覆盖，无需初始化
+  let relevantMatches: SearchResult[];
 
   if (isEnglishQuery) {
     const queryWords = extractSignificantEnglishWords(normalizedQueryTitle);

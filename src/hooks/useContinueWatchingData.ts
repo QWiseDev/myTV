@@ -154,9 +154,7 @@ export function useContinueWatchingData(
   const dbClientPromiseRef = useRef<Promise<
     typeof import('@/lib/db.client')
   > | null>(null);
-  const runSyncRef = useRef<(keys: string[]) => Promise<void>>(async () => {
-    undefined;
-  });
+  const runSyncRef = useRef<(keys: string[]) => Promise<void>>(async () => {});
 
   const desiredSignature = useMemo(
     () => normalizeKeys(desiredKeys).join('\0'),

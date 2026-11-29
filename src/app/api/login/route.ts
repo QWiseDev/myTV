@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 

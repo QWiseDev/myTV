@@ -19,8 +19,8 @@ const IV_LENGTH = 16;
 
 function evpBytesToKey(password: string, salt: Buffer) {
   const data = Buffer.concat([Buffer.from(password, 'utf8'), salt]);
-  let derived = Buffer.alloc(0);
-  let prev = Buffer.alloc(0);
+  let derived: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  let prev: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   while (derived.length < KEY_LENGTH + IV_LENGTH) {
     prev = createHash('md5')
       .update(Buffer.concat([prev, data]))
@@ -53,7 +53,7 @@ export class SimpleCrypto {
         'base64',
       );
     } catch (error) {
-      throw new Error('加密失败');
+      throw new Error('加密失败', { cause: error });
     }
   }
 
@@ -94,7 +94,7 @@ export class SimpleCrypto {
 
       return decrypted;
     } catch (error) {
-      throw new Error('解密失败，请检查密码是否正确');
+      throw new Error('解密失败，请检查密码是否正确', { cause: error });
     }
   }
 

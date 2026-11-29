@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { debug } from '@/lib/debug';
 import { buildUserMenuWatchingUpdatesState } from '@/lib/user-menu-watching-updates';
 import {
-  type WatchingUpdate,
   getCachedWatchingUpdates,
   getDetailedWatchingUpdates,
   subscribeToWatchingUpdatesEvent,
+  type WatchingUpdate,
 } from '@/lib/watching-updates';
 
 interface UserMenuIdentity {

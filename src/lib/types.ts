@@ -168,7 +168,7 @@ export interface IStorage {
   getCacheHash?(key: string): Promise<Record<string, any>>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 同上
   getCacheHashField?(key: string, field: string): Promise<any | null>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 同上
+
   setCacheHashField?(
     key: string,
     field: string,

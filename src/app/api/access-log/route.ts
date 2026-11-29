@@ -1,5 +1,3 @@
-/* eslint-disable no-console */
-
 import { headers } from 'next/headers';
 import { after, NextRequest, NextResponse } from 'next/server';
 

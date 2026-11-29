@@ -1,15 +1,13 @@
-/* eslint-disable no-console */
-
 import { NextRequest, NextResponse } from 'next/server';
 
 import { resolveRequestUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import {
-  type GuestWatchingRecord,
   buildGuestWatchingField,
   GUEST_VISITOR_ID_REGEX,
   GUEST_WATCHING_HASH_KEY,
   GUEST_WATCHING_TTL_SECONDS,
+  type GuestWatchingRecord,
   isValidGuestWatchingRecord,
   MAX_GUEST_WATCHING_PER_IP,
   MAX_GUEST_WATCHING_TOTAL,

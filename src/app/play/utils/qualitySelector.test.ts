@@ -1,10 +1,10 @@
 import {
-  type ArtPlayerControlCapable,
-  type LevelAwareHls,
-  type QualityControlArt,
   addQualityControl,
   addSpeedControl,
+  type ArtPlayerControlCapable,
   createQualityControls,
+  type LevelAwareHls,
+  type QualityControlArt,
 } from './qualitySelector';
 
 type MockHls = LevelAwareHls & {

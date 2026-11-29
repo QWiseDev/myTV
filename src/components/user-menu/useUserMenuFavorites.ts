@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 
 import { debug } from '@/lib/debug';
 import {
-  type UserMenuFavoriteRecord,
   buildUserMenuFavoriteRecords,
+  type UserMenuFavoriteRecord,
 } from '@/lib/favorite-items';
 import type { Favorite } from '@/lib/types';
 

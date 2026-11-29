@@ -5,7 +5,7 @@ import {
   patchHomeData,
   patchHomeLoadingState,
 } from './home-data-client';
-import { type HomeData, EMPTY_HOME_DATA } from './home-data-types';
+import { EMPTY_HOME_DATA, type HomeData } from './home-data-types';
 
 const item = {
   id: '1',

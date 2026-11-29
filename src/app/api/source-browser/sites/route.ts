@@ -13,12 +13,12 @@ import {
   readAllCachedSourceCategories,
 } from '@/lib/source-browser.server';
 import {
+  computeBrowserCacheControl,
   type GuestHomeCategoryRow,
+  pickDefaultSourceCategory,
   type SourceCategoryItem,
   type SourceSiteItem,
   type SourceVideoListResult,
-  computeBrowserCacheControl,
-  pickDefaultSourceCategory,
 } from '@/lib/source-browser-shared';
 
 export const runtime = 'nodejs';
@@ -41,7 +41,8 @@ async function buildSitesPayload(options: {
     categories: SourceCategoryItem[];
     freshUntil: number;
   }> = [];
-  let capableSites: ApiSite[] = [];
+  // 两分支全覆盖，无需初始化
+  let capableSites: ApiSite[];
   if (options.includeCategories) {
     const cachedCategoriesMap = await readAllCachedSourceCategories();
     probes = validSites.map((site) => {

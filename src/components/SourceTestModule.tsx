@@ -5,9 +5,9 @@ import { createPortal } from 'react-dom';
 
 import {
   type ApiSite,
-  type SourceTestResult,
   autoTestVideoPlayback,
   getAllApiSites,
+  type SourceTestResult,
   testSource,
 } from '@/lib/source-test';
 import { SearchResult } from '@/lib/types';
@@ -139,7 +139,6 @@ export default function SourceTestModule() {
         (prev) =>
           new Map(
             prev.set(source.key, {
-              // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- 不变式：source.key 已在上方 initialResults 中预置，get 必然命中
               ...prev.get(source.key)!,
               status: 'testing',
             }),
@@ -566,7 +565,8 @@ export default function SourceTestModule() {
     arr.sort((a, b) => {
       const va = metric(a);
       const vb = metric(b);
-      let cmp = 0;
+      // 两分支全覆盖，无需初始化
+      let cmp: number;
       if (sortKey === 'name') {
         cmp = String(va).localeCompare(String(vb));
       } else {

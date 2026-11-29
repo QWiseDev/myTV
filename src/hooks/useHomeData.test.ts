@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { type ReactNode, createElement, StrictMode } from 'react';
+import { createElement, type ReactNode, StrictMode } from 'react';
 
-import { type HomeData, EMPTY_HOME_DATA } from '@/lib/home-data-types';
+import { EMPTY_HOME_DATA, type HomeData } from '@/lib/home-data-types';
 
 const mockLoadCriticalData = jest.fn();
 const mockLoadSecondaryData = jest.fn();

@@ -1,9 +1,9 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-console,no-case-declarations */
+/* eslint-disable @typescript-eslint/no-explicit-any,no-case-declarations */
 
 import {
-  type DoubanRecentHotResponse,
   buildDoubanCategoryUrl,
   DOUBAN_RECENT_HOT_HOSTS,
+  type DoubanRecentHotResponse,
   mapDoubanRecentHotItems,
 } from '@/lib/douban-shared';
 
@@ -230,7 +230,9 @@ export async function fetchDoubanCategories(
         }),
       );
     }
-    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`);
+    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
 }
 
@@ -436,7 +438,9 @@ export async function fetchDoubanList(
         }),
       );
     }
-    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`);
+    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
 }
 
@@ -701,7 +705,9 @@ async function fetchDoubanRecommends(
       list: list,
     };
   } catch (error) {
-    throw new Error(`获取豆瓣推荐数据失败: ${(error as Error).message}`);
+    throw new Error(`获取豆瓣推荐数据失败: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
 }
 
