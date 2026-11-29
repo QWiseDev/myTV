@@ -43,11 +43,32 @@ const Header = ({
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [active, setActive] = useState(activePath);
+  // 首页顶部透明 header（爱奇艺式）：banner 视频从 header 底下透出
+  const [heroAtTop, setHeroAtTop] = useState(true);
+  const [headerHovered, setHeaderHovered] = useState(false);
 
   const menuItems = useNavMenuItems();
   // 访客（未登录）：隐藏导航、搜索与收藏夹等登录入口，只留 Logo 和登录按钮
   const isLoggedIn = useIsLoggedIn(guest ? false : initialLoggedIn);
   const effectiveLoggedIn = !guest && isLoggedIn;
+
+  // 仅首页（非剧场模式、登录态）启用「顶部透明」行为；滚动离开顶部即恢复毛玻璃
+  const isHeroHeaderCandidate =
+    !theater && effectiveLoggedIn && pathname === '/';
+  useEffect(() => {
+    if (!isHeroHeaderCandidate) return undefined;
+    const handleScroll = () => setHeroAtTop(window.scrollY <= 24);
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [isHeroHeaderCandidate]);
+
+  const heroHeaderTransparent =
+    isHeroHeaderCandidate &&
+    heroAtTop &&
+    !headerHovered &&
+    !isSearchPanelOpen &&
+    !isMobileMenuOpen;
 
   // 优先使用传入的 activePath，否则使用当前完整路径（含 query）
   useEffect(() => {
@@ -97,13 +118,26 @@ const Header = ({
 
   return (
     <header
-      className={`fixed left-0 right-0 top-0 z-50 bg-[#ffffff]/92 shadow-none backdrop-blur-xl transition-all duration-300 dark:bg-[#111214]/92 ${
-        theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'
-      }`}
-      style={{
-        backdropFilter: 'blur(18px) saturate(130%)',
-        WebkitBackdropFilter: 'blur(18px) saturate(130%)',
+      onMouseEnter={() => setHeaderHovered(true)}
+      onMouseLeave={() => setHeaderHovered(false)}
+      onFocusCapture={() => setHeaderHovered(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setHeaderHovered(false);
+        }
       }}
+      className={`fixed left-0 right-0 top-0 z-50 shadow-none transition-all duration-300 ${
+        heroHeaderTransparent ? 'header-clear' : 'header-glass'
+      } ${theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'}`}
+      // backdrop-filter 需内联：Turbopack 的 CSS 管道会剥离样式表里的该声明
+      style={
+        heroHeaderTransparent
+          ? undefined
+          : {
+              backdropFilter: 'blur(18px) saturate(130%)',
+              WebkitBackdropFilter: 'blur(18px) saturate(130%)',
+            }
+      }
     >
       <div className='relative h-16 px-3 lg:px-6'>
         <div className='flex h-full items-center gap-3'>
@@ -173,7 +207,7 @@ const Header = ({
                 runSearch();
               }}
               data-search-panel-root
-              className={`relative w-full max-w-[500px] ${
+              className={`relative w-full max-w-[500px] md:ml-24 ${
                 theater ? 'hidden' : 'hidden md:block'
               }`}
             >

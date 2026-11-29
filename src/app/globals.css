@@ -99,6 +99,25 @@ html.dark body {
   background: #111214;
 }
 
+/*
+ * 顶栏双态背景（Tailwind JIT 对 bg-[#xxx]/92 组合未稳定生成，落为固定类）：
+ * - header-glass：毛玻璃底（滚动离开顶部 / hover / 弹层打开时）
+ * - header-clear：全透明（首页顶部，banner 视频从 header 底下透出）
+ */
+.header-glass {
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+}
+
+html.dark .header-glass {
+  background-color: rgba(17, 18, 20, 0.92);
+}
+
+.header-clear {
+  background-color: transparent;
+}
+
 /* 自定义滚动条样式 */
 ::-webkit-scrollbar {
   width: 8px;

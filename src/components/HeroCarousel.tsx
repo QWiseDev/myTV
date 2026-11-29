@@ -348,7 +348,7 @@ export default function HeroCarousel({
     return (
       <div
         // 高度与真实轮播保持一致，避免数据到达时布局跳动
-        className='-mt-1 mb-3 h-[220px] lg:-mt-1.5 w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:h-[560px] xl:h-[640px] dark:bg-[#292c33]'
+        className='-mt-1 mb-3 h-[220px] md:-mt-[68px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:-mt-[70px] lg:h-[624px] xl:h-[704px] dark:bg-[#292c33]'
         aria-label='推荐加载中'
       />
     );
@@ -359,7 +359,7 @@ export default function HeroCarousel({
   return (
     <section
       aria-label='推荐'
-      className='group relative -mt-1 mb-3 lg:-mt-1.5'
+      className='group relative -mt-1 mb-3 md:-mt-[68px] lg:-mt-[70px]'
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       // 键盘聚焦到轮播内（播放按钮/指示条）时暂停自动切换；焦点在容器内部切换时不误重置计时器
@@ -370,7 +370,7 @@ export default function HeroCarousel({
         }
       }}
     >
-      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[560px] xl:h-[640px]'>
+      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[624px] xl:h-[704px]'>
         {orderedSlides.map((slide, index) => {
           const info = infoByTitle[slide.title.trim()];
           const isActive = index === safeActiveIndex;
@@ -561,7 +561,7 @@ export default function HeroCarousel({
                   });
                 }
               }}
-              className='absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition-colors hover:bg-black/60'
+              className='absolute bottom-10 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition-colors hover:bg-black/60 lg:bottom-[150px] lg:right-6'
             >
               {videoMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
             </button>
