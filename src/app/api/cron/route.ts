@@ -44,6 +44,32 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  // 手动触发单个任务：?only=source-probe 只跑片源库能力核验（跳过其它维护任务）
+  const only = request.nextUrl.searchParams.get('only');
+  if (only === 'source-probe') {
+    try {
+      isRunning = true;
+      await runSourceCapabilityProbe({ skipThrottle: true });
+      return NextResponse.json({
+        success: true,
+        task: 'source-probe',
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          task: 'source-probe',
+          error: error instanceof Error ? error.message : 'Unknown error',
+          timestamp: new Date().toISOString(),
+        },
+        { status: 500 },
+      );
+    } finally {
+      isRunning = false;
+    }
+  }
+
   try {
     isRunning = true;
 
@@ -128,7 +154,14 @@ const CAPABILITY_PROBE_INTERVAL_MS = 60 * 60 * 1000;
 let lastCapabilityProbeAt = 0;
 
 async function probeSourceCapabilitiesHourly() {
-  if (Date.now() - lastCapabilityProbeAt < CAPABILITY_PROBE_INTERVAL_MS) {
+  await runSourceCapabilityProbe({ skipThrottle: false });
+}
+
+async function runSourceCapabilityProbe(options: { skipThrottle: boolean }) {
+  if (
+    !options.skipThrottle &&
+    Date.now() - lastCapabilityProbeAt < CAPABILITY_PROBE_INTERVAL_MS
+  ) {
     return;
   }
   lastCapabilityProbeAt = Date.now();

@@ -564,8 +564,9 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
         'test-site|2|1',
       );
       expect(mockDbKeys).toHaveBeenCalledWith('cache:source-browser-*');
+      // keys 返回带 cache: 前缀的原始 Redis key，deleteCache 前需剥离前缀
       expect(mockDbDeleteCache).toHaveBeenCalledWith(
-        'cache:source-browser-list-v1:x',
+        'source-browser-list-v1:x',
       );
     });
   });

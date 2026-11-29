@@ -569,10 +569,15 @@ async function cleanupSourceBrowserStores(
     // 清理失败不影响主流程
   }
 
-  // 旧版按源/按页拆分的 string key 一次性收敛清理
+  // 旧版按源/按页拆分的 string key 一次性收敛清理。
+  // 注意：keys 返回的是带 cache: 前缀的原始 Redis key，deleteCache 会再拼前缀，需先剥离
   try {
     const legacyKeys = await db.keys('cache:source-browser-*');
-    await Promise.allSettled(legacyKeys.map((k) => db.deleteCache(k)));
+    await Promise.allSettled(
+      legacyKeys.map((k) =>
+        db.deleteCache(k.startsWith('cache:') ? k.slice('cache:'.length) : k),
+      ),
+    );
   } catch {
     // 清理失败不影响主流程
   }
