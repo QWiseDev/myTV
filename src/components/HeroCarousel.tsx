@@ -449,7 +449,7 @@ export default function HeroCarousel({
     return (
       <div
         // 高度与真实轮播保持一致，避免数据到达时布局跳动
-        className='-mt-1 mb-3 h-[220px] md:-mt-[68px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:-mt-[70px] lg:h-[624px] xl:h-[704px] dark:bg-[#292c33]'
+        className='-mt-1 mb-3 h-[56vw] md:-mt-[68px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[47vw] lg:-mt-[70px] lg:h-[38.5vw] lg:min-h-[480px] xl:max-h-[780px] dark:bg-[#292c33]'
         aria-label='推荐加载中'
       />
     );
@@ -491,7 +491,7 @@ export default function HeroCarousel({
       }}
     >
       <div
-        className='relative h-[220px] touch-pan-y overflow-hidden rounded-xl sm:h-[300px] lg:h-[624px] lg:rounded-none xl:h-[704px]'
+        className='relative h-[56vw] touch-pan-y overflow-hidden rounded-xl sm:h-[47vw] lg:h-[38.5vw] lg:min-h-[480px] lg:rounded-none xl:max-h-[780px]'
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
@@ -609,18 +609,37 @@ export default function HeroCarousel({
                   aria-hidden
                 />
               )}
-              {/* 文案可读性遮罩：左侧横向 + 底部纵向（缩略图条可读性） */}
+              {/* 文案可读性遮罩：移动端全宽轻渐变；lg 起爱奇艺式左黑渐变。
+                  基色统一用侧栏底色 #111214 且起点全不透明——
+                  菜单栏 → banner 左缘 → 底部暗条三段同色无缝 */}
               <div
-                className='pointer-events-none absolute inset-0 bg-gradient-to-r from-black/55 via-black/15 to-transparent'
+                className='pointer-events-none absolute inset-0 bg-gradient-to-r from-[#111214]/55 via-[#111214]/15 to-transparent lg:hidden'
                 aria-hidden
               />
+              {/* 左黑渐变：单层多段渐变（0-96px 实色接侧栏 → 向右渐透明），
+                  不再拆分实色/渐变两个 div——相邻拼块会有亚像素渲染缝 */}
               <div
-                className='pointer-events-none absolute inset-x-0 bottom-0 hidden h-44 bg-gradient-to-t from-black/85 via-black/35 to-transparent lg:block'
+                className='pointer-events-none absolute inset-y-0 left-0 hidden w-[90%] lg:block'
                 aria-hidden
+                style={{
+                  // 实色段用百分比（≈6%）：小屏/大屏等比伸缩，避免固定 px 显示不均匀
+                  background:
+                    'linear-gradient(to right, #111214 0%, #111214 6%, rgba(17,18,20,0.6) 55%, rgba(17,18,20,0) 100%)',
+                }}
               />
+              {/* 爱奇艺式底部独立暗条：缩略图卡片的落座区。
+                  主体 100% 实色（全宽统一底色，杜绝接缝亮度差），仅顶部 28px 渐变过渡入图区 */}
+              <div
+                className='pointer-events-none absolute inset-x-0 bottom-0 hidden lg:block'
+                style={{ height: 'calc(6.5vw + 42px)', maxHeight: 175 }}
+                aria-hidden
+              >
+                <div className='absolute inset-x-0 bottom-0 top-7 bg-[#111214]' />
+                <div className='absolute inset-x-0 bottom-7 top-0 bg-gradient-to-b from-transparent to-[#111214]' />
+              </div>
               {/* 前景：左文案 + 无横图时右侧高清竖版海报卡兜底 */}
-              <div className='relative flex h-full items-end justify-between gap-6 px-5 pb-12 sm:px-8 sm:pb-6 lg:px-10 lg:pb-[168px]'>
-                <div className='max-w-[64%] text-white sm:max-w-[58%] lg:max-w-[52%]'>
+              <div className='relative flex h-full items-end justify-between gap-6 px-5 pb-12 sm:px-8 sm:pb-6 lg:px-10 lg:pb-[240px]'>
+                <div className='max-w-[64%] text-white sm:max-w-[58%] lg:max-w-[30%]'>
                   <h2 className='line-clamp-2 text-xl font-bold drop-shadow-md sm:text-2xl lg:text-4xl xl:text-[42px] xl:leading-[1.15]'>
                     {slide.title}
                   </h2>
@@ -664,7 +683,7 @@ export default function HeroCarousel({
                 {showFallbackPosterCard && (
                   <div
                     data-testid='hero-fallback-poster-card'
-                    className='pointer-events-none relative mr-1 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-black/30 shadow-[0_20px_50px_rgba(0,0,0,0.65)] aspect-[2/3] h-[140px] sm:h-[210px] lg:mr-4 lg:h-[330px] xl:h-[380px]'
+                    className='pointer-events-none relative mr-1 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-black/30 shadow-[0_20px_50px_rgba(0,0,0,0.65)] aspect-[2/3] h-[140px] sm:h-[210px] lg:mr-4 lg:h-[17vw]'
                     aria-hidden
                   >
                     <Image
@@ -727,7 +746,7 @@ export default function HeroCarousel({
                   });
                 }
               }}
-              className='absolute bottom-10 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition-colors hover:bg-black/60 lg:bottom-[150px] lg:right-6'
+              className='absolute bottom-10 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition-colors hover:bg-black/60 lg:bottom-[calc(6.5vw+52px)] lg:right-6'
             >
               {videoMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
             </button>
@@ -776,7 +795,7 @@ export default function HeroCarousel({
                         slide.onSelect();
                       }
                     }}
-                    className='group w-[180px] shrink-0 text-left'
+                    className='group w-[clamp(8rem,11.5vw,15rem)] shrink-0 text-left'
                   >
                     <div
                       className={`relative aspect-[16/9] overflow-hidden rounded-md border-2 transition-all duration-300 ${
@@ -791,7 +810,7 @@ export default function HeroCarousel({
                         fill
                         unoptimized={thumbUnoptimized}
                         referrerPolicy='no-referrer'
-                        sizes='180px'
+                        sizes='(min-width: 1920px) 220px, 180px'
                         className={`object-cover transition-all duration-300 ${
                           isActive
                             ? ''

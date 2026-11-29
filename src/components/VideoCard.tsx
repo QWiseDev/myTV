@@ -930,7 +930,7 @@ const VideoCard = memo(function VideoCard({
 
             <span
               title={actualTitle}
-              className='block text-sm font-semibold line-clamp-2 text-[#111214] dark:text-[#f5f7fc] transition-all duration-300 ease-in-out group-hover:text-[#009940] dark:group-hover:text-[#57e07a] relative z-10'
+              className='block text-sm font-semibold sm:text-[15px] xl:text-[18px] xl:font-medium line-clamp-2 text-[#111214] dark:text-[#f5f7fc] transition-all duration-300 ease-in-out group-hover:text-[#009940] dark:group-hover:text-[#57e07a] relative z-10'
               style={{
                 ...noSelectStyle,
                 display: '-webkit-box',

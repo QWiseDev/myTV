@@ -123,12 +123,10 @@ function CategoryRowHeader({
 }) {
   return (
     <div className='mb-2.5 flex items-center justify-between gap-4'>
-      <div className='flex min-w-0 items-center gap-2'>
-        <span className='h-4 w-1 shrink-0 rounded-full bg-[#00b84d]' />
-        <h2 className='truncate text-lg font-bold text-[#111214] dark:text-[#f5f7fc]'>
-          {typeName}
-        </h2>
-      </div>
+      {/* 对齐登录态首页（爱奇艺式）：纯文字 20px/medium，无前置装饰 */}
+      <h2 className='min-w-0 truncate text-lg sm:text-xl font-medium text-[#111214] dark:text-[#f5f7fc]'>
+        {typeName}
+      </h2>
       <Link
         href={moreHref}
         className='inline-flex shrink-0 items-center gap-0.5 text-sm text-[#868c96] transition-colors hover:text-[#009940] dark:hover:text-[#57e07a]'
@@ -157,7 +155,7 @@ function CategoryRowItems({
   onPlay: (item: SourceVideoItem) => void;
 }) {
   return (
-    <section className='mt-6'>
+    <section className='mt-10'>
       <CategoryRowHeader
         typeName={row.typeName}
         moreHref={`/source-browser?source=${encodeURIComponent(sourceKey)}&type_id=${encodeURIComponent(row.typeId)}`}
@@ -168,7 +166,7 @@ function CategoryRowItems({
           return (
             <div
               key={itemKey}
-              className='w-[128px] shrink-0 sm:w-[140px] md:w-[150px]'
+              className='w-[128px] shrink-0 sm:w-[140px] md:w-[150px] lg:min-w-[7.5rem] lg:w-[calc((100%-60px)/6)] xl:w-[calc((100%-144px)/7)]'
             >
               <PosterCard
                 item={item}
@@ -190,7 +188,10 @@ function RowSkeleton() {
   return (
     <div className='flex gap-3 overflow-hidden px-1 pb-1'>
       {Array.from({ length: 8 }).map((_, i) => (
-        <div key={i} className='w-[128px] shrink-0 sm:w-[140px] md:w-[150px]'>
+        <div
+          key={i}
+          className='w-[128px] shrink-0 sm:w-[140px] md:w-[150px] lg:min-w-[7.5rem] lg:w-[calc((100%-60px)/6)] xl:w-[calc((100%-144px)/7)]'
+        >
           <div className='aspect-[2/3] animate-pulse rounded-lg bg-[#e5e8ee] dark:bg-[#292c33]' />
           <div className='mt-2 h-3.5 animate-pulse rounded bg-[#e5e8ee] dark:bg-[#292c33]' />
         </div>

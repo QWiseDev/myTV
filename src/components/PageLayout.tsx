@@ -2,7 +2,10 @@
 
 import { Suspense } from 'react';
 
-import { SIDEBAR_OFFSET_CLASS } from '@/lib/constants/layout';
+import {
+  SIDEBAR_OFFSET_CLASS,
+  SIDEBAR_PADDING_CLASS,
+} from '@/lib/constants/layout';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
 import Header from './Header';
@@ -60,7 +63,7 @@ const PageLayout = ({
               }`}
             >
               <div className='relative h-16 px-3 lg:px-6'>
-                <div className='flex h-full max-w-full items-center justify-between mx-auto xl:max-w-7xl'>
+                <div className='flex h-full max-w-full items-center justify-between mx-auto'>
                   <div className='flex items-center gap-2'>
                     <div className='h-2.5 w-2.5 animate-pulse rounded-full bg-[#e5e8ee] dark:bg-[#3a3d44]' />
                     <div className='h-6 w-24 animate-pulse rounded bg-[#e5e8ee] dark:bg-[#3a3d44]' />
@@ -89,7 +92,7 @@ const PageLayout = ({
             ? 'pt-[env(safe-area-inset-top)] md:pt-[calc(4rem+env(safe-area-inset-top))]'
             : 'pt-[calc(4rem+env(safe-area-inset-top))]'
         } ${
-          theater || !showChrome ? '' : 'md:pl-[110px]'
+          theater || !showChrome ? '' : SIDEBAR_PADDING_CLASS
         } ${disableMobilePadding || !showChrome ? 'mb-0' : 'mb-14 md:mb-0'} ${
           theater ? 'md:h-screen md:overflow-hidden' : ''
         }`}
@@ -105,7 +108,7 @@ const PageLayout = ({
             disableMobilePadding || theater
               ? 'py-0 h-full'
               : 'pt-1 pb-4 lg:pt-1.5 lg:pb-6'
-          } ${fullWidth || theater ? 'w-full px-0' : 'container mx-auto px-2 lg:px-3'}`}
+          } ${fullWidth || theater ? 'w-full px-0' : 'w-full px-2 lg:px-3'}`}
         >
           {children}
         </div>

@@ -37,12 +37,13 @@ import type { PlayRecordsLoadError } from '@/hooks/useContinueWatchingData';
 import HomeSectionHeader from '@/components/HomeSectionHeader';
 import ScrollableRow from '@/components/ScrollableRow';
 
-/** 16:9 横版续播卡片统一响应式宽度（与下方 2:3 竖版推荐海报形成清晰层级区分） */
+/** 16:9 横版续播卡片统一响应式宽度（与下方 2:3 竖版推荐海报形成清晰层级区分）；
+    lg 起 iqiyi 式随视口缩放：17vw ≈ 1920 屏时 326px，14~25rem 兜底防过窄/过宽 */
 export const CONTINUE_WATCHING_CARD_WIDTH_CLASS =
-  'flex-shrink-0 min-w-[15rem] w-[15rem] sm:min-w-[17.5rem] sm:w-[17.5rem] md:min-w-[19rem] md:w-[19rem] lg:min-w-[20.5rem] lg:w-[20.5rem]';
+  'flex-shrink-0 min-w-[15rem] w-[15rem] sm:min-w-[17.5rem] sm:w-[17.5rem] md:min-w-[19rem] md:w-[19rem] lg:w-[clamp(14rem,17vw,25rem)]';
 
 const CONTINUE_WATCHING_CARD_SIZES =
-  '(max-width: 640px) 240px, (max-width: 768px) 280px, (max-width: 1024px) 304px, 328px';
+  '(max-width: 640px) 240px, (max-width: 768px) 280px, (max-width: 1024px) 304px, (min-width: 1024px) 17vw';
 
 type FilterMode = 'all' | 'new' | 'unfinished';
 
@@ -502,7 +503,7 @@ export default function ContinueWatching({
 
   return (
     <section
-      className={`mb-8 ${className || ''}`}
+      className={`mb-10 ${className || ''}`}
       onMouseEnter={() => setIsPointerInside(true)}
       onMouseLeave={() => setIsPointerInside(false)}
     >

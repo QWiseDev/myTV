@@ -50,7 +50,7 @@ export default function LazyVideoSection({
   const showEmptyFailure = loadError && !hasData && !loading;
 
   return (
-    <section className='mb-8'>
+    <section className='mb-10'>
       <HomeSectionHeader title={title} icon={icon} linkHref={linkHref} />
       <HomeSectionLoadFeedback
         title={title}

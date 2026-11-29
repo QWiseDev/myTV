@@ -18,8 +18,15 @@ describe('首页卡片 Tailwind 样式', () => {
     expect(result.css).toContain('.sm\\:min-w-\\[11rem\\]');
     expect(result.css).toContain('.md\\:w-\\[12\\.5rem\\]');
     expect(result.css).toContain('.md\\:min-w-\\[12\\.5rem\\]');
-    expect(result.css).toContain('.lg\\:w-\\[13\\.75rem\\]');
-    expect(result.css).toContain('.lg\\:min-w-\\[13\\.75rem\\]');
+    // lg 起 iqiyi 式随视口缩放：按列均分行宽（lg 5 列 / xl 7 列）
+    expect(result.css).toContain(
+      '.lg\\:w-\\[calc\\(\\(100\\%-96px\\)\\/5\\)\\]',
+    );
+    expect(result.css).toContain(
+      '.xl\\:w-\\[calc\\(\\(100\\%-144px\\)\\/7\\)\\]',
+    );
+    expect(result.css).toContain('.lg\\:min-w-\\[9\\.5rem\\]');
+    expect(result.css).toContain('.xl\\:min-w-\\[8\\.75rem\\]');
     expect(result.css).toContain(
       'grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr))',
     );

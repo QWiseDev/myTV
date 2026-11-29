@@ -145,10 +145,11 @@ html.dark .header-glass {
 }
 
 html.dark .header-clear {
+  /* 顶部加深：亮 banner 内容透出时不再发白，向下仍渐隐露出图区 */
   background-image: linear-gradient(
     to bottom,
-    rgba(10, 11, 12, 0.78) 0%,
-    rgba(10, 11, 12, 0.5) 55%,
+    rgba(10, 11, 12, 0.94) 0%,
+    rgba(10, 11, 12, 0.72) 55%,
     rgba(10, 11, 12, 0) 100%
   );
 }
@@ -355,6 +356,43 @@ html:not(.dark)::view-transition-new(root) {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+/* 入场动画命中规则：AnimatedCardGrid 不再做逐卡包装 div（包装层会破坏
+   卡片 lg 起的 calc 百分比宽度解析），改为 nth-child 直排前 8 张，40ms 步进 */
+@media (prefers-reduced-motion: no-preference) {
+  .card-enter-row > :nth-child(1) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 40ms;
+  }
+  .card-enter-row > :nth-child(2) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 80ms;
+  }
+  .card-enter-row > :nth-child(3) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 120ms;
+  }
+  .card-enter-row > :nth-child(4) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 160ms;
+  }
+  .card-enter-row > :nth-child(5) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 200ms;
+  }
+  .card-enter-row > :nth-child(6) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 240ms;
+  }
+  .card-enter-row > :nth-child(7) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 280ms;
+  }
+  .card-enter-row > :nth-child(8) {
+    animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 320ms;
   }
 }
 

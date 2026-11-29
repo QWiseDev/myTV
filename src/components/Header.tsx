@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, Filter, Search } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,6 +12,7 @@ import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
 
 import HeaderHistoryPanel from './HeaderHistoryPanel';
 import HeaderSearchPanel from './HeaderSearchPanel';
+import IqiyiSearchIcon from './icons/IqiyiSearchIcon';
 import Logo from './Logo';
 import { UserMenu } from './UserMenu';
 
@@ -46,6 +47,9 @@ const Header = ({
   const searchParams = useSearchParams();
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  // 爱奇艺式搜索框热词轮播：豆瓣热门片名，5s 淡入淡出（失败静默降级为静态 placeholder）
+  const [hotKeywords, setHotKeywords] = useState<string[]>([]);
+  const [hotIndex, setHotIndex] = useState(0);
   const [active, setActive] = useState(activePath);
   // 首页顶部透明 header（爱奇艺式）：banner 视频/横图从 header 底下透出
   const [heroAtTop, setHeroAtTop] = useState(true);
@@ -107,6 +111,36 @@ const Header = ({
   useEffect(() => {
     setSearchQuery(searchParams.get('q') ?? '');
   }, [pathname, searchParams]);
+
+  // 爱奇艺式热词轮播：拉取豆瓣热门片名（仅登录/访客首页搜索框展示一次数据）
+  useEffect(() => {
+    if (theater || !(effectiveLoggedIn || guest)) return;
+    let cancelled = false;
+    fetch('/api/douban?type=movie&tag=热门&pageSize=6')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { list?: Array<{ title?: string }> } | null) => {
+        if (cancelled || !data?.list?.length) return;
+        const titles = data.list
+          .map((item) => item.title?.trim())
+          .filter((t): t is string => !!t)
+          .slice(0, 6);
+        if (titles.length) setHotKeywords(titles);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [theater, effectiveLoggedIn, guest]);
+
+  // 5s 轮播推进（复用 animate-fade-in 做切换淡入）
+  useEffect(() => {
+    if (hotKeywords.length < 2) return;
+    const timer = setInterval(
+      () => setHotIndex((i) => (i + 1) % hotKeywords.length),
+      5000,
+    );
+    return () => clearInterval(timer);
+  }, [hotKeywords]);
 
   const runSearch = useCallback(() => {
     const query = searchQuery.trim();
@@ -269,38 +303,72 @@ const Header = ({
                   : 'relative hidden w-full max-w-[500px] shrink-0 md:ml-24 md:block'
               }
             >
-              {/* 爱奇艺官网搜索框：左侧筛选按钮 + 输入区 + 剧场模式绿色搜索按钮 */}
+              {/* 爱奇艺官网搜索框（1920 实测复刻）：框内左「筛选」76px 分隔区 +
+                  热词轮播 placeholder + 右端绿色搜索按钮 */}
               <div className='flex h-9 w-full items-center rounded-lg border border-white/30 bg-black/40 transition-colors focus-within:border-white/60 dark:border-white/30 dark:bg-black/40 dark:focus-within:border-white/60'>
-                {/* 筛选按钮（爱奇艺式：位于输入框左侧，点击展开站点/分类筛选弹层） */}
+                {/* 筛选按钮（爱奇艺式：框内左侧 76px 定宽区，绿漏斗 + 白/60 常规字重） */}
                 <button
                   type='button'
                   onClick={() => setIsSearchPanelOpen(true)}
                   aria-label='筛选'
-                  className='flex h-[34px] shrink-0 items-center gap-1.5 rounded-l-[7px] px-3 text-sm font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white'
+                  className='flex h-[34px] w-[76px] shrink-0 items-center justify-center gap-1 text-sm text-white/60 transition-colors hover:bg-white/10 hover:text-white'
                 >
-                  <SlidersHorizontal className='h-4 w-4' />
+                  <Filter className='h-4 w-4 text-[#00b84d]' />
                   筛选
                 </button>
-                <span className='h-4 w-px shrink-0 bg-white/25' />
                 <input
                   type='text'
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onFocus={() => setIsSearchPanelOpen(true)}
                   onClick={() => setIsSearchPanelOpen(true)}
-                  placeholder='搜索你想看的影视内容'
+                  placeholder={hotKeywords.length ? '' : '搜索你想看的影视内容'}
                   aria-label='搜索'
                   autoComplete='off'
                   className='min-w-0 flex-1 rounded-none border-0 bg-transparent px-3 text-sm text-[#f5f7fc] shadow-none outline-none placeholder:text-white/60 focus:border-transparent focus:shadow-none focus:ring-0 dark:text-[#f5f7fc] dark:placeholder:text-white/60'
                 />
-                {/* 剧场模式绿色搜索按钮（爱奇艺播放页式） */}
-                {theater && (
+                {/* 爱奇艺式热词轮播：无输入时覆盖 placeholder 位置，点击即搜 */}
+                {!searchQuery && hotKeywords.length > 0 && (
+                  <button
+                    type='button'
+                    onClick={() => {
+                      const word = hotKeywords[hotIndex % hotKeywords.length];
+                      setSearchQuery(word);
+                      setIsSearchPanelOpen(false);
+                      router.push(`/search?q=${encodeURIComponent(word)}`);
+                    }}
+                    aria-label={`搜索热词 ${hotKeywords[hotIndex % hotKeywords.length]}`}
+                    className='pointer-events-auto absolute left-[76px] right-[82px] top-1/2 flex -translate-y-1/2 items-center gap-1.5 overflow-hidden'
+                  >
+                    <span
+                      key={hotIndex}
+                      className='animate-fade-in truncate text-sm text-white/60'
+                    >
+                      {hotKeywords[hotIndex % hotKeywords.length]}
+                    </span>
+                    <span className='shrink-0 rounded-[3px] border border-[#ff8c1a]/80 px-1 text-[10px] leading-4 text-[#ff8c1a]'>
+                      热
+                    </span>
+                  </button>
+                )}
+                {/* 右端搜索按钮：首页爱奇艺式绿字；剧场模式保持绿底块（播放页式） */}
+                {theater ? (
                   <button
                     type='submit'
                     aria-label='搜索'
                     className='flex h-[34px] w-11 shrink-0 cursor-pointer items-center justify-center rounded-r-[7px] bg-[#00b84d] text-white transition-colors hover:bg-[#009940]'
                   >
                     <Search className='h-4 w-4' />
+                  </button>
+                ) : (
+                  /* 爱奇艺实测：82×34 白/10 半透明底、24px 原版白 icon + 16px 白字，贴右缘圆角 */
+                  <button
+                    type='submit'
+                    aria-label='搜索'
+                    className='flex h-[34px] w-[82px] shrink-0 cursor-pointer items-center justify-center gap-0.5 rounded-r-[7px] bg-white/10 text-base font-medium text-white transition-colors hover:bg-white/20'
+                  >
+                    <IqiyiSearchIcon className='h-6 w-6' />
+                    搜索
                   </button>
                 )}
               </div>

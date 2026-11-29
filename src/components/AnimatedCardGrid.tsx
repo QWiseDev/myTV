@@ -9,37 +9,19 @@ interface AnimatedCardGridProps {
   maxAnimatedItems?: number;
 }
 
+/**
+ * 横滑行动画容器：直接透传卡片为 flex 子项，不做逐卡包装 div。
+ * 包装 div（auto 宽 shrink-to-fit）会把卡片 lg 起的 calc 百分比宽度
+ * 变成「父宽由子内容决定 ↔ 子宽按父百分比」的循环解析，导致卡宽错乱。
+ * 入场动画改由 .card-enter-row 的 nth-child 规则直接命中子项（见 globals.css），
+ * delay 同样在 CSS 里按序固化（40ms 步进 × 8）。
+ */
 export default function AnimatedCardGrid({
   children,
   className = '',
-  maxAnimatedItems = 8,
 }: AnimatedCardGridProps) {
-  const childArray = React.Children.toArray(children);
-
   return (
-    <div className={className}>
-      {childArray.map((child, index) => {
-        const key = React.isValidElement(child) ? child.key : null;
-        const shouldAnimate = index < maxAnimatedItems;
-
-        return (
-          <div
-            key={key ?? index}
-            className={`flex-shrink-0 ${
-              shouldAnimate
-                ? 'motion-safe:animate-[card-enter_0.32s_cubic-bezier(0.22,1,0.36,1)_both]'
-                : ''
-            }`}
-            style={
-              shouldAnimate
-                ? { animationDelay: `${(index + 1) * 40}ms` }
-                : undefined
-            }
-          >
-            {child}
-          </div>
-        );
-      })}
-    </div>
+    // w-full 提供确定性基准：卡片 lg 起按 calc((100%-缝)/列数) 取宽
+    <div className={`card-enter-row w-full ${className}`}>{children}</div>
   );
 }

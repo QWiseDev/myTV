@@ -63,7 +63,7 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
             item.onClick();
           }
         }}
-        className='group relative flex h-11 items-center gap-2 rounded-lg px-2 text-[15px] transition-all duration-200 text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#1f1f1f] dark:hover:text-[#f5f7fc] dark:data-[active=true]:text-[#57e07a]'
+        className='group relative flex h-11 items-center gap-2.5 rounded-lg px-2 text-base transition-all duration-200 text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#1f1f1f] dark:hover:text-[#f5f7fc] dark:data-[active=true]:text-[#57e07a]'
       >
         {/* 爱奇艺式激活态：无背景块、无指示条，仅绿色文字 + 字号放大加粗 */}
         <Icon
@@ -76,7 +76,7 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
         />
         <span
           className={`whitespace-nowrap tracking-wide transition-all duration-200 ${
-            isActive ? 'text-[17px] font-bold' : 'font-normal'
+            isActive ? 'font-bold' : 'font-normal'
           }`}
         >
           {item.label}
@@ -86,7 +86,7 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
   };
 
   return (
-    <aside className='fixed inset-y-0 left-0 z-[55] hidden w-[110px] flex-col bg-[#ffffff] dark:bg-[#111214] md:flex'>
+    <aside className='fixed inset-y-0 left-0 z-[55] hidden w-[140px] flex-col bg-[#ffffff] dark:bg-[#111214] md:flex'>
       <div className='shrink-0 px-3 py-1'>
         <Logo compact />
       </div>

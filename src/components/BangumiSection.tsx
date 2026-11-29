@@ -77,7 +77,7 @@ export default function BangumiSection({
   const showEmptyFailure = loadError && !hasData && !loading;
 
   return (
-    <section className='mb-8'>
+    <section className='mb-10'>
       <HomeSectionHeader
         title='新番放送'
         icon={Calendar}
