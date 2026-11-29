@@ -1,11 +1,15 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { Volume2, VolumeX } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { analytics } from '@/lib/analytics';
+import {
+  fetchDoubanTrailer,
+  peekCachedDoubanTrailer,
+} from '@/lib/douban-trailer.client';
 import type { TMDBHeroInfo } from '@/lib/tmdb.client';
 import {
   fetchTMDBHeroInfoBatch,
@@ -24,6 +28,8 @@ export interface HeroContinueItem {
   title: string;
   poster: string;
   year?: string;
+  /** 豆瓣条目 ID：用于拉取预告片视频层，无值维持静态横图 */
+  doubanId?: number;
   /** 如「看到第 3 集」 */
   episodeLabel?: string;
   href: string;
@@ -36,6 +42,7 @@ interface HeroSlide {
   poster: string;
   rate?: string;
   year?: string;
+  doubanId?: number;
   episodeLabel?: string;
   href: string;
 }
@@ -72,6 +79,7 @@ function buildSlides(
       title: item.title,
       poster: item.poster,
       year: item.year,
+      doubanId: item.doubanId,
       episodeLabel: item.episodeLabel,
       href: item.href,
     });
@@ -90,6 +98,7 @@ function buildSlides(
       poster: movie.poster,
       rate: movie.rate || undefined,
       year: movie.year || undefined,
+      doubanId: Number(movie.id),
       // 复用统一的播放链接构造，与下方热门电影卡片保持一致
       href: buildPlayUrl({
         from: 'douban',
@@ -119,26 +128,61 @@ export default function HeroCarousel({
     () => buildSlides(continueItems, movies),
     [continueItems, movies],
   );
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [infoByTitle, setInfoByTitle] = useState<Record<string, TMDBHeroInfo>>(
     {},
   );
   const fetchedTitlesRef = useRef(new Set<string>());
 
-  // 渲染期直接收拢越界索引，避免 slides 数量缩减时出现一帧全透明空白
-  const safeActiveIndex =
-    slides.length > 0 && activeIndex < slides.length ? activeIndex : 0;
+  // 预告片视频层：按 doubanId 记忆代理播放路径（null = 确认无预告片，维持静态图）
+  const [trailerByDoubanId, setTrailerByDoubanId] = useState<
+    Record<number, string | null>
+  >({});
+  const [isVideoReady, setIsVideoReady] = useState<Record<string, boolean>>({});
+  // 视频实际时长（秒）：进度条长度与视频对齐，播完即切下一帧
+  const [videoDurationByKey, setVideoDurationByKey] = useState<
+    Record<string, number>
+  >({});
+  const [videoMuted, setVideoMuted] = useState(true);
+  const activeVideoRef = useRef<HTMLVideoElement | null>(null);
+  // 减少动态效果时不拉取、不渲染视频层
+  const [reducedMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
 
-  // slides 数量变化（数据异步到达）时同步收拢状态索引
-  useEffect(() => {
-    if (activeIndex >= slides.length && slides.length > 0) {
-      setActiveIndex(0);
+  // 有预告片的帧优先排前（组内保持原顺序）；预告片信息分批到达时逐步重排
+  const orderedSlides = useMemo(() => {
+    const withVideo: HeroSlide[] = [];
+    const withoutVideo: HeroSlide[] = [];
+    for (const slide of slides) {
+      if (slide.doubanId && trailerByDoubanId[slide.doubanId]) {
+        withVideo.push(slide);
+      } else {
+        withoutVideo.push(slide);
+      }
     }
-  }, [activeIndex, slides.length]);
+    return withVideo.length > 0 ? [...withVideo, ...withoutVideo] : slides;
+  }, [slides, trailerByDoubanId]);
+
+  // 激活态按 key 记忆：预告片信息到达触发重排时，正在看的帧不跳变
+  const safeActiveIndex = Math.max(
+    0,
+    orderedSlides.findIndex((slide) => slide.key === activeKey),
+  );
+
+  // 切帧统一入口：清掉目标帧的视频就绪态，确保 remount 后走
+  // 「5s 定时兜底 → canplay 后视频接管 → ended 切帧」的完整生命周期
+  const activateSlide = useCallback((key: string) => {
+    setIsVideoReady((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
+    setActiveKey(key);
+  }, []);
 
   useEffect(() => {
-    if (paused || slides.length <= 1) return;
+    if (paused || orderedSlides.length <= 1) return;
     // 用户偏好减少动态效果时不自动轮播，仍可手动切换
     if (
       typeof window.matchMedia === 'function' &&
@@ -146,13 +190,19 @@ export default function HeroCarousel({
     ) {
       return;
     }
+    // 视频就绪的帧交给 <video onEnded> 切帧（时长=视频实际长度），定时器只兜底静态帧
+    const activeSlideKey = orderedSlides[safeActiveIndex]?.key;
+    if (activeSlideKey && isVideoReady[activeSlideKey]) return;
     const timer = setInterval(() => {
       // 标签页在后台时不推进，避免回来时帧已跳走并白白加载图片
       if (document.hidden) return;
-      setActiveIndex((current) => (current + 1) % slides.length);
+      activateSlide(
+        orderedSlides[(safeActiveIndex + 1) % orderedSlides.length].key,
+      );
     }, AUTO_ADVANCE_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [paused, slides.length]);
+    // activateSlide 为 useCallback([]) 稳定引用，加入 deps 仅为满足 exhaustive-deps
+  }, [orderedSlides, paused, safeActiveIndex, isVideoReady, activateSlide]);
 
   // 异步拉取 TMDB 横图（按标题批量查询），与下方 ContinueWatching 共享内存缓存，避免同名剧集重复请求。
   const backdropLookupSignature = useMemo(() => {
@@ -223,29 +273,93 @@ export default function HeroCarousel({
   // 仅挂载「当前帧 + 前后相邻帧」的模糊底图与海报，既保证淡入淡出过渡平滑，
   // 又将 blur-2xl 合成层上限控制在 3 帧以内，避免 8 帧长期常驻 GPU 显存。
   const prevIndex =
-    slides.length > 0
-      ? (safeActiveIndex - 1 + slides.length) % slides.length
+    orderedSlides.length > 0
+      ? (safeActiveIndex - 1 + orderedSlides.length) % orderedSlides.length
       : -1;
   const nextIndex =
-    slides.length > 0 ? (safeActiveIndex + 1) % slides.length : -1;
+    orderedSlides.length > 0
+      ? (safeActiveIndex + 1) % orderedSlides.length
+      : -1;
 
-  if (slides.length === 0) {
+  // 首屏预取全部帧的预告片信息（每批 3 个串行，前端帧先就绪），
+  // 支撑「有视频的帧优先排前」；确认无预告片也入客户端缓存，不再重复请求。
+  useEffect(() => {
+    if (typeof fetch === 'undefined' || reducedMotion) return;
+    const doubanIds = Array.from(
+      new Set(
+        slides
+          .map((slide) => slide.doubanId)
+          .filter((id): id is number => typeof id === 'number' && id > 0),
+      ),
+    );
+    if (doubanIds.length === 0) return;
+
+    let cancelled = false;
+    const resolveChunk = async (chunk: number[]) => {
+      await Promise.all(
+        chunk.map(async (doubanId) => {
+          await fetchDoubanTrailer(doubanId);
+          const resolved = peekCachedDoubanTrailer(doubanId);
+          if (cancelled || !resolved) return;
+          setTrailerByDoubanId((prev) =>
+            prev[doubanId] === resolved
+              ? prev
+              : { ...prev, [doubanId]: resolved },
+          );
+        }),
+      );
+    };
+
+    (async () => {
+      for (let i = 0; i < doubanIds.length; i += 3) {
+        if (cancelled) return;
+        await resolveChunk(doubanIds.slice(i, i + 3));
+      }
+    })().catch(() => {
+      // 预取失败：各帧维持静态横图，下次 slides 变化时重试
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slides, reducedMotion]);
+
+  // 页签切后台时暂停视频层，回前台续播，避免后台白耗带宽
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const video = activeVideoRef.current;
+      if (!video) return;
+      if (document.hidden) {
+        video.pause();
+      } else {
+        video.play().catch(() => {
+          // 自动续播被拦截时静默忽略，画面仍有静态横图兜底
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  if (orderedSlides.length === 0) {
     if (!loading) return null;
     return (
       <div
         // 高度与真实轮播保持一致，避免数据到达时布局跳动
-        className='mb-6 h-[220px] w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:h-[520px] xl:h-[600px] dark:bg-[#292c33]'
+        className='-mt-1 mb-3 h-[220px] lg:-mt-1.5 w-full animate-pulse rounded-xl bg-[#e5e8ee] sm:h-[300px] lg:h-[560px] xl:h-[640px] dark:bg-[#292c33]'
         aria-label='推荐加载中'
       />
     );
   }
 
-  const active = slides[safeActiveIndex];
+  const active = orderedSlides[safeActiveIndex];
 
   return (
     <section
       aria-label='推荐'
-      className='group relative mb-6'
+      className='group relative -mt-1 mb-3 lg:-mt-1.5'
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       // 键盘聚焦到轮播内（播放按钮/指示条）时暂停自动切换；焦点在容器内部切换时不误重置计时器
@@ -256,8 +370,8 @@ export default function HeroCarousel({
         }
       }}
     >
-      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[520px] xl:h-[600px]'>
-        {slides.map((slide, index) => {
+      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[560px] xl:h-[640px]'>
+        {orderedSlides.map((slide, index) => {
           const info = infoByTitle[slide.title.trim()];
           const isActive = index === safeActiveIndex;
           const showMedia =
@@ -270,6 +384,11 @@ export default function HeroCarousel({
           const backdropUnoptimized = info?.backdrop
             ? shouldUseUnoptimizedImage(info.backdrop)
             : false;
+          // 提取局部常量以便类型收窄：undefined/null 都表示该帧无视频层
+          const activeTrailerUrl =
+            isActive && slide.doubanId
+              ? (trailerByDoubanId[slide.doubanId] ?? null)
+              : null;
           return (
             <div
               key={slide.key}
@@ -302,6 +421,58 @@ export default function HeroCarousel({
                   referrerPolicy='no-referrer'
                   sizes='(max-width: 1280px) 100vw, 1280px'
                   className='animate-fade-in object-cover brightness-[0.8]'
+                  aria-hidden
+                />
+              )}
+              {/* 预告片视频层：仅当前帧挂载（控制显存/带宽），canplay 后淡入盖过静态横图 */}
+              {activeTrailerUrl && !reducedMotion && (
+                <video
+                  key={`${slide.key}:${activeTrailerUrl}`}
+                  ref={activeVideoRef}
+                  src={activeTrailerUrl}
+                  autoPlay
+                  muted={videoMuted}
+                  playsInline
+                  preload='auto'
+                  onLoadedMetadata={(e) => {
+                    // 记录实际时长，进度条长度与视频对齐
+                    const duration = e.currentTarget.duration;
+                    if (Number.isFinite(duration) && duration > 0) {
+                      setVideoDurationByKey((prev) =>
+                        prev[slide.key] === duration
+                          ? prev
+                          : { ...prev, [slide.key]: duration },
+                      );
+                    }
+                  }}
+                  // 播完即切下一帧（不 loop）：帧停留时长 = 视频实际时长
+                  onEnded={() => {
+                    activateSlide(
+                      orderedSlides[
+                        (safeActiveIndex + 1) % orderedSlides.length
+                      ].key,
+                    );
+                  }}
+                  onCanPlay={() =>
+                    setIsVideoReady((prev) => ({
+                      ...prev,
+                      [slide.key]: true,
+                    }))
+                  }
+                  onError={() => {
+                    // 代理失效/网络中断：该帧回退静态横图，本次会话不再重试
+                    setIsVideoReady((prev) => ({
+                      ...prev,
+                      [slide.key]: false,
+                    }));
+                    setTrailerByDoubanId((prev) => ({
+                      ...prev,
+                      [slide.doubanId as number]: null,
+                    }));
+                  }}
+                  className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ${
+                    isVideoReady[slide.key] ? 'opacity-100' : 'opacity-0'
+                  }`}
                   aria-hidden
                 />
               )}
@@ -352,74 +523,82 @@ export default function HeroCarousel({
                         .join(' ｜ ')}
                     </p>
                   )}
-                  <Link
-                    href={slide.href}
-                    // 隐藏帧的链接移出 Tab 序列，避免键盘聚焦到不可见元素
-                    tabIndex={isActive ? undefined : -1}
-                    onClick={() => {
-                      // banner 播放漏斗起点：帧位 + 类型（片名等由 lib 层脱敏）
-                      analytics.trackFeatureUsage('banner_play_click', true, {
-                        slide_index: index,
-                        slide_kind: slide.kind,
-                      });
-                    }}
-                    className='mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[#00b84d] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940] sm:mt-4 sm:px-5'
-                  >
-                    <Play size={16} className='fill-current' />
-                    {slide.kind === 'continue' ? '继续播放' : '立即播放'}
-                  </Link>
                 </div>
               </div>
+              {/* 爱奇艺式整帧可点：点击 banner 任意位置即进入播放页（按钮层级：静音/箭头 z-10 在其上方） */}
+              <Link
+                href={slide.href}
+                // 隐藏帧的链接移出 Tab 序列，避免键盘聚焦到不可见元素
+                tabIndex={isActive ? undefined : -1}
+                onClick={() => {
+                  // banner 播放漏斗起点：帧位 + 类型（片名等由 lib 层脱敏）
+                  analytics.trackFeatureUsage('banner_play_click', true, {
+                    slide_index: index,
+                    slide_kind: slide.kind,
+                    source: 'banner',
+                  });
+                }}
+                className='absolute inset-0'
+              >
+                <span className='sr-only'>播放 {slide.title}</span>
+              </Link>
             </div>
           );
         })}
 
-        {/* 左右切换箭头（桌面端 hover 显示） */}
-        {slides.length > 1 && (
-          <>
+        {/* 预告片静音切换（有视频层的当前帧才显示） */}
+        {active?.doubanId &&
+          !reducedMotion &&
+          trailerByDoubanId[active.doubanId] && (
             <button
               type='button'
-              aria-label='上一张'
-              onClick={() =>
-                setActiveIndex(
-                  (current) => (current - 1 + slides.length) % slides.length,
-                )
-              }
-              className='absolute left-3 top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white opacity-0 backdrop-blur transition-opacity duration-300 hover:bg-black/60 focus-visible:opacity-100 group-hover:opacity-100 sm:flex'
+              aria-label={videoMuted ? '开启预告片声音' : '静音预告片'}
+              onClick={() => {
+                setVideoMuted((muted) => !muted);
+                if (active.doubanId) {
+                  analytics.trackFeatureUsage('banner_trailer_mute', true, {
+                    muted: !videoMuted,
+                  });
+                }
+              }}
+              className='absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition-colors hover:bg-black/60'
             >
-              <ChevronLeft size={20} />
+              {videoMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
             </button>
-            <button
-              type='button'
-              aria-label='下一张'
-              onClick={() =>
-                setActiveIndex((current) => (current + 1) % slides.length)
-              }
-              className='absolute right-3 top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white opacity-0 backdrop-blur transition-opacity duration-300 hover:bg-black/60 focus-visible:opacity-100 group-hover:opacity-100 sm:flex'
-            >
-              <ChevronRight size={20} />
-            </button>
-          </>
-        )}
+          )}
 
-        {/* 底部指示：爱奇艺式缩略图卡片条（桌面端） */}
-        {slides.length > 1 && (
+        {/* 底部指示：爱奇艺式缩略图卡片条（桌面端），点击即播放 */}
+        {orderedSlides.length > 1 && (
           <div className='absolute inset-x-0 bottom-0 z-10 hidden px-6 pb-5 lg:block'>
             <div className='scrollbar-hide flex gap-3 overflow-x-auto'>
-              {slides.map((slide, index) => {
+              {orderedSlides.map((slide, index) => {
                 const isActive = index === safeActiveIndex;
                 const thumbInfo = infoByTitle[slide.title.trim()];
                 const thumbSrc = processImageUrl(
                   thumbInfo?.backdrop || slide.poster,
                 );
                 const thumbUnoptimized = shouldUseUnoptimizedImage(thumbSrc);
+                // 当前帧的视频层状态：进度条按时长模式渲染的依据
+                const activeVideoReady = isActive && !!isVideoReady[slide.key];
+                const videoDuration = isActive
+                  ? (videoDurationByKey[slide.key] ?? 0)
+                  : 0;
                 return (
-                  <button
+                  <Link
                     key={slide.key}
-                    type='button'
-                    aria-label={`切换到 ${slide.title}`}
+                    href={slide.href}
+                    aria-label={`播放 ${slide.title}`}
                     aria-current={isActive}
-                    onClick={() => setActiveIndex(index)}
+                    // 爱奇艺式预览：鼠标移到卡片上 banner 即切到该帧
+                    onMouseEnter={() => activateSlide(slide.key)}
+                    onClick={() => {
+                      // 缩略图卡片与 banner 主体共用播放漏斗埋点，来源区分
+                      analytics.trackFeatureUsage('banner_play_click', true, {
+                        slide_index: index,
+                        slide_kind: slide.kind,
+                        source: 'thumb',
+                      });
+                    }}
                     className='group w-[180px] shrink-0 text-left'
                   >
                     <div
@@ -442,13 +621,23 @@ export default function HeroCarousel({
                             : 'brightness-[0.45] group-hover:brightness-75'
                         }`}
                       />
-                      {/* 选中态自动轮播进度条 */}
-                      {isActive && (
+                      {/* 选中态进度条：视频帧时长=视频实际长度（canplay 后出现，由
+                          onEnded 切帧），静态帧维持 5s 定时节奏 */}
+                      {isActive && (!activeVideoReady || videoDuration > 0) && (
                         <div
                           key={safeActiveIndex}
                           className='hero-thumb-progress absolute bottom-0 left-0 h-[3px] bg-white'
                           style={{
-                            animationPlayState: paused ? 'paused' : 'running',
+                            ...(activeVideoReady && videoDuration > 0
+                              ? { animationDuration: `${videoDuration}s` }
+                              : null),
+                            ...(!activeVideoReady
+                              ? {
+                                  animationPlayState: paused
+                                    ? 'paused'
+                                    : 'running',
+                                }
+                              : null),
                           }}
                         />
                       )}
@@ -462,7 +651,7 @@ export default function HeroCarousel({
                     >
                       {slide.title}
                     </span>
-                  </button>
+                  </Link>
                 );
               })}
             </div>
@@ -470,15 +659,15 @@ export default function HeroCarousel({
         )}
 
         {/* 底部指示条（移动端保留圆点） */}
-        {slides.length > 1 && (
+        {orderedSlides.length > 1 && (
           <div className='absolute bottom-3 right-4 z-10 flex items-center gap-1.5 lg:hidden'>
-            {slides.map((slide, index) => (
+            {orderedSlides.map((slide, index) => (
               <button
                 key={slide.key}
                 type='button'
                 aria-label={`帧位${index + 1}：${slide.title}`}
                 aria-current={index === safeActiveIndex}
-                onClick={() => setActiveIndex(index)}
+                onClick={() => activateSlide(slide.key)}
                 className={`h-1.5 rounded-full transition-all duration-300 ${
                   index === safeActiveIndex
                     ? 'w-6 bg-[#00b84d]'

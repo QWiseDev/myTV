@@ -42,6 +42,8 @@ export interface HeroContinueDisplayItem {
   title: string;
   poster: string;
   year?: string;
+  /** 豆瓣条目 ID：Banner 视频层按它取预告片，无值则该帧维持静态图 */
+  doubanId?: number;
   episodeLabel?: string;
   href: string;
 }
@@ -312,6 +314,7 @@ export function buildHeroContinueItems(
       title: item.record.title,
       poster: item.record.cover,
       year: item.record.year,
+      doubanId: item.record.douban_id || undefined,
       episodeLabel:
         item.newEpisodesCount > 0
           ? `第 ${item.record.index} 集 · 更新至 ${item.latestTotalEpisodes} 集 (+${item.newEpisodesCount})`

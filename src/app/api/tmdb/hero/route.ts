@@ -68,10 +68,11 @@ export async function GET(request: NextRequest) {
       >,
     };
 
-    // 浏览器缓存只保留 5 分钟，避免瞬时失败的长尾
+    // 浏览器缓存 1 小时：内容只随服务端 24h 缓存更新，配合 stale-while-revalidate
+    // 避免刷新/回切时重复回源打 TMDB
     return NextResponse.json(result, {
       headers: {
-        'Cache-Control': 'public, max-age=300, s-maxage=300',
+        'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
       },
     });
   } catch (error) {

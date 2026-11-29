@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
 jest.mock('next/image', () => ({
@@ -28,11 +28,31 @@ jest.mock('next/link', () => ({
   default: ({
     children,
     href,
+    ...rest
   }: {
     children: React.ReactNode;
     href: string;
-  }) => <a href={href}>{children}</a>,
+  } & React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
 }));
+
+// 豆瓣预告片客户端缓存：按 doubanId 模拟「有无预告片」，支撑帧序重排断言
+jest.mock('@/lib/douban-trailer.client', () => {
+  const store = new Map<number, string | null>();
+  return {
+    __trailerStore: store,
+    fetchDoubanTrailer: async (doubanId: number) => {
+      const url =
+        doubanId === 100 ? `/api/douban/trailer/video?id=${doubanId}` : null;
+      store.set(doubanId, url);
+      return url;
+    },
+    peekCachedDoubanTrailer: (doubanId: number) => store.get(doubanId),
+  };
+});
 
 import type { DoubanItem } from '@/lib/types';
 
@@ -51,6 +71,13 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
 });
+
+/** 缩略图卡片 aria-label 序列（容器查询：绕开 byRole 对 aria-hidden 帧内链接的过滤） */
+function thumbLabels(): string[] {
+  return Array.from(
+    document.querySelectorAll('.scrollbar-hide a[aria-label]'),
+  ).map((a) => a.getAttribute('aria-label') as string);
+}
 
 const MOVIES: DoubanItem[] = [
   {
@@ -118,12 +145,13 @@ describe('HeroCarousel', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('看到第 3 集 / 共 20 集')).toBeInTheDocument();
     expect(screen.getByText('看到第 2 集 / 共 8 集')).toBeInTheDocument();
-    // 4 条继续追帧各带一个「继续播放」按钮
-    expect(screen.getAllByText('继续播放')).toHaveLength(4);
+    // 爱奇艺式交互：无独立播放按钮，整帧覆盖链接 + 缩略图卡片都可点击播放
+    expect(screen.queryByText('继续播放')).not.toBeInTheDocument();
+    expect(screen.queryByText('立即播放')).not.toBeInTheDocument();
     // 帧序：4 条继续追在前，热门电影补足剩余帧位（4 + 3 = 7 帧）
-    expect(screen.getAllByRole('button', { name: /切换到/ })).toHaveLength(7);
-    // 非当前帧带 aria-hidden，切到电影三帧后标题才可查
-    fireEvent.click(screen.getByRole('button', { name: '切换到 热门电影三' }));
+    expect(thumbLabels()).toHaveLength(7);
+    // 非当前帧带 aria-hidden，经移动端圆点切到电影三帧后标题才可查
+    fireEvent.click(screen.getByRole('button', { name: '帧位7：热门电影三' }));
     expect(
       screen.getByRole('heading', { name: '热门电影三' }),
     ).toBeInTheDocument();
@@ -155,8 +183,7 @@ describe('HeroCarousel', () => {
     );
 
     // 重名电影被跳过：1 继续追 + 3 电影 = 4 帧
-    expect(screen.getAllByRole('button', { name: /切换到/ })).toHaveLength(4);
-    expect(screen.getAllByText('继续播放')).toHaveLength(1);
+    expect(thumbLabels()).toHaveLength(4);
     expect(screen.queryByText('9.0分')).not.toBeInTheDocument();
   });
 
@@ -178,9 +205,8 @@ describe('HeroCarousel', () => {
 
     expect(screen.getByRole('heading', { name: '追更剧' })).toBeInTheDocument();
     expect(screen.getByText('看到第 3 集 / 共 20 集')).toBeInTheDocument();
-    expect(screen.getByText('继续播放')).toBeInTheDocument();
-    // 指示条数量 = 继续追 + 电影
-    expect(screen.getAllByRole('button', { name: /切换到/ })).toHaveLength(4);
+    // 指示条数量 = 继续追 + 电影（1 + 3 = 4 帧）
+    expect(thumbLabels()).toHaveLength(4);
   });
 
   it('renders only movie slides without continue item and links to play page', () => {
@@ -189,8 +215,18 @@ describe('HeroCarousel', () => {
     expect(
       screen.getByRole('heading', { name: '热门电影一' }),
     ).toBeInTheDocument();
-    const playLink = screen.getByRole('link', { name: /立即播放/ });
-    expect(playLink).toHaveAttribute(
+    // active 帧的整帧覆盖链接（aria-hidden 帧内链接被 byRole 过滤）
+    const playLinks = screen.getAllByRole('link', {
+      name: '播放 热门电影一',
+    });
+    expect(playLinks.length).toBeGreaterThanOrEqual(1);
+    expect(playLinks[0]).toHaveAttribute(
+      'href',
+      '/play?title=%E7%83%AD%E9%97%A8%E7%94%B5%E5%BD%B1%E4%B8%80&year=2026&douban_id=1&stype=movie',
+    );
+    // 缩略图卡片与整帧覆盖链接共用同一播放地址
+    const firstThumb = document.querySelector('.scrollbar-hide a[href]');
+    expect(firstThumb).toHaveAttribute(
       'href',
       '/play?title=%E7%83%AD%E9%97%A8%E7%94%B5%E5%BD%B1%E4%B8%80&year=2026&douban_id=1&stype=movie',
     );
@@ -239,22 +275,85 @@ describe('HeroCarousel', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('switches slide via indicator and arrows', () => {
+  it('switches slide via mobile dots and hides desktop arrows', () => {
     const { container } = render(<HeroCarousel movies={MOVIES} />);
 
-    fireEvent.click(screen.getByRole('button', { name: '切换到 热门电影三' }));
+    // 桌面端左右箭头已移除（爱奇艺式：缩略图 hover 切换 + 自动轮播）
+    expect(container.querySelector('[aria-label="上一张"]')).toBeNull();
+    expect(container.querySelector('[aria-label="下一张"]')).toBeNull();
+
+    // 移动端圆点保留切帧能力
+    fireEvent.click(screen.getByRole('button', { name: '帧位3：热门电影三' }));
     expect(
       screen.getByRole('heading', { name: '热门电影三' }),
     ).toBeInTheDocument();
 
-    const nextButton = container.querySelector('[aria-label="下一张"]');
-    expect(nextButton).not.toBeNull();
-    if (nextButton) {
-      fireEvent.click(nextButton);
-    }
-    // 循环回到第一帧
+    // 圆点循环：从最后一帧再点第一帧圆点回到开头
+    fireEvent.click(screen.getByRole('button', { name: '帧位1：热门电影一' }));
     expect(
       screen.getByRole('heading', { name: '热门电影一' }),
+    ).toBeInTheDocument();
+  });
+
+  it('switches slide on thumbnail hover (iqiyi-style preview)', () => {
+    render(<HeroCarousel movies={MOVIES} />);
+
+    // 鼠标移到第二张卡片上，banner 即切到该帧
+    fireEvent.mouseEnter(screen.getByRole('link', { name: '播放 热门电影二' }));
+    expect(
+      screen.getByRole('heading', { name: '热门电影二' }),
+    ).toBeInTheDocument();
+  });
+
+  it('promotes slides with trailer video to the front once info arrives', async () => {
+    const trailerClient = jest.requireMock('@/lib/douban-trailer.client') as {
+      __trailerStore: Map<number, string | null>;
+    };
+    trailerClient.__trailerStore.clear();
+
+    render(
+      <HeroCarousel
+        continueItems={[
+          {
+            key: 'srcA+idA',
+            title: '无预告剧',
+            poster: 'https://img/a.jpg',
+            doubanId: 200,
+            href: '/play?source=srcA&id=idA',
+          },
+          {
+            key: 'srcB+idB',
+            title: '有预告剧',
+            poster: 'https://img/b.jpg',
+            doubanId: 100,
+            href: '/play?source=srcB&id=idB',
+          },
+          {
+            key: 'srcC+idC',
+            title: '无预告电影',
+            poster: 'https://img/c.jpg',
+            doubanId: 300,
+            href: '/play?source=srcC&id=idC',
+          },
+        ]}
+        movies={[]}
+      />,
+    );
+
+    // 播放链接顺序：缩略图卡片按帧序渲染，与轮播帧序一致
+    // 初始顺序：无预告剧在前
+    expect(thumbLabels()[0]).toBe('播放 无预告剧');
+
+    // 预告片信息到达后：有预告的帧排到最前，其余保持原相对顺序
+    await waitFor(() => {
+      expect(thumbLabels()[0]).toBe('播放 有预告剧');
+    });
+    expect(thumbLabels()[1]).toBe('播放 无预告剧');
+    expect(thumbLabels()[2]).toBe('播放 无预告电影');
+
+    // 尚未交互（activeKey 为空）时跟随优先级：重排后首帧即有预告剧
+    expect(
+      screen.getByRole('heading', { name: '有预告剧' }),
     ).toBeInTheDocument();
   });
 });
