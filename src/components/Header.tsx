@@ -141,8 +141,12 @@ const Header = ({
           ? 'left-0 right-0 border-b border-white/5 bg-[#101012]/[0.96]'
           : heroHeaderTransparent
             ? // 首页渐变态：显式让出侧栏区（不依赖 left-0 与 md:left-[110px] 的类优先级竞争）
+              // 登录态必须带 left-0：fixed 元素只有 right-0 时在 <md 视口会收缩右锚，
+              // 整条 header 缩成内容宽贴右侧，Logo 被推到屏幕中部（移动端首页实测复现）
               `${
-                effectiveLoggedIn ? 'right-0 md:left-[110px]' : 'left-0 right-0'
+                effectiveLoggedIn
+                  ? 'left-0 right-0 md:left-[110px]'
+                  : 'left-0 right-0'
               } header-clear`
             : 'left-0 right-0 header-glass'
       } ${theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'}`}
