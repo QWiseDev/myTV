@@ -235,7 +235,8 @@ describe('useDanmuController', () => {
     });
 
     expect(plugin.reset).toHaveBeenCalledTimes(1);
-    expect(plugin.load).toHaveBeenCalledTimes(1);
+    // 清空只走 reset：无参 load() 会重发旧弹幕，禁止回归
+    expect(plugin.load).not.toHaveBeenCalled();
     expect(plugin.hide).toHaveBeenCalledTimes(1);
     expect(art.notice.show).toBe('外部弹幕已关闭');
   });

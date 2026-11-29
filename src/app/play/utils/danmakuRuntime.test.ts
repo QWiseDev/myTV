@@ -328,7 +328,8 @@ describe('danmakuRuntime', () => {
     clearDanmakuDisplay(art, { hide: true });
 
     expect(reset).toHaveBeenCalledTimes(1);
-    expect(load).toHaveBeenCalledWith();
+    // v5.3.0 的无参 load() 会按旧 option.danmuku 逐条重发旧弹幕，不能当清空用
+    expect(load).not.toHaveBeenCalled();
     expect(hide).toHaveBeenCalledTimes(1);
   });
 
@@ -354,8 +355,9 @@ describe('danmakuRuntime', () => {
     });
 
     expect(reset).toHaveBeenCalledTimes(1);
-    expect(load).toHaveBeenNthCalledWith(1);
-    expect(load).toHaveBeenNthCalledWith(2, [{ text: 'hello', time: 3 }]);
+    // 只允许一次带参 load：无参 load 在 v5.3.0 会重发旧数据并与带参 load 竞态
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledWith([{ text: 'hello', time: 3 }]);
     expect(show).not.toHaveBeenCalled();
     expect(art.notice.show).toBe('已加载 1 条弹幕');
   });

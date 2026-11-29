@@ -309,8 +309,9 @@ export function clearDanmakuDisplay(
   const plugin = getDanmakuPlugin(art);
   if (!plugin) return false;
 
+  // 只 reset：v5.3.0 的 load() 是 async 且无参调用会按旧 option.danmuku
+  // 逐条 await emit 重发全部旧弹幕（见 renderDanmakuList 注释），不能当清空用。
   plugin.reset?.();
-  plugin.load?.();
 
   if (options.hide) {
     plugin.hide?.();
@@ -333,9 +334,10 @@ export function renderDanmakuList(
     matchesDanmakuFilters(item, filters),
   );
   plugin.reset?.();
-  // artplayer-plugin-danmuku 仅在无参调用 load()（danmuku === undefined）时清空内部 queue，
-  // 必须先无参清空，再加载新数组，否则旧弹幕和已屏蔽弹幕会持续残留并叠加。
-  plugin.load?.();
+  // 不要无参调用 load() 当「清空」用：v5.3.0 的 load 是 async，无参时会取旧
+  // option.danmuku 逐条 await emit 重发，并与紧随其后的带参 load 并发交错，
+  // 破坏内部 queue/index 状态——线上表现为「提示已加载 N 条弹幕但画面无弹幕」。
+  // reset() 已把既有队列全部置回等待态，直接加载新数据即可。
   if (visibleDanmaku.length > 0) {
     plugin.load?.(visibleDanmaku);
   }
