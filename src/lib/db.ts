@@ -366,6 +366,36 @@ export class DbManager {
     await storage.clearExpiredCache(prefix);
   }
 
+  // ---------- 通用缓存 hash 聚合（存储后端不支持时安全降级为空操作） ----------
+  async getCacheHash(key: string): Promise<Record<string, any>> {
+    const storage = await this.getStorage();
+    if (!storage.getCacheHash) return {};
+    return storage.getCacheHash(key);
+  }
+
+  async getCacheHashField(key: string, field: string): Promise<any | null> {
+    const storage = await this.getStorage();
+    if (!storage.getCacheHashField) return null;
+    return storage.getCacheHashField(key, field);
+  }
+
+  async setCacheHashField(
+    key: string,
+    field: string,
+    data: any,
+    expireSeconds?: number,
+  ): Promise<void> {
+    const storage = await this.getStorage();
+    if (!storage.setCacheHashField) return;
+    await storage.setCacheHashField(key, field, data, expireSeconds);
+  }
+
+  async deleteCacheHashField(key: string, field: string): Promise<void> {
+    const storage = await this.getStorage();
+    if (!storage.deleteCacheHashField) return;
+    await storage.deleteCacheHashField(key, field);
+  }
+
   async getSlotUserData(userName: string): Promise<any | null> {
     const storage = await this.getStorage();
     return storage.getSlotUserData(userName);

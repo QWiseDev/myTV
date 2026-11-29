@@ -8,13 +8,14 @@ import {
 } from '@/lib/config';
 import { checkGuestRateLimit, getGuestSource } from '@/lib/guest-source';
 import {
-  fetchSourceCategories,
   fetchSourceVideoList,
+  probeSourceCategories,
 } from '@/lib/source-browser.server';
 import {
   type SourceCategoryItem,
   type SourceSiteItem,
   type SourceVideoListResult,
+  computeBrowserCacheControl,
   pickDefaultSourceCategory,
 } from '@/lib/source-browser-shared';
 
@@ -29,44 +30,89 @@ async function buildSitesPayload(options: {
   const validSites = options.availableSites.filter((s) =>
     Boolean(s.api?.trim()),
   );
-  const sources: SourceSiteItem[] = validSites.map((s) => ({
+
+  // 浏览型调用（includeCategories=1）先探测分类能力：
+  // 只有探测确认具备分类能力的源才进入片源库来源选择条。
+  // 能力数据由 cron 每小时全量核验刷新进 Redis（空数组负缓存）；
+  // 探测超时/异常按无能力处理，后台核验完成后下次加载即恢复。
+  let probes: Array<{
+    site: ApiSite;
+    categories: SourceCategoryItem[] | null;
+    freshUntil: number;
+  }> = [];
+  let capableSites: ApiSite[] = [];
+  if (options.includeCategories) {
+    probes = await Promise.all(
+      validSites.map(async (site) => {
+        const probe = await probeSourceCategories(site);
+        return {
+          site,
+          categories: probe?.categories ?? null,
+          freshUntil: probe?.freshUntil ?? 0,
+        };
+      }),
+    );
+    capableSites = probes
+      .filter((p) => p.categories !== null && p.categories.length > 0)
+      .map((p) => p.site);
+  } else {
+    capableSites = validSites;
+  }
+
+  const sources: SourceSiteItem[] = capableSites.map((s) => ({
     key: s.key,
     name: s.name,
     api: s.api,
   }));
 
-  const firstSite = validSites[0];
+  const firstSite = capableSites[0];
+  const firstProbe = probes.find((p) => p.site.key === firstSite?.key);
   let initialCategories: SourceCategoryItem[] | undefined;
   let initialCategory: string | number | undefined;
   let initialList: SourceVideoListResult | undefined;
 
   if (options.includeCategories && firstSite) {
-    try {
-      initialCategories = await fetchSourceCategories(firstSite);
+    // 首个源的探测结果可直接复用，避免同源重复回上游
+    const firstCategories = firstProbe?.categories;
+    if (firstCategories && firstCategories.length > 0) {
+      initialCategories = firstCategories;
       const picked = pickDefaultSourceCategory(
-        initialCategories,
+        firstCategories,
         options.isAdultModule,
       );
       if (picked) {
         initialCategory = picked.type_id;
         if (options.includeList) {
-          initialList = await fetchSourceVideoList(
-            firstSite,
-            String(picked.type_id),
-            1,
-          );
+          try {
+            initialList = await fetchSourceVideoList(
+              firstSite,
+              String(picked.type_id),
+              1,
+            );
+          } catch {
+            // 预取列表失败不阻塞 sites 返回，由客户端回退请求列表接口
+          }
         }
       }
-    } catch {
-      // 预取分类或列表失败不阻塞 sites 返回，由客户端回退请求对应接口
     }
   }
 
+  // 浏览器缓存头：取所有可用源缓存中最早的下次刷新时间 - 1 分钟，
+  // 源清单在窗口内不再重复请求服务器
+  const freshUntils = probes
+    .filter((p) => p.categories !== null && p.categories.length > 0)
+    .map((p) => p.freshUntil)
+    .filter((v) => v > 0);
+  const minFreshUntil = freshUntils.length ? Math.min(...freshUntils) : 0;
+
   return {
-    sources,
-    ...(initialCategories ? { initialCategories } : {}),
-    ...(initialCategory !== undefined ? { initialCategory } : {}),
-    ...(initialList ? { initialList } : {}),
+    payload: {
+      sources,
+      ...(initialCategories ? { initialCategories } : {}),
+      ...(initialCategory !== undefined ? { initialCategory } : {}),
+      ...(initialList ? { initialList } : {}),
+    },
+    minFreshUntil,
   };
 }
 
@@ -84,13 +130,16 @@ export async function GET(request: NextRequest) {
       if (rateLimited) return rateLimited;
 
       const guestSource = await getGuestSource();
-      const payload = await buildSitesPayload({
+      const { payload, minFreshUntil } = await buildSitesPayload({
         availableSites: guestSource ? [guestSource] : [],
         isAdultModule: false,
         includeCategories,
         includeList,
       });
-      return NextResponse.json(payload);
+      const cacheControl = computeBrowserCacheControl(minFreshUntil, 'public');
+      return NextResponse.json(payload, {
+        headers: { 'Cache-Control': cacheControl },
+      });
     }
 
     // 黄果模块：group=adult 时仅返回成人源（登录用户可用，访客已在上方拦截）
@@ -100,13 +149,16 @@ export async function GET(request: NextRequest) {
       ? await getAdultApiSites(user.username)
       : await getAvailableApiSites(user.username);
 
-    const payload = await buildSitesPayload({
+    const { payload, minFreshUntil } = await buildSitesPayload({
       availableSites,
       isAdultModule,
       includeCategories,
       includeList,
     });
-    return NextResponse.json(payload);
+    const cacheControl = computeBrowserCacheControl(minFreshUntil, 'private');
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': cacheControl },
+    });
   } catch (error) {
     return NextResponse.json({ error: '获取源列表失败' }, { status: 500 });
   }

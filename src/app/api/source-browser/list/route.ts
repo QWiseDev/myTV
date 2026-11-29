@@ -6,9 +6,10 @@ import {
   isSourceAllowedForRequest,
 } from '@/lib/guest-source';
 import {
-  fetchSourceVideoList,
+  fetchSourceVideoListMeta,
   SourceUpstreamError,
 } from '@/lib/source-browser.server';
+import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
 export const runtime = 'nodejs';
 
@@ -44,21 +45,23 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { items, meta } = await fetchSourceVideoList(source, typeId, page);
+    const { result, freshUntil } = await fetchSourceVideoListMeta(
+      source,
+      typeId,
+      page,
+    );
+    const cacheControl = computeBrowserCacheControl(
+      freshUntil,
+      user ? 'private' : 'public',
+    );
 
     return NextResponse.json(
       {
-        items,
-        meta,
+        items: result.items,
+        meta: result.meta,
         source: { key: source.key, name: source.name },
       },
-      !user
-        ? {
-            headers: {
-              'Cache-Control': 'public, max-age=120, s-maxage=120',
-            },
-          }
-        : undefined,
+      { headers: { 'Cache-Control': cacheControl } },
     );
   } catch (error: unknown) {
     if (error instanceof SourceUpstreamError) {

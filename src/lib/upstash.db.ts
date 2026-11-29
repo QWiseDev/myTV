@@ -34,6 +34,16 @@ import {
   UserPlayStat,
 } from './types';
 
+// Upstash 返回值可能是字符串或已反序列化对象，统一做防御性解析
+function parseMaybeJson(value: unknown): any {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
 // 添加Upstash Redis操作重试包装器
 async function withRetry<T>(
   operation: () => Promise<T>,
@@ -607,6 +617,69 @@ export class UpstashRedisStorage implements IStorage {
     if (keys.length > 0) {
       await withRetry(() => this.client.del(...keys));
     }
+  }
+
+  // ---------- 通用缓存 hash 聚合（一个 key 承载多个 field，收敛 key 数量） ----------
+  async getCacheHash(key: string): Promise<Record<string, any>> {
+    try {
+      const all = await withRetry(() =>
+        this.client.hgetall<Record<string, unknown>>(this.cacheKey(key)),
+      );
+      if (!all) return {};
+      const result: Record<string, any> = {};
+      for (const [field, value] of Object.entries(all)) {
+        result[field] = parseMaybeJson(value);
+      }
+      return result;
+    } catch (error) {
+      console.error(`Upstash getCacheHash error (key: ${key}):`, error);
+      return {};
+    }
+  }
+
+  async getCacheHashField(key: string, field: string): Promise<any | null> {
+    try {
+      const val = await withRetry(() =>
+        this.client.hget(this.cacheKey(key), field),
+      );
+      if (val === null || val === undefined) return null;
+      return parseMaybeJson(val);
+    } catch (error) {
+      console.error(
+        `Upstash getCacheHashField error (key: ${key}, field: ${field}):`,
+        error,
+      );
+      return null;
+    }
+  }
+
+  async setCacheHashField(
+    key: string,
+    field: string,
+    data: any,
+    expireSeconds?: number,
+  ): Promise<void> {
+    try {
+      const cacheKey = this.cacheKey(key);
+      await withRetry(() =>
+        this.client.hset(cacheKey, { [field]: JSON.stringify(data) }),
+      );
+      if (expireSeconds !== undefined && expireSeconds > 0) {
+        await withRetry(() =>
+          this.client.expire(cacheKey, Math.floor(expireSeconds)),
+        );
+      }
+    } catch (error) {
+      console.error(
+        `Upstash setCacheHashField error (key: ${key}, field: ${field}):`,
+        error,
+      );
+      throw error;
+    }
+  }
+
+  async deleteCacheHashField(key: string, field: string): Promise<void> {
+    await withRetry(() => this.client.hdel(this.cacheKey(key), field));
   }
 
   // ---------- Redis 业务结构化能力 ----------

@@ -5,14 +5,14 @@ import {
   checkGuestRateLimit,
   isSourceAllowedForRequest,
 } from '@/lib/guest-source';
-import {
-  fetchSourceCategories,
-  SourceUpstreamError,
-} from '@/lib/source-browser.server';
+import { readCachedSourceCategories } from '@/lib/source-browser.server';
+import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
 export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
+// 分类数据全部走 Redis 缓存（cron 每小时全量核验时刷新），本接口绝不回源；
+// Cache-Control 按缓存下次刷新时间 - 1 分钟派生，浏览器窗口内不再重复请求
 export async function GET(request: NextRequest) {
   const user = await resolveRequestUser(request);
   if (!user) {
@@ -39,28 +39,17 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const categories = await fetchSourceCategories(source);
+    const { categories, freshUntil } = await readCachedSourceCategories(source);
+    const cacheControl = computeBrowserCacheControl(
+      freshUntil,
+      user ? 'private' : 'public',
+    );
 
     return NextResponse.json(
       { categories },
-      !user
-        ? {
-            headers: {
-              'Cache-Control': 'public, max-age=300, s-maxage=300',
-            },
-          }
-        : undefined,
+      { headers: { 'Cache-Control': cacheControl } },
     );
-  } catch (error: unknown) {
-    if (error instanceof SourceUpstreamError) {
-      return NextResponse.json(
-        { error: error.message },
-        { status: error.status },
-      );
-    }
-    if (error instanceof Error && error.name === 'AbortError') {
-      return NextResponse.json({ error: '请求超时' }, { status: 408 });
-    }
+  } catch {
     return NextResponse.json({ error: '获取分类失败' }, { status: 500 });
   }
 }

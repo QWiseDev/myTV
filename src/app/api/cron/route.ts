@@ -2,7 +2,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAdultApiSites, getConfig, refineConfig } from '@/lib/config';
+import {
+  getAdultApiSites,
+  getAvailableApiSites,
+  getConfig,
+  refineConfig,
+} from '@/lib/config';
 import { fetchDecodedConfigSubscription } from '@/lib/config-subscription';
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { db } from '@/lib/db';
@@ -11,6 +16,7 @@ import { refreshEnabledLiveChannels } from '@/lib/live';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
   type SourceWarmTarget,
+  probeSourceCapabilities,
   warmSourceBrowserSources,
 } from '@/lib/source-browser.server';
 
@@ -79,10 +85,13 @@ async function cronJob() {
     console.error('❌ 配置刷新失败:', err);
   }
 
-  // 片源库预热与直播频道测速并行，避免被直播频道批量探测阻塞
+  // 片源库预热、能力核验与直播频道测速并行，避免被直播频道批量探测阻塞
   await Promise.allSettled([
     warmSourceBrowserCache().catch((err) => {
       console.error('❌ 片源库缓存预热失败:', err);
+    }),
+    probeSourceCapabilitiesHourly().catch((err) => {
+      console.error('❌ 片源库能力核验失败:', err);
     }),
     refreshAllLiveChannels().catch((err) => {
       console.error('❌ 直播频道刷新失败:', err);
@@ -112,6 +121,34 @@ async function warmSourceBrowserCache() {
   }
   if (targets.length === 0) return;
   await warmSourceBrowserSources(targets);
+}
+
+// 能力核验节流闸门：外部 cron 触发频率不定，此处保证核验至多每小时一次
+const CAPABILITY_PROBE_INTERVAL_MS = 60 * 60 * 1000;
+let lastCapabilityProbeAt = 0;
+
+async function probeSourceCapabilitiesHourly() {
+  if (Date.now() - lastCapabilityProbeAt < CAPABILITY_PROBE_INTERVAL_MS) {
+    return;
+  }
+  lastCapabilityProbeAt = Date.now();
+
+  // 所有源：片源库主模块 + 黄果模块 + 访客源（按键去重）
+  const [mainSites, adultSites, guestSource] = await Promise.all([
+    getAvailableApiSites(),
+    getAdultApiSites(),
+    getGuestSource(),
+  ]);
+  const targets: SourceWarmTarget[] = mainSites.map((source) => ({
+    source,
+  }));
+  for (const source of adultSites) {
+    targets.push({ source, isAdult: true });
+  }
+  if (guestSource) {
+    targets.push({ source: guestSource });
+  }
+  await probeSourceCapabilities(targets);
 }
 
 async function refreshAllLiveChannels() {

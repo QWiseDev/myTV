@@ -26,6 +26,7 @@ import { useSourceBrowserAnalytics } from '@/hooks/useSourceBrowserAnalytics';
 
 import PageLayout from '@/components/PageLayout';
 
+import { FilterRow, FilterTab } from './_components/FilterRow';
 import { SourceBrowserContentSkeleton } from './_components/SourceBrowserSkeleton';
 import SourceBrowserLoading from './loading';
 
@@ -39,6 +40,15 @@ type Item = {
   type_name?: string;
   remarks?: string;
 };
+
+// 排序页签（爱奇艺片库式文字 tab，替代原 select）
+const SORT_OPTIONS = [
+  { value: 'default', label: '综合排序' },
+  { value: 'year-desc', label: '年份最新' },
+  { value: 'year-asc', label: '年份最早' },
+  { value: 'title-asc', label: '标题 A→Z' },
+  { value: 'title-desc', label: '标题 Z→A' },
+] as const;
 
 // 执行一次分析埋点，任何异常只打印警告，不影响主功能
 function trackAnalyticsSafely(fn: () => void) {
@@ -212,10 +222,9 @@ function SourceBrowserPageClient() {
       if (isAdultModule) params.set('group', 'adult');
       params.set('includeCategories', '1');
       params.set('includeList', '1');
-      const res = await fetch(
-        `/api/source-browser/sites?${params.toString()}`,
-        { cache: 'no-store' },
-      );
+      // 服务端以 Cache-Control（下次刷新时间-1分钟）控制浏览器缓存窗口，
+      // 客户端不再强制 no-store，窗口内复用浏览器缓存减少重复请求
+      const res = await fetch(`/api/source-browser/sites?${params.toString()}`);
       if (reqId !== sourcesReqIdRef.current) return;
       if (res.status === 401) {
         throw new Error('登录状态已失效，请重新登录');
@@ -327,6 +336,13 @@ function SourceBrowserPageClient() {
         setCategories(list);
         const preferred = pickDefaultSourceCategory(list, isAdultModule);
         setActiveCategory(preferred ? preferred.type_id : '');
+        if (list.length === 0) {
+          // 分类为空（源失去能力或缓存未热）时清空残留列表，避免展示上一源的内容
+          setItems([]);
+          setPage(1);
+          setPageCount(1);
+          setAvailableYears([]);
+        }
       } catch (e: unknown) {
         if (reqId !== categoriesReqIdRef.current) return;
         setCategoryError(toErrorMessage(e, '获取分类失败'));
@@ -853,10 +869,10 @@ function SourceBrowserPageClient() {
                         );
                         setActiveSourceKey(s.key);
                       }}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-sm font-medium border transition-colors whitespace-nowrap ${
+                      className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1 text-sm transition-colors ${
                         activeSourceKey === s.key
-                          ? 'bg-[#00b84d] border-[#00b84d] text-white'
-                          : 'bg-transparent border-[#d5d9e0] dark:border-[#3a3d44] text-[#5c626c] dark:text-[#9aa0ab] hover:border-[#00b84d] hover:text-[#009940] dark:hover:text-[#00d157]'
+                          ? 'bg-[#009940]/10 text-[#009940] dark:bg-[#00d157]/10 dark:text-[#00d157]'
+                          : 'text-[#5c626c] hover:text-[#111214] dark:text-white/60 dark:hover:text-white'
                       }`}
                     >
                       {s.name}
@@ -895,10 +911,10 @@ function SourceBrowserPageClient() {
           </section>
         )}
 
-        {/* 工具栏：搜索 + 排序/筛选 */}
+        {/* 工具栏：当前源搜索 + 爱奇艺片库式筛选行（分类/年份/排序） */}
         {activeSource && (
-          <section className='flex flex-col sm:flex-row gap-2.5'>
-            <div className='relative flex-1 min-w-0'>
+          <section className='space-y-2.5'>
+            <div className='relative'>
               <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#868c96] pointer-events-none' />
               <input
                 value={query}
@@ -953,82 +969,27 @@ function SourceBrowserPageClient() {
                 </button>
               )}
             </div>
-            <div className='grid grid-cols-3 sm:flex gap-2 shrink-0'>
-              <select
-                value={sortBy}
-                onChange={(e) =>
-                  setSortBy(
-                    e.target.value as
-                      | 'default'
-                      | 'title-asc'
-                      | 'title-desc'
-                      | 'year-asc'
-                      | 'year-desc',
-                  )
-                }
-                className='px-2.5 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-xs sm:text-sm text-[#111214] dark:text-[#f5f7fc] focus:border-[#00b84d] outline-none transition-colors'
-                title='排序'
-              >
-                <option value='default'>默认排序</option>
-                <option value='title-asc'>标题 A→Z</option>
-                <option value='title-desc'>标题 Z→A</option>
-                <option value='year-asc'>年份 ↑</option>
-                <option value='year-desc'>年份 ↓</option>
-              </select>
-              <select
-                value={filterYear}
-                onChange={(e) => setFilterYear(e.target.value)}
-                className='px-2.5 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-xs sm:text-sm text-[#111214] dark:text-[#f5f7fc] focus:border-[#00b84d] outline-none transition-colors'
-                title='年份'
-              >
-                <option value=''>全部年份</option>
-                {availableYears.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={filterKeyword}
-                onChange={(e) => {
-                  setFilterKeyword(e.target.value);
-                  // 📊 分析埋点：关键词筛选
-                  if (e.target.value.trim()) {
-                    trackAnalyticsSafely(() =>
-                      analytics.handleSearch(e.target.value.trim(), 0, 0),
-                    );
-                  }
-                }}
-                placeholder='地区/关键词'
-                className='px-2.5 py-2 rounded-lg border border-[#e5e8ee] dark:border-[#3a3d44] bg-white dark:bg-[#292c33] text-xs sm:text-sm text-[#111214] dark:text-[#f5f7fc] placeholder:text-[#868c96] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 outline-none transition-colors min-w-0'
-              />
-            </div>
-          </section>
-        )}
-
-        {/* 内容区：分类行 + 海报网格 */}
-        {activeSource && (
-          <section>
-            {/* 分类 chips */}
+            {/* 分类行（爱奇艺片库式：纯文字页签 + 淡绿选中胶囊） */}
             {mode === 'category' && (
-              <div className='flex flex-wrap gap-2 pb-1 mb-4'>
+              <FilterRow>
                 {loadingCategories ? (
-                  <div className='flex items-center gap-2 text-sm text-[#5c626c] dark:text-[#9aa0ab] py-1'>
-                    <div className='w-4 h-4 border-2 border-[#00b84d] border-t-transparent rounded-full animate-spin'></div>
+                  <div className='flex items-center gap-2 py-1 text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
+                    <div className='h-4 w-4 animate-spin rounded-full border-2 border-[#00b84d] border-t-transparent'></div>
                     加载分类...
                   </div>
                 ) : categoryError ? (
-                  <div className='px-4 py-2.5 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-sm text-red-600 dark:text-red-400'>
+                  <div className='rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-600 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400'>
                     {categoryError}
                   </div>
                 ) : categories.length === 0 ? (
-                  <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab] py-1'>
+                  <p className='py-1 text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
                     暂无分类
                   </p>
                 ) : (
                   categories.map((c) => (
-                    <button
+                    <FilterTab
                       key={String(c.type_id)}
+                      active={activeCategory === c.type_id}
                       onClick={() => {
                         // 📊 分析埋点：分类切换
                         trackAnalyticsSafely(() =>
@@ -1039,19 +1000,69 @@ function SourceBrowserPageClient() {
                         );
                         setActiveCategory(c.type_id);
                       }}
-                      className={`shrink-0 px-3.5 py-1.5 rounded-full text-sm font-medium border transition-colors whitespace-nowrap ${
-                        activeCategory === c.type_id
-                          ? 'bg-[#00b84d] border-[#00b84d] text-white'
-                          : 'bg-transparent border-[#d5d9e0] dark:border-[#3a3d44] text-[#5c626c] dark:text-[#9aa0ab] hover:border-[#00b84d] hover:text-[#009940] dark:hover:text-[#00d157]'
-                      }`}
                     >
                       {c.type_name}
-                    </button>
+                    </FilterTab>
                   ))
                 )}
-              </div>
+              </FilterRow>
             )}
+            {/* 年份行 */}
+            {availableYears.length > 0 && (
+              <FilterRow label='年份'>
+                <FilterTab
+                  active={!filterYear}
+                  onClick={() => setFilterYear('')}
+                >
+                  全部
+                </FilterTab>
+                {availableYears.map((y) => (
+                  <FilterTab
+                    key={y}
+                    active={filterYear === y}
+                    onClick={() => setFilterYear(filterYear === y ? '' : y)}
+                  >
+                    {y}
+                  </FilterTab>
+                ))}
+              </FilterRow>
+            )}
+            {/* 排序行 + 关键词筛选 */}
+            <FilterRow
+              label='排序'
+              right={
+                <input
+                  value={filterKeyword}
+                  onChange={(e) => {
+                    setFilterKeyword(e.target.value);
+                    // 📊 分析埋点：关键词筛选
+                    if (e.target.value.trim()) {
+                      trackAnalyticsSafely(() =>
+                        analytics.handleSearch(e.target.value.trim(), 0, 0),
+                      );
+                    }
+                  }}
+                  placeholder='地区/关键词'
+                  className='w-32 rounded-lg border border-[#e5e8ee] bg-white px-2.5 py-1.5 text-sm text-[#111214] placeholder:text-[#868c96] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 outline-none transition-colors dark:border-[#3a3d44] dark:bg-[#292c33] dark:text-[#f5f7fc] sm:w-44'
+                />
+              }
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <FilterTab
+                  key={opt.value}
+                  active={sortBy === opt.value}
+                  onClick={() => setSortBy(opt.value)}
+                >
+                  {opt.label}
+                </FilterTab>
+              ))}
+            </FilterRow>
+          </section>
+        )}
 
+        {/* 内容区：海报网格 */}
+        {activeSource && (
+          <section>
             {/* 内容网格 */}
             {loadingItems ? (
               <div className='grid gap-x-3 gap-y-5 grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6'>
@@ -1146,25 +1157,30 @@ function SourceBrowserPageClient() {
                             <span className='text-xs'>无封面</span>
                           </div>
                         )}
-                        {/* 备注角标（集数/状态） */}
+                        {/* 左下：类型角标（爱奇艺片库式） */}
+                        {item.type_name && (
+                          <span className='absolute bottom-1.5 left-1.5 max-w-[55%] truncate rounded-[4px] bg-black/60 px-1.5 py-0.5 text-xs text-white/90 backdrop-blur-sm'>
+                            {item.type_name}
+                          </span>
+                        )}
+                        {/* 右下：备注角标（集数/更新状态） */}
                         {item.remarks && (
-                          <span className='absolute top-1.5 left-1.5 max-w-[85%] px-1.5 py-0.5 rounded bg-[#00b84d] text-white text-[10px] font-medium truncate'>
+                          <span className='absolute bottom-1.5 right-1.5 max-w-[60%] truncate rounded-[4px] bg-black/60 px-1.5 py-0.5 text-xs text-white/90 backdrop-blur-sm'>
                             {item.remarks}
                           </span>
                         )}
-                        {/* 年份角标 */}
+                      </div>
+                      <p className='mt-1.5 line-clamp-1 text-sm font-medium text-[#111214] transition-colors group-hover:text-[#009940] dark:text-[#f5f7fc] dark:group-hover:text-[#57e07a]'>
+                        {item.title}
+                      </p>
+                      {/* 标题下 tag 行：年份中性胶囊（固定行高保证网格对齐） */}
+                      <div className='mt-1 flex h-[22px] items-center gap-1.5 overflow-hidden'>
                         {item.year && (
-                          <span className='absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm text-white text-[10px]'>
+                          <span className='rounded-[4px] bg-[#eef0f4] px-1.5 py-0.5 text-xs leading-none text-[#5c626c] dark:bg-white/10 dark:text-white/60'>
                             {item.year}
                           </span>
                         )}
                       </div>
-                      <p className='mt-1.5 text-sm font-medium text-[#111214] dark:text-[#f5f7fc] line-clamp-1 group-hover:text-[#009940] dark:group-hover:text-[#57e07a] transition-colors'>
-                        {item.title}
-                      </p>
-                      <p className='text-xs text-[#868c96] truncate mt-0.5'>
-                        {item.type_name || ' '}
-                      </p>
                     </div>
                   ))}
                 </div>

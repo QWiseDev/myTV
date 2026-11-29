@@ -774,6 +774,85 @@ export abstract class BaseRedisStorage implements IStorage {
     await this.withRetry(() => this.client.del(this.cacheKey(key)));
   }
 
+  // ---------- 通用缓存 hash 聚合（一个 key 承载多个 field，收敛 key 数量） ----------
+  async getCacheHash(key: string): Promise<Record<string, any>> {
+    try {
+      const cacheKey = this.cacheKey(key);
+      const all = (await this.withRetry(() =>
+        this.client.hGetAll(cacheKey),
+      )) as Record<string, unknown> | null;
+      if (!all || Object.keys(all).length === 0) return {};
+      const result: Record<string, any> = {};
+      for (const [field, value] of Object.entries(all)) {
+        if (typeof value !== 'string') {
+          result[field] = value;
+          continue;
+        }
+        try {
+          result[field] = JSON.parse(value);
+        } catch {
+          result[field] = value;
+        }
+      }
+      return result;
+    } catch (error) {
+      console.error(
+        `${this.config.clientName} getCacheHash error (key: ${key}):`,
+        error,
+      );
+      return {};
+    }
+  }
+
+  async getCacheHashField(key: string, field: string): Promise<any | null> {
+    try {
+      const cacheKey = this.cacheKey(key);
+      const val = await this.withRetry(() => this.client.hGet(cacheKey, field));
+      if (val === null || val === undefined) return null;
+      if (typeof val !== 'string') return val;
+      try {
+        return JSON.parse(val);
+      } catch {
+        return val;
+      }
+    } catch (error) {
+      console.error(
+        `${this.config.clientName} getCacheHashField error (key: ${key}, field: ${field}):`,
+        error,
+      );
+      return null;
+    }
+  }
+
+  async setCacheHashField(
+    key: string,
+    field: string,
+    data: any,
+    expireSeconds?: number,
+  ): Promise<void> {
+    try {
+      const cacheKey = this.cacheKey(key);
+      await this.withRetry(() =>
+        this.client.hSet(cacheKey, field, JSON.stringify(data)),
+      );
+      if (expireSeconds !== undefined && expireSeconds > 0) {
+        await this.withRetry(() =>
+          this.client.expire(cacheKey, Math.floor(expireSeconds)),
+        );
+      }
+    } catch (error) {
+      console.error(
+        `${this.config.clientName} setCacheHashField error (key: ${key}, field: ${field}):`,
+        error,
+      );
+      throw error;
+    }
+  }
+
+  async deleteCacheHashField(key: string, field: string): Promise<void> {
+    await this.withRetry(() => this.client.hDel(this.cacheKey(key), field));
+  }
+
   async keys(pattern: string): Promise<string[]> {
     try {
       return await this.scanKeys(pattern);
