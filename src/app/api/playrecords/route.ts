@@ -9,6 +9,7 @@ import {
   serializePlayRecordMutation,
 } from '@/lib/play-record-mutations';
 import { normalizePlayRecordsPageSize } from '@/lib/play-records-pagination';
+import { getClientIp } from '@/lib/rate-limit';
 import { parseStorageKey } from '@/lib/storage-key';
 import { PlayRecord } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
@@ -22,6 +23,9 @@ const PLAY_RECORDS_NO_CACHE_HEADERS = {
   Pragma: 'no-cache',
   Expires: '0',
 };
+
+// 用户 IP 映射 TTL：10 分钟无上报即过期
+const USER_IP_TTL_SECONDS = 600;
 
 async function invalidateWatchingUpdates(username: string): Promise<void> {
   try {
@@ -153,6 +157,17 @@ export async function POST(request: NextRequest) {
     const { source, id } = parsedKey;
 
     const username = authInfo.username;
+
+    // 记录该用户本次上报的来源 IP（短 TTL），
+    // 供管理端「实时观看」面板与播放记录（按人存储）拼合展示；失败不影响主流程。
+    try {
+      const ip = getClientIp(request);
+      if (ip) {
+        await db.setCache(`user_ip:${username}`, ip, USER_IP_TTL_SECONDS);
+      }
+    } catch (ipError) {
+      console.warn('写入用户 IP 失败:', ipError);
+    }
 
     const result = await savePlayRecordMutation(username, source, id, record);
 

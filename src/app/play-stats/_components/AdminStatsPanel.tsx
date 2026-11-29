@@ -1,6 +1,7 @@
 'use client';
 
 import { ChevronUp } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 
 import { PlayRecord, ReleaseCalendarItem, UserPlayStat } from '@/lib/types';
@@ -17,6 +18,8 @@ import {
   formatTime,
   getProgressPercentage,
 } from './playStatsShared';
+
+const WatchingPanel = dynamic(() => import('./WatchingPanel'), { ssr: false });
 
 interface AdminStatsPanelProps {
   activeTab: 'admin' | 'personal';
@@ -158,6 +161,19 @@ const AdminStatsPanel = ({
         {activeTab === 'admin' ? (
           /* 全站统计内容 */
           <>
+            {/* 实时观看监控：谁在看什么（IP/集数/进度） */}
+            <div className='mb-8 rounded-xl bg-white/80 p-5 shadow-sm backdrop-blur-md dark:bg-gray-800/50 dark:ring-1 dark:ring-gray-700'>
+              <div className='mb-3 flex items-center gap-2'>
+                <h2 className='text-lg font-medium text-gray-900 dark:text-gray-100'>
+                  实时观看
+                </h2>
+                <span className='text-xs text-gray-500 dark:text-gray-400'>
+                  播放中的用户持续上报进度，10 分钟无上报自动消失
+                </span>
+              </div>
+              <WatchingPanel />
+            </div>
+
             {/* 全站统计概览 */}
             <div className='grid grid-cols-1 md:grid-cols-2 xl:grid-cols-7 gap-4 mb-8'>
               <div className='p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800'>
