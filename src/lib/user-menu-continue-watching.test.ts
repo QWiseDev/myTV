@@ -69,6 +69,28 @@ describe('buildUserMenuContinueWatchingRecords', () => {
     expect(records.map((record) => record.key)).toEqual(['valid']);
   });
 
+  it('honors a custom minimum play time override', () => {
+    const records = buildUserMenuContinueWatchingRecords(
+      {
+        short: createRecord({
+          play_time: 73,
+          total_time: 2818,
+        }),
+        tiny: createRecord({
+          play_time: 5,
+          total_time: 2818,
+        }),
+      },
+      {
+        ...defaultOptions,
+        enableProgressFilter: false,
+        minPlayTimeSeconds: 15,
+      },
+    );
+
+    expect(records.map((record) => record.key)).toEqual(['short']);
+  });
+
   it('keeps all records over two minutes when progress filter is disabled', () => {
     const records = buildUserMenuContinueWatchingRecords(
       {

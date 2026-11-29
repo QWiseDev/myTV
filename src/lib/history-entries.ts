@@ -26,6 +26,13 @@ export interface HistoryEntry {
   href: string;
 }
 
+/**
+ * 历史面板/历史页的播放门槛：15 秒即计入历史，仅过滤点开即走的误触。
+ * 继续观看首页/banner 无门槛，若沿用 UserMenu 的 2 分钟会出现
+ * 「继续观看有、历史没有」的分叉（低于 2 分钟的新纪录恰好踩中）。
+ */
+export const HISTORY_MIN_PLAY_TIME_SECONDS = 15;
+
 /** 剩余观看时长 → 爱奇艺式 HH:MM:SS / MM:SS */
 export function formatRemainingClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -45,7 +52,7 @@ export function getTodayStart(): number {
 
 /**
  * 播放记录 → 历史条目（按保存时间倒序）。
- * 复用 UserMenu 继续观看的过滤（播放超 2 分钟）与排序。
+ * 复用 UserMenu 继续观看的排序，播放门槛降为 15 秒。
  */
 export function buildHistoryEntries(
   records: Record<string, PlayRecord>,
@@ -55,6 +62,7 @@ export function buildHistoryEntries(
     enableProgressFilter: false,
     minProgress: 0,
     maxProgress: 100,
+    minPlayTimeSeconds: HISTORY_MIN_PLAY_TIME_SECONDS,
     ...(limit ? { limit } : null),
   })
     .map((record) => {

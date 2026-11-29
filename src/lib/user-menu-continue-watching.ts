@@ -9,6 +9,8 @@ export interface UserMenuContinueWatchingOptions {
   enableProgressFilter: boolean;
   minProgress: number;
   maxProgress: number;
+  /** 播放时长门槛(秒)，缺省 120；历史面板覆盖为 15 秒以过滤点开即走 */
+  minPlayTimeSeconds?: number;
   limit?: number;
 }
 
@@ -22,7 +24,9 @@ function shouldShowContinueWatchingRecord(
   record: UserMenuContinueWatchingRecord,
   options: UserMenuContinueWatchingOptions,
 ): boolean {
-  if (record.play_time < USER_MENU_MIN_PLAY_TIME_SECONDS) {
+  const minPlayTimeSeconds =
+    options.minPlayTimeSeconds ?? USER_MENU_MIN_PLAY_TIME_SECONDS;
+  if (record.play_time < minPlayTimeSeconds) {
     return false;
   }
 
