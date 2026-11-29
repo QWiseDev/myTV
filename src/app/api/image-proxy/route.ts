@@ -44,6 +44,19 @@ function isTimeoutError(error: unknown): boolean {
   );
 }
 
+// 错误响应一律禁缓存：本路由已进 Cloudflare 边缘缓存范围（Cache Rules），
+// 不带 no-store 的话 404/5xx 会被边缘负缓存几分钟，上游恢复后客户端仍拿到旧错误
+function errorResponse(
+  body: Record<string, string>,
+  status: number,
+  extraHeaders: Record<string, string> = {},
+) {
+  return NextResponse.json(body, {
+    status,
+    headers: { 'Cache-Control': 'no-store', ...extraHeaders },
+  });
+}
+
 function createReleasingBody(
   body: ReadableStream<Uint8Array>,
   release: () => void,
@@ -86,27 +99,18 @@ export async function GET(request: Request) {
   const imageUrl = searchParams.get('url');
 
   if (!imageUrl) {
-    return NextResponse.json({ error: 'Missing image URL' }, { status: 400 });
+    return errorResponse({ error: 'Missing image URL' }, 400);
   }
 
   const allowedImageUrl = parseAllowedImageUrl(imageUrl);
   if (!allowedImageUrl) {
-    return NextResponse.json(
-      { error: 'Unsupported image URL' },
-      { status: 403 },
-    );
+    return errorResponse({ error: 'Unsupported image URL' }, 403);
   }
 
   if (!acquireImageProxySlot()) {
-    return NextResponse.json(
-      { error: 'Image proxy is busy' },
-      {
-        status: 503,
-        headers: {
-          'Retry-After': '5',
-        },
-      },
-    );
+    return errorResponse({ error: 'Image proxy is busy' }, 503, {
+      'Retry-After': '5',
+    });
   }
 
   let shouldReleaseSlot = true;
@@ -122,19 +126,16 @@ export async function GET(request: Request) {
     });
 
     if (!imageResponse.ok) {
-      return NextResponse.json(
+      return errorResponse(
         { error: imageResponse.statusText },
-        { status: imageResponse.status },
+        imageResponse.status,
       );
     }
 
     const contentType = imageResponse.headers.get('content-type');
 
     if (!imageResponse.body) {
-      return NextResponse.json(
-        { error: 'Image response has no body' },
-        { status: 500 },
-      );
+      return errorResponse({ error: 'Image response has no body' }, 500);
     }
 
     // 创建响应头
@@ -158,16 +159,10 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     if (isTimeoutError(error)) {
-      return NextResponse.json(
-        { error: 'Image fetch timeout' },
-        { status: 504 },
-      );
+      return errorResponse({ error: 'Image fetch timeout' }, 504);
     }
 
-    return NextResponse.json(
-      { error: 'Error fetching image' },
-      { status: 500 },
-    );
+    return errorResponse({ error: 'Error fetching image' }, 500);
   } finally {
     if (shouldReleaseSlot) {
       releaseImageProxySlot();
