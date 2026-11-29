@@ -46,6 +46,7 @@ type AppleCMSItem = {
   type_name?: string;
   vod_remarks?: string;
   remarks?: string;
+  vod_time?: string;
 };
 
 type AppleCMSVideoListResponse = {
@@ -104,7 +105,9 @@ const LIST_SOFT_FRESH_MS = 5 * 60_000;
 const LIST_KEY_TTL_SECONDS = 6 * 60 * 60;
 const LIST_FIELD_MAX_STALE_MS = 6 * 60 * 60 * 1000;
 
-const DB_READ_TIMEOUT_MS = 500;
+// 分类缓存纯读超时：线上同机房毫秒级命中；跨机 SSH 隧道/弱网下全量 HGETALL
+// （41 源约 26KB）实测可达 1.6s+，预算过紧会让前台 API 在慢链路上永远降级为空
+const DB_READ_TIMEOUT_MS = 2500;
 const BACKGROUND_REFRESH_COOLDOWN_MS = 30_000;
 
 interface CacheEnvelope<T> {
@@ -426,6 +429,7 @@ async function loadVideoListFromUpstream(
         year: String(r.vod_year ?? r.year ?? ''),
         type_name: String(r.type_name ?? ''),
         remarks: String(r.vod_remarks ?? r.remarks ?? ''),
+        ...(r.vod_time ? { updatedAt: String(r.vod_time) } : {}),
       }))
       .filter((r) => r.id && r.title);
 

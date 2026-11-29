@@ -14,15 +14,31 @@ jest.mock('@/lib/config', () => ({
 
 import {
   checkGuestRateLimit,
-  getGuestSource,
+  getGuestSources,
+  getPrimaryGuestSource,
   isSourceAllowedForRequest,
   resolveAllowedSourceForRequest,
 } from './guest-source';
 
-const GUEST_SITE = {
+const MTZY_SITE = {
+  key: 'mtzy.me',
+  name: '奶茶',
+  api: 'https://mtzy.me/api.php/provide/vod/',
+};
+const IQIYI_SITE = {
   key: 'iqiyizyapi.com',
   name: '爱奇艺',
-  api: 'https://api.example.com',
+  api: 'https://iqiyizyapi.com/api.php/provide/vod/',
+};
+const BFZY_SITE = {
+  key: 'bfzy.tv',
+  name: '暴风',
+  api: 'https://bfzy.tv/api.php/provide/vod/',
+};
+const XINLANG_SITE = {
+  key: 'xinlangapi.com',
+  name: '新浪',
+  api: 'https://xinlangapi.com/api.php/provide/vod/',
 };
 const OTHER_SITE = {
   key: 'other',
@@ -40,35 +56,62 @@ const makeRequest = (ip = '1.2.3.4') =>
     headers: new Headers({ 'x-forwarded-for': ip }),
   }) as unknown as Parameters<typeof checkGuestRateLimit>[0];
 
-describe('guest-source', () => {
+describe('guest-source（多访客源）', () => {
   beforeEach(() => {
     mockGetAvailableApiSites.mockReset();
     mockGetAdultApiSites.mockReset();
     mockGetAdultApiSites.mockResolvedValue([]);
   });
 
-  describe('getGuestSource', () => {
-    it('returns the site matching the guest key', async () => {
-      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE, GUEST_SITE]);
+  describe('getGuestSources', () => {
+    it('按配置顺序返回可用访客源', async () => {
+      mockGetAvailableApiSites.mockResolvedValue([
+        OTHER_SITE,
+        XINLANG_SITE,
+        IQIYI_SITE,
+        MTZY_SITE,
+        BFZY_SITE,
+      ]);
 
-      await expect(getGuestSource()).resolves.toEqual(GUEST_SITE);
-      expect(mockGetAvailableApiSites).toHaveBeenCalledWith();
+      await expect(getGuestSources()).resolves.toEqual([
+        MTZY_SITE,
+        IQIYI_SITE,
+        BFZY_SITE,
+        XINLANG_SITE,
+      ]);
     });
 
-    it('returns null when the guest source is missing or disabled', async () => {
-      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE]);
+    it('缺失或禁用的访客源被过滤，不占用顺序位', async () => {
+      mockGetAvailableApiSites.mockResolvedValue([IQIYI_SITE, OTHER_SITE]);
 
-      await expect(getGuestSource()).resolves.toBeNull();
+      await expect(getGuestSources()).resolves.toEqual([IQIYI_SITE]);
+    });
+
+    it('getPrimaryGuestSource 返回优先级最高的访客源', async () => {
+      mockGetAvailableApiSites.mockResolvedValue([IQIYI_SITE, MTZY_SITE]);
+
+      await expect(getPrimaryGuestSource()).resolves.toEqual(MTZY_SITE);
+      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE]);
+      await expect(getPrimaryGuestSource()).resolves.toBeNull();
     });
   });
 
   describe('isSourceAllowedForRequest', () => {
-    it('allows guests to access only the guest source', async () => {
-      mockGetAvailableApiSites.mockResolvedValue([GUEST_SITE, OTHER_SITE]);
+    it('allows guests to access only guest sources', async () => {
+      mockGetAvailableApiSites.mockResolvedValue([
+        MTZY_SITE,
+        IQIYI_SITE,
+        BFZY_SITE,
+        XINLANG_SITE,
+        OTHER_SITE,
+      ]);
 
       await expect(
-        isSourceAllowedForRequest(null, GUEST_SITE.key),
-      ).resolves.toEqual(GUEST_SITE);
+        isSourceAllowedForRequest(null, MTZY_SITE.key),
+      ).resolves.toEqual(MTZY_SITE);
+      await expect(
+        isSourceAllowedForRequest(null, BFZY_SITE.key),
+      ).resolves.toEqual(BFZY_SITE);
       await expect(
         isSourceAllowedForRequest(null, 'other'),
       ).resolves.toBeNull();
@@ -86,15 +129,15 @@ describe('guest-source', () => {
         isSourceAllowedForRequest('alice', OTHER_SITE.key),
       ).resolves.toEqual(OTHER_SITE);
       await expect(
-        isSourceAllowedForRequest('alice', GUEST_SITE.key),
+        isSourceAllowedForRequest('alice', MTZY_SITE.key),
       ).resolves.toBeNull();
       await expect(
-        isSourceAllowedForRequest('bob', GUEST_SITE.key),
+        isSourceAllowedForRequest(null, IQIYI_SITE.key),
       ).resolves.toBeNull();
     });
 
     it('allows logged-in users to access adult sources but blocks guests', async () => {
-      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE, GUEST_SITE]);
+      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE, IQIYI_SITE]);
       mockGetAdultApiSites.mockResolvedValue([ADULT_SITE]);
 
       await expect(
@@ -109,7 +152,7 @@ describe('guest-source', () => {
 
   describe('resolveAllowedSourceForRequest', () => {
     it('distinguishes regular, adult, and guest sources with isAdult flag', async () => {
-      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE, GUEST_SITE]);
+      mockGetAvailableApiSites.mockResolvedValue([OTHER_SITE, IQIYI_SITE]);
       mockGetAdultApiSites.mockResolvedValue([ADULT_SITE]);
 
       await expect(
@@ -121,8 +164,8 @@ describe('guest-source', () => {
       ).resolves.toEqual({ site: ADULT_SITE, isAdult: true });
 
       await expect(
-        resolveAllowedSourceForRequest(null, GUEST_SITE.key),
-      ).resolves.toEqual({ site: GUEST_SITE, isAdult: false });
+        resolveAllowedSourceForRequest(null, IQIYI_SITE.key),
+      ).resolves.toEqual({ site: IQIYI_SITE, isAdult: false });
 
       await expect(
         resolveAllowedSourceForRequest(null, ADULT_SITE.key),

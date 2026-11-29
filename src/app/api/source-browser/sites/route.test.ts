@@ -10,6 +10,7 @@ const mockCheckGuestRateLimit = jest.fn();
 const mockGetGuestSource = jest.fn();
 const mockFetchSourceVideoList = jest.fn();
 const mockReadAllCachedSourceCategories = jest.fn();
+const mockGetGuestHomeAggregatedRows = jest.fn();
 
 jest.mock('@/lib/auth', () => ({
   resolveRequestUser: (...args: unknown[]) => mockResolveRequestUser(...args),
@@ -23,7 +24,12 @@ jest.mock('@/lib/config', () => ({
 
 jest.mock('@/lib/guest-source', () => ({
   checkGuestRateLimit: (...args: unknown[]) => mockCheckGuestRateLimit(...args),
-  getGuestSource: (...args: unknown[]) => mockGetGuestSource(...args),
+  getGuestSources: (...args: unknown[]) => mockGetGuestSource(...args),
+}));
+
+jest.mock('@/lib/guest-home.server', () => ({
+  getGuestHomeAggregatedRows: (...args: unknown[]) =>
+    mockGetGuestHomeAggregatedRows(...args),
 }));
 
 jest.mock('@/lib/source-browser.server', () => ({
@@ -60,6 +66,10 @@ describe('/api/source-browser/sites', () => {
     mockGetAvailableApiSites.mockReset();
     mockCheckGuestRateLimit.mockReset().mockReturnValue(null);
     mockGetGuestSource.mockReset();
+    mockGetGuestHomeAggregatedRows.mockReset().mockResolvedValue({
+      rows: [],
+      freshUntil: 0,
+    });
     mockFetchSourceVideoList.mockReset();
     // 默认定时任务缓存：两个测试源均具备有效分类，缓存 60 分钟内新鲜
     mockReadAllCachedSourceCategories.mockReset().mockResolvedValue(
@@ -173,7 +183,7 @@ describe('/api/source-browser/sites', () => {
 
   it('restricts guests to guest source even when group=adult is passed', async () => {
     mockResolveRequestUser.mockResolvedValue(null);
-    mockGetGuestSource.mockResolvedValue(GUEST_SITE);
+    mockGetGuestSource.mockResolvedValue([GUEST_SITE]);
 
     const req = new NextRequest(
       'http://localhost/api/source-browser/sites?group=adult&includeCategories=1',

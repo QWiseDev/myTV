@@ -1,10 +1,17 @@
 'use client';
 
-import { Menu as MenuIcon, Search, SlidersHorizontal, X } from 'lucide-react';
+import {
+  History,
+  Menu as MenuIcon,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 
+import { openLoginModal } from '@/lib/login-modal';
 import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
@@ -43,6 +50,9 @@ const Header = ({
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [active, setActive] = useState(activePath);
+  // 访客点击历史/在追入口的登录引导弹窗
+  const [guestAuthHintOpen, setGuestAuthHintOpen] = useState(false);
+  const closeGuestAuthHint = useCallback(() => setGuestAuthHintOpen(false), []);
   // 首页顶部透明 header（爱奇艺式）：banner 视频从 header 底下透出
   const [heroAtTop, setHeroAtTop] = useState(true);
   const [headerHovered, setHeaderHovered] = useState(false);
@@ -198,8 +208,8 @@ const Header = ({
             </nav>
           )}
 
-          {/* 桌面端爱奇艺式搜索框（剧场模式隐藏，为横向导航让位；访客隐藏） */}
-          {effectiveLoggedIn && (
+          {/* 桌面端爱奇艺式搜索框（剧场模式隐藏，为横向导航让位；访客也开放，限访客源） */}
+          {(effectiveLoggedIn || guest) && (
             <form
               role='search'
               onSubmit={(e) => {
@@ -257,16 +267,19 @@ const Header = ({
 
           {/* 右侧功能区 */}
           <div className='ml-auto flex flex-shrink-0 items-center gap-1.5 lg:gap-2'>
-            {effectiveLoggedIn ? (
+            {effectiveLoggedIn || guest ? (
               <>
-                {/* 桌面端显示历史/在追入口和用户菜单 */}
+                {/* 桌面端显示历史/在追入口和用户菜单（访客：历史入口点击弹登录引导） */}
                 <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>
                   <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
                     {/* 爱奇艺式历史入口：hover 出历史/在追双 tab 面板 */}
-                    <HeaderHistoryPanel />
+                    <HeaderHistoryPanel
+                      guest={guest}
+                      onGuestTrigger={() => setGuestAuthHintOpen(true)}
+                    />
                   </div>
                   <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
-                    <UserMenu />
+                    <UserMenu guest={guest} />
                   </div>
                 </div>
 
@@ -292,7 +305,7 @@ const Header = ({
                 </button>
               </>
             ) : (
-              /* 访客：仅登录按钮（桌面 + 移动端） */
+              /* 登录态兜底分支：仅用户菜单 */
               <div className='rounded-md border border-[#e5e8ee] bg-[#eef0f4]/70 p-1 backdrop-blur-sm dark:border-[#3a3d44] dark:bg-[#292c33]/70'>
                 <UserMenu guest={guest} />
               </div>
@@ -333,9 +346,51 @@ const Header = ({
 
             {/* 移动端用户菜单 */}
             <div className='flex items-center gap-2 pt-2'>
-              <UserMenu />
+              <UserMenu guest={guest} />
             </div>
           </nav>
+        </div>
+      )}
+
+      {/* 访客历史/在追入口的登录引导弹窗（z-index 遵循 600+ 浮层约定） */}
+      {guestAuthHintOpen && (
+        <div
+          className='fixed inset-0 z-[600] flex items-center justify-center bg-black/60 p-4'
+          onClick={closeGuestAuthHint}
+        >
+          <div
+            className='w-full max-w-sm rounded-2xl border border-white/10 bg-[#1c1d21] p-6 text-center shadow-2xl shadow-black/50'
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className='mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#00b84d]/15'>
+              <History className='h-7 w-7 text-[#00b84d]' />
+            </div>
+            <h3 className='text-base font-semibold text-white'>
+              登录后查看完整记录
+            </h3>
+            <p className='mt-2 text-sm leading-relaxed text-white/60'>
+              登录后即可查看完整观看历史与在追内容， 并自动同步播放进度
+            </p>
+            <div className='mt-5 flex items-center justify-center gap-3'>
+              <button
+                type='button'
+                onClick={closeGuestAuthHint}
+                className='rounded-full border border-white/20 px-5 py-2 text-sm text-white/80 transition-colors hover:bg-white/10 hover:text-white'
+              >
+                暂不
+              </button>
+              <button
+                type='button'
+                onClick={() => {
+                  closeGuestAuthHint();
+                  openLoginModal();
+                }}
+                className='rounded-full bg-[#00b84d] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940]'
+              >
+                立即登录
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </header>

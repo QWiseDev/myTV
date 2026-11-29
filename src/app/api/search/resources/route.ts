@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAvailableApiSites } from '@/lib/config';
+import { getGuestSources } from '@/lib/guest-source';
 import {
   authenticateSearchRequest,
   prioritizeSearchSites,
@@ -14,8 +15,11 @@ export async function GET(request: NextRequest) {
   if ('response' in auth) return auth.response;
 
   try {
+    // 访客（未登录）仅限访客源集合；登录用户沿用原源范围
     const apiSites = await prioritizeSearchSites(
-      await getAvailableApiSites(auth.username),
+      auth.username
+        ? await getAvailableApiSites(auth.username)
+        : await getGuestSources(),
     );
     return NextResponse.json(apiSites, {
       headers: {

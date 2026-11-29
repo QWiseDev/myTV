@@ -68,12 +68,23 @@ function handleAuthFailure(
 const IMAGE_OPTIMIZER_PATH = '/_next/image';
 
 // 访客模式与外部设备对接精确放行路径：
-// - '/', '/play'：访客可访问页面
+// - '/', '/play', '/search'：访客可访问页面
+// - '/api/search'、'/api/search/suggestions'、'/api/search/ws'：访客聚合搜索（路由内限访客源+限速）；
+//   注意不可用前缀 '/api/search' 放行，会误伤 '/api/searchhistory'（登录态写接口）
+// - '/api/guest-home/rows'：访客首页聚合分类行（路由内限速）
 // - '/api/tvbox'：TVBox 客户端拉取配置（使用路由内 token / IP 白名单 / 限速校验），
 //   注意不可放行 /api/tvbox-config 与 /api/tvbox/* 诊断端点
 // - '/api/feedback'：POST 允许访客提交反馈，GET/DELETE/PATCH 由路由内 requireAdmin 严校验
-const GUEST_PAGE_PATHS = ['/', '/play'];
-const GUEST_EXACT_PATHS = [...GUEST_PAGE_PATHS, '/api/tvbox', '/api/feedback'];
+const GUEST_PAGE_PATHS = ['/', '/play', '/search'];
+const GUEST_EXACT_PATHS = [
+  ...GUEST_PAGE_PATHS,
+  '/api/tvbox',
+  '/api/feedback',
+  '/api/search',
+  '/api/search/suggestions',
+  '/api/search/ws',
+  '/api/guest-home/rows',
+];
 const GUEST_PREFIX_PATHS = [
   '/api/detail',
   '/api/source-browser/',

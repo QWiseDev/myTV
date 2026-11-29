@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { AdminConfig } from '@/lib/admin.types';
 import { getAvailableApiSites, getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
+import { getGuestSources } from '@/lib/guest-source';
 import {
   authenticateSearchRequest,
   filterSearchResults,
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest) {
 async function generateSuggestions(
   config: AdminConfig,
   query: string,
-  username: string,
+  username: string | null,
 ): Promise<
   Array<{
     text: string;
@@ -60,8 +61,9 @@ async function generateSuggestions(
 > {
   const queryLower = query.toLowerCase();
 
+  // 访客（username 为空）联想仅限访客源集合；登录用户沿用原源范围
   const apiSites = await prioritizeSearchSites(
-    await getAvailableApiSites(username),
+    username ? await getAvailableApiSites(username) : await getGuestSources(),
   );
   let realKeywords: string[] = [];
 

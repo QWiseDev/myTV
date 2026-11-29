@@ -24,8 +24,15 @@ type PanelTab = 'history' | 'favorites';
 /**
  * 爱奇艺式右上角「历史」入口：时钟图标 + hover 下拉面板。
  * 「历史」tab 为继续观看列表，「在追」tab 为收藏列表；点击图标/查看更多进 /history 页。
+ * 访客模式（guest）：图标仅作登录引导，点击触发 onGuestTrigger 弹提示，不挂载 hover 面板。
  */
-export default function HeaderHistoryPanel() {
+export default function HeaderHistoryPanel({
+  guest = false,
+  onGuestTrigger,
+}: {
+  guest?: boolean;
+  onGuestTrigger?: () => void;
+} = {}) {
   const [activeTab, setActiveTab] = useState<PanelTab>('history');
   const [open, setOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
@@ -124,22 +131,37 @@ export default function HeaderHistoryPanel() {
   return (
     <div
       className='relative'
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+      {...(guest
+        ? {}
+        : { onMouseEnter: handleMouseEnter, onMouseLeave: handleMouseLeave })}
     >
-      <Link
-        ref={triggerRef}
-        href='/history'
-        title='历史 / 在追'
-        aria-label='历史与在追'
-        aria-expanded={open}
-        className='flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
-      >
-        {/* 爱奇艺右上角「历史」时钟图标 */}
-        <History className='h-[18px] w-[18px]' />
-      </Link>
+      {guest ? (
+        <button
+          type='button'
+          onClick={() => onGuestTrigger?.()}
+          title='历史 / 在追'
+          aria-label='历史与在追'
+          className='flex h-8 w-8 cursor-pointer items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
+        >
+          {/* 爱奇艺右上角「历史」时钟图标（访客：点击弹登录引导） */}
+          <History className='h-[18px] w-[18px]' />
+        </button>
+      ) : (
+        <Link
+          ref={triggerRef}
+          href='/history'
+          title='历史 / 在追'
+          aria-label='历史与在追'
+          aria-expanded={open}
+          className='flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
+        >
+          {/* 爱奇艺右上角「历史」时钟图标 */}
+          <History className='h-[18px] w-[18px]' />
+        </Link>
+      )}
 
       {open &&
+        !guest &&
         typeof document !== 'undefined' &&
         createPortal(
           <div

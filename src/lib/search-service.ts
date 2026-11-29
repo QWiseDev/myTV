@@ -11,6 +11,7 @@ import {
   getAvailableApiSites,
 } from '@/lib/config';
 import { probeSiteSearchHealth, searchFromApi } from '@/lib/downstream';
+import { checkGuestRateLimit, getGuestSources } from '@/lib/guest-source';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
   type StrictSourceMatchContext,
@@ -59,6 +60,8 @@ export const SEARCH_SITE_SCORE_WEIGHTS = {
 
 export type SearchAuthResult =
   | { username: string; timestamp?: number }
+  /** 访客（未登录）：已通过访客限速，源范围由 resolveSearchSites 限定为访客源集合 */
+  | { username: null }
   | { response: NextResponse };
 
 /** 规范化并限长搜索词：去首尾空白并截断异常超长输入 */
@@ -71,13 +74,18 @@ export function normalizeSearchQuery(raw: string | null | undefined): string {
     : trimmed;
 }
 
-/** 统一搜索接口鉴权（合并 requireUser 与账号封禁/吊销校验） */
+/**
+ * 统一搜索接口鉴权（合并 requireUser 与账号封禁/吊销校验）：
+ * 未登录访客经访客限速后放行（username=null），源范围限定为访客源集合。
+ */
 export async function authenticateSearchRequest(
   request: NextRequest,
 ): Promise<SearchAuthResult> {
   const auth = await requireUser(request);
   if (!auth.authInfo) {
-    return { response: auth.response };
+    const rateLimited = checkGuestRateLimit(request, 'search');
+    if (rateLimited) return { response: rateLimited };
+    return { username: null };
   }
   const guardResult = await ensureUserAccessOrResponse(
     auth.authInfo.username,
@@ -230,9 +238,10 @@ export async function prioritizeSearchSites<
     .map((entry) => entry.site);
 }
 
-/** 统一解析候选源（区分成人源分组、按需排除 forSource 并按优质源打分排序） */
+/** 统一解析候选源（区分成人源分组、按需排除 forSource 并按优质源打分排序）：
+ * 访客（username 为空）仅允许访客源集合，且不参与成人源搜索 */
 export async function resolveSearchSites(params: {
-  username: string;
+  username: string | null;
   config: AdminConfig;
   group?: string | null;
   forSource?: string | null;
@@ -240,16 +249,21 @@ export async function resolveSearchSites(params: {
   const { username, config, group, forSource } = params;
   const normalizedForSource = (forSource || '').trim();
   const isAdultSource = Boolean(
+    username &&
     normalizedForSource &&
     (config.SourceConfig?.some(
       (s) => s.key === normalizedForSource && s.adult,
     ) ||
       BUILT_IN_ADULT_SOURCES.some((s) => s.key === normalizedForSource)),
   );
-  const isAdultSearch = group === 'adult' || isAdultSource;
-  const candidateSites = isAdultSearch
-    ? await getAdultApiSites(username)
-    : await getAvailableApiSites(username);
+  const isAdultSearch =
+    Boolean(username) && (group === 'adult' || isAdultSource);
+
+  const candidateSites = username
+    ? isAdultSearch
+      ? await getAdultApiSites(username)
+      : await getAvailableApiSites(username)
+    : await getGuestSources();
   const filteredSites = normalizedForSource
     ? candidateSites.filter((site) => site.key !== normalizedForSource)
     : candidateSites;

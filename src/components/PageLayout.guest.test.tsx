@@ -39,7 +39,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     clearTestCookies();
   });
 
-  it('hides SideNav, search, favorites, and user dropdown in guest mode even with stale cookie', () => {
+  it('guest mode keeps the search box (guest sources) but hides SideNav, favorites, and user dropdown', () => {
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({
         username: 'qiuwei',
@@ -56,12 +56,15 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     );
 
     expect(container.querySelector('aside')).not.toBeInTheDocument();
-    expect(screen.queryByRole('search')).not.toBeInTheDocument();
+    // 访客模式开放搜索（Header 搜索框，限访客源）
+    expect(screen.getByRole('search')).toBeInTheDocument();
     expect(screen.queryByTitle('收藏夹')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'User Menu' }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument();
+    // 历史/在追入口对访客可见（点击弹登录引导而非面板）
+    expect(screen.getByTitle('历史 / 在追')).toBeInTheDocument();
 
     const header = container.querySelector('header');
     expect(header?.className).not.toContain('md:left-44');

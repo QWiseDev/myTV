@@ -204,6 +204,40 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
   });
 
   describe('fetchSourceVideoList（列表 SWR 缓存）', () => {
+    it('解析上游 vod_time 为 updatedAt 字段供最新排序使用', async () => {
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          list: [
+            {
+              vod_id: 't-1',
+              vod_name: '带时间影片',
+              vod_pic: '',
+              vod_year: '2026',
+              vod_time: '2026-11-28 23:59:00',
+              vod_remarks: '更新至02集',
+            },
+            { vod_id: 't-2', vod_name: '无时间影片', vod_pic: '' },
+          ],
+          page: 1,
+          pagecount: 1,
+          total: 2,
+          limit: 20,
+        }),
+      });
+
+      const result = await fetchSourceVideoList(sampleSource, '57', 1);
+
+      expect(result.items).toEqual([
+        expect.objectContaining({
+          id: 't-1',
+          updatedAt: '2026-11-28 23:59:00',
+        }),
+        expect.objectContaining({ id: 't-2' }),
+      ]);
+      expect(result.items[1]).not.toHaveProperty('updatedAt');
+    });
+
     it('过期列表条目立即返回旧值并触发一次去重的后台刷新', async () => {
       hashStore.set(`${LISTS_KEY}|test-site|1|1`, {
         data: {

@@ -9,16 +9,29 @@ import {
 import { consumeRateLimit, getClientIp } from './rate-limit';
 
 /**
- * 访客模式限定源：未登录用户仅允许浏览与播放该源。
- * 默认 key 为 iqiyizyapi.com（爱奇艺），可用环境变量 GUEST_SOURCE_KEY 覆盖。
+ * 访客模式限定源集合：未登录用户仅允许浏览与播放这些源（顺序即优先级）。
+ * 默认四个精选综合源，可用环境变量 GUEST_SOURCE_KEYS（逗号分隔）覆盖。
  */
-export const GUEST_SOURCE_KEY =
-  process.env.GUEST_SOURCE_KEY || 'iqiyizyapi.com';
+export const GUEST_SOURCE_KEYS: string[] = (
+  process.env.GUEST_SOURCE_KEYS ||
+  'mtzy.me,iqiyizyapi.com,bfzy.tv,xinlangapi.com'
+)
+  .split(',')
+  .map((key) => key.trim())
+  .filter(Boolean);
 
-/** 查询访客源（须未禁用）；不存在或已禁用时返回 null */
-export async function getGuestSource(): Promise<ApiSite | null> {
+/** 查询全部可用访客源（须未禁用），按配置顺序返回 */
+export async function getGuestSources(): Promise<ApiSite[]> {
   const sites = await getAvailableApiSites();
-  return sites.find((site) => site.key === GUEST_SOURCE_KEY) || null;
+  return GUEST_SOURCE_KEYS.map((key) =>
+    sites.find((site) => site.key === key),
+  ).filter((site): site is ApiSite => Boolean(site));
+}
+
+/** 查询首个可用访客源（优先级最高者） */
+export async function getPrimaryGuestSource(): Promise<ApiSite | null> {
+  const [first] = await getGuestSources();
+  return first ?? null;
 }
 
 export interface ResolvedAllowedSource {
@@ -29,7 +42,7 @@ export interface ResolvedAllowedSource {
 /**
  * 判断请求中的 source 是否允许被该用户访问，并标明是否属于成人源（黄果模块）：
  * 登录用户走原有 getAvailableApiSites(username) 过滤，成人源对登录用户同样开放；
- * 访客仅限访客源。
+ * 访客仅限访客源集合内的源。
  */
 export async function resolveAllowedSourceForRequest(
   username: string | null,
@@ -48,10 +61,9 @@ export async function resolveAllowedSourceForRequest(
     return adultSite ? { site: adultSite, isAdult: true } : null;
   }
 
-  const guestSource = await getGuestSource();
-  return guestSource && guestSource.key === sourceKey
-    ? { site: guestSource, isAdult: false }
-    : null;
+  const guestSources = await getGuestSources();
+  const guestSite = guestSources.find((s) => s.key === sourceKey);
+  return guestSite ? { site: guestSite, isAdult: false } : null;
 }
 
 /**

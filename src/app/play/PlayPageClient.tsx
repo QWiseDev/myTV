@@ -991,7 +991,8 @@ function PlayPageClient() {
               switchingSourceKey,
               isSourceSwitching:
                 isVideoLoading && videoLoadingStage === 'sourceChanging',
-              disableSourceSwitch: !isLoggedIn,
+              // 换源对访客开放：候选源范围由 /api/search 服务端限定为访客源集合
+              disableSourceSwitch: false,
             }}
             infoProps={{
               detail,

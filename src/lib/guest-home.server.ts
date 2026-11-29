@@ -1,18 +1,55 @@
-import { getGuestSource } from '@/lib/guest-source';
+import { db } from '@/lib/db';
+import { getGuestSources } from '@/lib/guest-source';
 import {
   fetchSourceVideoList,
   readCachedSourceCategories,
 } from '@/lib/source-browser.server';
 import {
+  type GuestHomeCategoryRow,
   type GuestHomeInitialData,
-  pickDefaultSourceCategory,
+  type SourceCategoryItem,
+  type SourceSiteItem,
+  type SourceVideoItem,
+  mergeSourceVideoItemsByLatest,
+  pickGuestHomeRowCategoryGroups,
+  sortSourceVideoItemsByLatest,
 } from '@/lib/source-browser-shared';
 
 /**
  * 访客首页 SSR 预取软超时（毫秒）：
- * 超时不阻断 HTML 返回，未完成的上游请求会在后台继续填满 SWR 缓存，供客户端回退秒接。
+ * 超时不阻断 HTML 返回，聚合缓存未就绪时由客户端拉 /api/guest-home/rows 补齐。
+ * 线上同机房下聚合缓存毫秒级命中可全量直出；慢链路（跨机隧道）放宽预算换取首屏直出。
  */
-const GUEST_HOME_SSR_DEADLINE_MS = 1500;
+const GUEST_HOME_SSR_DEADLINE_MS = 3000;
+
+/** 访客首页分区行数量上限 */
+export const GUEST_HOME_ROW_COUNT = 5;
+
+/** 每个分区行展示的最新条数上限（跨源合并后） */
+export const GUEST_HOME_ROW_ITEM_LIMIT = 10;
+
+/**
+ * 分区行最小条数：第 1 页内容少于此数的分类视为空壳目录（如 CMS 源的
+ * 「电影」主分类常只剩占位条目，真实内容散落在动作片等子分类），由同组替补顶上。
+ */
+const GUEST_HOME_ROW_MIN_ITEMS = 6;
+
+/** 分区组数量在行数上限外的冗余组数（第 6 组纪录片做替补冗余） */
+const GUEST_HOME_ROW_GROUP_EXTRA = 1;
+
+/** 聚合分类行 Redis 缓存 key（db 层自动拼 cache: 前缀） */
+const GUEST_HOME_ROWS_CACHE_KEY = 'guest-home-rows';
+
+/** 聚合缓存整 key TTL（秒）：cron 每小时聚合，TTL 留足余量 */
+const GUEST_HOME_ROWS_TTL_SECONDS = 3 * 60 * 60;
+
+/** 聚合缓存软新鲜期：浏览器 Cache-Control 依据（对齐每小时 cron 周期，留 5 分钟余量） */
+const GUEST_HOME_ROWS_FRESH_MS = 55 * 60 * 1000;
+
+interface GuestHomeRowsCacheEnvelope {
+  rows: GuestHomeCategoryRow[];
+  freshUntil: number;
+}
 
 function withSoftDeadline<T>(
   promise: Promise<T>,
@@ -33,8 +70,165 @@ function withSoftDeadline<T>(
 }
 
 /**
- * 获取未登录访客首页的 SSR 预缓存首屏数据（仅命中访客限定源）。
- * 缓存命中时可直接随 HTML 直出分类和第 1 页列表，避免客户端串行等待。
+ * 并行拉取单个源内各分区组候选（每组按候选序取首个内容达标的分类作为该源行）：
+ * 主分类空壳（第 1 页内容过少）时由同组子分类替补，单候选失败自动顺延下一个。
+ * 条目按最新更新排序、标注来源后裁剪到行内条数上限；全组无达标候选则该组缺行。
+ */
+async function fetchSourceGuestHomeRows(
+  source: SourceSiteItem,
+  categories: SourceCategoryItem[],
+): Promise<GuestHomeCategoryRow[]> {
+  const groups = pickGuestHomeRowCategoryGroups(
+    categories,
+    GUEST_HOME_ROW_COUNT + GUEST_HOME_ROW_GROUP_EXTRA,
+  );
+  const allCandidates = groups.flatMap((group) => group.candidates);
+  const settled = await Promise.allSettled(
+    allCandidates.map(async (category) => {
+      const list = await fetchSourceVideoList(
+        source,
+        String(category.type_id),
+        1,
+      );
+      return sortSourceVideoItemsByLatest(list.items).map((item) => ({
+        ...item,
+        sourceKey: source.key,
+        sourceName: source.name,
+      }));
+    }),
+  );
+  const itemsByTypeId = new Map<string, SourceVideoItem[]>();
+  settled.forEach((result, index) => {
+    if (result.status !== 'fulfilled') return;
+    itemsByTypeId.set(String(allCandidates[index].type_id), result.value);
+  });
+
+  const rows: GuestHomeCategoryRow[] = [];
+  for (const group of groups) {
+    if (rows.length >= GUEST_HOME_ROW_COUNT) break;
+    const winner = group.candidates.find(
+      (candidate) =>
+        (itemsByTypeId.get(String(candidate.type_id))?.length ?? 0) >=
+        GUEST_HOME_ROW_MIN_ITEMS,
+    );
+    if (!winner) continue;
+    const typeId = String(winner.type_id);
+    const items = itemsByTypeId.get(typeId);
+    if (!items) continue;
+    rows.push({ typeId, typeName: group.typeName, items });
+  }
+  return rows;
+}
+
+/**
+ * 聚合访客首页分类行（多源跨源合并）：
+ * 逐源从分类缓存挑组拉第 1 页，同组名跨源合并去重（标题+年份，保留最新条目）
+ * 并写入 Redis 聚合缓存。cron 每小时调用，也可由前台缓存 miss 时现场触发。
+ */
+export async function aggregateGuestHomeRows(): Promise<
+  GuestHomeCategoryRow[]
+> {
+  const sources = await getGuestSources();
+  const usable = sources.filter((s) => s.api?.trim());
+  if (usable.length === 0) return [];
+
+  const sourceItems: SourceSiteItem[] = usable.map((s) => ({
+    key: s.key,
+    name: s.name,
+    api: s.api,
+  }));
+  const categorySets = await Promise.all(
+    usable.map((s) =>
+      readCachedSourceCategories(s)
+        .then((res) => res.categories)
+        .catch(() => [] as SourceCategoryItem[]),
+    ),
+  );
+
+  const perSourceRows = await Promise.all(
+    usable.map((s, i) =>
+      categorySets[i].length > 0
+        ? fetchSourceGuestHomeRows(sourceItems[i], categorySets[i])
+        : Promise.resolve([] as GuestHomeCategoryRow[]),
+    ),
+  );
+
+  // 按组名跨源合并：同组条目混合来源，去重后保留最新
+  const rowsByTypeName = new Map<string, GuestHomeCategoryRow>();
+  for (const rows of perSourceRows) {
+    for (const row of rows) {
+      const existing = rowsByTypeName.get(row.typeName);
+      if (!existing) {
+        rowsByTypeName.set(row.typeName, { ...row, items: [...row.items] });
+        continue;
+      }
+      existing.items = mergeSourceVideoItemsByLatest(
+        [existing.items, row.items],
+        GUEST_HOME_ROW_ITEM_LIMIT,
+      );
+    }
+  }
+  const merged = Array.from(rowsByTypeName.values()).slice(
+    0,
+    GUEST_HOME_ROW_COUNT,
+  );
+
+  try {
+    const envelope: GuestHomeRowsCacheEnvelope = {
+      rows: merged,
+      freshUntil: Date.now() + GUEST_HOME_ROWS_FRESH_MS,
+    };
+    await db.setCache(
+      GUEST_HOME_ROWS_CACHE_KEY,
+      envelope,
+      GUEST_HOME_ROWS_TTL_SECONDS,
+    );
+  } catch {
+    // 缓存写失败不阻塞返回，下次聚合重试
+  }
+  return merged;
+}
+
+/** 纯读聚合缓存（绝不回源聚合）；未命中返回 null */
+export async function readCachedGuestHomeRows(): Promise<{
+  rows: GuestHomeCategoryRow[];
+  freshUntil: number;
+} | null> {
+  try {
+    const raw = await db.getCache(GUEST_HOME_ROWS_CACHE_KEY);
+    if (!raw || typeof raw !== 'object') return null;
+    const envelope = raw as GuestHomeRowsCacheEnvelope;
+    if (!Array.isArray(envelope.rows)) return null;
+    return { rows: envelope.rows, freshUntil: envelope.freshUntil || 0 };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 供前台 API 使用：优先读聚合缓存；miss 时现场聚合并回写（走各源 SWR 列表缓存，可控耗时）。
+ */
+export async function getGuestHomeAggregatedRows(): Promise<{
+  rows: GuestHomeCategoryRow[];
+  freshUntil: number;
+}> {
+  const cached = await readCachedGuestHomeRows();
+  if (cached && cached.rows.length > 0) return cached;
+  try {
+    const rows = await aggregateGuestHomeRows();
+    return {
+      rows,
+      freshUntil: rows.length > 0 ? Date.now() + GUEST_HOME_ROWS_FRESH_MS : 0,
+    };
+  } catch {
+    return { rows: [], freshUntil: 0 };
+  }
+}
+
+/**
+ * 获取未登录访客首页的 SSR 预取数据（多访客源聚合）。
+ * 聚合缓存命中时随 HTML 直出全部分类行；未就绪时 rows 缺省，客户端拉
+ * /api/guest-home/rows 补齐。
  */
 export async function getServerInitialGuestHomeData(): Promise<
   GuestHomeInitialData | undefined
@@ -43,61 +237,27 @@ export async function getServerInitialGuestHomeData(): Promise<
   const remainingMs = () => Math.max(0, deadlineAt - Date.now());
 
   try {
-    const guestSource = await withSoftDeadline(
-      getGuestSource().catch(() => null),
-      remainingMs(),
-      null,
-    );
-    if (!guestSource || !guestSource.api?.trim()) {
-      return undefined;
-    }
-
-    const categories = await withSoftDeadline(
-      readCachedSourceCategories(guestSource)
-        .then((res) => res.categories)
-        .catch(() => []),
+    const guestSources = await withSoftDeadline(
+      getGuestSources().catch(() => []),
       remainingMs(),
       [],
     );
-
-    const source = {
-      key: guestSource.key,
-      name: guestSource.name,
-      api: guestSource.api,
-    };
-
-    if (categories.length === 0) {
-      return {
-        source,
-        categories: [],
-        initialCategory: '',
-      };
+    const sources = guestSources
+      .filter((s) => s.api?.trim())
+      .map((s) => ({ key: s.key, name: s.name, api: s.api }));
+    if (sources.length === 0) {
+      return undefined;
     }
 
-    const defaultCategory = pickDefaultSourceCategory(categories, false);
-    const initialCategory = defaultCategory ? defaultCategory.type_id : '';
-    if (initialCategory === '' || remainingMs() === 0) {
-      return {
-        source,
-        categories,
-        initialCategory,
-      };
-    }
-
-    const initialList = await withSoftDeadline(
-      fetchSourceVideoList(guestSource, String(initialCategory), 1).catch(
-        () => undefined,
-      ),
+    const cached = await withSoftDeadline(
+      readCachedGuestHomeRows(),
       remainingMs(),
-      undefined,
+      null,
     );
-
-    return {
-      source,
-      categories,
-      initialCategory,
-      ...(initialList ? { initialList } : {}),
-    };
+    if (!cached || cached.rows.length === 0) {
+      return { sources };
+    }
+    return { sources, categoryRows: cached.rows };
   } catch {
     return undefined;
   }

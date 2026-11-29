@@ -11,7 +11,8 @@ import {
 import { fetchDecodedConfigSubscription } from '@/lib/config-subscription';
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { db } from '@/lib/db';
-import { getGuestSource } from '@/lib/guest-source';
+import { aggregateGuestHomeRows } from '@/lib/guest-home.server';
+import { getGuestSources } from '@/lib/guest-source';
 import { refreshEnabledLiveChannels } from '@/lib/live';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
@@ -44,8 +45,8 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // 手动触发单个任务：?only=source-probe 只跑片源库能力核验（跳过其它维护任务）；
-  // 可选 &force=1 忽略连续失败后的 24 小时冷却期，强制重测全部源
+  // 手动触发单个任务：?only=source-probe 只跑片源库能力核验；?only=guest-home-rows
+  // 只跑访客首页聚合分类行；可选 &force=1 忽略连续失败后的 24 小时冷却期，强制重测全部源
   const only = request.nextUrl.searchParams.get('only');
   if (only === 'source-probe') {
     const ignoreCooldown = request.nextUrl.searchParams.get('force') === '1';
@@ -63,6 +64,30 @@ export async function GET(request: NextRequest) {
         {
           success: false,
           task: 'source-probe',
+          error: error instanceof Error ? error.message : 'Unknown error',
+          timestamp: new Date().toISOString(),
+        },
+        { status: 500 },
+      );
+    } finally {
+      isRunning = false;
+    }
+  }
+  if (only === 'guest-home-rows') {
+    try {
+      isRunning = true;
+      const rows = await aggregateGuestHomeRows();
+      return NextResponse.json({
+        success: true,
+        task: 'guest-home-rows',
+        rowCount: rows.length,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      return NextResponse.json(
+        {
+          success: false,
+          task: 'guest-home-rows',
           error: error instanceof Error ? error.message : 'Unknown error',
           timestamp: new Date().toISOString(),
         },
@@ -114,8 +139,8 @@ async function cronJob() {
     console.error('❌ 配置刷新失败:', err);
   }
 
-  // 先跑能力核验生产最新分类缓存，再预热首屏列表（复用刚写入的分类缓存，避免重复回源）；
-  // 与直播频道测速并行，互不阻塞
+  // 先跑能力核验生产最新分类缓存，再预热首屏列表（复用刚写入的分类缓存，避免重复回源），
+  // 最后聚合访客首页分类行（复用分类与列表缓存）；与直播频道测速并行，互不阻塞
   await Promise.allSettled([
     (async () => {
       try {
@@ -127,6 +152,12 @@ async function cronJob() {
         await warmSourceBrowserCache();
       } catch (err) {
         console.error('❌ 片源库缓存预热失败:', err);
+      }
+      try {
+        await aggregateGuestHomeRows();
+        console.log('✅ 访客首页聚合分类行已刷新');
+      } catch (err) {
+        console.error('❌ 访客首页聚合分类行失败:', err);
       }
     })(),
     refreshAllLiveChannels().catch((err) => {
@@ -140,17 +171,17 @@ async function cronJob() {
 }
 
 async function warmSourceBrowserCache() {
-  const [adultSites, guestSource] = await Promise.all([
+  const [adultSites, guestSources] = await Promise.all([
     getAdultApiSites(),
-    getGuestSource(),
+    getGuestSources(),
   ]);
   const targets: SourceWarmTarget[] = adultSites.map((source) => ({
     source,
     isAdult: true,
   }));
-  if (guestSource) {
+  for (const source of guestSources) {
     targets.push({
-      source: guestSource,
+      source,
       isAdult: false,
       maxWarmCategories: 4,
     });
@@ -179,11 +210,11 @@ async function runSourceCapabilityProbe(options: {
     return;
   }
 
-  // 所有源：片源库主模块 + 黄果模块 + 访客源（按键去重）
-  const [mainSites, adultSites, guestSource] = await Promise.all([
+  // 所有源：片源库主模块 + 黄果模块 + 访客源集合（按键去重）
+  const [mainSites, adultSites, guestSources] = await Promise.all([
     getAvailableApiSites(),
     getAdultApiSites(),
-    getGuestSource(),
+    getGuestSources(),
   ]);
   const targets: SourceWarmTarget[] = mainSites.map((source) => ({
     source,
@@ -191,8 +222,8 @@ async function runSourceCapabilityProbe(options: {
   for (const source of adultSites) {
     targets.push({ source, isAdult: true });
   }
-  if (guestSource) {
-    targets.push({ source: guestSource });
+  for (const source of guestSources) {
+    targets.push({ source });
   }
   await probeSourceCapabilities(targets, {
     ignoreCooldown: options.ignoreCooldown,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
+import { getGuestSources } from '@/lib/guest-source';
 import {
   authenticateSearchRequest,
   executeSingleSiteSearch,
@@ -34,7 +35,8 @@ export async function GET(request: NextRequest) {
   try {
     const [config, apiSites] = await Promise.all([
       getConfig(),
-      getAvailableApiSites(auth.username),
+      // 访客（未登录）仅限访客源集合；登录用户沿用原源范围
+      auth.username ? getAvailableApiSites(auth.username) : getGuestSources(),
     ]);
 
     const targetSite = apiSites.find((site) => site.key === resourceId);

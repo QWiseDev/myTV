@@ -1,0 +1,34 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+import { resolveRequestUser } from '@/lib/auth';
+import { getGuestHomeAggregatedRows } from '@/lib/guest-home.server';
+import { checkGuestRateLimit } from '@/lib/guest-source';
+import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
+
+export const runtime = 'nodejs';
+
+/**
+ * 访客首页聚合分类行：优先命中 cron 生产的 Redis 聚合缓存（毫秒级），
+ * miss 时现场聚合（复用各源 SWR 列表缓存）并回写。多源条目已跨源去重并标注来源。
+ */
+export async function GET(request: NextRequest) {
+  try {
+    const user = await resolveRequestUser(request);
+    if (!user) {
+      const rateLimited = checkGuestRateLimit(request, 'guest-home');
+      if (rateLimited) return rateLimited;
+    }
+
+    const { rows, freshUntil } = await getGuestHomeAggregatedRows();
+    const cacheControl = computeBrowserCacheControl(
+      freshUntil,
+      user ? 'private' : 'public',
+    );
+    return NextResponse.json(
+      { categoryRows: rows },
+      { headers: { 'Cache-Control': cacheControl } },
+    );
+  } catch {
+    return NextResponse.json({ error: '获取聚合内容失败' }, { status: 500 });
+  }
+}

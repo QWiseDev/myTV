@@ -6,12 +6,14 @@ import {
   getAdultApiSites,
   getAvailableApiSites,
 } from '@/lib/config';
-import { checkGuestRateLimit, getGuestSource } from '@/lib/guest-source';
+import { getGuestHomeAggregatedRows } from '@/lib/guest-home.server';
+import { checkGuestRateLimit, getGuestSources } from '@/lib/guest-source';
 import {
   fetchSourceVideoList,
   readAllCachedSourceCategories,
 } from '@/lib/source-browser.server';
 import {
+  type GuestHomeCategoryRow,
   type SourceCategoryItem,
   type SourceSiteItem,
   type SourceVideoListResult,
@@ -26,6 +28,7 @@ async function buildSitesPayload(options: {
   isAdultModule: boolean;
   includeCategories: boolean;
   includeList: boolean;
+  includeCategoryRows?: boolean;
 }) {
   const validSites = options.availableSites.filter((s) =>
     Boolean(s.api?.trim()),
@@ -67,6 +70,8 @@ async function buildSitesPayload(options: {
   let initialCategories: SourceCategoryItem[] | undefined;
   let initialCategory: string | number | undefined;
   let initialList: SourceVideoListResult | undefined;
+  let categoryRows: GuestHomeCategoryRow[] | undefined;
+  let categoryRowsFreshUntil = 0;
 
   if (options.includeCategories && firstSite) {
     // 首个源的探测结果可直接复用，避免同源重复回上游
@@ -94,12 +99,24 @@ async function buildSitesPayload(options: {
     }
   }
 
+  // 访客首页聚合分区行：多源组内挑选 + 跨源合并去重，命中 Redis 聚合缓存时毫秒级返回
+  if (options.includeCategoryRows) {
+    const aggregated = await getGuestHomeAggregatedRows();
+    if (aggregated.rows.length > 0) {
+      categoryRows = aggregated.rows;
+      categoryRowsFreshUntil = aggregated.freshUntil;
+    }
+  }
+
   // 浏览器缓存头：取所有可用源缓存中最早的下次刷新时间 - 1 分钟，
   // 源清单在窗口内不再重复请求服务器
   const freshUntils = probes
     .filter((p) => p.categories.length > 0)
     .map((p) => p.freshUntil)
     .filter((v) => v > 0);
+  if (categoryRowsFreshUntil > 0) {
+    freshUntils.push(categoryRowsFreshUntil);
+  }
   const minFreshUntil = freshUntils.length ? Math.min(...freshUntils) : 0;
 
   return {
@@ -108,6 +125,7 @@ async function buildSitesPayload(options: {
       ...(initialCategories ? { initialCategories } : {}),
       ...(initialCategory !== undefined ? { initialCategory } : {}),
       ...(initialList ? { initialList } : {}),
+      ...(categoryRows && categoryRows.length > 0 ? { categoryRows } : {}),
     },
     minFreshUntil,
   };
@@ -119,19 +137,22 @@ export async function GET(request: NextRequest) {
     const includeCategories =
       request.nextUrl.searchParams.get('includeCategories') === '1';
     const includeList = request.nextUrl.searchParams.get('includeList') === '1';
+    const includeCategoryRows =
+      request.nextUrl.searchParams.get('includeCategoryRows') === '1';
     const user = await resolveRequestUser(request);
 
     if (!user) {
-      // 访客：仅返回访客源，缺失时返回空列表
+      // 访客：仅返回访客源集合，缺失时返回空列表
       const rateLimited = checkGuestRateLimit(request, 'sites');
       if (rateLimited) return rateLimited;
 
-      const guestSource = await getGuestSource();
+      const guestSources = await getGuestSources();
       const { payload, minFreshUntil } = await buildSitesPayload({
-        availableSites: guestSource ? [guestSource] : [],
+        availableSites: guestSources,
         isAdultModule: false,
         includeCategories,
         includeList,
+        includeCategoryRows,
       });
       const cacheControl = computeBrowserCacheControl(minFreshUntil, 'public');
       return NextResponse.json(payload, {
@@ -151,6 +172,7 @@ export async function GET(request: NextRequest) {
       isAdultModule,
       includeCategories,
       includeList,
+      includeCategoryRows,
     });
     const cacheControl = computeBrowserCacheControl(minFreshUntil, 'private');
     return NextResponse.json(payload, {

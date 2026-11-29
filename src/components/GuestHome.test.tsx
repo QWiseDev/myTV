@@ -1,10 +1,4 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
 const mockPush = jest.fn();
@@ -28,163 +22,146 @@ jest.mock('@/components/PageLayout', () => ({
   ),
 }));
 
-describe('GuestHome SSR initialData & caching', () => {
+describe('GuestHome 多源聚合分区', () => {
   const originalFetch = global.fetch;
-  const originalIntersectionObserver = global.IntersectionObserver;
 
   beforeEach(() => {
     mockPush.mockReset();
-    global.IntersectionObserver = jest.fn(() => ({
-      observe: jest.fn(),
-      disconnect: jest.fn(),
-      unobserve: jest.fn(),
-    })) as unknown as typeof IntersectionObserver;
   });
 
   afterEach(() => {
     global.fetch = originalFetch;
-    global.IntersectionObserver = originalIntersectionObserver;
     document.cookie =
       'user_auth=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
     document.cookie = 'auth=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
     jest.restoreAllMocks();
   });
 
-  it('renders SSR initialData immediately with zero mount fetch and reuses category cache', async () => {
-    const fetchMock = jest.fn(async (url: string) => {
-      if (url.includes('type_id=2')) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              {
-                id: 'tv1',
-                title: '剧集条目',
-                poster: '',
-                year: '2026',
-                type_name: '连续剧',
-                remarks: '更新至02集',
-              },
-            ],
-            meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-          }),
-        };
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
+  const row = (
+    typeName: string,
+    overrides?: Partial<Record<string, unknown>>,
+  ) => ({
+    typeId: '1',
+    typeName,
+    items: [
+      {
+        id: 'm1',
+        title: `${typeName}聚合影片`,
+        poster: '',
+        year: '2026',
+        type_name: typeName,
+        remarks: 'HD',
+        sourceKey: 'mtzy.me',
+        sourceName: '奶茶',
+      },
+    ],
+    ...overrides,
+  });
+
+  it('SSR 直出聚合分类行且零额外请求，来源角标可见', async () => {
+    const fetchMock = jest.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
     render(
       <GuestHome
         initialData={{
-          source: {
-            key: 'iqiyizyapi.com',
-            name: '爱奇艺',
-            api: 'https://iqiyizyapi.com/api.php/provide/vod/',
-          },
-          categories: [
-            { type_id: 1, type_name: '电影' },
-            { type_id: 2, type_name: '连续剧' },
+          sources: [
+            {
+              key: 'mtzy.me',
+              name: '奶茶',
+              api: 'https://mtzy.me/api.php/provide/vod/',
+            },
+            {
+              key: 'iqiyizyapi.com',
+              name: '爱奇艺',
+              api: 'https://iqiyizyapi.com/api.php/provide/vod/',
+            },
           ],
-          initialCategory: 1,
-          initialList: {
-            items: [
-              {
-                id: 'm1',
-                title: 'SSR预热电影',
-                poster: '',
-                year: '2026',
-                type_name: '电影',
-                remarks: 'HD',
-              },
-            ],
-            meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-          },
+          categoryRows: [row('电影'), row('连续剧')],
         }}
       />,
     );
 
-    expect(screen.getByText('SSR预热电影')).toBeInTheDocument();
+    expect(screen.getByText('电影聚合影片')).toBeInTheDocument();
+    expect(screen.getByText('连续剧聚合影片')).toBeInTheDocument();
+    // 跨源来源角标
+    expect(screen.getAllByText('奶茶')).toHaveLength(2);
+    // SSR 直出后不再请求聚合接口
     expect(fetchMock).not.toHaveBeenCalled();
-
-    // 切换到「连续剧」触发一次 /list?type_id=2
-    fireEvent.click(screen.getByRole('button', { name: '连续剧' }));
-    expect(await screen.findByText('剧集条目')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    // 切回「电影」命中页内缓存，不再发请求
-    fireEvent.click(screen.getByRole('button', { name: '电影' }));
-    await waitFor(() => {
-      expect(screen.getByText('SSR预热电影')).toBeInTheDocument();
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to bundled sites?includeCategories=1&includeList=1 when initialData is omitted', async () => {
+  it('无 initialData 时补拉 /api/guest-home/rows 一次', async () => {
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        sources: [
+        categoryRows: [
           {
-            key: 'iqiyizyapi.com',
-            name: '爱奇艺',
-            api: 'https://iqiyizyapi.com/api.php/provide/vod/',
+            typeId: '1',
+            typeName: '综艺',
+            items: [
+              {
+                id: 'v1',
+                title: '补拉聚合综艺',
+                poster: '',
+                year: '2026',
+                type_name: '综艺',
+                remarks: '第3期',
+                sourceKey: 'bfzy.tv',
+                sourceName: '暴风',
+              },
+            ],
           },
         ],
-        initialCategories: [{ type_id: 1, type_name: '电影' }],
-        initialCategory: 1,
-        initialList: {
-          items: [
-            {
-              id: 'm2',
-              title: '兜底合并返回电影',
-              poster: '',
-              year: '2026',
-              type_name: '电影',
-              remarks: 'HD',
-            },
-          ],
-          meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-        },
       }),
     });
-    global.fetch = fetchMock;
+    global.fetch = fetchMock as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
     render(<GuestHome />);
 
-    expect(await screen.findByText('兜底合并返回电影')).toBeInTheDocument();
+    expect(await screen.findByText('补拉聚合综艺')).toBeInTheDocument();
+    expect(screen.getByText('暴风')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toBe(
-      '/api/source-browser/sites?includeCategories=1&includeList=1',
-    );
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/guest-home/rows');
   });
 
-  it('forces guest layout and clears residual auth cookies on mount', async () => {
+  it('补拉接口失败时显示内容准备中提示', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ categoryRows: [] }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const GuestHome = (await import('./GuestHome')).default;
+    render(<GuestHome />);
+
+    expect(
+      await screen.findByText('内容准备中，请稍后刷新重试'),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('强制访客布局并在挂载时清理残留登录 cookie', async () => {
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({ username: 'qiuwei', role: 'owner' }),
     )}; path=/`;
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ sources: [] }),
+      json: async () => ({ categoryRows: [] }),
     }) as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
     render(
       <GuestHome
         initialData={{
-          source: {
-            key: 'iqiyizyapi.com',
-            name: '爱奇艺',
-            api: 'https://iqiyizyapi.com/api.php/provide/vod/',
-          },
-          categories: [{ type_id: 1, type_name: '电影' }],
-          initialCategory: 1,
-          initialList: {
-            items: [],
-            meta: { page: 1, pagecount: 1, total: 0, limit: 20 },
-          },
+          sources: [
+            {
+              key: 'iqiyizyapi.com',
+              name: '爱奇艺',
+              api: 'https://iqiyizyapi.com/api.php/provide/vod/',
+            },
+          ],
         }}
       />,
     );
@@ -198,69 +175,32 @@ describe('GuestHome SSR initialData & caching', () => {
     });
   });
 
-  it('supports numeric type_id 0 and preserves existing items when loading next page fails', async () => {
-    const observerHolder: {
-      cb: ((entries: IntersectionObserverEntry[]) => void) | null;
-    } = { cb: null };
-    global.IntersectionObserver = jest.fn((cb) => {
-      observerHolder.cb = cb;
-      return {
-        observe: jest.fn(),
-        disconnect: jest.fn(),
-        unobserve: jest.fn(),
-      };
-    }) as unknown as typeof IntersectionObserver;
-
-    const fetchMock = jest.fn(async (url: string) => {
-      if (url.includes('type_id=0&page=1')) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              {
-                id: 'z1',
-                title: '零分类影片',
-                poster: '',
-                year: '2026',
-                type_name: '全部',
-              },
-            ],
-            meta: { page: 1, pagecount: 2, total: 2, limit: 20 },
-          }),
-        };
-      }
-      if (url.includes('type_id=0&page=2')) {
-        return { ok: false };
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
+  it('点击聚合条目按来源源 key 跳转播放页', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ categoryRows: [] }),
+    }) as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
     render(
       <GuestHome
         initialData={{
-          source: {
-            key: 'iqiyizyapi.com',
-            name: '爱奇艺',
-            api: 'https://iqiyizyapi.com/api.php/provide/vod/',
-          },
-          categories: [{ type_id: 0, type_name: '全部' }],
-          initialCategory: 0,
+          sources: [
+            {
+              key: 'mtzy.me',
+              name: '奶茶',
+              api: 'https://mtzy.me/api.php/provide/vod/',
+            },
+          ],
+          categoryRows: [row('短剧')],
         }}
       />,
     );
 
-    expect(await screen.findByText('零分类影片')).toBeInTheDocument();
-
-    // 触发第二页加载失败：应保留第一页条目并给出重试按钮
-    await act(async () => {
-      observerHolder.cb?.([
-        { isIntersecting: true } as IntersectionObserverEntry,
-      ]);
-    });
-
-    expect(await screen.findByText(/点击重试/)).toBeInTheDocument();
-    expect(screen.getByText('零分类影片')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('短剧聚合影片'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    const pushedUrl = decodeURIComponent(String(mockPush.mock.calls[0][0]));
+    expect(pushedUrl).toContain('/play?source=mtzy.me&id=m1');
+    expect(pushedUrl).toContain('title=短剧聚合影片');
   });
 });

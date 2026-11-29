@@ -14,6 +14,7 @@ import {
 } from '@/lib/db.client';
 import { safeJsonParse } from '@/lib/safe-storage';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
+import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { usePrefetchPlayRoute } from '@/hooks/usePrefetchPlayRoute';
 import { useSearchPageAnalytics } from '@/hooks/useSearchPageAnalytics';
 
@@ -359,8 +360,11 @@ function SearchPageClient() {
   // 当前搜索词：搜索框内容优先，其次 URL q 参数（各结果区组件共用）
   const currentQuery = searchQuery.trim() || searchParams?.get('q');
 
+  // 访客（未登录）也可用完整搜索页（服务端已限访客源），隐藏侧栏导航 chrome
+  const isLoggedIn = useIsLoggedIn();
+
   return (
-    <PageLayout activePath='/search'>
+    <PageLayout activePath='/search' guest={!isLoggedIn}>
       <div className='mx-auto mb-10 max-w-7xl overflow-visible px-4 py-4 sm:px-8 md:py-6'>
         {/* 移动端搜索条（桌面端复用页头搜索框，爱奇艺式） */}
         <div className='mb-5 md:hidden'>
