@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  ChevronDown,
-  Menu as MenuIcon,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { ChevronDown, Search, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -48,7 +42,6 @@ const Header = ({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [active, setActive] = useState(activePath);
@@ -96,10 +89,7 @@ const Header = ({
   }, [isHeroHeaderCandidate]);
 
   const heroHeaderTransparent =
-    isHeroHeaderCandidate &&
-    heroAtTop &&
-    !isSearchPanelOpen &&
-    !isMobileMenuOpen;
+    isHeroHeaderCandidate && heroAtTop && !isSearchPanelOpen;
 
   // 优先使用传入的 activePath，否则使用当前完整路径（含 query）
   useEffect(() => {
@@ -124,7 +114,6 @@ const Header = ({
 
   const handleSearchClick = useCallback(() => {
     router.push('/search');
-    setIsMobileMenuOpen(false);
   }, [router]);
 
   const handleNavLinkClick = (
@@ -136,14 +125,12 @@ const Header = ({
       e.preventDefault();
       e.stopPropagation();
       saveProgressAndNavigate(href);
-      setIsMobileMenuOpen(false);
       return;
     }
 
     if (onClick) {
       e.preventDefault();
       onClick();
-      setIsMobileMenuOpen(false);
     }
   };
 
@@ -327,7 +314,7 @@ const Header = ({
           <div className='ml-auto flex flex-shrink-0 items-center gap-1.5 lg:gap-2'>
             {effectiveLoggedIn ? (
               <>
-                {/* 桌面端显示历史/在追入口和用户菜单 */}
+                {/* 桌面端历史/在追入口（移动端不展示，导航走底部栏） */}
                 <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>
                   <div>
                     {/* 爱奇艺式历史入口：hover 出历史/在追双 tab 面板 */}
@@ -341,9 +328,6 @@ const Header = ({
                       }
                       showLabel={theater}
                     />
-                  </div>
-                  <div>
-                    <UserMenu />
                   </div>
                 </div>
 
@@ -364,25 +348,10 @@ const Header = ({
                   <Search className='h-4 w-4' />
                 </button>
 
-                {/* 移动端汉堡菜单（登录态） */}
-                <button
-                  onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                  className={
-                    theater
-                      ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
-                      : `p-2 text-[#5c626c] transition-colors hover:text-[#111214] md:hidden ${
-                          heroHeaderTransparent
-                            ? 'dark:text-white/75 dark:hover:text-white'
-                            : 'dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc]'
-                        }`
-                  }
-                >
-                  {isMobileMenuOpen ? (
-                    <X className='h-4 w-4 transition-transform duration-300 rotate-90' />
-                  ) : (
-                    <MenuIcon className='h-4 w-4 transition-transform duration-300' />
-                  )}
-                </button>
+                {/* 用户菜单：PC/移动统一右上角头像入口（移动端不再设汉堡下拉，导航走底部栏） */}
+                <div>
+                  <UserMenu />
+                </div>
               </>
             ) : (
               /* 访客（桌面 + 移动端统一单份 DOM）：移动端搜索 + 本地历史入口 + 登录按钮 */
@@ -423,44 +392,6 @@ const Header = ({
           </div>
         </div>
       </div>
-
-      {/* 移动端菜单下拉 */}
-      {isMobileMenuOpen && effectiveLoggedIn && (
-        <div
-          className='absolute left-0 right-0 top-full bg-[#ffffff]/96 shadow-sm backdrop-blur-xl dark:bg-[#111214]/96 md:hidden'
-          style={{
-            backdropFilter: 'blur(20px)',
-            WebkitBackdropFilter: 'blur(20px)',
-          }}
-        >
-          <nav className='space-y-1 px-4 py-2'>
-            {menuItems.map((item) => {
-              const isActive = isNavActive(active, item.href);
-              const Icon = item.icon;
-
-              return (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  onClick={(e) =>
-                    handleNavLinkClick(e, item.href, item.onClick)
-                  }
-                  data-active={isActive}
-                  className='group flex items-center gap-3 rounded-md px-3 py-2 text-sm text-[#2c2c2c] transition-all duration-200 hover:bg-[#eef0f4] data-[active=true]:bg-[#e6f9ef] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#292c33] dark:data-[active=true]:bg-[#172e25] dark:data-[active=true]:text-[#57e07a]'
-                >
-                  <Icon className='h-4 w-4 text-[#5c626c] group-hover:text-[#009940] data-[active=true]:text-[#009940] dark:text-[#9aa0ab] dark:group-hover:text-[#57e07a] dark:data-[active=true]:text-[#57e07a]' />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-
-            {/* 移动端用户菜单 */}
-            <div className='flex items-center gap-2 pt-2'>
-              <UserMenu guest={guest} />
-            </div>
-          </nav>
-        </div>
-      )}
     </header>
   );
 };
