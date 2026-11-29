@@ -50,9 +50,25 @@ export function fixControlSelectorInteraction(): Cleanup {
   style.id = styleId;
   style.textContent = `
     /* 1) 面板从 .art-bottom 内部向上溢出，而它有 overflow:hidden，
-       会让面板可见却无法命中——解除裁剪，同时不改变底部栏布局。 */
-    .art-video-player .art-bottom {
+       会让面板可见却无法命中——仅在底栏可见且未锁屏时解除裁剪，避免隐藏态 translateY 溢出播放器底边。 */
+    .art-video-player.art-control-show:not(.art-lock) .art-bottom,
+    .art-video-player.art-hover:not(.art-lock) .art-bottom {
       overflow: visible !important;
+    }
+
+    /* 底栏自动隐藏或锁屏时彻底禁用整行控制栏与选择器面板，防止透明底栏下误触切画质/倍速 */
+    .art-video-player:not(.art-control-show):not(.art-hover) .art-controls,
+    .art-video-player:not(.art-control-show):not(.art-hover) .art-controls *,
+    .art-video-player.art-lock .art-controls,
+    .art-video-player.art-lock .art-controls * {
+      pointer-events: none !important;
+    }
+
+    .art-video-player:not(.art-control-show):not(.art-hover) .art-selector-list,
+    .art-video-player.art-lock .art-selector-list {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
     }
 
     /* 2) 层叠：进度条 .art-progress 自带 z-index:1000，
@@ -346,13 +362,15 @@ export function fixDanmakuProgressConflict(
           z-index: 1000 !important;
         }
 
-        /* 拖拽进度条期间彻底屏蔽弹幕配置面板与音量面板，避免误触 */
+        /* 拖拽进度条期间彻底屏蔽弹幕配置面板、音量面板与画质/倍速选择面板，避免误触 */
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel,
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel *,
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel,
         .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel *,
         .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel,
-        .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel * {
+        .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel *,
+        .art-video-player[data-dragging='true'] .art-control-selector .art-selector-list,
+        .art-video-player[data-dragging='true'] .art-control-selector .art-selector-list * {
           opacity: 0 !important;
           pointer-events: none !important;
           visibility: hidden !important;

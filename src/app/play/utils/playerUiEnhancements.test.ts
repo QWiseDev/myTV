@@ -1,5 +1,6 @@
 import {
   applyAllUiEnhancements,
+  fixControlSelectorInteraction,
   fixDanmakuProgressConflict,
   optimizeDanmukuControlsCSS,
 } from './playerUiEnhancements';
@@ -31,7 +32,9 @@ describe('playerUiEnhancements', () => {
     jest.useRealTimers();
     document.body.innerHTML = '';
     document.head
-      .querySelectorAll('#danmaku-drag-fix, #danmuku-controls-optimize')
+      .querySelectorAll(
+        '#danmaku-drag-fix, #danmuku-controls-optimize, #art-selector-interaction-fix',
+      )
       .forEach((node) => node.remove());
     jest.restoreAllMocks();
   });
@@ -115,8 +118,30 @@ describe('playerUiEnhancements', () => {
     expect(css).not.toContain('.apd-config-panel .apd-mode');
     expect(css).not.toContain('.apd-config-panel .apd-slider');
     expect(css).toContain('.art-control-volume .art-volume-panel');
+    expect(css).toContain('.art-control-selector .art-selector-list');
 
     cleanup();
+  });
+
+  test('fixControlSelectorInteraction only enables overflow:visible when controls are shown and disables hidden controls', () => {
+    const cleanup = fixControlSelectorInteraction();
+    const style = document.getElementById('art-selector-interaction-fix');
+    const css = style?.textContent || '';
+
+    expect(style).not.toBeNull();
+    expect(css).toContain(
+      '.art-video-player.art-control-show:not(.art-lock) .art-bottom',
+    );
+    expect(css).not.toMatch(/\.art-video-player\s+\.art-bottom\s*\{/);
+    expect(css).toContain(
+      '.art-video-player:not(.art-control-show):not(.art-hover) .art-controls',
+    );
+    expect(css).toContain(
+      '.art-video-player:not(.art-control-show):not(.art-hover) .art-selector-list',
+    );
+
+    cleanup();
+    expect(document.getElementById('art-selector-interaction-fix')).toBeNull();
   });
 
   test('returns a single cleanup function for all UI enhancements', () => {
