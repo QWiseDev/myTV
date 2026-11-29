@@ -1,22 +1,17 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 'use client';
 
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  Loader2,
-  Maximize2,
-  Minimize2,
+  Maximize,
+  Minimize,
+  Pause,
   Play,
-  RotateCw,
+  RefreshCw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+import PageLayout from '@/components/PageLayout';
 
 interface VideoItem {
   id: string;
@@ -30,10 +25,7 @@ interface Category {
   apiUrl: string;
 }
 
-const createVideoId = () =>
-  `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-// 栏目配置
+// 栏目配置（api.yujn.cn 随机视频源，经 /api/shortvideo/fetch 服务端代理解析真实地址）
 const CATEGORIES: Category[] = [
   {
     id: 'featured',
@@ -73,7 +65,7 @@ const CATEGORIES: Category[] = [
   {
     id: 'sweet',
     name: '甜妹',
-    apiUrl: 'http://api.yujn.cn/api/tianmei.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/tianmei.php?type=video',
   },
   {
     id: 'jade',
@@ -97,456 +89,754 @@ const CATEGORIES: Category[] = [
   },
 ];
 
-// 预加载视频数量
-const PRELOAD_COUNT = 3;
+// 当前视频之后至少缓冲的数量，不足时自动预取下一条
+const PRELOAD_AHEAD = 2;
+// 切换节流间隔，防止滚轮/滑动连跳
+const NAV_THROTTLE_MS = 400;
+// 倍速选项
+const RATE_OPTIONS = [2, 1.5, 1.25, 1, 0.75, 0.5];
 
+const formatTime = (seconds: number) => {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '00:00';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
+/**
+ * 短视频页（参考爱奇艺短视频频道）：
+ * 剧场模式布局 + 顶部栏目 Tab + 居中竖屏视频（两侧模糊预览可点击切换）
+ * + 右侧操作栏 + 底部爱奇艺式控制条（进度条/连播/倍速/音量/全屏）。
+ */
 export default function ShortVideoPage() {
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [selectedCategory, setSelectedCategory] = useState<string>('featured');
-  const [autoPlay, setAutoPlay] = useState(true);
+  const [selectedCategory, setSelectedCategory] = useState(CATEGORIES[0].id);
+  const [playing, setPlaying] = useState(true);
   const [muted, setMuted] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [controlsCollapsed, setControlsCollapsed] = useState(false);
-  const [showSwipeHint, setShowSwipeHint] = useState(true);
-  const [showKeyboardHint, setShowKeyboardHint] = useState(true);
+  const [autoAdvance, setAutoAdvance] = useState(true);
+  const [rate, setRate] = useState(1);
+  const [rateMenuOpen, setRateMenuOpen] = useState(false);
+  const [progress, setProgress] = useState({
+    time: 0,
+    duration: 0,
+    buffered: 0,
+  });
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [loadingFirst, setLoadingFirst] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [showHint, setShowHint] = useState(true);
 
-  const containerRef = useRef<HTMLDivElement>(null);
-  const touchStartY = useRef<number>(0);
-  const isTransitioning = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const centerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const progressTrackRef = useRef<HTMLDivElement>(null);
+  const touchStartY = useRef(0);
+  const lastNavTime = useRef(0);
   const isFetchingRef = useRef(false);
-  const lastSwipeTime = useRef<number>(0);
+  const seekingRef = useRef(false);
+  const pendingAdvanceRef = useRef(false);
+  const selectedCategoryRef = useRef(selectedCategory);
+  const autoAdvanceRef = useRef(autoAdvance);
+  const videosRef = useRef<VideoItem[]>([]);
+  const currentIndexRef = useRef(0);
 
   const currentVideo = videos[currentIndex];
+  const prevVideo = currentIndex > 0 ? videos[currentIndex - 1] : undefined;
+  const nextVideo =
+    currentIndex + 1 < videos.length ? videos[currentIndex + 1] : undefined;
 
-  const handleVideoClick = useCallback(() => {
-    const videoElement = containerRef.current?.querySelector(
-      'video',
-    ) as HTMLVideoElement;
-    if (videoElement) {
-      if (videoElement.paused) {
-        videoElement.play().catch(() => {
-          /* 忽略自动播放被阻止 */
-        });
-      } else {
-        videoElement.pause();
-      }
-    }
-  }, []);
-
-  // 全屏/退出全屏
-  const toggleFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        // 进入全屏
-        await containerRef.current?.requestFullscreen();
-      } else {
-        // 退出全屏
-        await document.exitFullscreen();
-      }
-    } catch (err) {
-      console.error('全屏操作失败:', err);
-    }
-  }, []);
-
-  // 监听全屏状态变化
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, []);
-
-  // 禁用页面滚动，提供沉浸体验
+  // 禁用页面滚动：滑动切换视频时整页（含顶部分类栏）保持固定，不被手势拖动
   useEffect(() => {
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-
     return () => {
       document.body.style.overflow = originalOverflow;
     };
   }, []);
 
-  // 页面卸载时清理视频资源，防止内存泄漏
   useEffect(() => {
-    const cleanupVideos = () => {
-      const videoElements =
-        containerRef.current?.querySelectorAll('video') || [];
-      videoElements.forEach((video) => {
-        const videoEl = video as HTMLVideoElement;
-        videoEl.src = ''; // 清空视频源
-        videoEl.load(); // 调用load()来释放资源
-      });
-    };
+    videosRef.current = videos;
+  }, [videos]);
 
-    // 页面卸载前清理
-    const handleBeforeUnload = () => {
-      cleanupVideos();
-    };
-
-    // 组件卸载时清理
-    return () => {
-      cleanupVideos();
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, []);
-
-  // 自动隐藏移动端滑动提示
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowSwipeHint(false);
-    }, 3000); // 3秒后自动隐藏
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
 
+  useEffect(() => {
+    autoAdvanceRef.current = autoAdvance;
+  }, [autoAdvance]);
+
+  // 提示 3.5 秒后自动隐藏
+  useEffect(() => {
+    const timer = setTimeout(() => setShowHint(false), 3500);
     return () => clearTimeout(timer);
   }, []);
 
-  // 自动隐藏PC端键盘提示
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowKeyboardHint(false);
-    }, 3000); // 3秒后自动隐藏
-
-    return () => clearTimeout(timer);
-  }, []);
-
-  const fetchVideoUrl = useCallback(
-    async (category?: string) => {
-      if (isFetchingRef.current) return null;
-
-      isFetchingRef.current = true;
-      setError(null);
-
+  // 单次拉取：请求代理接口解析出真实视频地址
+  const fetchVideoItem = useCallback(
+    async (categoryId: string): Promise<VideoItem | null> => {
+      const category = CATEGORIES.find((c) => c.id === categoryId);
+      if (!category) return null;
       try {
-        const currentCategory = category || selectedCategory;
-        const categoryData = CATEGORIES.find((c) => c.id === currentCategory);
-
-        if (!categoryData) {
-          throw new Error('无效的栏目');
-        }
-
         const response = await fetch('/api/shortvideo/fetch', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ apiUrl: categoryData.apiUrl }),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apiUrl: category.apiUrl }),
         });
-
-        let data;
-        try {
-          const responseText = await response.text();
-
-          // 检查是否是HTML错误页面
-          if (
-            responseText.trim().startsWith('<!DOCTYPE') ||
-            responseText.trim().startsWith('<html')
-          ) {
-            throw new Error('API返回了错误页面，请稍后重试');
-          }
-
-          // 尝试解析JSON
-          data = JSON.parse(responseText);
-        } catch (parseError) {
-          if (parseError instanceof SyntaxError) {
-            throw new Error('API响应格式错误，请稍后重试');
-          } else {
-            throw parseError;
-          }
+        const text = await response.text();
+        if (
+          text.trim().startsWith('<!DOCTYPE') ||
+          text.trim().startsWith('<html')
+        ) {
+          throw new Error('视频接口暂时不可用');
         }
-
+        const data = JSON.parse(text);
         if (!response.ok || !data?.success || !data?.url) {
           throw new Error(data?.message || data?.error || '获取视频失败');
         }
-
         return {
-          id: createVideoId(),
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           url: data.url,
           timestamp: data.timestamp ?? Date.now(),
         };
       } catch (err) {
-        setError(err instanceof Error ? err.message : '网络错误');
+        console.error('获取短视频失败:', err);
         return null;
-      } finally {
-        isFetchingRef.current = false;
       }
     },
-    [selectedCategory],
+    [],
   );
 
-  // 初始化加载和栏目切换
-  useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
-      // 重置获取状态
+  // 追加式拉取：栏目切换后到达的过期结果直接丢弃
+  const fetchMore = useCallback(async (): Promise<VideoItem | null> => {
+    const categoryId = selectedCategoryRef.current;
+    if (isFetchingRef.current) return null;
+    isFetchingRef.current = true;
+    try {
+      const item = await fetchVideoItem(categoryId);
+      if (!item) {
+        if (videosRef.current.length === 0) {
+          setError('获取视频失败，请稍后重试');
+          setLoadingFirst(false);
+        }
+        return null;
+      }
+      if (categoryId !== selectedCategoryRef.current) return null;
+      setError(null);
+      setVideos((prev) => [...prev, item]);
+      // 连播/跳过时若已到列表末尾，取回新视频后自动跳过去
+      if (
+        pendingAdvanceRef.current &&
+        currentIndexRef.current === videosRef.current.length - 1
+      ) {
+        pendingAdvanceRef.current = false;
+        setCurrentIndex(videosRef.current.length);
+      }
+      return item;
+    } finally {
       isFetchingRef.current = false;
-      const video = await fetchVideoUrl(selectedCategory);
-      if (video && !cancelled) {
-        setVideos([video]);
-        setCurrentIndex(0);
-      }
-    };
-    init();
-    return () => {
-      cancelled = true;
-    };
-    // fetchVideoUrl 仅依赖 selectedCategory，身份随其同步变化，触发时机不变
-  }, [selectedCategory, fetchVideoUrl]);
+    }
+  }, [fetchVideoItem]);
 
-  // 预加载视频
+  // 初始化 / 栏目切换：清空列表重新拉取
   useEffect(() => {
-    if (!videos.length) return;
+    selectedCategoryRef.current = selectedCategory;
+    pendingAdvanceRef.current = false;
+    isFetchingRef.current = false;
+    setVideos([]);
+    setCurrentIndex(0);
+    setProgress({ time: 0, duration: 0, buffered: 0 });
+    setError(null);
+    setLoadingFirst(true);
+    fetchMore();
+  }, [selectedCategory, fetchMore]);
 
-    const remainingVideos = videos.length - currentIndex - 1;
-    if (remainingVideos >= PRELOAD_COUNT || isFetchingRef.current) return;
+  useEffect(() => {
+    if (videos.length > 0) setLoadingFirst(false);
+  }, [videos.length]);
 
-    const preload = async () => {
-      const video = await fetchVideoUrl();
-      if (video) {
-        setVideos((prev) => [...prev, video]);
-      }
-    };
-    preload();
-  }, [videos.length, currentIndex, fetchVideoUrl]);
+  // 缓冲不足时预取
+  useEffect(() => {
+    if (videos.length === 0) return;
+    if (videos.length - currentIndex - 1 >= PRELOAD_AHEAD) return;
+    fetchMore();
+  }, [videos.length, currentIndex, fetchMore]);
 
-  const goToNext = useCallback(() => {
-    if (isTransitioning.current || currentIndex >= videos.length - 1) return;
-    isTransitioning.current = true;
-    setCurrentIndex((prev) => prev + 1);
-    setTimeout(() => {
-      isTransitioning.current = false;
-    }, 300);
-  }, [currentIndex, videos.length]);
-
-  const goToPrevious = useCallback(() => {
-    if (isTransitioning.current || currentIndex <= 0) return;
-    isTransitioning.current = true;
-    setCurrentIndex((prev) => prev - 1);
-    setTimeout(() => {
-      isTransitioning.current = false;
-    }, 300);
-  }, [currentIndex]);
-
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    touchStartY.current = e.touches[0].clientY;
+  const navigate = useCallback((direction: 1 | -1) => {
+    const now = Date.now();
+    if (now - lastNavTime.current < NAV_THROTTLE_MS) return;
+    const next = currentIndexRef.current + direction;
+    if (next < 0 || next >= videosRef.current.length) return;
+    lastNavTime.current = now;
+    centerVideoRef.current?.pause();
+    setProgress({ time: 0, duration: 0, buffered: 0 });
+    setCurrentIndex(next);
   }, []);
 
-  const handleTouchEnd = useCallback(
-    (e: React.TouchEvent) => {
-      const diff = touchStartY.current - e.changedTouches[0].clientY;
-      const now = Date.now();
+  const goToNext = useCallback(() => navigate(1), [navigate]);
+  const goToPrev = useCallback(() => navigate(-1), [navigate]);
 
-      if (now - lastSwipeTime.current < 300 || Math.abs(diff) < 50) return;
+  // 「换一个」：有缓冲直接切，没有就先补一条再跳
+  const skipToNext = useCallback(() => {
+    if (currentIndexRef.current + 1 < videosRef.current.length) {
+      goToNext();
+      return;
+    }
+    pendingAdvanceRef.current = true;
+    fetchMore();
+  }, [goToNext, fetchMore]);
 
-      setShowSwipeHint(false);
-      lastSwipeTime.current = now;
+  // 同步进度条（timeupdate 与拖动进度条时调用；播放中由 rAF 持续刷新）
+  const syncProgress = useCallback(() => {
+    const video = centerVideoRef.current;
+    if (!video) return;
+    const buffered = video.buffered.length
+      ? video.buffered.end(video.buffered.length - 1)
+      : 0;
+    setProgress({
+      time: video.currentTime,
+      duration: Number.isFinite(video.duration) ? video.duration : 0,
+      buffered,
+    });
+  }, []);
 
-      diff > 0 ? goToNext() : goToPrevious();
+  // 切换后：按倍速自动播放新视频，并把两侧预览归位静音
+  useEffect(() => {
+    const video = centerVideoRef.current;
+    if (!video) return;
+    video.playbackRate = rate;
+    const request = video.play();
+    if (request) request.catch(() => setPlaying(false));
+    stageRef.current?.querySelectorAll('video').forEach((el) => {
+      if (el !== video) {
+        el.pause();
+        el.currentTime = 0;
+      }
+    });
+    // rate 变化时也走该副作用同步播放速率
+  }, [currentIndex, videos, rate]);
+
+  // 播放期间用 rAF 平滑刷新进度条
+  useEffect(() => {
+    if (!playing) return;
+    let rafId = requestAnimationFrame(function tick() {
+      syncProgress();
+      rafId = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [playing, syncProgress]);
+
+  const togglePlay = useCallback(() => {
+    const video = centerVideoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {
+        /* 自动播放被拦截时忽略 */
+      });
+    } else {
+      video.pause();
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await stageRef.current?.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      /* 忽略全屏失败 */
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleChange = () => {
+      setIsFullscreen(!!document.fullscreenElement);
+    };
+    document.addEventListener('fullscreenchange', handleChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleChange);
+    };
+  }, []);
+
+  // 播完：连播开启则切下一条（无缓冲先补），关闭则循环当前
+  const handleEnded = useCallback(() => {
+    if (!autoAdvanceRef.current) {
+      const video = centerVideoRef.current;
+      if (video) {
+        video.currentTime = 0;
+        video.play().catch(() => {
+          /* 自动播放被拦截时忽略 */
+        });
+      }
+      return;
+    }
+    skipToNext();
+  }, [skipToNext]);
+
+  // 加载失败：静默跳过失效视频
+  const handleVideoError = useCallback(() => {
+    skipToNext();
+  }, [skipToNext]);
+
+  // 进度条拖动（pointer capture 支持按住拖拽）
+  const seekToClientX = useCallback(
+    (clientX: number) => {
+      const track = progressTrackRef.current;
+      const video = centerVideoRef.current;
+      if (!track || !video || !video.duration) return;
+      const rect = track.getBoundingClientRect();
+      const ratio = Math.min(
+        1,
+        Math.max(0, (clientX - rect.left) / rect.width),
+      );
+      video.currentTime = ratio * video.duration;
+      syncProgress();
     },
-    [goToNext, goToPrevious],
+    [syncProgress],
   );
 
   const handleWheel = useCallback(
     (e: WheelEvent) => {
-      const now = Date.now();
-      if (now - lastSwipeTime.current < 300) return;
+      if (Math.abs(e.deltaY) < 20 && Math.abs(e.deltaX) < 20) return;
       e.preventDefault();
-      lastSwipeTime.current = now;
-      e.deltaY > 0 ? goToNext() : goToPrevious();
+      if (e.deltaY > 0 || e.deltaX > 0) goToNext();
+      else goToPrev();
     },
-    [goToNext, goToPrevious],
-  );
-
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      const now = Date.now();
-      if (now - lastSwipeTime.current < 300) return;
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        lastSwipeTime.current = now;
-        goToNext();
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        lastSwipeTime.current = now;
-        goToPrevious();
-      } else if (e.key === ' ') {
-        e.preventDefault();
-        handleVideoClick();
-      }
-    },
-    [goToNext, goToPrevious, handleVideoClick],
+    [goToNext, goToPrev],
   );
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.addEventListener('wheel', handleWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', handleWheel);
+  }, [handleWheel]);
 
-    container.addEventListener('wheel', handleWheel, { passive: false });
-    window.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      container.removeEventListener('wheel', handleWheel);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [handleWheel, handleKeyDown]);
-
-  const handleRetry = useCallback(async () => {
-    const video = await fetchVideoUrl();
-    if (!video) return;
-
-    if (!videos.length) {
-      setVideos([video]);
-      setCurrentIndex(0);
-    } else {
-      setVideos((prev) => {
-        const updated = [...prev];
-        updated[currentIndex] = video;
-        return updated;
-      });
-    }
-  }, [fetchVideoUrl, videos.length, currentIndex]);
-
-  // 处理视频加载错误，自动跳过失效视频
-  const handleVideoError = useCallback(async () => {
-    // 静默获取新视频，不设置全局错误状态
-    try {
-      const newVideo = await fetchVideoUrl();
-      if (!newVideo) return;
-
-      setVideos((prev) => {
-        const updated = [...prev];
-        if (updated.length > currentIndex) {
-          updated[currentIndex] = newVideo;
-        }
-        return updated;
-      });
-
-      // 如果是自动播放模式，自动跳到下一个视频
-      if (autoPlay) {
-        setTimeout(() => {
-          goToNext();
-        }, 500); // 延迟500ms跳过，给新视频一点加载时间
-      }
-    } catch (error) {
-      // 即使获取新视频失败，也继续播放下一个
-      if (autoPlay) {
-        setTimeout(() => {
-          goToNext();
-        }, 500);
-      }
-    }
-  }, [fetchVideoUrl, currentIndex, autoPlay, goToNext]);
-
-  const handleCategoryChange = useCallback(
-    async (categoryId: string) => {
-      setSelectedCategory(categoryId);
-      setVideos([]);
-      setCurrentIndex(0);
-      setError(null);
-      isFetchingRef.current = false; // 重置获取状态
-
-      // 立即获取第一个视频
-      try {
-        const video = await fetchVideoUrl(categoryId);
-        if (video) {
-          setVideos([video]);
-          setCurrentIndex(0);
-        }
-      } catch (error) {
-        console.error('栏目切换获取视频失败:', error);
-      }
+  const handleTouchEnd = useCallback(
+    (e: React.TouchEvent) => {
+      const diff = touchStartY.current - e.changedTouches[0].clientY;
+      if (Math.abs(diff) < 48) return;
+      if (diff > 0) goToNext();
+      else goToPrev();
     },
-    [fetchVideoUrl],
+    [goToNext, goToPrev],
   );
 
+  // 键盘：↑↓ 切换、←→ 快进快退、空格暂停、M 静音、F 全屏
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement) {
+        const tag = e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      }
+      const video = centerVideoRef.current;
+      switch (e.key) {
+        case 'ArrowDown':
+          e.preventDefault();
+          goToNext();
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          goToPrev();
+          break;
+        case 'ArrowLeft':
+          if (video) video.currentTime = Math.max(0, video.currentTime - 5);
+          break;
+        case 'ArrowRight':
+          if (video)
+            video.currentTime = Math.min(
+              video.duration || 0,
+              video.currentTime + 5,
+            );
+          break;
+        case ' ':
+          e.preventDefault();
+          togglePlay();
+          break;
+        case 'm':
+        case 'M':
+          setMuted((prev) => !prev);
+          break;
+        case 'f':
+        case 'F':
+          toggleFullscreen();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [goToNext, goToPrev, togglePlay, toggleFullscreen]);
+
+  // 卸载时暂停所有视频，释放占用
+  useEffect(() => {
+    const stage = stageRef.current;
+    return () => {
+      stage?.querySelectorAll('video').forEach((el) => el.pause());
+    };
+  }, []);
+
+  const timePercent = progress.duration
+    ? (progress.time / progress.duration) * 100
+    : 0;
+  const bufferedPercent = progress.duration
+    ? Math.min(100, (progress.buffered / progress.duration) * 100)
+    : 0;
+
+  const railBottomClass = isFullscreen
+    ? 'bottom-28'
+    : 'bottom-[calc(12rem+env(safe-area-inset-bottom))] md:bottom-28';
+  const barBottomClass = isFullscreen
+    ? 'bottom-0'
+    : 'bottom-[calc(3.5rem+env(safe-area-inset-bottom))] md:bottom-0';
+
   return (
-    <div className='min-h-screen bg-black'>
-      {/* 自定义Header - 精致化缩小版本 */}
-      <div className='fixed top-0 left-0 right-0 z-50 bg-white/30 backdrop-blur-2xl border-b border-gray-200/40 shadow-xl dark:bg-gray-900/60 dark:border-gray-700/40 transition-all duration-300'>
-        <div className='container mx-auto px-4 h-16 flex items-center justify-between'>
-          <div className='flex items-center gap-2'>
-            <Link
-              href='/'
-              className='text-lg font-semibold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent dark:from-blue-400 dark:to-purple-400 hover:opacity-80 transition-opacity'
-            >
-              卡拉米影视
-            </Link>
-          </div>
-          <nav className='hidden md:flex items-center gap-4'>
-            <Link
-              href='/'
-              className='text-sm text-gray-700 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400 transition-colors'
-            >
-              首页
-            </Link>
-            <a
-              href='/shortvideo'
-              className='text-sm text-blue-600 dark:text-blue-400 font-medium'
-            >
-              短视频
-            </a>
-            <a
-              href='/movie'
-              className='text-sm text-gray-700 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400 transition-colors'
-            >
-              电影
-            </a>
-            <a
-              href='/tv'
-              className='text-sm text-gray-700 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400 transition-colors'
-            >
-              剧集
-            </a>
-          </nav>
+    <PageLayout activePath='/shortvideo' theater hideMobileHeader>
+      <div className='flex h-[calc(100dvh-env(safe-area-inset-top))] flex-col bg-[#0d0e12] text-white md:h-full'>
+        {/* 顶部栏目 Tab：爱奇艺式横向排布，激活项白字加粗 + 绿色下划线 */}
+        <div className='scrollbar-hide flex h-11 shrink-0 items-center gap-1 overflow-x-auto px-3 md:h-12 md:gap-2 md:px-6'>
+          {CATEGORIES.map((category) => {
+            const isActive = selectedCategory === category.id;
+            return (
+              <button
+                key={category.id}
+                onClick={() => setSelectedCategory(category.id)}
+                className={`relative shrink-0 rounded-md px-3 py-1.5 text-sm transition-colors md:text-[15px] ${
+                  isActive
+                    ? 'font-semibold text-white'
+                    : 'text-white/60 hover:text-white'
+                }`}
+              >
+                {category.name}
+                {isActive && (
+                  <span className='absolute inset-x-3 bottom-0.5 h-0.5 rounded-full bg-[#57e07a]' />
+                )}
+              </button>
+            );
+          })}
         </div>
-      </div>
 
-      <div
-        ref={containerRef}
-        className='fixed inset-0 bg-black text-white overflow-hidden'
-        style={{
-          paddingTop: '4rem', // 64px for header height + space to avoid overlap
-          height: '100vh',
-          boxSizing: 'border-box',
-        }}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-      >
-        {/* 左侧栏目选择菜单 */}
+        {/* 舞台：全屏根节点（含控制条），两侧为前后视频的模糊预览 */}
         <div
-          className='absolute left-0 top-0 bottom-0 z-20 bg-black/60 backdrop-blur-md w-14 md:w-16 items-center gap-1.5 overflow-y-auto scrollbar-hide'
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-start',
-            alignItems: 'center',
-            paddingTop: '5rem', // 避开头部导航栏 (4rem + 1rem extra for better alignment)
+          ref={stageRef}
+          className='relative min-h-0 flex-1 touch-none overflow-hidden bg-black'
+          onTouchStart={(e) => {
+            touchStartY.current = e.touches[0].clientY;
           }}
+          onTouchEnd={handleTouchEnd}
         >
-          {CATEGORIES.map((category) => (
-            <button
-              key={category.id}
-              onClick={() => handleCategoryChange(category.id)}
-              className={`w-10 h-10 md:w-12 md:h-12 rounded-full text-xs font-medium transition-all duration-300 flex items-center justify-center text-center ${
-                selectedCategory === category.id
-                  ? 'bg-white/20 text-white shadow-lg scale-105'
-                  : 'bg-white/10 text-white/70 hover:bg-white/15 hover:text-white hover:scale-100'
-              }`}
-              title={category.name}
+          {/* 左右模糊预览（桌面端），点击切换 */}
+          {prevVideo && (
+            <div
+              className='group absolute inset-y-0 left-0 z-0 hidden w-[30%] cursor-pointer overflow-hidden md:block'
+              onClick={goToPrev}
+              title='上一个（↑）'
             >
-              <span className='truncate px-0.5'>{category.name}</span>
-            </button>
-          ))}
+              <video
+                src={prevVideo.url}
+                muted
+                playsInline
+                preload='auto'
+                className='pointer-events-none h-full w-full scale-110 object-cover brightness-[.4] blur-2xl'
+              />
+            </div>
+          )}
+          {nextVideo && (
+            <div
+              className='absolute inset-y-0 right-0 z-0 hidden w-[30%] cursor-pointer overflow-hidden md:block'
+              onClick={goToNext}
+              title='下一个（↓）'
+            >
+              <video
+                src={nextVideo.url}
+                muted
+                playsInline
+                preload='auto'
+                className='pointer-events-none h-full w-full scale-110 object-cover brightness-[.4] blur-2xl'
+              />
+            </div>
+          )}
+
+          {/* 中央视频：移动端在「tab 栏～底部控制条」的可见区域内居中；播放中控制条收起后进一步下探扩大播放面积 */}
+          <div
+            className={`pointer-events-none absolute inset-0 z-[1] flex items-center justify-center ${
+              isFullscreen
+                ? ''
+                : playing
+                  ? 'pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0'
+                  : 'pb-[calc(9rem+env(safe-area-inset-bottom))] md:pb-0'
+            }`}
+          >
+            {currentVideo && (
+              <video
+                key={currentVideo.id}
+                ref={(el) => {
+                  centerVideoRef.current = el;
+                }}
+                src={currentVideo.url}
+                className='sv-center pointer-events-auto h-full w-auto max-w-full cursor-pointer object-contain md:max-w-[56%]'
+                playsInline
+                muted={muted}
+                autoPlay
+                controls={false}
+                onClick={togglePlay}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                onTimeUpdate={syncProgress}
+                onLoadedMetadata={syncProgress}
+                onEnded={handleEnded}
+                onError={handleVideoError}
+                preload='auto'
+              />
+            )}
+
+            {/* 首次加载 */}
+            {loadingFirst && !currentVideo && !error && (
+              <div className='absolute inset-0 flex flex-col items-center justify-center gap-4'>
+                <span className='h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-[#57e07a]' />
+                <p className='text-sm text-white/60'>正在加载短视频...</p>
+              </div>
+            )}
+
+            {/* 错误卡片 */}
+            {error && (
+              <div className='pointer-events-auto absolute inset-0 z-20 flex items-center justify-center bg-black/70 px-6'>
+                <div className='w-full max-w-sm space-y-4 rounded-2xl border border-white/15 bg-[#1c1e24]/90 p-6 text-center'>
+                  <p className='text-sm leading-relaxed text-white/90'>
+                    {error}
+                  </p>
+                  <button
+                    onClick={() => {
+                      setError(null);
+                      setLoadingFirst(true);
+                      fetchMore();
+                    }}
+                    className='w-full rounded-lg bg-[#2bbf5e] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#25a852]'
+                  >
+                    重试
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 右侧操作栏 */}
+          {currentVideo && (
+            <div
+              className={`absolute right-2.5 z-10 flex flex-col items-center gap-5 md:right-5 ${railBottomClass}`}
+            >
+              <button
+                onClick={skipToNext}
+                className='flex flex-col items-center gap-1 text-white/80 transition-colors hover:text-white'
+                title='换一个（↓）'
+              >
+                <RefreshCw className='h-[22px] w-[22px]' />
+                <span className='text-[11px]'>换一个</span>
+              </button>
+              <button
+                onClick={toggleFullscreen}
+                className='flex flex-col items-center gap-1 text-white/80 transition-colors hover:text-white'
+                title={isFullscreen ? '退出全屏（F）' : '全屏（F）'}
+              >
+                {isFullscreen ? (
+                  <Minimize className='h-[22px] w-[22px]' />
+                ) : (
+                  <Maximize className='h-[22px] w-[22px]' />
+                )}
+                <span className='text-[11px]'>
+                  {isFullscreen ? '退出全屏' : '全屏'}
+                </span>
+              </button>
+              <button
+                onClick={() => setMuted((prev) => !prev)}
+                className='flex flex-col items-center gap-1 text-white/80 transition-colors hover:text-white'
+                title={muted ? '开启声音（M）' : '静音（M）'}
+              >
+                {muted ? (
+                  <VolumeX className='h-[22px] w-[22px]' />
+                ) : (
+                  <Volume2 className='h-[22px] w-[22px]' />
+                )}
+                <span className='text-[11px]'>静音</span>
+              </button>
+            </div>
+          )}
+
+          {/* 操作提示（自动隐藏） */}
+          <div
+            className={`absolute right-4 top-3 z-10 hidden transition-opacity duration-500 md:block ${
+              showHint && !error ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <div className='rounded-lg bg-black/50 px-3 py-2 text-xs text-white/60 backdrop-blur'>
+              滚轮或 ↑↓ 切换 · 空格暂停/播放 · F 全屏
+            </div>
+          </div>
+
+          {/* 底部控制条（爱奇艺式）：播放中只保留最底部进度条以扩大播放面积，暂停时展开完整控件 */}
+          <div className={`absolute inset-x-0 z-10 ${barBottomClass}`}>
+            {/* 进度条（常驻） */}
+            <div
+              className={`px-3 md:px-4 ${
+                playing
+                  ? 'py-1'
+                  : 'bg-gradient-to-t from-black/85 via-black/55 to-transparent pt-6'
+              }`}
+            >
+              <div
+                ref={progressTrackRef}
+                className='group relative flex h-4 cursor-pointer items-center'
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  seekingRef.current = true;
+                  seekToClientX(e.clientX);
+                }}
+                onPointerMove={(e) => {
+                  if (seekingRef.current) seekToClientX(e.clientX);
+                }}
+                onPointerUp={() => {
+                  seekingRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  seekingRef.current = false;
+                }}
+              >
+                <div className='relative h-[3px] w-full rounded-full bg-white/20 transition-all duration-150 group-hover:h-[5px]'>
+                  <div
+                    className='absolute inset-y-0 left-0 rounded-full bg-white/35'
+                    style={{ width: `${bufferedPercent}%` }}
+                  />
+                  <div
+                    className='absolute inset-y-0 left-0 rounded-full bg-[#57e07a]'
+                    style={{ width: `${timePercent}%` }}
+                  />
+                  <div
+                    className='absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#57e07a] opacity-0 shadow transition-opacity group-hover:opacity-100'
+                    style={{ left: `${timePercent}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 控件行：暂停时才显示 */}
+            {!playing && (
+              <div className='flex h-11 items-center gap-3 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-3 pb-1.5 md:h-12 md:gap-4 md:px-4'>
+                <button
+                  onClick={togglePlay}
+                  className='text-white transition-colors hover:text-white/80'
+                  title={playing ? '暂停（空格）' : '播放（空格）'}
+                >
+                  {playing ? (
+                    <Pause className='h-5 w-5 fill-white' />
+                  ) : (
+                    <Play className='h-5 w-5 fill-white' />
+                  )}
+                </button>
+                <span className='text-xs tabular-nums text-white/80'>
+                  {formatTime(progress.time)} / {formatTime(progress.duration)}
+                </span>
+                <div className='flex-1' />
+                {/* 连播开关 */}
+                <button
+                  onClick={() => setAutoAdvance((prev) => !prev)}
+                  className='flex items-center gap-1.5 text-xs text-white/80 transition-colors hover:text-white'
+                  title='播完自动下一个'
+                >
+                  <span
+                    className={`relative h-4 w-7 rounded-full transition-colors ${
+                      autoAdvance ? 'bg-[#2bbf5e]' : 'bg-white/25'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
+                        autoAdvance ? 'left-3.5' : 'left-0.5'
+                      }`}
+                    />
+                  </span>
+                  连播
+                </button>
+                {/* 倍速 */}
+                <div className='relative'>
+                  <button
+                    onClick={() => setRateMenuOpen((prev) => !prev)}
+                    className='text-xs text-white/80 transition-colors hover:text-white'
+                    title='倍速'
+                  >
+                    {rate === 1 ? '倍速' : `${rate}x`}
+                  </button>
+                  {rateMenuOpen && (
+                    <>
+                      <div
+                        className='fixed inset-0 z-10'
+                        onClick={() => setRateMenuOpen(false)}
+                      />
+                      <div className='absolute bottom-7 right-0 z-20 flex flex-col rounded-lg bg-[#1c1e24]/95 py-1.5 shadow-xl backdrop-blur'>
+                        {RATE_OPTIONS.map((option) => (
+                          <button
+                            key={option}
+                            onClick={() => {
+                              setRate(option);
+                              setRateMenuOpen(false);
+                            }}
+                            className={`px-4 py-1.5 text-xs transition-colors ${
+                              option === rate
+                                ? 'text-[#57e07a]'
+                                : 'text-white/80 hover:text-white'
+                            }`}
+                          >
+                            {option === 1 ? '1.0x' : `${option}x`}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+                {/* 静音 */}
+                <button
+                  onClick={() => setMuted((prev) => !prev)}
+                  className='text-white transition-colors hover:text-white/80'
+                  title={muted ? '开启声音（M）' : '静音（M）'}
+                >
+                  {muted ? (
+                    <VolumeX className='h-5 w-5' />
+                  ) : (
+                    <Volume2 className='h-5 w-5' />
+                  )}
+                </button>
+                {/* 全屏 */}
+                <button
+                  onClick={toggleFullscreen}
+                  className='text-white transition-colors hover:text-white/80'
+                  title={isFullscreen ? '退出全屏（F）' : '全屏（F）'}
+                >
+                  {isFullscreen ? (
+                    <Minimize className='h-5 w-5' />
+                  ) : (
+                    <Maximize className='h-5 w-5' />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 移动端滑动提示 */}
+          <div
+            className={`absolute inset-x-0 top-4 z-10 flex justify-center transition-opacity duration-500 md:hidden ${
+              showHint && !error ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <div className='rounded-full bg-black/50 px-4 py-2 text-xs text-white/70 backdrop-blur'>
+              上下滑动切换视频
+            </div>
+          </div>
         </div>
 
-        {/* 合并的全局样式 */}
         <style jsx global>{`
+          html,
+          body {
+            overscroll-behavior: none;
+          }
           .scrollbar-hide {
             -ms-overflow-style: none;
             scrollbar-width: none;
@@ -554,199 +844,19 @@ export default function ShortVideoPage() {
           .scrollbar-hide::-webkit-scrollbar {
             display: none;
           }
-
-          /* 在短视频页面隐藏移动端底部导航和禁用滚动 */
-          @media (max-width: 768px) {
-            body {
-              overflow: hidden;
+          @keyframes svFade {
+            from {
+              opacity: 0.35;
+            }
+            to {
+              opacity: 1;
             }
           }
+          .sv-center {
+            animation: svFade 0.28s ease;
+          }
         `}</style>
-
-        {/* 视频区 - 简化的播放器，考虑左侧栏目空间 */}
-        <div className='relative w-full h-full flex items-center justify-center overflow-hidden bg-black ml-14 md:ml-16'>
-          {/* 只渲染当前视频播放器 */}
-          {currentVideo && currentVideo.url && (
-            <video
-              key={currentVideo.id}
-              src={currentVideo.url}
-              className='w-full h-full object-contain'
-              playsInline
-              muted={muted}
-              autoPlay={autoPlay}
-              controls={false}
-              onClick={handleVideoClick}
-              onEnded={() => autoPlay && goToNext()}
-              onError={handleVideoError}
-              preload='auto'
-              style={{
-                maxHeight: '100vh',
-                maxWidth: 'calc(100% - 4rem)' /* 减去左侧栏目宽度 */,
-              }}
-            />
-          )}
-
-          {!videos.length && (
-            <div className='absolute inset-0 flex flex-col items-center justify-center gap-4'>
-              <Loader2 className='w-10 h-10 animate-spin' />
-              <p className='text-sm text-white/70'>正在加载短视频...</p>
-            </div>
-          )}
-
-          {/* 视频加载错误时的占位 */}
-          {videos.length > 0 && (!currentVideo || !currentVideo.url) && (
-            <div className='absolute inset-0 flex flex-col items-center justify-center gap-4'>
-              <p className='text-sm text-white/70'>视频加载中...</p>
-            </div>
-          )}
-        </div>
-
-        {/* 控制按钮组 - 收起时隐藏 */}
-        <div
-          className={`absolute right-3 bottom-20 md:bottom-12 flex flex-col gap-2 md:gap-3 z-20 transition-all duration-300 ${
-            controlsCollapsed
-              ? 'opacity-0 invisible translate-x-16 pointer-events-none'
-              : 'opacity-100 visible translate-x-0 pointer-events-auto'
-          }`}
-        >
-          <button
-            onClick={() => setMuted((prev) => !prev)}
-            className={`group relative w-8 h-8 md:w-10 md:h-10 rounded-full backdrop-blur-sm transition-all duration-300 ${
-              muted
-                ? 'bg-white/10 hover:bg-white/15'
-                : 'bg-green-500/60 hover:bg-green-500/80'
-            }`}
-            title={muted ? '点击开启声音' : '点击关闭声音'}
-          >
-            {muted ? (
-              <VolumeX className='w-4 h-4 md:w-5 md:h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-            ) : (
-              <Volume2 className='w-4 h-4 md:w-5 md:h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-            )}
-            <div className='absolute right-full mr-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none'>
-              <div className='bg-black/70 text-white text-xs px-1.5 py-1 rounded-md whitespace-nowrap'>
-                {muted ? '静音' : '声音已开'}
-              </div>
-            </div>
-          </button>
-
-          <button
-            onClick={toggleFullscreen}
-            className='group relative w-8 h-8 md:w-10 md:h-10 rounded-full backdrop-blur-sm transition-all duration-300 bg-white/10 hover:bg-white/15'
-            title={isFullscreen ? '退出全屏' : '进入全屏'}
-          >
-            {isFullscreen ? (
-              <Minimize2 className='w-4 h-4 md:w-5 md:h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-            ) : (
-              <Maximize2 className='w-4 h-4 md:w-5 md:h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-            )}
-            <div className='absolute right-full mr-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none'>
-              <div className='bg-black/70 text-white text-xs px-1.5 py-1 rounded-md whitespace-nowrap'>
-                {isFullscreen ? '退出全屏' : '进入全屏'}
-              </div>
-            </div>
-          </button>
-
-          <button
-            onClick={() => setAutoPlay((prev) => !prev)}
-            className={`group relative w-8 h-8 md:w-10 md:h-10 rounded-full backdrop-blur-sm transition-all duration-300 ${
-              autoPlay
-                ? 'bg-green-500/60 hover:bg-green-500/80'
-                : 'bg-white/10 hover:bg-white/15'
-            }`}
-            title={autoPlay ? '自动连播：开启' : '自动连播：关闭'}
-          >
-            {autoPlay ? (
-              <Play className='w-4 h-4 md:w-5 md:h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-            ) : (
-              <RotateCw className='w-4 h-4 md:w-5 md:h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-            )}
-            <div className='absolute right-full mr-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none'>
-              <div className='bg-black/70 text-white text-xs px-1.5 py-1 rounded-md whitespace-nowrap'>
-                {autoPlay ? '自动播放下一个' : '单个视频循环'}
-              </div>
-            </div>
-          </button>
-
-          <div className='bg-white/10 backdrop-blur-sm rounded-full px-2 py-1 md:px-2.5 md:py-1.5'>
-            <p className='text-white text-xs font-medium'>
-              {videos.length
-                ? `${Math.min(currentIndex + 1, videos.length)}/${videos.length}`
-                : '0/0'}
-            </p>
-          </div>
-
-          {/* 收起按钮 - 工具栏最下面（只在展开状态显示） */}
-          <button
-            onClick={() => setControlsCollapsed((prev) => !prev)}
-            className={`md:hidden group w-10 h-10 rounded-full backdrop-blur-sm transition-all duration-300 bg-white/10 hover:bg-white/15 ${
-              controlsCollapsed
-                ? 'opacity-0 invisible pointer-events-none'
-                : 'opacity-100 visible'
-            }`}
-            title={controlsCollapsed ? '展开控制面板' : '收起控制面板'}
-          >
-            <ArrowRight className='w-5 h-5 text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' />
-          </button>
-        </div>
-
-        {/* 展开按钮 - 吸附在屏幕边缘的小箭头 */}
-        <button
-          onClick={() => setControlsCollapsed((prev) => !prev)}
-          className={`md:hidden group absolute right-0 z-30 transition-all duration-300 ${
-            controlsCollapsed
-              ? 'translate-x-0 opacity-100 visible'
-              : '-translate-x-full opacity-0 invisible pointer-events-none'
-          }`}
-          style={{
-            bottom: '9rem', // 144px, 调整位置对应新的工具栏高度
-          }}
-          title={controlsCollapsed ? '展开控制面板' : '收起控制面板'}
-        >
-          <div className='w-7 h-7 bg-white/10 backdrop-blur-sm hover:bg-white/15 rounded-l-lg flex items-center justify-center shadow-lg ml-0.5'>
-            <ArrowLeft className='w-3.5 h-3.5 text-white' />
-          </div>
-        </button>
-
-        {/* 移动端滑动提示 - 只在showSwipeHint为true时显示，3秒后自动隐藏 */}
-        <div
-          className={`md:hidden absolute bottom-36 left-4 right-4 z-20 flex items-center justify-center transition-opacity duration-500 ${
-            showSwipeHint ? 'opacity-100' : 'opacity-0 invisible'
-          }`}
-        >
-          <div className='flex items-center gap-2 bg-white/10 backdrop-blur-md text-white/70 px-4 py-2 rounded-full text-xs'>
-            <ArrowUp className='w-3 h-3' />
-            <span>上下滑动切换，点击右下角按钮全屏</span>
-            <ArrowDown className='w-3 h-3' />
-          </div>
-        </div>
-
-        {/* PC端提示 - 移至右上角避免遮挡视频，3秒后自动隐藏 */}
-        <div
-          className={`hidden md:block absolute top-4 right-4 z-20 transition-opacity duration-500 ${
-            showKeyboardHint ? 'opacity-100' : 'opacity-0 invisible'
-          }`}
-        >
-          <div className='bg-black/40 backdrop-blur-md text-white/60 px-3 py-2 rounded-lg text-xs max-w-sm'>
-            使用 ↑↓ 键或滚轮切换视频，空格键暂停/播放，点击全屏按钮进入全屏
-          </div>
-        </div>
-
-        {/* 错误提示 */}
-        {error && (
-          <div className='absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-sm z-40 px-6'>
-            <div className='w-full max-w-sm bg-white/10 border border-white/20 rounded-2xl p-6 text-center space-y-4'>
-              <p className='text-sm leading-relaxed text-white/90'>{error}</p>
-              <button
-                onClick={handleRetry}
-                className='w-full px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-lg transition-colors'
-              >
-                重试
-              </button>
-            </div>
-          </div>
-        )}
       </div>
-    </div>
+    </PageLayout>
   );
 }

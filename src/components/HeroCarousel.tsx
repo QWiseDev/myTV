@@ -146,6 +146,8 @@ export default function HeroCarousel({
   >({});
   const [videoMuted, setVideoMuted] = useState(true);
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
+  // 移动端横滑切帧的起始触点
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
   // 减少动态效果时不拉取、不渲染视频层
   const [reducedMotion] = useState(
     () =>
@@ -356,6 +358,25 @@ export default function HeroCarousel({
 
   const active = orderedSlides[safeActiveIndex];
 
+  // 移动端横滑切换帧位：横向位移占优且超过阈值才触发，纵向滑动仍交给页面自然滚动
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || orderedSlides.length <= 1) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+    const targetIndex = dx < 0 ? nextIndex : prevIndex;
+    if (targetIndex >= 0) {
+      activateSlide(orderedSlides[targetIndex].key);
+    }
+  };
+
   return (
     <section
       aria-label='推荐'
@@ -370,7 +391,11 @@ export default function HeroCarousel({
         }
       }}
     >
-      <div className='relative h-[220px] overflow-hidden rounded-xl sm:h-[300px] lg:h-[624px] xl:h-[704px]'>
+      <div
+        className='relative h-[220px] touch-pan-y overflow-hidden rounded-xl sm:h-[300px] lg:h-[624px] xl:h-[704px]'
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
         {orderedSlides.map((slide, index) => {
           const info = infoByTitle[slide.title.trim()];
           const isActive = index === safeActiveIndex;
@@ -658,9 +683,9 @@ export default function HeroCarousel({
           </div>
         )}
 
-        {/* 底部指示条（移动端保留圆点） */}
+        {/* 底部指示条（移动端保留圆点）；按钮加大触控区，避免误触到视频上 */}
         {orderedSlides.length > 1 && (
-          <div className='absolute bottom-3 right-4 z-10 flex items-center gap-1.5 lg:hidden'>
+          <div className='absolute bottom-2 right-2 z-10 flex items-center lg:hidden'>
             {orderedSlides.map((slide, index) => (
               <button
                 key={slide.key}
@@ -668,12 +693,16 @@ export default function HeroCarousel({
                 aria-label={`帧位${index + 1}：${slide.title}`}
                 aria-current={index === safeActiveIndex}
                 onClick={() => activateSlide(slide.key)}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  index === safeActiveIndex
-                    ? 'w-6 bg-[#00b84d]'
-                    : 'w-1.5 bg-white/50 hover:bg-white/80'
-                }`}
-              />
+                className='group flex items-center justify-center p-2.5'
+              >
+                <span
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    index === safeActiveIndex
+                      ? 'w-6 bg-[#00b84d]'
+                      : 'w-1.5 bg-white/50 group-hover:bg-white/80'
+                  }`}
+                />
+              </button>
             ))}
           </div>
         )}
