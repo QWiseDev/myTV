@@ -63,12 +63,9 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
             item.onClick();
           }
         }}
-        className='group relative flex h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-all duration-200 text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:bg-[#e6f9ef] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#1f1f1f] dark:hover:text-[#f5f7fc] dark:data-[active=true]:bg-[#172e25] dark:data-[active=true]:text-[#57e07a]'
+        className='group relative flex h-11 items-center gap-2 rounded-lg px-2 text-[15px] transition-all duration-200 text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#1f1f1f] dark:hover:text-[#f5f7fc] dark:data-[active=true]:text-[#57e07a]'
       >
-        {/* 激活态左侧绿色指示条（爱奇艺式） */}
-        {isActive && (
-          <span className='absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-[#009940] dark:bg-[#00d157]' />
-        )}
+        {/* 爱奇艺式激活态：无背景块、无指示条，仅绿色文字 + 字号放大加粗 */}
         <Icon
           active={item.iqiyi ? isActive : undefined}
           className={`h-[18px] w-[18px] shrink-0 transition-colors duration-200 ${
@@ -77,13 +74,19 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
               : 'text-[#5c626c] group-hover:text-[#009940] dark:text-[#9aa0ab] dark:group-hover:text-[#57e07a]'
           }`}
         />
-        <span className='whitespace-nowrap tracking-wide'>{item.label}</span>
+        <span
+          className={`whitespace-nowrap tracking-wide transition-all duration-200 ${
+            isActive ? 'text-[17px] font-bold' : 'font-normal'
+          }`}
+        >
+          {item.label}
+        </span>
       </Link>
     );
   };
 
   return (
-    <aside className='fixed inset-y-0 left-0 z-50 hidden w-44 flex-col bg-[#ffffff] dark:bg-[#111214] md:flex'>
+    <aside className='fixed inset-y-0 left-0 z-50 hidden w-[110px] flex-col bg-[#ffffff] dark:bg-[#111214] md:flex'>
       <div className='shrink-0 px-4'>
         <Logo compact />
       </div>

@@ -17,7 +17,7 @@ interface PageLayoutProps {
   theater?: boolean;
   /** 访客模式：由 SSR 明确判定未登录时强制关闭登录导航，防止残留失效 cookie 导致菜单回流 */
   guest?: boolean;
-  /** SSR 已校验登录态时透传 true，避免首屏先按未登录渲染再右移 md:pl-44 造成 CLS */
+  /** SSR 已校验登录态时透传 true，避免首屏先按未登录渲染再右移 md:pl-[110px] 造成 CLS */
   initialLoggedIn?: boolean;
 }
 
@@ -50,7 +50,7 @@ const PageLayout = ({
         fallback={
           <header
             className={`fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 ${
-              theater || guest ? '' : 'md:left-44'
+              theater || guest ? '' : 'md:left-[110px]'
             }`}
           >
             <div className='relative h-16 px-3 lg:px-6'>
@@ -78,7 +78,7 @@ const PageLayout = ({
 
       <main
         className={`flex-1 transition-all duration-300 ${
-          theater || !showChrome ? '' : 'md:pl-44'
+          theater || !showChrome ? '' : 'md:pl-[110px]'
         } ${disableMobilePadding || !showChrome ? 'mb-0' : 'mb-14 md:mb-0'} ${
           theater ? 'md:h-screen md:overflow-hidden' : ''
         }`}
@@ -94,8 +94,8 @@ const PageLayout = ({
           className={`transition-all duration-300 ${
             disableMobilePadding || theater
               ? 'py-0 h-full'
-              : 'pt-2 pb-4 lg:pt-3 lg:pb-6'
-          } ${fullWidth || theater ? 'w-full px-0' : 'container mx-auto px-4 lg:px-6'}`}
+              : 'pt-1 pb-4 lg:pt-1.5 lg:pb-6'
+          } ${fullWidth || theater ? 'w-full px-0' : 'container mx-auto px-2 lg:px-3'}`}
         >
           {children}
         </div>

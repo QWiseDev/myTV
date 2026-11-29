@@ -9,8 +9,8 @@ import SectionSkeleton from '@/components/SectionSkeleton';
 export default function HomeLoading() {
   return (
     <div className='min-h-screen w-full'>
-      {/* 桌面端左侧固定导航骨架（与 SideNav w-44 对齐） */}
-      <aside className='fixed inset-y-0 left-0 z-50 hidden w-44 flex-col border-r border-[#e5e8ee] bg-[#ffffff] px-3 py-4 dark:border-[#292c33] dark:bg-[#0b0b0b] md:flex'>
+      {/* 桌面端左侧固定导航骨架（与 SideNav w-[110px] 对齐） */}
+      <aside className='fixed inset-y-0 left-0 z-50 hidden w-[110px] flex-col border-r border-[#e5e8ee] bg-[#ffffff] px-3 py-4 dark:border-[#292c33] dark:bg-[#0b0b0b] md:flex'>
         <div className='mb-5 h-7 w-24 animate-pulse rounded bg-[#e5e8ee] dark:bg-[#292c33]' />
         <div className='space-y-2'>
           {Array.from({ length: 7 }).map((_, i) => (
@@ -22,8 +22,8 @@ export default function HomeLoading() {
         </div>
       </aside>
 
-      {/* Header 骨架（桌面端左偏移 md:left-44） */}
-      <header className='fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 md:left-44'>
+      {/* Header 骨架（桌面端左偏移 md:left-[110px]） */}
+      <header className='fixed left-0 right-0 top-0 z-50 border-b border-[#e5e8ee] bg-[#ffffff]/92 backdrop-blur-xl dark:border-[#3a3d44] dark:bg-[#111214]/92 md:left-[110px]'>
         <div className='relative h-16 px-3 lg:px-6'>
           <div className='mx-auto flex h-full max-w-full items-center justify-between gap-3'>
             <div className='flex items-center gap-2 md:hidden'>
@@ -38,9 +38,9 @@ export default function HomeLoading() {
         </div>
       </header>
 
-      {/* 内容骨架（桌面端左内边距 md:pl-44，与 PageLayout 完全一致） */}
+      {/* 内容骨架（桌面端左内边距 md:pl-[110px]，与 PageLayout 完全一致） */}
       <main
-        className='mb-14 flex-1 md:mb-0 md:pl-44'
+        className='mb-14 flex-1 md:mb-0 md:pl-[110px]'
         style={{
           paddingTop: 'calc(4rem + env(safe-area-inset-top))',
           paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom))',
