@@ -145,9 +145,6 @@ export async function GET(request: Request) {
 
     // 设置缓存头（可选）
     headers.set('Cache-Control', 'public, max-age=15720000, s-maxage=15720000'); // 缓存半年
-    headers.set('CDN-Cache-Control', 'public, s-maxage=15720000');
-    headers.set('Vercel-CDN-Cache-Control', 'public, s-maxage=15720000');
-    headers.set('Netlify-Vary', 'query');
 
     // 直接返回图片流，并在响应流结束或取消时释放并发槽。
     const responseBody = createReleasingBody(

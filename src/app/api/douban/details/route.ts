@@ -103,9 +103,6 @@ export async function GET(request: Request) {
     return NextResponse.json(details, {
       headers: {
         'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Netlify-Vary': 'query',
       },
     });
   } catch (error) {
@@ -429,6 +426,8 @@ function parseDoubanDetails(html: string, id: string) {
       },
     };
   } catch (error) {
-    throw new Error(`解析豆瓣详情页面失败: ${(error as Error).message}`);
+    throw new Error(`解析豆瓣详情页面失败: ${(error as Error).message}`, {
+      cause: error,
+    });
   }
 }

@@ -4,8 +4,8 @@ import { getCacheTime } from '@/lib/config';
 import { db } from '@/lib/db';
 import { fetchDoubanData } from '@/lib/douban';
 import {
-  type DoubanRecentHotResponse,
   buildDoubanCategoryUrl,
+  type DoubanRecentHotResponse,
   mapDoubanRecentHotItems,
 } from '@/lib/douban-shared';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
@@ -120,9 +120,6 @@ export async function GET(request: Request) {
     return NextResponse.json(cachedResponse, {
       headers: {
         'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Netlify-Vary': 'query',
       },
     });
   }
@@ -163,9 +160,6 @@ export async function GET(request: Request) {
     return NextResponse.json(response, {
       headers: {
         'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        'Netlify-Vary': 'query',
       },
     });
   } catch (error) {
