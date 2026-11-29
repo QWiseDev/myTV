@@ -70,6 +70,29 @@ function SourceBrowserPageClient() {
   const searchParams = useSearchParams();
   const isAdultModule = searchParams.get('group') === 'adult';
 
+  // URL 预选参数（搜索面板筛选页签跳转：/source-browser?source=xxx&type_id=yyy），
+  // 仅在首次加载时生效；type_id 校验通过后标记，避免页内切换站点时残留
+  const [preselect] = useState(() => ({
+    source: searchParams.get('source') || '',
+    typeId: searchParams.get('type_id') || '',
+  }));
+  const preselectTypeAppliedRef = useRef(false);
+
+  // 解析默认选中分类；URL 带有效 type_id 时优先采用（仅首次）
+  const resolveInitialCategory = useCallback(
+    (cats: Category[], fallback: string | number) => {
+      if (!preselectTypeAppliedRef.current && preselect.typeId) {
+        const hit = cats.find((c) => String(c.type_id) === preselect.typeId);
+        if (hit) {
+          preselectTypeAppliedRef.current = true;
+          return hit.type_id;
+        }
+      }
+      return fallback;
+    },
+    [preselect.typeId],
+  );
+
   // 📊 源浏览器分析埋点
   const analytics = useSourceBrowserAnalytics({
     userId: '', // 可以根据实际用户系统传入
@@ -253,19 +276,30 @@ function SourceBrowserPageClient() {
       );
 
       if (list.length > 0) {
-        const firstKey = list[0].key;
+        // URL 带 source 预选参数时优先选中该站点，否则回退第一个
+        const firstKey = list.some((s) => s.key === preselect.source)
+          ? preselect.source
+          : list[0].key;
         const initialCategories = data.initialCategories;
-        if (Array.isArray(initialCategories) && initialCategories.length > 0) {
+        // initialCategories/initialList 由服务端按首个源预取，仅当选中的
+        // 就是首个源时才能复用；预选其他源时走客户端 fetchCategories 加载
+        if (
+          firstKey === list[0].key &&
+          Array.isArray(initialCategories) &&
+          initialCategories.length > 0
+        ) {
           categoriesCacheRef.current.set(firstKey, initialCategories);
           prefetchedCategoriesRef.current = {
             sourceKey: firstKey,
             categories: initialCategories,
           };
-          const picked =
+          const picked = resolveInitialCategory(
+            initialCategories,
             data.initialCategory !== undefined
               ? data.initialCategory
               : (pickDefaultSourceCategory(initialCategories, isAdultModule)
-                  ?.type_id ?? '');
+                  ?.type_id ?? ''),
+          );
           setCategories(initialCategories);
           setActiveCategory(picked);
 
@@ -304,7 +338,12 @@ function SourceBrowserPageClient() {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 刻意窄依赖：analytics 为每渲染重建的对象，加入依赖会使 fetchSources 每渲染重建并触发挂载 effect 重复请求；其内部 handler 均为稳定 useCallback
-  }, [isAdultModule, applyListResult]); // isAdultModule 决定源分组；移除 analytics 依赖
+  }, [
+    isAdultModule,
+    applyListResult,
+    resolveInitialCategory,
+    preselect.source,
+  ]); // isAdultModule 决定源分组；移除 analytics 依赖
 
   const fetchCategories = useCallback(
     async (sourceKey: string) => {
@@ -314,7 +353,9 @@ function SourceBrowserPageClient() {
         setCategoryError(null);
         setCategories(cached);
         const preferred = pickDefaultSourceCategory(cached, isAdultModule);
-        setActiveCategory(preferred ? preferred.type_id : '');
+        setActiveCategory(
+          resolveInitialCategory(cached, preferred ? preferred.type_id : ''),
+        );
         return;
       }
 
@@ -335,7 +376,9 @@ function SourceBrowserPageClient() {
         }
         setCategories(list);
         const preferred = pickDefaultSourceCategory(list, isAdultModule);
-        setActiveCategory(preferred ? preferred.type_id : '');
+        setActiveCategory(
+          resolveInitialCategory(list, preferred ? preferred.type_id : ''),
+        );
         if (list.length === 0) {
           // 分类为空（源失去能力或缓存未热）时清空残留列表，避免展示上一源的内容
           setItems([]);
@@ -354,7 +397,7 @@ function SourceBrowserPageClient() {
         }
       }
     },
-    [isAdultModule],
+    [isAdultModule, resolveInitialCategory],
   );
 
   const fetchItems = useCallback(

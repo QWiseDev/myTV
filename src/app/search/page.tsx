@@ -34,6 +34,14 @@ import { useTmdbActorSearch } from './hooks/useTmdbActorSearch';
 import { useVideoSearch } from './hooks/useVideoSearch';
 import { useYouTubeSearch } from './hooks/useYouTubeSearch';
 
+// 搜索类型页签（爱奇艺「综合/用户」式文字页签）
+const SEARCH_TYPE_TABS = [
+  { key: 'video', label: '综合' },
+  { key: 'netdisk', label: '网盘' },
+  { key: 'youtube', label: 'YouTube' },
+  { key: 'tmdb-actor', label: '演员' },
+] as const;
+
 function SearchPageClient() {
   // 📊 搜索页面分析埋点
   const analytics = useSearchPageAnalytics({
@@ -353,128 +361,85 @@ function SearchPageClient() {
 
   return (
     <PageLayout activePath='/search'>
-      <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible mb-10'>
-        {/* 搜索框区域 - 美化版 */}
-        <div className='mb-8'>
-          {/* 搜索类型选项卡 - 美化版 */}
-          <div className='max-w-2xl mx-auto mb-6'>
-            <div className='flex items-center justify-center'>
-              <div className='inline-flex items-center bg-gradient-to-r from-gray-50 via-white to-gray-50 dark:from-gray-800 dark:via-gray-750 dark:to-gray-800 rounded-xl p-1.5 space-x-2 shadow-lg border border-gray-200/50 dark:border-gray-700/50 backdrop-blur-sm'>
-                <button
-                  type='button'
-                  onClick={() => handleSearchTypeSwitch('video')}
-                  className={`px-5 py-2.5 text-sm font-semibold rounded-lg transition-all duration-300 relative overflow-hidden ${
-                    searchType === 'video'
-                      ? 'bg-gradient-to-br from-green-400 via-green-500 to-emerald-600 text-white shadow-lg shadow-green-500/30 scale-105'
-                      : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/50'
-                  }`}
-                >
-                  🎬 影视资源
-                </button>
-                <button
-                  type='button'
-                  onClick={() => handleSearchTypeSwitch('netdisk')}
-                  className={`px-5 py-2.5 text-sm font-semibold rounded-lg transition-all duration-300 relative overflow-hidden ${
-                    searchType === 'netdisk'
-                      ? 'bg-gradient-to-br from-blue-400 via-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-500/30 scale-105'
-                      : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/50'
-                  }`}
-                >
-                  💾 网盘资源
-                </button>
-                <button
-                  type='button'
-                  onClick={() => handleSearchTypeSwitch('youtube')}
-                  className={`px-5 py-2.5 text-sm font-semibold rounded-lg transition-all duration-300 relative overflow-hidden ${
-                    searchType === 'youtube'
-                      ? 'bg-gradient-to-br from-red-400 via-red-500 to-rose-600 text-white shadow-lg shadow-red-500/30 scale-105'
-                      : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/50'
-                  }`}
-                >
-                  📺 YouTube
-                </button>
-                <button
-                  type='button'
-                  onClick={() => handleSearchTypeSwitch('tmdb-actor')}
-                  className={`px-5 py-2.5 text-sm font-semibold rounded-lg transition-all duration-300 relative overflow-hidden ${
-                    searchType === 'tmdb-actor'
-                      ? 'bg-gradient-to-br from-purple-400 via-purple-500 to-violet-600 text-white shadow-lg shadow-purple-500/30 scale-105'
-                      : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/50'
-                  }`}
-                >
-                  🎬 TMDB演员
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <form onSubmit={handleSearch} className='max-w-2xl mx-auto'>
-            <div className='relative group'>
-              {/* 搜索图标 - 增强动画 */}
-              <Search className='absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400 dark:text-gray-500 transition-all duration-300 group-focus-within:text-green-500 dark:group-focus-within:text-green-400 group-focus-within:scale-110' />
-
-              {/* 搜索框 - 美化版 */}
-              <input
-                id='searchInput'
-                type='text'
-                value={searchQuery}
-                onChange={handleInputChange}
-                onFocus={handleInputFocus}
-                placeholder={
-                  searchType === 'video'
-                    ? '🎬 搜索电影、电视剧...'
-                    : searchType === 'netdisk'
-                      ? '💾 搜索网盘资源...'
-                      : searchType === 'youtube'
-                        ? '📺 搜索YouTube视频...'
-                        : '🎭 搜索演员姓名...'
-                }
-                autoComplete='off'
-                className='w-full h-14 rounded-xl bg-white/90 py-4 pl-12 pr-14 text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-400 focus:bg-white border-2 border-gray-200/80 shadow-lg hover:shadow-xl focus:shadow-2xl focus:border-green-400 transition-all duration-300 dark:bg-gray-800/90 dark:text-gray-300 dark:placeholder-gray-500 dark:focus:bg-gray-800 dark:border-gray-700 dark:focus:border-green-500 backdrop-blur-sm'
-              />
-
-              {/* 清除按钮 - 美化版 */}
-              {searchQuery && (
-                <button
-                  type='button'
-                  onClick={() => {
-                    setSearchQuery('');
-                    setShowSuggestions(false);
-                    document.getElementById('searchInput')?.focus();
-                  }}
-                  className='absolute right-4 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center rounded-full bg-gray-200/80 hover:bg-red-500 text-gray-500 hover:text-white transition-all duration-300 hover:scale-110 hover:rotate-90 dark:bg-gray-700/80 dark:text-gray-400 dark:hover:bg-red-600 shadow-sm hover:shadow-md'
-                  aria-label='清除搜索内容'
-                >
-                  <X className='h-4 w-4' />
-                </button>
-              )}
-
-              {/* 搜索建议 */}
-              <SearchSuggestions
-                query={searchQuery}
-                isVisible={showSuggestions}
-                onSelect={handleSuggestionSelect}
-                onClose={() => setShowSuggestions(false)}
-                onEnterKey={() => {
-                  // 当用户按回车键时，使用搜索框的实际内容进行搜索
-                  const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
-                  if (!trimmed) return;
-
-                  // 回显搜索框
-                  setSearchQuery(trimmed);
-                  setIsLoading(true);
-                  setShowResults(true);
+      <div className='mx-auto mb-10 max-w-7xl overflow-visible px-4 py-4 sm:px-8 md:py-6'>
+        {/* 移动端搜索条（桌面端复用页头搜索框，爱奇艺式） */}
+        <div className='mb-5 md:hidden'>
+          <form onSubmit={handleSearch} className='relative'>
+            <Search className='pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#868c96]' />
+            <input
+              id='searchInput'
+              type='text'
+              value={searchQuery}
+              onChange={handleInputChange}
+              onFocus={handleInputFocus}
+              placeholder='搜索你想看的影视内容'
+              autoComplete='off'
+              className='h-10 w-full rounded-full border border-[#e5e8ee] bg-[#eef0f4] pl-10 pr-10 text-sm text-[#111214] placeholder:text-[#868c96] outline-none focus:border-[#00b84d] focus:bg-white dark:border-[#3a3d44] dark:bg-[#232426] dark:text-[#f5f7fc] dark:placeholder:text-white/40 dark:focus:bg-[#1c1d1f]'
+            />
+            {searchQuery && (
+              <button
+                type='button'
+                onClick={() => {
+                  setSearchQuery('');
                   setShowSuggestions(false);
-
-                  router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+                  document.getElementById('searchInput')?.focus();
                 }}
-              />
-            </div>
+                aria-label='清除搜索内容'
+                className='absolute right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[#d5d9e0] text-[#5c626c] transition-colors hover:bg-[#00b84d] hover:text-white dark:bg-[#3a3d44] dark:text-white/70'
+              >
+                <X className='h-3.5 w-3.5' />
+              </button>
+            )}
+
+            {/* 搜索建议 */}
+            <SearchSuggestions
+              query={searchQuery}
+              isVisible={showSuggestions}
+              onSelect={handleSuggestionSelect}
+              onClose={() => setShowSuggestions(false)}
+              onEnterKey={() => {
+                // 当用户按回车键时，使用搜索框的实际内容进行搜索
+                const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
+                if (!trimmed) return;
+
+                // 回显搜索框
+                setSearchQuery(trimmed);
+                setIsLoading(true);
+                setShowResults(true);
+                setShowSuggestions(false);
+
+                router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+              }}
+            />
           </form>
         </div>
 
+        {/* 搜索类型页签（爱奇艺综合/用户式文字页签） */}
+        <div className='flex items-center gap-6 sm:gap-8'>
+          {SEARCH_TYPE_TABS.map((tab) => {
+            const isActive = searchType === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type='button'
+                onClick={() => handleSearchTypeSwitch(tab.key)}
+                className={`relative pb-2 text-[15px] transition-colors ${
+                  isActive
+                    ? 'font-semibold text-[#111214] dark:text-white'
+                    : 'text-[#7a7a7a] hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+                {isActive && (
+                  <span className='absolute bottom-0 left-1/2 h-[3px] w-6 -translate-x-1/2 rounded-full bg-[#00b84d]' />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         {/* 搜索结果或搜索历史 */}
-        <div className='max-w-[95%] mx-auto mt-12 overflow-visible'>
+        <div className='mt-4 overflow-visible'>
           {showResults ? (
             <section className='mb-12'>
               {searchType === 'netdisk' ? (
@@ -532,23 +497,37 @@ function SearchPageClient() {
                   handleYouTubeSearch={handleYouTubeSearch}
                 />
               ) : (
-                /* 原有的影视搜索结果 */
-                <VideoResultsSection
-                  viewMode={viewMode}
-                  setViewMode={setViewMode}
-                  filterAll={filterAll}
-                  setFilterAll={setFilterAll}
-                  filterAgg={filterAgg}
-                  setFilterAgg={setFilterAgg}
-                  filterOptions={filterOptions}
-                  filteredAllResults={filteredAllResults}
-                  filteredAggResults={filteredAggResults}
-                  searchQuery={searchQuery}
-                  isLoading={isLoading}
-                  totalSources={totalSources}
-                  completedSources={completedSources}
-                  useFluidSearch={useFluidSearch}
-                />
+                /* 影视搜索结果（爱奇艺搜索页式横向卡片） */
+                <>
+                  {/* 找到结果提示行（含流式搜索进度） */}
+                  <div className='mt-4 flex items-center gap-2.5 text-sm text-[#9aa0ab] dark:text-[#8a8a8a]'>
+                    已为您找到相关结果
+                    {totalSources > 0 && useFluidSearch && (
+                      <span className='tabular-nums'>
+                        {completedSources}/{totalSources}
+                      </span>
+                    )}
+                    {isLoading && useFluidSearch && (
+                      <span className='inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#d5d9e0] border-t-[#00b84d] dark:border-[#3a3d44] dark:border-t-[#00d157]' />
+                    )}
+                  </div>
+                  <VideoResultsSection
+                    viewMode={viewMode}
+                    setViewMode={setViewMode}
+                    filterAll={filterAll}
+                    setFilterAll={setFilterAll}
+                    filterAgg={filterAgg}
+                    setFilterAgg={setFilterAgg}
+                    filterOptions={filterOptions}
+                    filteredAllResults={filteredAllResults}
+                    filteredAggResults={filteredAggResults}
+                    searchQuery={searchQuery}
+                    isLoading={isLoading}
+                    totalSources={totalSources}
+                    completedSources={completedSources}
+                    useFluidSearch={useFluidSearch}
+                  />
+                </>
               )}
             </section>
           ) : (
@@ -557,14 +536,14 @@ function SearchPageClient() {
               {/* 搜索历史 - 优先显示 */}
               {searchHistory.length > 0 && (
                 <section className='mb-12'>
-                  <h2 className='mb-4 text-xl font-bold text-gray-800 text-left dark:text-gray-200'>
+                  <h2 className='mb-4 text-left text-base font-semibold text-[#111214] dark:text-[#f5f7fc]'>
                     搜索历史
                     {searchHistory.length > 0 && (
                       <button
                         onClick={() => {
                           clearSearchHistory(); // 事件监听会自动更新界面
                         }}
-                        className='ml-3 text-sm text-gray-500 hover:text-red-500 transition-colors dark:text-gray-400 dark:hover:text-red-500'
+                        className='ml-3 text-sm font-normal text-[#9aa0ab] transition-colors hover:text-[#009940] dark:text-[#6b727c] dark:hover:text-[#00d157]'
                       >
                         清空
                       </button>
@@ -580,7 +559,7 @@ function SearchPageClient() {
                               `/search?q=${encodeURIComponent(item.trim())}`,
                             );
                           }}
-                          className='px-4 py-2 bg-gray-500/10 hover:bg-gray-300 rounded-full text-sm text-gray-700 transition-colors duration-200 dark:bg-gray-700/50 dark:hover:bg-gray-600 dark:text-gray-300'
+                          className='rounded-full bg-[#eef0f4] px-3.5 py-1.5 text-sm text-[#5c626c] transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
                         >
                           {item}
                         </button>
@@ -654,7 +633,7 @@ function SearchPageClient() {
       {/* 返回顶部悬浮按钮 */}
       <button
         onClick={scrollToTop}
-        className={`fixed bottom-6 right-6 z-50 w-12 h-12 bg-green-500 hover:bg-green-600 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center ${
+        className={`fixed bottom-6 right-6 z-50 w-12 h-12 bg-[#00b84d] hover:bg-[#009940] text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center ${
           showBackToTop
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 translate-y-4 pointer-events-none'

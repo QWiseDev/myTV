@@ -1,6 +1,6 @@
 'use client';
 
-import { Menu as MenuIcon, Search, X } from 'lucide-react';
+import { Menu as MenuIcon, Search, SlidersHorizontal, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -211,8 +211,19 @@ const Header = ({
                 theater ? 'hidden' : 'hidden md:block'
               }`}
             >
-              {/* 爱奇艺官网搜索框：8px 圆角 + black/40 底 + white/30 边框，按钮内嵌 white/10 区 */}
+              {/* 爱奇艺官网搜索框：左侧筛选按钮 + 输入区 + 内嵌搜索按钮 */}
               <div className='flex h-9 w-full items-center rounded-lg border border-white/30 bg-black/40 transition-colors focus-within:border-white/60 dark:border-white/30 dark:bg-black/40 dark:focus-within:border-white/60'>
+                {/* 筛选按钮（爱奇艺式：位于输入框左侧，点击展开站点/分类筛选弹层） */}
+                <button
+                  type='button'
+                  onClick={() => setIsSearchPanelOpen(true)}
+                  aria-label='筛选'
+                  className='flex h-[34px] shrink-0 items-center gap-1.5 rounded-l-[7px] px-3 text-sm font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white'
+                >
+                  <SlidersHorizontal className='h-4 w-4' />
+                  筛选
+                </button>
+                <span className='h-4 w-px shrink-0 bg-white/25' />
                 <input
                   type='text'
                   value={searchQuery}

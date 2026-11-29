@@ -1,24 +1,18 @@
 'use client';
 
-import { ChevronRight, Search, Trash2 } from 'lucide-react';
-import Image from 'next/image';
+import { ChevronRight, LayoutGrid, Server, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
-import { processImageUrl } from '@/lib/utils';
+interface SourceSite {
+  key: string;
+  name: string;
+  api: string;
+}
 
 interface SourceCategory {
   type_id: string | number;
   type_name: string;
-}
-
-interface SourceItem {
-  id: string;
-  title: string;
-  poster: string;
-  year: string;
-  type_name: string;
-  remarks: string;
 }
 
 interface HeaderSearchPanelProps {
@@ -26,21 +20,12 @@ interface HeaderSearchPanelProps {
   onClose: () => void;
 }
 
-/** 榜单条目数量（爱奇艺热搜式两列各 3 条） */
-const LIST_LIMIT = 6;
-
-/** 序号角标配色：1-3 暖色，4+ 冷色（爱奇艺式） */
-function rankBadgeClass(rank: number): string {
-  if (rank === 1) return 'bg-gradient-to-br from-[#ff5f6d] to-[#ff2d55]';
-  if (rank === 2) return 'bg-gradient-to-br from-[#ffb03a] to-[#ff7a1a]';
-  if (rank === 3) return 'bg-gradient-to-br from-[#ffd93d] to-[#ffb01f]';
-  return 'bg-gradient-to-br from-[#6aa5ff] to-[#4d7dff]';
-}
-
 /**
- * 顶部搜索框聚焦弹层（爱奇艺式）：
- * 上半区为搜索历史（可清空），下半区为片源库第一个片源的分类榜单
- * （分类 tab + 两列影片条目：序号角标 + 海报 + 标题/备注/元信息）。
+ * 顶部搜索框聚焦弹层（爱奇艺筛选面板式）：
+ * 上半区为搜索历史（可清空），下半区为筛选区——
+ * 「站点」行展示片源库能力核验后的来源站（默认爱奇艺），
+ * 「分类」行展示当前站点的分类；点击分类带 source/type_id 参数
+ * 跳转片源库并选中对应选项，底部「查看全部筛选」直达片源库。
  * 仅桌面端搜索框挂载。
  */
 export default function HeaderSearchPanel({
@@ -48,20 +33,15 @@ export default function HeaderSearchPanel({
   onClose,
 }: HeaderSearchPanelProps) {
   const router = useRouter();
-  const listAbortRef = useRef<AbortController | null>(null);
-  const listCacheRef = useRef(new Map<string, SourceItem[]>());
-  const activeSourceRef = useRef<string | null>(null);
+  const categoriesAbortRef = useRef<AbortController | null>(null);
 
   const [history, setHistory] = useState<string[]>([]);
-  const [sourceName, setSourceName] = useState('');
+  const [sites, setSites] = useState<SourceSite[]>([]);
+  const [sitesFailed, setSitesFailed] = useState(false);
+  const [activeSourceKey, setActiveSourceKey] = useState('');
   const [categories, setCategories] = useState<SourceCategory[]>([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [categoriesFailed, setCategoriesFailed] = useState(false);
-  const [activeTypeId, setActiveTypeId] = useState<string | number | null>(
-    null,
-  );
-  const [items, setItems] = useState<SourceItem[]>([]);
-  const [listLoading, setListLoading] = useState(false);
-  const [listError, setListError] = useState(false);
 
   // 点击面板外部 / Esc 关闭（表单容器带 data-search-panel-root）
   useEffect(() => {
@@ -81,10 +61,12 @@ export default function HeaderSearchPanel({
     };
   }, [open, onClose]);
 
-  // 打开时拉取搜索历史
+  // 打开时拉取搜索历史 + 片源库来源站（已通过分类能力核验的站点）
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setSitesFailed(false);
+    setCategoriesFailed(false);
     fetch('/api/searchhistory')
       .then((res) => (res.ok ? res.json() : []))
       .then((list: string[]) => {
@@ -94,40 +76,30 @@ export default function HeaderSearchPanel({
       .catch(() => {
         // 历史获取失败时静默保持为空
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
-
-  // 打开时定位片源库第一个片源并加载其分类
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    setCategoriesFailed(false);
     (async () => {
       try {
-        const res = await fetch('/api/source-browser/sites');
+        // 与片源库口径一致：仅展示分类能力核验通过的站点
+        const res = await fetch(
+          '/api/source-browser/sites?includeCategories=1',
+        );
         if (!res.ok) throw new Error('sites');
         const data = await res.json();
-        const first = data.sources?.[0];
-        if (!first || cancelled) return;
-        activeSourceRef.current = first.key;
-        setSourceName(first.name || '');
-        const cRes = await fetch(
-          `/api/source-browser/categories?source=${encodeURIComponent(first.key)}`,
-        );
-        if (!cRes.ok) throw new Error('categories');
-        const cData = await cRes.json();
         if (cancelled) return;
-        const cats: SourceCategory[] = Array.isArray(cData.categories)
-          ? cData.categories
+        const list: SourceSite[] = Array.isArray(data.sources)
+          ? data.sources
           : [];
-        setCategories(cats);
-        setActiveTypeId(cats[0]?.type_id ?? null);
+        setSites(list);
+        // 默认选中爱奇艺，缺失时回退第一个站点
+        const preferred =
+          list.find((s) => s.name.includes('爱奇艺'))?.key ||
+          list[0]?.key ||
+          '';
+        setActiveSourceKey(preferred);
+        if (list.length === 0) setSitesFailed(true);
       } catch {
         if (!cancelled) {
-          setCategories([]);
-          setCategoriesFailed(true);
+          setSites([]);
+          setSitesFailed(true);
         }
       }
     })();
@@ -136,48 +108,49 @@ export default function HeaderSearchPanel({
     };
   }, [open]);
 
-  // 切换分类加载影片列表（带缓存 + abort）
+  // 站点变化时拉取对应分类（切换站点在面板内完成，不直接跳转）
   useEffect(() => {
-    if (!open || activeTypeId == null || !activeSourceRef.current) return;
-    const cacheKey = `${activeSourceRef.current}:${activeTypeId}`;
-    const cached = listCacheRef.current.get(cacheKey);
-    if (cached) {
-      setItems(cached);
-      setListError(false);
-      return;
-    }
-    listAbortRef.current?.abort();
+    if (!open || !activeSourceKey) return;
+    categoriesAbortRef.current?.abort();
     const controller = new AbortController();
-    listAbortRef.current = controller;
-    setListLoading(true);
-    setListError(false);
+    categoriesAbortRef.current = controller;
+    setCategoriesLoading(true);
+    setCategoriesFailed(false);
     fetch(
-      `/api/source-browser/list?source=${encodeURIComponent(
-        activeSourceRef.current,
-      )}&type_id=${encodeURIComponent(String(activeTypeId))}&page=1`,
+      `/api/source-browser/categories?source=${encodeURIComponent(
+        activeSourceKey,
+      )}`,
       { signal: controller.signal },
     )
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('list'))))
+      .then((res) => {
+        if (!res.ok) throw new Error('categories');
+        return res.json();
+      })
       .then((data) => {
-        const list: SourceItem[] = (data.items || []).slice(0, LIST_LIMIT);
-        listCacheRef.current.set(cacheKey, list);
-        setItems(list);
+        const list: SourceCategory[] = Array.isArray(data.categories)
+          ? data.categories
+          : [];
+        if (controller.signal.aborted) return;
+        setCategories(list);
       })
       .catch((err: unknown) => {
-        if ((err as Error)?.name !== 'AbortError') {
-          setItems([]);
-          setListError(true);
+        if (
+          (err as Error)?.name !== 'AbortError' &&
+          !controller.signal.aborted
+        ) {
+          setCategories([]);
+          setCategoriesFailed(true);
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setListLoading(false);
+        if (!controller.signal.aborted) setCategoriesLoading(false);
       });
     return () => controller.abort();
-  }, [open, activeTypeId]);
+  }, [open, activeSourceKey]);
 
   // 卸载时中止未完成请求
   useEffect(() => {
-    const controller = listAbortRef.current;
+    const controller = categoriesAbortRef.current;
     return () => controller?.abort();
   }, []);
 
@@ -190,28 +163,37 @@ export default function HeaderSearchPanel({
     }
   };
 
-  const goSearch = (keyword: string) => {
+  // 点击分类：带 source + type_id 参数跳转片源库，选中点击到的选项
+  const goCategory = (typeId: string | number) => {
     onClose();
-    router.push(`/search?q=${encodeURIComponent(keyword)}`);
+    router.push(
+      `/source-browser?source=${encodeURIComponent(
+        activeSourceKey,
+      )}&type_id=${encodeURIComponent(String(typeId))}`,
+    );
   };
 
-  const goPlay = (item: SourceItem) => {
+  const goSourceBrowser = () => {
     onClose();
-    const params = new URLSearchParams();
-    params.set('source', activeSourceRef.current || '');
-    params.set('id', item.id);
-    params.set('title', item.title);
-    if (item.year) params.set('year', item.year);
-    router.push(`/play?${params.toString()}`);
+    if (activeSourceKey) {
+      router.push(
+        `/source-browser?source=${encodeURIComponent(activeSourceKey)}`,
+      );
+    } else {
+      router.push('/source-browser');
+    }
   };
 
   if (!open) return null;
+
+  const pillBase =
+    'shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition-colors';
 
   return (
     <div
       className='absolute left-1/2 top-full z-[600] mt-2 w-[640px] max-w-[calc(100vw-3rem)] -translate-x-1/2 rounded-2xl border border-[#e5e8ee] bg-[#ffffff] shadow-2xl shadow-black/10 dark:border-[#3a3d44] dark:bg-[#1c1d1f] dark:shadow-black/50'
       role='dialog'
-      aria-label='搜索面板'
+      aria-label='搜索筛选面板'
     >
       <div className='max-h-[calc(100vh-7rem)] overflow-y-auto scrollbar-hide rounded-2xl'>
         {/* 搜索历史 */}
@@ -239,7 +221,10 @@ export default function HeaderSearchPanel({
                 <button
                   key={word}
                   type='button'
-                  onClick={() => goSearch(word)}
+                  onClick={() => {
+                    onClose();
+                    router.push(`/search?q=${encodeURIComponent(word)}`);
+                  }}
                   className='max-w-[220px] truncate rounded-md bg-[#eef0f4] px-3 py-1.5 text-sm text-[#5c626c] transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
                 >
                   {word}
@@ -255,133 +240,106 @@ export default function HeaderSearchPanel({
 
         <div className='mx-5 h-px bg-[#eef0f4] dark:bg-[#292c33]' />
 
-        {/* 片源分类榜单 */}
-        <div className='px-5 pb-4 pt-3'>
-          {categories.length > 0 ? (
+        {/* 筛选区（爱奇艺筛选面板式：站点 / 分类 两行页签） */}
+        <div className='space-y-4 px-5 pb-4 pt-3'>
+          {sites.length === 0 ? (
+            <p className='py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
+              {sitesFailed
+                ? '片源站点加载失败，请稍后重试'
+                : '正在加载片源站点…'}
+            </p>
+          ) : (
             <>
-              <div className='mb-3 flex items-center gap-3'>
-                <div className='flex min-w-0 flex-1 items-center gap-5 overflow-x-auto scrollbar-hide'>
-                  {categories.map((cat) => {
-                    const isActive = cat.type_id === activeTypeId;
-                    return (
-                      <button
-                        key={String(cat.type_id)}
-                        type='button'
-                        onClick={() => setActiveTypeId(cat.type_id)}
-                        className={`relative shrink-0 whitespace-nowrap pb-1.5 text-[15px] transition-colors ${
-                          isActive
-                            ? 'font-semibold text-[#111214] dark:text-white'
-                            : 'text-[#7a7a7a] hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-white'
-                        }`}
-                      >
-                        {cat.type_name}
-                        {isActive && (
-                          <span className='absolute bottom-0 left-1/2 h-[3px] w-5 -translate-x-1/2 rounded-full bg-[#00b84d]' />
-                        )}
-                      </button>
-                    );
-                  })}
+              {/* 站点行：片源库能力核验后的来源站，默认爱奇艺 */}
+              <div>
+                <div className='mb-2 flex items-center gap-1.5 text-sm font-semibold text-[#111214] dark:text-[#f5f7fc]'>
+                  <Server className='h-4 w-4 text-[#009940] dark:text-[#00d157]' />
+                  站点
                 </div>
-                <button
-                  type='button'
-                  onClick={() => {
-                    onClose();
-                    router.push('/source-browser');
-                  }}
-                  title={`进入片源库${sourceName ? `（${sourceName}）` : ''}`}
-                  className='flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#e5e8ee] text-[#7a7a7a] transition-colors hover:border-[#009940]/50 hover:text-[#009940] dark:border-[#3a3d44] dark:text-[#9aa0ab] dark:hover:border-[#00d157]/50 dark:hover:text-[#00d157]'
-                >
-                  <ChevronRight className='h-4 w-4' />
-                </button>
-              </div>
-
-              {listLoading ? (
-                <div className='grid grid-cols-2 gap-x-6 gap-y-3'>
-                  {Array.from({ length: LIST_LIMIT }).map((_, i) => (
-                    <div key={i} className='flex items-center gap-3'>
-                      <div className='h-[84px] w-14 shrink-0 animate-pulse rounded-md bg-[#eef0f4] dark:bg-[#232426]' />
-                      <div className='flex-1 space-y-2'>
-                        <div className='h-3.5 w-3/4 animate-pulse rounded bg-[#eef0f4] dark:bg-[#232426]' />
-                        <div className='h-3 w-1/2 animate-pulse rounded bg-[#eef0f4] dark:bg-[#232426]' />
-                      </div>
+                <div className='flex flex-wrap gap-2'>
+                  {sites.length === 0 && !sitesFailed ? (
+                    <div className='flex items-center gap-2 py-1'>
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className='h-7 w-20 animate-pulse rounded-full bg-[#eef0f4] dark:bg-[#232426]'
+                        />
+                      ))}
                     </div>
-                  ))}
-                </div>
-              ) : listError ? (
-                <p className='py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
-                  榜单加载失败，请稍后重试
-                </p>
-              ) : (
-                <div className='grid grid-cols-2 gap-x-6 gap-y-3'>
-                  {items.map((item, index) => (
-                    <button
-                      key={item.id}
-                      type='button'
-                      onClick={() => goPlay(item)}
-                      className='group flex items-center gap-3 rounded-lg p-1 text-left transition-colors hover:bg-[#f7f7f7] dark:hover:bg-[#232426]'
-                    >
-                      <div className='relative h-[84px] w-14 shrink-0 overflow-hidden rounded-md bg-[#eef0f4] dark:bg-[#232426]'>
-                        {/* 占位图标垫底：海报为空或加载失败时露出 */}
-                        <div className='flex h-full w-full items-center justify-center text-[#c0c0c0] dark:text-[#4a4a4a]'>
-                          <Search className='h-4 w-4' />
-                        </div>
-                        {item.poster && (
-                          <Image
-                            src={processImageUrl(item.poster)}
-                            alt={item.title}
-                            fill
-                            sizes='56px'
-                            className='object-cover'
-                            onError={(e) => {
-                              // 加载失败时隐藏图片，露出占位图标
-                              (
-                                e.currentTarget as HTMLImageElement
-                              ).style.display = 'none';
-                            }}
-                          />
-                        )}
-                        <span
-                          className={`absolute left-0 top-0 flex h-5 w-5 items-center justify-center rounded-br-md rounded-tl-md text-xs font-bold text-white ${rankBadgeClass(
-                            index + 1,
-                          )}`}
+                  ) : (
+                    sites.map((s) => {
+                      const isActive = s.key === activeSourceKey;
+                      return (
+                        <button
+                          key={s.key}
+                          type='button'
+                          onClick={() => setActiveSourceKey(s.key)}
+                          className={`${pillBase} ${
+                            isActive
+                              ? 'bg-[#009940]/10 font-medium text-[#009940] dark:bg-[#00d157]/10 dark:text-[#00d157]'
+                              : 'bg-[#eef0f4] text-[#5c626c] hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
+                          }`}
                         >
-                          {index + 1}
-                        </span>
-                      </div>
-                      <div className='min-w-0 flex-1'>
-                        <div className='flex items-center gap-1.5'>
-                          <span className='truncate text-sm font-medium text-[#111214] transition-colors group-hover:text-[#009940] dark:text-[#f5f7fc] dark:group-hover:text-[#57e07a]'>
-                            {item.title}
-                          </span>
-                          {item.remarks && (
-                            <span className='shrink-0 rounded border border-[#009940]/40 px-1 py-px text-[10px] leading-tight text-[#009940] dark:border-[#00d157]/50 dark:text-[#00d157]'>
-                              {item.remarks}
-                            </span>
-                          )}
-                        </div>
-                        <p className='mt-1 truncate text-xs text-[#9aa0ab] dark:text-[#8a8a8a]'>
-                          {[item.type_name, item.year]
-                            .filter(Boolean)
-                            .join(' / ')}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                  {!listLoading && items.length === 0 && !listError && (
-                    <p className='col-span-2 py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
-                      该分类暂无内容
-                    </p>
+                          {s.name}
+                        </button>
+                      );
+                    })
                   )}
                 </div>
-              )}
+              </div>
+
+              {/* 分类行：当前站点的分类，点击带参数跳转片源库 */}
+              <div>
+                <div className='mb-2 flex items-center gap-1.5 text-sm font-semibold text-[#111214] dark:text-[#f5f7fc]'>
+                  <LayoutGrid className='h-4 w-4 text-[#009940] dark:text-[#00d157]' />
+                  分类
+                </div>
+                <div className='flex flex-wrap gap-2'>
+                  {categoriesLoading ? (
+                    <div className='flex items-center gap-2 py-1'>
+                      {Array.from({ length: 8 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className='h-7 w-16 animate-pulse rounded-full bg-[#eef0f4] dark:bg-[#232426]'
+                        />
+                      ))}
+                    </div>
+                  ) : categoriesFailed ? (
+                    <p className='py-1 text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
+                      分类加载失败，请稍后重试
+                    </p>
+                  ) : categories.length === 0 ? (
+                    <p className='py-1 text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
+                      当前站点暂无分类
+                    </p>
+                  ) : (
+                    categories.map((c) => (
+                      <button
+                        key={String(c.type_id)}
+                        type='button'
+                        onClick={() => goCategory(c.type_id)}
+                        className={`${pillBase} bg-[#eef0f4] text-[#5c626c] hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]`}
+                      >
+                        {c.type_name}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
             </>
-          ) : (
-            <p className='py-6 text-center text-sm text-[#9aa0ab] dark:text-[#6b727c]'>
-              {categoriesFailed
-                ? '片源分类加载失败，请稍后重试'
-                : '正在加载片源分类…'}
-            </p>
           )}
+        </div>
+
+        {/* 底部入口：查看全部筛选（直达片源库） */}
+        <div className='border-t border-[#eef0f4] px-5 py-2.5 dark:border-[#292c33]'>
+          <button
+            type='button'
+            onClick={goSourceBrowser}
+            className='mx-auto flex items-center gap-1 rounded-md px-3 py-1.5 text-sm text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
+          >
+            查看全部筛选
+            <ChevronRight className='h-4 w-4' />
+          </button>
         </div>
       </div>
     </div>
