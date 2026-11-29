@@ -5,12 +5,18 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { subscribeToDataUpdates } from '@/lib/db.client';
+import {
+  ensureGuestPlayRecordsStorageSync,
+  readGuestPlayRecords,
+} from '@/lib/guest-play-records';
 import {
   type HistoryEntry,
   buildHistoryEntries,
   buildWatchingEntries,
   groupHistoryEntriesByRecency,
 } from '@/lib/history-entries';
+import { openLoginModal } from '@/lib/login-modal';
 import type { Favorite, PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 
@@ -23,15 +29,19 @@ type PanelTab = 'history' | 'favorites';
 
 /**
  * 爱奇艺式右上角「历史」入口：时钟图标 + hover 下拉面板。
- * 「历史」tab 为继续观看列表，「在追」tab 为收藏列表；点击图标/查看更多进 /history 页。
- * 访客模式（guest）：图标仅作登录引导，点击触发 onGuestTrigger 弹提示，不挂载 hover 面板。
+ * 「历史」tab 为继续观看列表（登录态读云端，访客态读浏览器本地缓存），
+ * 「在追」tab 为收藏列表（访客态引导登录）；点击图标/查看更多进 /history 页。
  */
 export default function HeaderHistoryPanel({
   guest = false,
-  onGuestTrigger,
+  variant = 'light',
+  showLabel = false,
 }: {
   guest?: boolean;
-  onGuestTrigger?: () => void;
+  /** dark：深色顶栏（剧场模式）浅色字 */
+  variant?: 'light' | 'dark';
+  /** 竖排文字标签（爱奇艺播放页式：图标上、文字下） */
+  showLabel?: boolean;
 } = {}) {
   const [activeTab, setActiveTab] = useState<PanelTab>('history');
   const [open, setOpen] = useState(false);
@@ -73,9 +83,28 @@ export default function HeaderHistoryPanel({
     return () => clearTimers();
   }, [clearTimers]);
 
-  // 面板打开时拉取继续观看与收藏（并行），关闭后重开重新拉取保持新鲜
+  // 面板打开时加载继续观看与收藏：访客读本地缓存并订阅更新，登录态并行拉取云端
   useEffect(() => {
-    if (typeof fetch === 'undefined' || !open) return;
+    if (!open) return;
+
+    if (guest) {
+      ensureGuestPlayRecordsStorageSync();
+      const applyGuestRecords = (records: Record<string, PlayRecord>) => {
+        setHistoryEntries(
+          buildHistoryEntries(records).slice(0, PANEL_LIST_LIMIT),
+        );
+      };
+      applyGuestRecords(readGuestPlayRecords());
+      setFavoriteEntries([]);
+      setLoaded(true);
+
+      return subscribeToDataUpdates<Record<string, PlayRecord>>(
+        'playRecordsUpdated',
+        applyGuestRecords,
+      );
+    }
+
+    if (typeof fetch === 'undefined') return;
 
     let isActive = true;
     const loadHistory = async () => {
@@ -119,7 +148,7 @@ export default function HeaderHistoryPanel({
     return () => {
       isActive = false;
     };
-  }, [open]);
+  }, [open, guest]);
 
   const tabMeta: Array<{ id: PanelTab; label: string }> = [
     { id: 'history', label: '历史' },
@@ -131,37 +160,27 @@ export default function HeaderHistoryPanel({
   return (
     <div
       className='relative'
-      {...(guest
-        ? {}
-        : { onMouseEnter: handleMouseEnter, onMouseLeave: handleMouseLeave })}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
     >
-      {guest ? (
-        <button
-          type='button'
-          onClick={() => onGuestTrigger?.()}
-          title='历史 / 在追'
-          aria-label='历史与在追'
-          className='flex h-8 w-8 cursor-pointer items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
-        >
-          {/* 爱奇艺右上角「历史」时钟图标（访客：点击弹登录引导） */}
-          <History className='h-[18px] w-[18px]' />
-        </button>
-      ) : (
-        <Link
-          ref={triggerRef}
-          href='/history'
-          title='历史 / 在追'
-          aria-label='历史与在追'
-          aria-expanded={open}
-          className='flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
-        >
-          {/* 爱奇艺右上角「历史」时钟图标 */}
-          <History className='h-[18px] w-[18px]' />
-        </Link>
-      )}
+      <Link
+        ref={triggerRef}
+        href='/history'
+        title='历史 / 在追'
+        aria-label='历史与在追'
+        aria-expanded={open}
+        className={
+          variant === 'dark'
+            ? `flex flex-col items-center justify-center rounded px-2 py-1 text-white/70 transition-colors hover:text-white`
+            : 'flex h-8 w-8 items-center justify-center rounded text-[#5c626c] transition-colors hover:text-[#009940] dark:text-[#9aa0ab] dark:hover:text-[#00d157]'
+        }
+      >
+        {/* 爱奇艺右上角「历史」时钟图标（剧场模式带竖排文字标签） */}
+        <History className='h-[18px] w-[18px]' />
+        {showLabel && <span className='text-[10px] leading-none'>历史</span>}
+      </Link>
 
       {open &&
-        !guest &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -194,9 +213,44 @@ export default function HeaderHistoryPanel({
               ))}
             </div>
 
+            {/* 访客轻提示：告知本地存储并引导登录同步 */}
+            {guest && activeTab === 'history' && (
+              <div className='flex items-center justify-between gap-2 border-b border-white/10 bg-[#00b84d]/[0.08] px-5 py-2 text-xs text-white/70'>
+                <span>记录暂存于本机，登录后可云端同步</span>
+                <button
+                  type='button'
+                  onClick={() => {
+                    setOpen(false);
+                    openLoginModal();
+                  }}
+                  className='shrink-0 font-medium text-[#57e07a] hover:underline'
+                >
+                  立即登录
+                </button>
+              </div>
+            )}
+
             {/* 列表：爱奇艺式大横图行——图片底部进度条 + 右侧标题/观看百分比 */}
             <div className='max-h-[460px] overflow-y-auto py-2'>
-              {currentEntries.length === 0 ? (
+              {guest && activeTab === 'favorites' ? (
+                <div className='flex flex-col items-center gap-2 px-6 py-12 text-center'>
+                  <Heart className='h-10 w-10 text-white/20' />
+                  <p className='text-sm text-white/70'>登录后可收藏追剧</p>
+                  <p className='text-xs text-white/40'>
+                    跨设备同步您的在追片单与观看进度
+                  </p>
+                  <button
+                    type='button'
+                    onClick={() => {
+                      setOpen(false);
+                      openLoginModal();
+                    }}
+                    className='mt-2 rounded-full bg-[#00b84d] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#009940]'
+                  >
+                    立即登录
+                  </button>
+                </div>
+              ) : currentEntries.length === 0 ? (
                 <div className='flex flex-col items-center gap-2 px-6 py-12 text-center'>
                   {activeTab === 'history' ? (
                     <History className='h-10 w-10 text-white/20' />
@@ -243,16 +297,20 @@ export default function HeaderHistoryPanel({
               )}
             </div>
 
-            {/* 底部查看更多：进 /history 页（在追 tab 带预选参数） */}
-            <Link
-              href={
-                activeTab === 'history' ? '/history' : '/history?tab=favorites'
-              }
-              className='block border-t border-white/10 px-5 py-3 text-center text-xs text-white/55 transition-colors hover:bg-white/[0.04] hover:text-white/85'
-              onClick={() => setOpen(false)}
-            >
-              查看更多
-            </Link>
+            {/* 底部查看更多：进 /history 页（访客「在追」tab 不显示） */}
+            {(!guest || activeTab === 'history') && (
+              <Link
+                href={
+                  activeTab === 'history'
+                    ? '/history'
+                    : '/history?tab=favorites'
+                }
+                className='block border-t border-white/10 px-5 py-3 text-center text-xs text-white/55 transition-colors hover:bg-white/[0.04] hover:text-white/85'
+                onClick={() => setOpen(false)}
+              >
+                查看更多
+              </Link>
+            )}
           </div>,
           document.body,
         )}

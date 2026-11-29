@@ -1,5 +1,6 @@
 import { db } from '@/lib/db';
 import { getGuestSources } from '@/lib/guest-source';
+import { resolveHeroInfoByTitle } from '@/lib/hero-info.server';
 import {
   fetchSourceVideoList,
   readCachedSourceCategories,
@@ -120,14 +121,72 @@ async function fetchSourceGuestHomeRows(
   return rows;
 }
 
+/** Banner 预热默认软超时预算（cron 后台 6s，前台 miss 降为 2.5s 不拖慢首屏） */
+const HERO_PREWARM_DEFAULT_DEADLINE_MS = 6000;
+const HERO_PREWARM_FOREGROUND_DEADLINE_MS = 2500;
+const HERO_PREWARM_CANDIDATE_LIMIT = 12;
+const HERO_PREWARM_BATCH_SIZE = 4;
+
+/**
+ * 为访客首页候选推荐片预热 Banner 16:9 横图与简介（TMDB + 豆瓣剧照双源），
+ * 将命中清晰横图的字段写回条目，使首屏直出高清 Banner 且推荐位优先排有图影片。
+ */
+async function prewarmGuestHomeHeroBackdrops(
+  rows: GuestHomeCategoryRow[],
+  deadlineMs: number,
+): Promise<void> {
+  if (rows.length === 0 || deadlineMs <= 0) return;
+
+  const priorityRows = [
+    ...rows.filter((r) => /电影|剧集|电视/.test(r.typeName)),
+    ...rows.filter((r) => !/电影|剧集|电视/.test(r.typeName)),
+  ];
+
+  const candidates: SourceVideoItem[] = [];
+  const seenTitles = new Set<string>();
+  for (const row of priorityRows) {
+    for (const item of row.items) {
+      const title = item.title?.trim();
+      if (!title || !item.poster || seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      candidates.push(item);
+      if (candidates.length >= HERO_PREWARM_CANDIDATE_LIMIT) break;
+    }
+    if (candidates.length >= HERO_PREWARM_CANDIDATE_LIMIT) break;
+  }
+
+  if (candidates.length === 0) return;
+
+  const deadlineAt = Date.now() + deadlineMs;
+  for (let i = 0; i < candidates.length; i += HERO_PREWARM_BATCH_SIZE) {
+    const remaining = deadlineAt - Date.now();
+    if (remaining <= 200) break;
+    const batch = candidates.slice(i, i + HERO_PREWARM_BATCH_SIZE);
+    await withSoftDeadline(
+      Promise.allSettled(
+        batch.map(async (item) => {
+          const info = await resolveHeroInfoByTitle(item.title, item.year);
+          if (!info?.backdrop) return;
+          item.heroBackdrop = info.backdrop;
+          if (info.overview) item.heroOverview = info.overview;
+          if (info.genres?.length) item.heroGenres = info.genres;
+          if (info.cast?.length) item.heroCast = info.cast;
+        }),
+      ),
+      remaining,
+      [],
+    );
+  }
+}
+
 /**
  * 聚合访客首页分类行（多源跨源合并）：
- * 逐源从分类缓存挑组拉第 1 页，同组名跨源合并去重（标题+年份，保留最新条目）
- * 并写入 Redis 聚合缓存。cron 每小时调用，也可由前台缓存 miss 时现场触发。
+ * 逐源从分类缓存挑组拉第 1 页，同组名跨源合并去重（标题+年份，保留最新条目），
+ * 顺带预热前排候选片的 Banner 横图并写入 Redis 聚合缓存。
  */
-export async function aggregateGuestHomeRows(): Promise<
-  GuestHomeCategoryRow[]
-> {
+export async function aggregateGuestHomeRows(options?: {
+  heroPrewarmTimeoutMs?: number;
+}): Promise<GuestHomeCategoryRow[]> {
   const sources = await getGuestSources();
   const usable = sources.filter((s) => s.api?.trim());
   if (usable.length === 0) return [];
@@ -173,6 +232,16 @@ export async function aggregateGuestHomeRows(): Promise<
     GUEST_HOME_ROW_COUNT,
   );
 
+  // 预热 Banner 候选片清晰横图（预算内执行，失败静默不影响主流程）
+  try {
+    await prewarmGuestHomeHeroBackdrops(
+      merged,
+      options?.heroPrewarmTimeoutMs ?? HERO_PREWARM_DEFAULT_DEADLINE_MS,
+    );
+  } catch {
+    // 预热异常不影响分类行返回
+  }
+
   try {
     const envelope: GuestHomeRowsCacheEnvelope = {
       rows: merged,
@@ -215,7 +284,9 @@ export async function getGuestHomeAggregatedRows(): Promise<{
   const cached = await readCachedGuestHomeRows();
   if (cached && cached.rows.length > 0) return cached;
   try {
-    const rows = await aggregateGuestHomeRows();
+    const rows = await aggregateGuestHomeRows({
+      heroPrewarmTimeoutMs: HERO_PREWARM_FOREGROUND_DEADLINE_MS,
+    });
     return {
       rows,
       freshUntil: rows.length > 0 ? Date.now() + GUEST_HOME_ROWS_FRESH_MS : 0,

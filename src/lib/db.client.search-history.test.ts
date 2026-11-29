@@ -153,4 +153,33 @@ describe('db.client search-history（redis 模式）', () => {
       `/api/searchhistory?keyword=${encodeURIComponent('要删除的')}`,
     );
   });
+
+  it('访客（未登录）搜索历史全部读写 localStorage 且不发网络请求', async () => {
+    document.cookie =
+      'user_auth=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    fetchMock.mockClear();
+    const updates = listen('searchHistoryUpdated');
+
+    const {
+      addSearchHistory,
+      clearSearchHistory,
+      deleteSearchHistory,
+      getSearchHistory,
+    } = await import('./db.client');
+
+    await expect(getSearchHistory()).resolves.toEqual([]);
+    await addSearchHistory('  杀手  ');
+    await addSearchHistory('流浪地球');
+    await addSearchHistory('杀手');
+
+    await expect(getSearchHistory()).resolves.toEqual(['杀手', '流浪地球']);
+
+    await deleteSearchHistory('流浪地球');
+    await expect(getSearchHistory()).resolves.toEqual(['杀手']);
+
+    await clearSearchHistory();
+    await expect(getSearchHistory()).resolves.toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(updates[updates.length - 1]).toEqual([]);
+  });
 });

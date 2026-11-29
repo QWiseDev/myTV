@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getTMDBHeroInfoByTitle, isTMDBEnabled } from '@/lib/tmdb.client';
+import { resolveRequestUser } from '@/lib/auth';
+import { checkGuestRateLimit } from '@/lib/guest-source';
+import { resolveHeroInfoByTitle } from '@/lib/hero-info.server';
 
 const MAX_TITLES = 8;
 
@@ -8,15 +10,25 @@ export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
 /**
- * 首页 Banner 增强信息批量查询：?title=xx&year=xx&title=yy...
- * 返回 { info: { [title]: TMDBHeroInfo | null } }（横图/简介/主演/导演/类型）
+ * 首页 Banner 增强信息批量查询：?title=xx&year=xx&doubanId=xx...
+ * 优先走 TMDB（片名清洗 + 无字横图 + 分集剧照），无横图时自动降级豆瓣横版高清剧照。
+ * 返回 { info: { [title]: TMDBHeroInfo | null } }
  */
 export async function GET(request: NextRequest) {
+  const user = await resolveRequestUser(request);
+  if (!user) {
+    const rateLimited = checkGuestRateLimit(request, 'tmdb-hero');
+    if (rateLimited) return rateLimited;
+  }
+
   const { searchParams } = new URL(request.url);
-  const titles = searchParams.getAll('title').slice(0, MAX_TITLES);
-  // 客户端每个 title 都会配一个 year（无年份传空串），保证两者按下标对齐
+  const allTitles = searchParams.getAll('title');
+  const titles = allTitles.slice(0, MAX_TITLES);
+  // 客户端每个 title 都会配一个 year / doubanId（缺失传空串），保证按下标对齐
   const years = searchParams.getAll('year');
-  const yearsAligned = years.length === searchParams.getAll('title').length;
+  const doubanIds = searchParams.getAll('doubanId');
+  const yearsAligned = years.length === allTitles.length;
+  const doubanIdsAligned = doubanIds.length === allTitles.length;
 
   if (titles.length === 0 || titles.some((title) => !title.trim())) {
     return NextResponse.json(
@@ -26,29 +38,23 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const enabled = await isTMDBEnabled();
-    if (!enabled) {
-      return NextResponse.json(
-        {
-          error: 'TMDB功能未启用',
-          message: '请在管理后台配置TMDB API Key并启用此功能',
-        },
-        { status: 503 },
-      );
-    }
-
-    // 不做路由层批量缓存：瞬时失败一旦入库会毒化数小时。
-    // 真实缓存由 getTMDBHeroInfoByTitle 内部按标题管理（成功/真实无横图缓存 24h，
-    // 瞬时失败不落缓存，下次请求自动重试）。
     const entries = await Promise.all(
       titles.map(async (title, index) => {
         try {
-          // 数量对不上（旧客户端）时放弃年份，避免错位匹配到别的片
           const year = yearsAligned ? years[index]?.trim() : '';
-          const info = await getTMDBHeroInfoByTitle(title, year || undefined);
+          const rawDoubanId = doubanIdsAligned ? doubanIds[index]?.trim() : '';
+          const parsedDoubanId =
+            rawDoubanId && /^\d+$/.test(rawDoubanId)
+              ? Number(rawDoubanId)
+              : undefined;
+          const info = await resolveHeroInfoByTitle(
+            title,
+            year || undefined,
+            parsedDoubanId,
+          );
           return [title, info] as const;
         } catch (error) {
-          console.error(`[TMDB横图] 搜索失败: ${title}`, error);
+          console.error(`[Banner横图] 查询失败: ${title}`, error);
           return [title, null] as const;
         }
       }),
@@ -69,16 +75,15 @@ export async function GET(request: NextRequest) {
     };
 
     // 浏览器缓存 1 小时：内容只随服务端 24h 缓存更新，配合 stale-while-revalidate
-    // 避免刷新/回切时重复回源打 TMDB
     return NextResponse.json(result, {
       headers: {
         'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
       },
     });
   } catch (error) {
-    console.error('[TMDB横图API] 批量查询失败:', (error as Error).message);
+    console.error('[Banner横图API] 批量查询失败:', (error as Error).message);
     return NextResponse.json(
-      { error: 'TMDB横图查询失败', details: (error as Error).message },
+      { error: 'Banner横图查询失败', details: (error as Error).message },
       { status: 500 },
     );
   }

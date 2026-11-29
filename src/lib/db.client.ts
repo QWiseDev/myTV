@@ -52,6 +52,7 @@ export {
   PlayRecordsMutationError,
   reconcilePlayRecordsAuthoritative,
   savePlayRecord,
+  syncAuthoritativePlayRecords,
 } from './db.client/play-records';
 
 // ---- 收藏 ----
@@ -69,6 +70,7 @@ export {
   clearSearchHistory,
   deleteSearchHistory,
   getSearchHistory,
+  syncAuthoritativeSearchHistory,
 } from './db.client/search-history';
 
 // ---- 跳过片头片尾配置 ----

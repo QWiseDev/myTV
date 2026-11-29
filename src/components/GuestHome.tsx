@@ -3,8 +3,15 @@
 import { ChevronRight, Film, Loader, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { HOME_RENDER_LIMITS } from '@/lib/constants/home';
+import { buildHeroContinueItems } from '@/lib/continue-watching-display';
+import { subscribeToDataUpdates } from '@/lib/db.client';
+import {
+  ensureGuestPlayRecordsStorageSync,
+  readGuestPlayRecords,
+} from '@/lib/guest-play-records';
 import {
   clearBrowserAuthCookies,
   hasBrowserAuthCookie,
@@ -14,9 +21,14 @@ import {
   type GuestHomeInitialData,
   type SourceVideoItem,
 } from '@/lib/source-browser-shared';
+import type { PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 import { usePrefetchPlayRoute } from '@/hooks/usePrefetchPlayRoute';
 
+import HeroCarousel, {
+  type HeroContinueItem,
+  type HeroRecommendedItem,
+} from '@/components/HeroCarousel';
 import PageLayout from '@/components/PageLayout';
 
 /**
@@ -211,12 +223,31 @@ export default function GuestHome({
   const [brokenPosterIds, setBrokenPosterIds] = useState<Set<string>>(
     () => new Set(),
   );
+  // 本地播放记录（客户端挂载后读取，避免 SSR hydration mismatch）
+  const [guestRecords, setGuestRecords] = useState<Record<string, PlayRecord>>(
+    {},
+  );
+  const [guestRecordsHydrated, setGuestRecordsHydrated] = useState(false);
 
   // SSR 已按访客渲染但浏览器仍残留失效/旧版登录 cookie 时立即清理，避免其他页继续误判为已登录
   useEffect(() => {
     if (hasBrowserAuthCookie()) {
       clearBrowserAuthCookies();
     }
+  }, []);
+
+  // 读取并订阅浏览器本地播放记录，供首屏 HeroCarousel「继续播放」帧使用
+  useEffect(() => {
+    ensureGuestPlayRecordsStorageSync();
+    setGuestRecords(readGuestPlayRecords());
+    setGuestRecordsHydrated(true);
+
+    return subscribeToDataUpdates<Record<string, PlayRecord>>(
+      'playRecordsUpdated',
+      (records) => {
+        setGuestRecords(records);
+      },
+    );
   }, []);
 
   const onBrokenPoster = useCallback((id: string) => {
@@ -310,16 +341,81 @@ export default function GuestHome({
 
   const primarySourceKey = initialData?.sources?.[0]?.key || 'iqiyizyapi.com';
 
+  // 首屏 Banner「继续播放」帧：直接取浏览器本地缓存，与登录首页复用同一构建逻辑
+  const heroContinueItems = useMemo<HeroContinueItem[]>(
+    () =>
+      buildHeroContinueItems(
+        guestRecords,
+        null,
+        HOME_RENDER_LIMITS.HERO_CONTINUE,
+      ),
+    [guestRecords],
+  );
+
+  // 首屏 Banner 推荐补齐帧：优先排已预热确认有清晰 16:9 横图的影片，其次其余电影/剧集条目
+  const heroRecommendedItems = useMemo<HeroRecommendedItem[]>(() => {
+    const priorityRows = [
+      ...rows.filter((r) => /电影|剧集|电视/.test(r.typeName)),
+      ...rows.filter((r) => !/电影|剧集|电视/.test(r.typeName)),
+    ];
+    const withBackdrop: HeroRecommendedItem[] = [];
+    const withoutBackdrop: HeroRecommendedItem[] = [];
+    const seenTitles = new Set<string>();
+
+    for (const row of priorityRows) {
+      for (const item of row.items) {
+        const title = item.title?.trim();
+        const itemKey = `${item.sourceKey || primarySourceKey}:${item.id}`;
+        if (!title || !item.poster || brokenPosterIds.has(itemKey)) continue;
+        if (seenTitles.has(title)) continue;
+        seenTitles.add(title);
+
+        const params = new URLSearchParams();
+        if (item.sourceKey || primarySourceKey) {
+          params.set('source', item.sourceKey || primarySourceKey);
+        }
+        params.set('id', item.id);
+        params.set('title', item.title);
+        if (item.year) params.set('year', item.year);
+
+        const candidate: HeroRecommendedItem = {
+          key: itemKey,
+          title: item.title,
+          poster: item.poster,
+          year: item.year,
+          badgeLabel: row.typeName,
+          backdrop: item.heroBackdrop,
+          overview: item.heroOverview,
+          genres: item.heroGenres,
+          cast: item.heroCast,
+          href: `/play?${params.toString()}`,
+          onSelect: () => {
+            void goPlay(item);
+          },
+        };
+
+        if (item.heroBackdrop) {
+          withBackdrop.push(candidate);
+        } else {
+          withoutBackdrop.push(candidate);
+        }
+      }
+    }
+
+    return [...withBackdrop, ...withoutBackdrop].slice(0, 12);
+  }, [rows, primarySourceKey, brokenPosterIds, goPlay]);
+
   return (
     <PageLayout activePath='/' guest>
-      <div className='mx-auto max-w-[1500px] px-4 pt-2 pb-10 md:px-8'>
-        {/* 小节标题 */}
-        <div className='mt-5 flex items-center gap-2'>
-          <span className='h-4 w-1 shrink-0 rounded-full bg-[#00b84d]' />
-          <h2 className='text-lg font-bold text-[#111214] dark:text-[#f5f7fc]'>
-            精选推荐
-          </h2>
-        </div>
+      <div className='overflow-visible pb-10'>
+        {/* 爱奇艺式首屏大轮播：替换原空置「精选推荐」，继续播放取本地缓存，其余帧位由访客源精选补齐 */}
+        <HeroCarousel
+          continueItems={heroContinueItems}
+          recommendedItems={heroRecommendedItems}
+          loading={fetchingRows && rows.length === 0 && !rowsFetchFailed}
+          deferEnrich={!guestRecordsHydrated}
+          enableTrailer={false}
+        />
 
         {rows.length === 0 ? (
           fetchingRows && !rowsFetchFailed ? (

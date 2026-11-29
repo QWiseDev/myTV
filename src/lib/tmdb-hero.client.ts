@@ -7,6 +7,7 @@ const MAX_BATCH_SIZE = 8;
 export interface TMDBHeroLookupItem {
   title: string;
   year?: string;
+  doubanId?: number;
 }
 
 // 进程内客户端缓存：仅缓存服务端成功响应（含确认无横图 null），失败不落缓存以便重试
@@ -37,9 +38,13 @@ async function fetchChunk(
   for (const item of chunk) {
     params.append('title', item.title.trim());
     params.append('year', item.year?.trim() || '');
+    params.append(
+      'doubanId',
+      item.doubanId && item.doubanId > 0 ? String(item.doubanId) : '',
+    );
   }
 
-  const response = await fetch(`/api/tmdb/hero?v=2&${params.toString()}`, {
+  const response = await fetch(`/api/tmdb/hero?v=3&${params.toString()}`, {
     signal,
   });
   if (!response.ok) {
@@ -90,7 +95,10 @@ export async function fetchTMDBHeroInfoBatch(
 
     if (heroInfoMemoryCache.has(key)) {
       const cached = heroInfoMemoryCache.get(key);
-      if (cached?.backdrop) {
+      if (
+        cached &&
+        (cached.backdrop || cached.overview || cached.cast.length > 0)
+      ) {
         resolved[title] = cached;
       }
       continue;
@@ -100,7 +108,10 @@ export async function fetchTMDBHeroInfoBatch(
     if (inflight) {
       pendingPromises.push(
         inflight.then((info) => {
-          if (info?.backdrop) {
+          if (
+            info &&
+            (info.backdrop || info.overview || info.cast.length > 0)
+          ) {
             resolved[title] = info;
           }
         }),
@@ -108,7 +119,11 @@ export async function fetchTMDBHeroInfoBatch(
       continue;
     }
 
-    toRequest.push({ title, year: item.year });
+    toRequest.push({
+      title,
+      year: item.year,
+      doubanId: item.doubanId,
+    });
   }
 
   for (let start = 0; start < toRequest.length; start += MAX_BATCH_SIZE) {
@@ -129,7 +144,10 @@ export async function fetchTMDBHeroInfoBatch(
           for (const item of chunk) {
             const key = toCacheKey(item.title, item.year);
             const info = infoMap[item.title] ?? null;
-            if (info?.backdrop) {
+            if (
+              info &&
+              (info.backdrop || info.overview || info.cast.length > 0)
+            ) {
               resolved[item.title] = info;
             }
             resolvers.get(key)?.(info);

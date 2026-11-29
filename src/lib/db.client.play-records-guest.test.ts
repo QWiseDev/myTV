@@ -26,42 +26,66 @@ describe('db.client 访客门控', () => {
     jest.restoreAllMocks();
   });
 
-  describe('播放记录', () => {
-    it('访客读取分页播放记录返回空页且不发请求', async () => {
-      const { getPlayRecordsPage } = await import('@/lib/db.client');
+  describe('播放记录（本地缓存）', () => {
+    it('访客初始读取分页与全部播放记录返回空且不发请求', async () => {
+      const { getAllPlayRecords, getPlayRecordsPage } =
+        await import('@/lib/db.client');
 
       const page = await getPlayRecordsPage({ pageSize: 12 });
 
       expect(page.records).toEqual({});
       expect(page.hasMore).toBe(false);
       expect(page.total).toBe(0);
-      expect(global.fetch).not.toHaveBeenCalled();
-    });
-
-    it('访客读取全部播放记录返回空对象且不发请求', async () => {
-      const { getAllPlayRecords } = await import('@/lib/db.client');
-
       await expect(getAllPlayRecords()).resolves.toEqual({});
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('访客保存播放记录静默跳过且不发请求', async () => {
-      const { savePlayRecord } = await import('@/lib/db.client');
+    it('访客保存、读取、删除与清空均走浏览器本地缓存且不发请求', async () => {
+      const {
+        clearAllPlayRecords,
+        deletePlayRecord,
+        getAllPlayRecords,
+        getPlayRecordsPage,
+        savePlayRecord,
+      } = await import('@/lib/db.client');
 
-      await expect(
-        savePlayRecord('iqiyizyapi.com', '123', {
-          title: '测试',
-          source_name: '爱奇艺',
-          cover: '',
-          year: '2026',
-          index: 1,
-          total_episodes: 1,
-          play_time: 0,
-          total_time: 0,
-          save_time: Date.now(),
-          search_title: '测试',
-        }),
-      ).resolves.toBeUndefined();
+      await savePlayRecord('iqiyizyapi.com', '123', {
+        title: '测试剧集',
+        source_name: '爱奇艺',
+        cover: 'https://img/cover.jpg',
+        year: '2026',
+        index: 2,
+        total_episodes: 10,
+        play_time: 120,
+        total_time: 1800,
+        search_title: '测试剧集',
+      });
+
+      const all = await getAllPlayRecords();
+      expect(all['iqiyizyapi.com+123']?.title).toBe('测试剧集');
+      expect(all['iqiyizyapi.com+123']?.index).toBe(2);
+      expect(all['iqiyizyapi.com+123']?.save_time).toBeGreaterThan(0);
+
+      const page = await getPlayRecordsPage({ pageSize: 12 });
+      expect(page.total).toBe(1);
+      expect(page.records['iqiyizyapi.com+123']?.play_time).toBe(120);
+
+      await deletePlayRecord('iqiyizyapi.com', '123');
+      await expect(getAllPlayRecords()).resolves.toEqual({});
+
+      await savePlayRecord('iqiyizyapi.com', '456', {
+        title: '测试电影',
+        source_name: '爱奇艺',
+        cover: '',
+        year: '2026',
+        index: 1,
+        total_episodes: 1,
+        play_time: 60,
+        total_time: 3600,
+        search_title: '测试电影',
+      });
+      await clearAllPlayRecords();
+      await expect(getAllPlayRecords()).resolves.toEqual({});
       expect(global.fetch).not.toHaveBeenCalled();
     });
   });

@@ -24,8 +24,8 @@ const PLAY_RECORDS_NO_CACHE_HEADERS = {
   Expires: '0',
 };
 
-// 用户 IP 映射 TTL：10 分钟无上报即过期
-const USER_IP_TTL_SECONDS = 600;
+// 用户 IP 映射 TTL：对齐实时观看 24 小时展示窗口
+const USER_IP_TTL_SECONDS = 24 * 60 * 60;
 
 async function invalidateWatchingUpdates(username: string): Promise<void> {
   try {

@@ -4,6 +4,10 @@ import { MutableRefObject, useCallback, useEffect, useRef } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { generateStorageKey, savePlayRecord } from '@/lib/db.client';
+import {
+  getOrCreateGuestVisitorId,
+  saveGuestPlayRecord,
+} from '@/lib/guest-play-records';
 import { resolvePlayRecordOriginalEpisodes } from '@/lib/play-record-original-episodes';
 import type { PlayRecord, SearchResult } from '@/lib/types';
 import { selectUsableImageUrl } from '@/lib/utils';
@@ -137,6 +141,58 @@ export function buildPlayProgressPayload({
   };
 }
 
+const GUEST_HEARTBEAT_MIN_INTERVAL_MS = 15_000;
+
+function buildGuestWatchingBody(payload: PlayProgressPayload): string {
+  return JSON.stringify({
+    visitorId: getOrCreateGuestVisitorId(),
+    title: payload.record.title,
+    sourceName: payload.record.source_name,
+    index: payload.record.index,
+    totalEpisodes: payload.record.total_episodes,
+    playTime: payload.record.play_time,
+    totalTime: payload.record.total_time,
+    remarks: payload.record.remarks || '',
+  });
+}
+
+function sendGuestWatchingHeartbeat(payload: PlayProgressPayload): void {
+  if (typeof fetch === 'undefined') return;
+  fetch('/api/guest/watching', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: buildGuestWatchingBody(payload),
+  }).catch(() => {
+    // 访客心跳静默失败，不影响播放
+  });
+}
+
+function sendGuestWatchingOnUnload(payload: PlayProgressPayload): void {
+  const body = buildGuestWatchingBody(payload);
+
+  if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+    const blob = new Blob([body], { type: 'application/json' });
+    if (navigator.sendBeacon('/api/guest/watching', blob)) {
+      return;
+    }
+  }
+
+  if (typeof fetch !== 'undefined') {
+    fetch('/api/guest/watching', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body,
+      keepalive: true,
+    }).catch(() => {
+      // 访客卸载上报失败静默忽略
+    });
+  }
+}
+
 function sendPlayProgressOnUnload(payload: PlayProgressPayload): void {
   const body = JSON.stringify({
     key: payload.key,
@@ -200,6 +256,12 @@ export function usePlayProgress({
     videoCoverRef.current = videoCover;
   }, [videoCover]);
 
+  // 访客心跳节流：同片同集最小 15s 上报一次，切集/切源立即上报
+  const lastGuestHeartbeatRef = useRef<{
+    signature: string;
+    at: number;
+  } | null>(null);
+
   const saveCurrentPlayProgress = useCallback(async () => {
     const payload = buildPlayProgressPayload({
       player: artPlayerRef.current,
@@ -227,7 +289,22 @@ export function usePlayProgress({
         playRecordsRef.current ?? undefined,
       );
 
-      lastSaveTimeRef.current = Date.now();
+      const now = Date.now();
+      lastSaveTimeRef.current = now;
+
+      // 访客态同步节流上报实时观看进度（不影响本地保存）
+      if (!getAuthInfoFromBrowserCookie()?.username) {
+        const signature = `${payload.key}#${payload.record.index}`;
+        const prev = lastGuestHeartbeatRef.current;
+        if (
+          !prev ||
+          prev.signature !== signature ||
+          now - prev.at >= GUEST_HEARTBEAT_MIN_INTERVAL_MS
+        ) {
+          lastGuestHeartbeatRef.current = { signature, at: now };
+          sendGuestWatchingHeartbeat(payload);
+        }
+      }
     } catch (err) {
       console.error('保存播放进度失败:', err);
     }
@@ -279,13 +356,26 @@ export function usePlayProgress({
         currentEpisodeIndex: currentEpisodeIndexRef.current,
         searchTitle,
       });
-      if (
-        payload &&
-        // 访客（未登录）不保存播放进度
-        getAuthInfoFromBrowserCookie()?.username
-      ) {
+      if (payload) {
         unloadSavedAt = now;
-        sendPlayProgressOnUnload(payload);
+        if (getAuthInfoFromBrowserCookie()?.username) {
+          sendPlayProgressOnUnload(payload);
+        } else {
+          // 访客卸载前同步落盘 localStorage，并发送最后一次实时观看信标
+          const nextRecords = saveGuestPlayRecord(
+            payload.source,
+            payload.id,
+            payload.record,
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('playRecordsUpdated', {
+                detail: nextRecords,
+              }),
+            );
+          }
+          sendGuestWatchingOnUnload(payload);
+        }
       }
     };
 

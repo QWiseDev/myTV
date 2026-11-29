@@ -7,6 +7,7 @@ import './globals.css';
 import { ClarityTracker } from '@/components/ClarityTracker';
 
 import { GlobalErrorIndicator } from '../components/GlobalErrorIndicator';
+import GuestCacheMergePrompt from '../components/GuestCacheMergePrompt';
 import LoginModal from '../components/LoginModal';
 import { SessionTracker } from '../components/SessionTracker';
 import { SiteProvider } from '../components/SiteProvider';
@@ -110,6 +111,7 @@ export default async function RootLayout({
             <SessionTracker />
             {children}
             <LoginModal />
+            <GuestCacheMergePrompt />
             <GlobalErrorIndicator />
           </SiteProvider>
         </ThemeProvider>

@@ -4,7 +4,10 @@ import { Activity, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 interface WatchingHeartbeat {
+  entryId?: string;
+  isGuest?: boolean;
   username: string;
+  visitorTag?: string;
   ip: string;
   ua?: string;
   title: string;
@@ -16,6 +19,8 @@ interface WatchingHeartbeat {
   remarks?: string;
   saveTime: number;
 }
+
+type AudienceFilter = 'all' | 'users' | 'guests';
 
 const REFRESH_INTERVAL_MS = 5000;
 
@@ -58,6 +63,7 @@ function formatAgo(saveTime: number, now: number): string {
 
 const WatchingPanel = () => {
   const [watching, setWatching] = useState<WatchingHeartbeat[]>([]);
+  const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -107,21 +113,55 @@ const WatchingPanel = () => {
     return () => clearInterval(timer);
   }, []);
 
+  const guestCount = watching.filter((item) => item.isGuest).length;
+  const userCount = watching.length - guestCount;
+  const filteredWatching = watching.filter((item) => {
+    if (audienceFilter === 'users') return !item.isGuest;
+    if (audienceFilter === 'guests') return Boolean(item.isGuest);
+    return true;
+  });
+
   return (
     <div className='space-y-3'>
-      <div className='flex items-center justify-between'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         <p className='text-sm text-gray-600 dark:text-gray-400'>
-          展示最近 24 小时内的观看上报（按时间倒序）；30
+          展示最近 24 小时内的登录与访客观看上报（按时间倒序）；30
           秒内有进度上报视为在线。
         </p>
-        <button
-          type='button'
-          onClick={() => void fetchWatching()}
-          className='inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:text-gray-400 dark:hover:bg-[#172e25] dark:hover:text-[#00d157]'
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          刷新
-        </button>
+        <div className='flex items-center gap-2'>
+          {watching.length > 0 && (
+            <div className='inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs dark:border-gray-700 dark:bg-gray-800/60'>
+              {(
+                [
+                  { id: 'all', label: `全部 (${watching.length})` },
+                  { id: 'users', label: `登录 (${userCount})` },
+                  { id: 'guests', label: `访客 (${guestCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type='button'
+                  onClick={() => setAudienceFilter(tab.id)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    audienceFilter === tab.id
+                      ? 'bg-[#00b84d] text-white'
+                      : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type='button'
+            onClick={() => void fetchWatching()}
+            className='inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:text-gray-400 dark:hover:bg-[#172e25] dark:hover:text-[#00d157]'
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            刷新
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -130,13 +170,17 @@ const WatchingPanel = () => {
         </p>
       )}
 
-      {!error && !loading && watching.length === 0 && (
+      {!error && !loading && filteredWatching.length === 0 && (
         <p className='rounded-lg border border-dashed border-gray-200 px-4 py-6 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400'>
-          当前没有正在观看的用户
+          {watching.length === 0
+            ? '当前没有正在观看的用户'
+            : audienceFilter === 'guests'
+              ? '当前没有访客观看记录'
+              : '当前没有登录用户观看记录'}
         </p>
       )}
 
-      {watching.length > 0 && (
+      {filteredWatching.length > 0 && (
         <div className='overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700'>
           <table className='w-full min-w-[720px] text-left text-sm'>
             <thead>
@@ -151,7 +195,7 @@ const WatchingPanel = () => {
               </tr>
             </thead>
             <tbody>
-              {watching.map((item) => {
+              {filteredWatching.map((item) => {
                 const presence = getPresenceLevel(item.saveTime, now);
                 const percent =
                   item.totalTime > 0
@@ -162,7 +206,10 @@ const WatchingPanel = () => {
                     : 0;
                 return (
                   <tr
-                    key={`${item.username}-${item.saveTime}`}
+                    key={
+                      item.entryId ||
+                      `${item.isGuest ? 'guest' : 'user'}:${item.username}:${item.ip}`
+                    }
                     className='border-b border-gray-100 last:border-0 dark:border-gray-800'
                   >
                     <td className='px-3 py-2.5'>
@@ -176,7 +223,20 @@ const WatchingPanel = () => {
                       </span>
                     </td>
                     <td className='px-3 py-2.5 font-medium text-gray-900 dark:text-gray-100'>
-                      {item.username}
+                      {item.isGuest ? (
+                        <span className='inline-flex items-center gap-1.5'>
+                          <span className='rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300'>
+                            访客
+                          </span>
+                          {item.visitorTag && (
+                            <span className='font-mono text-xs font-normal text-gray-400 dark:text-gray-500'>
+                              #{item.visitorTag}
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        item.username
+                      )}
                     </td>
                     <td className='px-3 py-2.5 font-mono text-xs text-gray-600 dark:text-gray-400'>
                       {item.ip || '—'}
@@ -230,7 +290,8 @@ const WatchingPanel = () => {
 
       {watching.length > 0 && (
         <p className='flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400'>
-          <Activity size={12} />每 5 秒自动刷新，共 {watching.length} 人
+          <Activity size={12} />每 5 秒自动刷新，共 {watching.length} 人（登录{' '}
+          {userCount} · 访客 {guestCount}）
         </p>
       )}
     </div>

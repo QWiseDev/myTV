@@ -265,4 +265,50 @@ describe('GuestHome 多源聚合分区', () => {
     const pushedUrl = decodeURIComponent(String(mockPush.mock.calls[0][0]));
     expect(pushedUrl).toContain('/play?source=mtzy.me&id=m1');
   });
+
+  it('顶部不显示空置「精选推荐」标题，并用 HeroCarousel 展示本地继续播放记录', async () => {
+    localStorage.clear();
+    const { saveGuestPlayRecord } = await import('@/lib/guest-play-records');
+    saveGuestPlayRecord('mtzy.me', 'local1', {
+      title: '本地续播大片',
+      source_name: '奶茶',
+      cover: 'https://img/local-hero.jpg',
+      year: '2026',
+      index: 3,
+      total_episodes: 24,
+      play_time: 600,
+      total_time: 2400,
+      save_time: Date.now(),
+      search_title: '本地续播大片',
+    });
+
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ info: {} }),
+    }) as unknown as typeof fetch;
+
+    const GuestHome = (await import('./GuestHome')).default;
+    render(
+      <GuestHome
+        initialData={{
+          sources: [
+            {
+              key: 'mtzy.me',
+              name: '奶茶',
+              api: 'https://mtzy.me/api.php/provide/vod/',
+            },
+          ],
+          categoryRows: [row('电影')],
+        }}
+      />,
+    );
+
+    expect(screen.queryByText('精选推荐')).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: '本地续播大片' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('继续观看')).toBeInTheDocument();
+    expect(screen.getByText('看到第 3 集 / 共 24 集')).toBeInTheDocument();
+    localStorage.clear();
+  });
 });

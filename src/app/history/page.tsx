@@ -5,14 +5,27 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import {
+  clearAllPlayRecords,
+  deletePlayRecord,
+  parseStorageKey,
+  subscribeToDataUpdates,
+} from '@/lib/db.client';
+import {
+  ensureGuestPlayRecordsStorageSync,
+  readGuestPlayRecords,
+} from '@/lib/guest-play-records';
 import {
   type HistoryEntry,
   buildHistoryEntries,
   buildWatchingEntries,
   groupHistoryEntriesByRecency,
 } from '@/lib/history-entries';
+import { openLoginModal } from '@/lib/login-modal';
 import type { Favorite, PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
+import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
 import PageLayout from '@/components/PageLayout';
 
@@ -24,6 +37,7 @@ type HistoryTab = 'history' | 'favorites';
  */
 function HistoryPageClient() {
   const searchParams = useSearchParams();
+  const isLoggedIn = useIsLoggedIn();
   const [activeTab, setActiveTab] = useState<HistoryTab>('history');
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [favoriteEntries, setFavoriteEntries] = useState<HistoryEntry[]>([]);
@@ -38,6 +52,20 @@ function HistoryPageClient() {
     activeTab === 'history' ? historyEntries : favoriteEntries;
 
   const loadAll = useCallback(async () => {
+    const authed = Boolean(getAuthInfoFromBrowserCookie()?.username);
+    if (!authed) {
+      ensureGuestPlayRecordsStorageSync();
+      setHistoryEntries(buildHistoryEntries(readGuestPlayRecords()));
+      setFavoriteEntries([]);
+      setLoading(false);
+      return;
+    }
+
+    if (typeof fetch === 'undefined') {
+      setLoading(false);
+      return;
+    }
+
     try {
       const [playRes, favRes] = await Promise.all([
         fetch('/api/playrecords'),
@@ -60,9 +88,19 @@ function HistoryPageClient() {
   }, []);
 
   useEffect(() => {
-    if (typeof fetch === 'undefined') return;
-    loadAll();
-  }, [loadAll]);
+    void loadAll();
+  }, [loadAll, isLoggedIn]);
+
+  // 访客态监听本地播放记录跨 tab 或即时变动
+  useEffect(() => {
+    if (isLoggedIn) return undefined;
+    return subscribeToDataUpdates<Record<string, PlayRecord>>(
+      'playRecordsUpdated',
+      (records) => {
+        setHistoryEntries(buildHistoryEntries(records));
+      },
+    );
+  }, [isLoggedIn]);
 
   // ?tab=favorites 预选在追 tab（下拉面板「查看更多」带参跳转）
   useEffect(() => {
@@ -98,6 +136,21 @@ function HistoryPageClient() {
     if (selectedKeys.size === 0) return;
     setBusy(true);
     try {
+      const authed = Boolean(getAuthInfoFromBrowserCookie()?.username);
+      if (!authed) {
+        for (const key of Array.from(selectedKeys)) {
+          const parsed = parseStorageKey(key);
+          if (parsed) {
+            await deletePlayRecord(parsed.source, parsed.id);
+          }
+        }
+        setHistoryEntries((prev) =>
+          prev.filter((entry) => !selectedKeys.has(entry.key)),
+        );
+        exitManageMode();
+        return;
+      }
+
       await Promise.all(
         Array.from(selectedKeys).map(async (key) => {
           const response = await fetch(
@@ -129,6 +182,15 @@ function HistoryPageClient() {
   const clearHistory = async () => {
     setBusy(true);
     try {
+      const authed = Boolean(getAuthInfoFromBrowserCookie()?.username);
+      if (!authed) {
+        await clearAllPlayRecords();
+        setHistoryEntries([]);
+        setConfirmingClear(false);
+        exitManageMode();
+        return;
+      }
+
       const response = await fetch('/api/playrecords', { method: 'DELETE' });
       if (!response.ok) throw new Error(String(response.status));
       setHistoryEntries([]);
@@ -150,8 +212,23 @@ function HistoryPageClient() {
   ];
 
   return (
-    <PageLayout activePath='/history'>
+    <PageLayout activePath='/history' guest={!isLoggedIn}>
       <div className='mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8'>
+        {/* 访客提示条 */}
+        {!isLoggedIn && (
+          <div className='mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#00b84d]/25 bg-[#00b84d]/[0.07] px-4 py-2.5 text-sm'>
+            <span className='text-[#5c626c] dark:text-[#9aa0ab]'>
+              当前观看历史保存在本机浏览器，登录后可合并同步到云端账号
+            </span>
+            <button
+              type='button'
+              onClick={openLoginModal}
+              className='shrink-0 rounded-full bg-[#00b84d] px-4 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#009940]'
+            >
+              立即登录
+            </button>
+          </div>
+        )}
         {/* 页头：爱奇艺式 tab 行 + 右侧操作 */}
         <div className='flex flex-wrap items-center justify-between gap-3'>
           <div className='flex items-center gap-7'>
@@ -242,6 +319,22 @@ function HistoryPageClient() {
             <div className='flex items-center justify-center py-24 text-[#9aa0ab]'>
               <Loader2 className='mr-2 h-5 w-5 animate-spin' />
               加载中…
+            </div>
+          ) : !isLoggedIn && activeTab === 'favorites' ? (
+            <div className='flex flex-col items-center gap-2 py-24 text-center'>
+              <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
+                登录后可查看与同步在追片单
+              </p>
+              <p className='text-xs text-[#9aa0ab] dark:text-[#6b7078]'>
+                收藏喜欢的影视作品，更新集数自动提醒
+              </p>
+              <button
+                type='button'
+                onClick={openLoginModal}
+                className='mt-3 rounded-lg bg-[#00b84d] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940]'
+              >
+                立即登录
+              </button>
             </div>
           ) : currentEntries.length === 0 ? (
             <div className='flex flex-col items-center gap-2 py-24 text-center'>

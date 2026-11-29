@@ -11,4 +11,5 @@ export {
   PlayRecordsMutationError,
   reconcilePlayRecordsAuthoritative,
   savePlayRecord,
+  syncAuthoritativePlayRecords,
 } from './api';

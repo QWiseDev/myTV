@@ -139,4 +139,37 @@ it('空数据时展示空态文案', async () => {
   expect(await screen.findByText('还没有在追的内容')).toBeInTheDocument();
 });
 
+it('访客态 hover 打开面板直接读取浏览器本地缓存且不发请求', async () => {
+  localStorage.clear();
+  const { saveGuestPlayRecord } = await import('@/lib/guest-play-records');
+  saveGuestPlayRecord('mtzy.me', 'g1', {
+    title: '访客本地剧',
+    source_name: '奶茶',
+    cover: 'https://img/guest.jpg',
+    year: '2026',
+    index: 2,
+    total_episodes: 16,
+    play_time: 450,
+    total_time: 900,
+    save_time: Date.now(),
+    search_title: '访客本地剧',
+  });
+
+  (global.fetch as jest.Mock).mockClear();
+  const { container } = render(<HeaderHistoryPanel guest />);
+  fireEvent.mouseEnter(container.firstElementChild as Element);
+
+  expect(await screen.findByTestId('header-history-panel')).toBeInTheDocument();
+  expect(await screen.findByText('访客本地剧')).toBeInTheDocument();
+  expect(screen.getByText('第2集 已看50%')).toBeInTheDocument();
+  expect(
+    screen.getByText('记录暂存于本机，登录后可云端同步'),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '在追' }));
+  expect(screen.getByText('登录后可收藏追剧')).toBeInTheDocument();
+  expect(global.fetch).not.toHaveBeenCalled();
+  localStorage.clear();
+});
+
 export {};

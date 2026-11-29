@@ -25,6 +25,13 @@ import {
   invalidateWatchingUpdatesClientCache,
   triggerGlobalError,
 } from '../core';
+import {
+  clearGuestPlayRecords,
+  deleteGuestPlayRecord,
+  ensureGuestPlayRecordsStorageSync,
+  readGuestPlayRecords,
+  saveGuestPlayRecord,
+} from '../../guest-play-records';
 import { findCrossKeySameShowRecords } from '../../play-record-merge';
 import { resolvePlayRecordOriginalEpisodes } from '../../play-record-original-episodes';
 import {
@@ -160,9 +167,10 @@ export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
     return {};
   }
 
-  // 访客（未登录）无播放记录，直接返回空，避免 401 触发跳登录
+  // 访客（未登录）读取浏览器本地缓存，避免 401 触发跳登录
   if (!getCurrentPlayRecordsUsername()) {
-    return {};
+    ensureGuestPlayRecordsStorageSync();
+    return readGuestPlayRecords();
   }
 
   const username = getCurrentPlayRecordsUsername();
@@ -212,9 +220,10 @@ export async function getPlayRecordsPage(
     return paginatePlayRecords({}, options);
   }
 
-  // 访客（未登录）无播放记录，直接返回空页，避免 401 触发跳登录
+  // 访客（未登录）读取浏览器本地缓存并走同一分页函数，避免 401 触发跳登录
   if (!getCurrentPlayRecordsUsername()) {
-    return paginatePlayRecords({}, options);
+    ensureGuestPlayRecordsStorageSync();
+    return paginatePlayRecords(readGuestPlayRecords(), options);
   }
 
   try {
@@ -251,8 +260,11 @@ export async function savePlayRecord(
   record: PlayRecord,
   existingRecords?: Record<string, PlayRecord>,
 ): Promise<void> {
-  // 访客（未登录）不保存播放记录
+  // 访客（未登录）保存到浏览器本地缓存并派发更新事件
   if (typeof window !== 'undefined' && !getCurrentPlayRecordsUsername()) {
+    ensureGuestPlayRecordsStorageSync();
+    const nextRecords = saveGuestPlayRecord(source, id, record);
+    dispatchPlayRecordsUpdated(nextRecords, null);
     return;
   }
 
@@ -357,8 +369,11 @@ export async function deletePlayRecord(
   source: string,
   id: string,
 ): Promise<void> {
-  // 访客（未登录）无播放记录可删除
+  // 访客（未登录）从浏览器本地缓存删除并派发更新事件
   if (typeof window !== 'undefined' && !getCurrentPlayRecordsUsername()) {
+    ensureGuestPlayRecordsStorageSync();
+    const nextRecords = deleteGuestPlayRecord(source, id);
+    dispatchPlayRecordsUpdated(nextRecords, null);
     return;
   }
 
@@ -401,8 +416,11 @@ export async function deletePlayRecord(
  * 失败时在队列内执行一次权威补偿读取（结果附着在 PlayRecordsMutationError 上），并仍然 reject。
  */
 export async function clearAllPlayRecords(): Promise<void> {
-  // 访客（未登录）无播放记录可清空
+  // 访客（未登录）清空浏览器本地缓存并派发更新事件
   if (typeof window !== 'undefined' && !getCurrentPlayRecordsUsername()) {
+    ensureGuestPlayRecordsStorageSync();
+    clearGuestPlayRecords();
+    dispatchPlayRecordsUpdated({}, null);
     return;
   }
 
@@ -448,9 +466,10 @@ export type PlayRecordsAuthoritativeSnapshot = {
  * 抛错（含用户切换取消）由调用方消费。
  */
 export async function reconcilePlayRecordsAuthoritative(): Promise<PlayRecordsAuthoritativeSnapshot> {
-  // 访客（未登录）无播放记录可核实
+  // 访客（未登录）直接返回本地缓存快照
   if (typeof window !== 'undefined' && !getCurrentPlayRecordsUsername()) {
-    return { username: null, revision: 0, records: {} };
+    ensureGuestPlayRecordsStorageSync();
+    return { username: null, revision: 0, records: readGuestPlayRecords() };
   }
 
   const username = getCurrentPlayRecordsUsername();
@@ -508,6 +527,24 @@ export async function reconcilePlayRecordsForExternalCaller(
     invalidatePlayRecordsSnapshot(username);
     throw error;
   }
+}
+
+/**
+ * 将服务端返回的权威播放记录快照同步写入客户端缓存并通知订阅者
+ *（供登录后合并本地缓存成功回调使用）。
+ */
+export async function syncAuthoritativePlayRecords(
+  records: Record<string, PlayRecord>,
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const username = getCurrentPlayRecordsUsername();
+  if (!username) return;
+
+  const result = commitAuthoritativePlayRecords(username, records);
+  if (result === 'committed') {
+    dispatchPlayRecordsUpdated(records, username);
+  }
+  await invalidateWatchingUpdatesClientCache();
 }
 
 /** 供维护入口（forceRefresh / clearUserCache / 失效补偿）使用 */

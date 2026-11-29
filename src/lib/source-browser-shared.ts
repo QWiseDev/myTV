@@ -22,6 +22,12 @@ export interface SourceVideoItem {
   sourceKey?: string;
   /** 聚合条目来源源名称（卡片来源角标展示） */
   sourceName?: string;
+  /** cron 预热确认的 Banner 16:9 横图（TMDB 或豆瓣剧照） */
+  heroBackdrop?: string;
+  /** cron 预热附带的简介/类型/主演 */
+  heroOverview?: string;
+  heroGenres?: string[];
+  heroCast?: string[];
 }
 
 export interface SourceVideoListMeta {

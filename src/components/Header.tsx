@@ -1,17 +1,10 @@
 'use client';
 
-import {
-  History,
-  Menu as MenuIcon,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { Menu as MenuIcon, Search, SlidersHorizontal, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
-import { openLoginModal } from '@/lib/login-modal';
 import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
@@ -25,6 +18,8 @@ interface HeaderProps {
   activePath?: string;
   /** 剧场模式（播放页/直播页）：爱奇艺播放页式顶部横向导航（左侧栏仅用于浏览页） */
   theater?: boolean;
+  /** 剧场模式导航中嵌入的当前播放片名（爱奇艺播放页式） */
+  theaterTitle?: string;
   /** 访客模式：即使客户端残留失效 cookie 也按未登录态渲染顶栏 */
   guest?: boolean;
   /** SSR 已校验登录态时透传，避免首屏顶栏布局跳动 */
@@ -34,12 +29,13 @@ interface HeaderProps {
 /**
  * 顶部栏（爱奇艺式）：
  * - 默认（首页/浏览页）：左侧 SideNav 承担导航，顶部为居中搜索框 + 右侧操作区；
- * - 剧场模式（播放/直播页）：顶部横向导航，内容全宽；
+ * - 剧场模式（播放/直播页）：深色顶栏 + 横向导航（嵌入当前片名）+ 搜索框 + 右侧操作区，内容全宽；
  * - 移动端：Logo、搜索入口与汉堡下拉菜单。
  */
 const Header = ({
   activePath = '/',
   theater = false,
+  theaterTitle,
   guest = false,
   initialLoggedIn = false,
 }: HeaderProps) => {
@@ -50,21 +46,17 @@ const Header = ({
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [active, setActive] = useState(activePath);
-  // 访客点击历史/在追入口的登录引导弹窗
-  const [guestAuthHintOpen, setGuestAuthHintOpen] = useState(false);
-  const closeGuestAuthHint = useCallback(() => setGuestAuthHintOpen(false), []);
-  // 首页顶部透明 header（爱奇艺式）：banner 视频从 header 底下透出
+  // 首页顶部透明 header（爱奇艺式）：banner 视频/横图从 header 底下透出
   const [heroAtTop, setHeroAtTop] = useState(true);
   const [headerHovered, setHeaderHovered] = useState(false);
 
   const menuItems = useNavMenuItems();
-  // 访客（未登录）：隐藏导航、搜索与收藏夹等登录入口，只留 Logo 和登录按钮
+  // 访客（未登录）：隐藏侧边栏与收藏夹等登录入口，保留搜索、本地历史与登录按钮
   const isLoggedIn = useIsLoggedIn(guest ? false : initialLoggedIn);
   const effectiveLoggedIn = !guest && isLoggedIn;
 
-  // 仅首页（非剧场模式、登录态）启用「顶部透明」行为；滚动离开顶部即恢复毛玻璃
-  const isHeroHeaderCandidate =
-    !theater && effectiveLoggedIn && pathname === '/';
+  // 首页（含登录与访客首页 Banner，非剧场模式）启用「顶部透明」行为；滚动离开顶部即恢复毛玻璃
+  const isHeroHeaderCandidate = !theater && pathname === '/';
   useEffect(() => {
     if (!isHeroHeaderCandidate) return undefined;
     const handleScroll = () => setHeroAtTop(window.scrollY <= 24);
@@ -137,7 +129,11 @@ const Header = ({
         }
       }}
       className={`fixed left-0 right-0 top-0 z-50 shadow-none transition-all duration-300 ${
-        heroHeaderTransparent ? 'header-clear' : 'header-glass'
+        theater
+          ? 'border-b border-white/5 bg-[#101012]/[0.96]'
+          : heroHeaderTransparent
+            ? 'header-clear'
+            : 'header-glass'
       } ${theater || !effectiveLoggedIn ? '' : 'md:left-[110px]'}`}
       // backdrop-filter 需内联：Turbopack 的 CSS 管道会剥离样式表里的该声明
       style={
@@ -160,7 +156,7 @@ const Header = ({
             <Logo />
           </div>
 
-          {/* 剧场模式：顶部横向导航（爱奇艺播放页式，与旧版顶栏一致） */}
+          {/* 剧场模式：顶部横向导航（爱奇艺播放页式：深色底浅字 + 嵌入当前播放片名） */}
           {theater && effectiveLoggedIn && (
             <nav
               className='hidden min-w-0 flex-1 items-center justify-center gap-0.5 px-1 md:flex lg:gap-1'
@@ -171,44 +167,51 @@ const Header = ({
             >
               {menuItems
                 .filter((item) => item.label !== '收藏夹')
-                .map((item) => {
+                .map((item, index) => {
                   const isActive = isNavActive(active, item.href);
                   const Icon = item.icon;
+                  const showTheaterTitle = index === 0 && Boolean(theaterTitle);
 
                   return (
-                    <Link
-                      key={item.label}
-                      href={item.href}
-                      data-active={isActive}
-                      onClick={(e) =>
-                        handleNavLinkClick(e, item.href, item.onClick)
-                      }
-                      className='group relative flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:bg-[#e6f9ef] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#292c33] dark:hover:text-[#f5f7fc] dark:data-[active=true]:bg-[#172e25] dark:data-[active=true]:text-[#57e07a] lg:px-2.5'
-                    >
-                      {/* 激活状态底部指示条 */}
-                      {isActive && (
-                        <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#009940] transition-all duration-200 dark:bg-[#00d157]' />
+                    <React.Fragment key={item.label}>
+                      <Link
+                        href={item.href}
+                        data-active={isActive}
+                        onClick={(e) =>
+                          handleNavLinkClick(e, item.href, item.onClick)
+                        }
+                        className='group relative flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-white/70 hover:bg-white/10 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold lg:px-2.5'
+                      >
+                        {/* 激活状态底部指示条 */}
+                        {isActive && (
+                          <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#00b84d]' />
+                        )}
+
+                        <div className='relative flex h-4 w-4 items-center justify-center rounded-md text-white/60 transition-colors duration-200 group-hover:text-white'>
+                          <Icon className='h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110 group-active:scale-95 lg:h-4 lg:w-4' />
+                        </div>
+
+                        <span className='relative font-medium tracking-wide'>
+                          {item.label}
+                        </span>
+                      </Link>
+
+                      {/* 当前播放片名嵌入导航（爱奇艺播放页式：白色加粗 + 绿色指示条） */}
+                      {showTheaterTitle && (
+                        <span className='relative flex shrink-0 items-center whitespace-nowrap px-1.5 py-1.5 text-sm font-bold text-white lg:px-2.5'>
+                          <span className='max-w-[160px] truncate lg:max-w-[220px]'>
+                            {theaterTitle}
+                          </span>
+                          <div className='absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#00b84d]' />
+                        </span>
                       )}
-
-                      <div className='relative flex h-4 w-4 items-center justify-center rounded-md text-[#5c626c] transition-colors duration-200 group-hover:bg-[#e6f9ef]/60 group-hover:text-[#009940] dark:text-[#9aa0ab] dark:group-hover:bg-[#172e25]/60 dark:group-hover:text-[#57e07a] dark:data-[active=true]:text-[#57e07a]'>
-                        <Icon className='h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110 group-active:scale-95 lg:h-4 lg:w-4' />
-                      </div>
-
-                      <span className='relative font-medium tracking-wide'>
-                        {item.label}
-                      </span>
-
-                      {/* 激活状态光晕 */}
-                      {isActive && (
-                        <div className='absolute inset-0 -z-10 rounded-md bg-[#009940] opacity-10 dark:bg-[#00d157]' />
-                      )}
-                    </Link>
+                    </React.Fragment>
                   );
                 })}
             </nav>
           )}
 
-          {/* 桌面端爱奇艺式搜索框（剧场模式隐藏，为横向导航让位；访客也开放，限访客源） */}
+          {/* 桌面端爱奇艺式搜索框（剧场模式收窄与横向导航并排；访客也开放，限访客源） */}
           {(effectiveLoggedIn || guest) && (
             <form
               role='search'
@@ -217,11 +220,13 @@ const Header = ({
                 runSearch();
               }}
               data-search-panel-root
-              className={`relative w-full max-w-[500px] md:ml-24 ${
-                theater ? 'hidden' : 'hidden md:block'
-              }`}
+              className={
+                theater
+                  ? 'relative hidden w-[280px] shrink-0 md:block lg:w-[380px]'
+                  : 'relative hidden w-full max-w-[500px] shrink-0 md:ml-24 md:block'
+              }
             >
-              {/* 爱奇艺官网搜索框：左侧筛选按钮 + 输入区 + 内嵌搜索按钮 */}
+              {/* 爱奇艺官网搜索框：左侧筛选按钮 + 输入区 + 剧场模式绿色搜索按钮 */}
               <div className='flex h-9 w-full items-center rounded-lg border border-white/30 bg-black/40 transition-colors focus-within:border-white/60 dark:border-white/30 dark:bg-black/40 dark:focus-within:border-white/60'>
                 {/* 筛选按钮（爱奇艺式：位于输入框左侧，点击展开站点/分类筛选弹层） */}
                 <button
@@ -245,6 +250,16 @@ const Header = ({
                   autoComplete='off'
                   className='min-w-0 flex-1 rounded-none border-0 bg-transparent px-3 text-sm text-[#f5f7fc] shadow-none outline-none placeholder:text-white/60 focus:border-transparent focus:shadow-none focus:ring-0 dark:text-[#f5f7fc] dark:placeholder:text-white/60'
                 />
+                {/* 剧场模式绿色搜索按钮（爱奇艺播放页式） */}
+                {theater && (
+                  <button
+                    type='submit'
+                    aria-label='搜索'
+                    className='flex h-[34px] w-11 shrink-0 cursor-pointer items-center justify-center rounded-r-[7px] bg-[#00b84d] text-white transition-colors hover:bg-[#009940]'
+                  >
+                    <Search className='h-4 w-4' />
+                  </button>
+                )}
               </div>
 
               {/* 聚焦弹层：搜索历史 + 片源分类榜单（爱奇艺式） */}
@@ -260,19 +275,19 @@ const Header = ({
 
           {/* 右侧功能区 */}
           <div className='ml-auto flex flex-shrink-0 items-center gap-1.5 lg:gap-2'>
-            {effectiveLoggedIn || guest ? (
+            {effectiveLoggedIn ? (
               <>
-                {/* 桌面端显示历史/在追入口和用户菜单（访客：历史入口点击弹登录引导） */}
+                {/* 桌面端显示历史/在追入口和用户菜单 */}
                 <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>
                   <div>
                     {/* 爱奇艺式历史入口：hover 出历史/在追双 tab 面板 */}
                     <HeaderHistoryPanel
-                      guest={guest}
-                      onGuestTrigger={() => setGuestAuthHintOpen(true)}
+                      variant={theater ? 'dark' : 'light'}
+                      showLabel={theater}
                     />
                   </div>
                   <div>
-                    <UserMenu guest={guest} />
+                    <UserMenu />
                   </div>
                 </div>
 
@@ -280,15 +295,23 @@ const Header = ({
                 <button
                   onClick={handleSearchClick}
                   aria-label='搜索'
-                  className='p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                  className={
+                    theater
+                      ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
+                      : 'p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                  }
                 >
                   <Search className='h-4 w-4' />
                 </button>
 
-                {/* 移动端汉堡菜单 */}
+                {/* 移动端汉堡菜单（登录态） */}
                 <button
                   onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-                  className='p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                  className={
+                    theater
+                      ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
+                      : 'p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                  }
                 >
                   {isMobileMenuOpen ? (
                     <X className='h-4 w-4 transition-transform duration-300 rotate-90' />
@@ -298,10 +321,30 @@ const Header = ({
                 </button>
               </>
             ) : (
-              /* 登录态兜底分支：仅用户菜单 */
-              <div>
-                <UserMenu guest={guest} />
-              </div>
+              /* 访客（桌面 + 移动端统一单份 DOM）：移动端搜索 + 本地历史入口 + 登录按钮 */
+              <>
+                <button
+                  onClick={handleSearchClick}
+                  aria-label='搜索'
+                  className={
+                    theater
+                      ? 'p-2 text-white/70 transition-colors hover:text-white md:hidden'
+                      : 'p-2 text-[#5c626c] transition-colors hover:text-[#111214] dark:text-[#9aa0ab] dark:hover:text-[#f5f7fc] md:hidden'
+                  }
+                >
+                  <Search className='h-4 w-4' />
+                </button>
+                <div>
+                  <HeaderHistoryPanel
+                    guest
+                    variant={theater ? 'dark' : 'light'}
+                    showLabel={theater}
+                  />
+                </div>
+                <div>
+                  <UserMenu guest={guest} />
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -342,48 +385,6 @@ const Header = ({
               <UserMenu guest={guest} />
             </div>
           </nav>
-        </div>
-      )}
-
-      {/* 访客历史/在追入口的登录引导弹窗（z-index 遵循 600+ 浮层约定） */}
-      {guestAuthHintOpen && (
-        <div
-          className='fixed inset-0 z-[600] flex items-center justify-center bg-black/60 p-4'
-          onClick={closeGuestAuthHint}
-        >
-          <div
-            className='w-full max-w-sm rounded-2xl border border-white/10 bg-[#1c1d21] p-6 text-center shadow-2xl shadow-black/50'
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className='mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#00b84d]/15'>
-              <History className='h-7 w-7 text-[#00b84d]' />
-            </div>
-            <h3 className='text-base font-semibold text-white'>
-              登录后查看完整记录
-            </h3>
-            <p className='mt-2 text-sm leading-relaxed text-white/60'>
-              登录后即可查看完整观看历史与在追内容， 并自动同步播放进度
-            </p>
-            <div className='mt-5 flex items-center justify-center gap-3'>
-              <button
-                type='button'
-                onClick={closeGuestAuthHint}
-                className='rounded-full border border-white/20 px-5 py-2 text-sm text-white/80 transition-colors hover:bg-white/10 hover:text-white'
-              >
-                暂不
-              </button>
-              <button
-                type='button'
-                onClick={() => {
-                  closeGuestAuthHint();
-                  openLoginModal();
-                }}
-                className='rounded-full bg-[#00b84d] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940]'
-              >
-                立即登录
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </header>

@@ -61,10 +61,17 @@ function SearchPageClient() {
   const searchParams = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
 
+  // 访客（未登录）仅保留综合影视搜索，隐藏网盘 / YouTube / 演员页签
+  const isLoggedIn = useIsLoggedIn();
+
   // 网盘搜索相关状态
   const [searchType, setSearchType] = useState<
     'video' | 'netdisk' | 'youtube' | 'tmdb-actor'
   >('video');
+  const effectiveSearchType = isLoggedIn ? searchType : 'video';
+  const visibleSearchTypeTabs = isLoggedIn
+    ? SEARCH_TYPE_TABS
+    : SEARCH_TYPE_TABS.filter((tab) => tab.key === 'video');
 
   // YouTube模式
   const [youtubeMode, setYoutubeMode] = useState<'search' | 'direct'>('search');
@@ -187,8 +194,8 @@ function SearchPageClient() {
     if (initialQuery) {
       setSearchQuery(initialQuery);
       setShowResults(true);
-      // 如果当前是网盘搜索模式，触发网盘搜索
-      if (searchType === 'netdisk') {
+      // 如果当前是网盘搜索模式（仅登录态有效），触发网盘搜索
+      if (effectiveSearchType === 'netdisk') {
         handleNetDiskSearch(initialQuery);
       }
     }
@@ -206,32 +213,40 @@ function SearchPageClient() {
     };
   }, []);
 
+  // 登出或失效时将搜索类型重置回综合影视搜索
+  useEffect(() => {
+    if (!isLoggedIn && searchType !== 'video') {
+      setSearchType('video');
+    }
+  }, [isLoggedIn, searchType]);
+
   // 监听搜索类型变化，如果切换到网盘/YouTube/TMDB演员搜索且有搜索词，立即搜索
   useEffect(() => {
     if (
-      (searchType === 'netdisk' ||
-        searchType === 'youtube' ||
-        searchType === 'tmdb-actor') &&
+      isLoggedIn &&
+      (effectiveSearchType === 'netdisk' ||
+        effectiveSearchType === 'youtube' ||
+        effectiveSearchType === 'tmdb-actor') &&
       showResults
     ) {
       const currentQuery = searchQuery.trim() || searchParams.get('q');
       if (currentQuery) {
         if (
-          searchType === 'netdisk' &&
+          effectiveSearchType === 'netdisk' &&
           !netdiskLoading &&
           !netdiskResults &&
           !netdiskError
         ) {
           handleNetDiskSearch(currentQuery);
         } else if (
-          searchType === 'youtube' &&
+          effectiveSearchType === 'youtube' &&
           !youtubeLoading &&
           !youtubeResults &&
           !youtubeError
         ) {
           handleYouTubeSearch(currentQuery);
         } else if (
-          searchType === 'tmdb-actor' &&
+          effectiveSearchType === 'tmdb-actor' &&
           !tmdbActorLoading &&
           !tmdbActorResults &&
           !tmdbActorError
@@ -241,7 +256,8 @@ function SearchPageClient() {
       }
     }
   }, [
-    searchType,
+    isLoggedIn,
+    effectiveSearchType,
     showResults,
     searchQuery,
     searchParams,
@@ -321,15 +337,15 @@ function SearchPageClient() {
     setShowSuggestions(false);
     setShowResults(true);
 
-    if (searchType === 'netdisk') {
+    if (effectiveSearchType === 'netdisk') {
       // 网盘搜索 - 也更新URL保持一致性
       router.push(`/search?q=${encodeURIComponent(trimmed)}`);
       handleNetDiskSearch(trimmed);
-    } else if (searchType === 'youtube') {
+    } else if (effectiveSearchType === 'youtube') {
       // YouTube搜索
       router.push(`/search?q=${encodeURIComponent(trimmed)}`);
       handleYouTubeSearch(trimmed);
-    } else if (searchType === 'tmdb-actor') {
+    } else if (effectiveSearchType === 'tmdb-actor') {
       // TMDB演员搜索
       router.push(`/search?q=${encodeURIComponent(trimmed)}`);
       handleTmdbActorSearch(trimmed, tmdbActorType, tmdbFilterState);
@@ -359,9 +375,6 @@ function SearchPageClient() {
 
   // 当前搜索词：搜索框内容优先，其次 URL q 参数（各结果区组件共用）
   const currentQuery = searchQuery.trim() || searchParams?.get('q');
-
-  // 访客（未登录）也可用完整搜索页（服务端已限访客源），隐藏侧栏导航 chrome
-  const isLoggedIn = useIsLoggedIn();
 
   return (
     <PageLayout activePath='/search' guest={!isLoggedIn}>
@@ -418,10 +431,10 @@ function SearchPageClient() {
           </form>
         </div>
 
-        {/* 搜索类型页签（爱奇艺综合/用户式文字页签） */}
+        {/* 搜索类型页签（爱奇艺综合/用户式文字页签；访客仅显示综合） */}
         <div className='flex items-center gap-6 sm:gap-8'>
-          {SEARCH_TYPE_TABS.map((tab) => {
-            const isActive = searchType === tab.key;
+          {visibleSearchTypeTabs.map((tab) => {
+            const isActive = effectiveSearchType === tab.key;
             return (
               <button
                 key={tab.key}
@@ -446,7 +459,7 @@ function SearchPageClient() {
         <div className='mt-4 overflow-visible'>
           {showResults ? (
             <section className='mb-12'>
-              {searchType === 'netdisk' ? (
+              {effectiveSearchType === 'netdisk' ? (
                 /* 网盘搜索结果 */
                 <>
                   <div className='mb-4'>
@@ -466,7 +479,7 @@ function SearchPageClient() {
                     total={netdiskTotal}
                   />
                 </>
-              ) : searchType === 'tmdb-actor' ? (
+              ) : effectiveSearchType === 'tmdb-actor' ? (
                 /* TMDB演员搜索结果 */
                 <TmdbActorResults
                   tmdbActorResults={tmdbActorResults}
@@ -481,7 +494,7 @@ function SearchPageClient() {
                   setTmdbFilterVisible={setTmdbFilterVisible}
                   handleTmdbActorSearch={handleTmdbActorSearch}
                 />
-              ) : searchType === 'youtube' ? (
+              ) : effectiveSearchType === 'youtube' ? (
                 /* YouTube搜索结果 */
                 <YouTubeSearchResults
                   youtubeResults={youtubeResults}
@@ -586,7 +599,7 @@ function SearchPageClient() {
               )}
 
               {/* YouTube特殊模式显示 - 在搜索历史之后 */}
-              {searchType === 'youtube' && (
+              {effectiveSearchType === 'youtube' && (
                 <section className='mb-12'>
                   <div className='mb-4'>
                     <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>

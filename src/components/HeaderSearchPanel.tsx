@@ -4,6 +4,12 @@ import { ChevronRight, LayoutGrid, Server, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
+import {
+  clearSearchHistory,
+  getSearchHistory,
+  subscribeToDataUpdates,
+} from '@/lib/db.client';
+
 interface SourceSite {
   key: string;
   name: string;
@@ -61,21 +67,29 @@ export default function HeaderSearchPanel({
     };
   }, [open, onClose]);
 
-  // 打开时拉取搜索历史 + 片源库来源站（已通过分类能力核验的站点）
+  // 打开时拉取搜索历史（登录走云端、访客走本地缓存）+ 片源库来源站
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setSitesFailed(false);
     setCategoriesFailed(false);
-    fetch('/api/searchhistory')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((list: string[]) => {
-        if (!cancelled)
+    getSearchHistory()
+      .then((list) => {
+        if (!cancelled) {
           setHistory(Array.isArray(list) ? list.slice(0, 12) : []);
+        }
       })
       .catch(() => {
         // 历史获取失败时静默保持为空
       });
+    const unsubscribe = subscribeToDataUpdates<string[]>(
+      'searchHistoryUpdated',
+      (list) => {
+        if (!cancelled) {
+          setHistory(Array.isArray(list) ? list.slice(0, 12) : []);
+        }
+      },
+    );
     (async () => {
       try {
         // 与片源库口径一致：仅展示分类能力核验通过的站点
@@ -105,6 +119,7 @@ export default function HeaderSearchPanel({
     })();
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [open]);
 
@@ -156,7 +171,7 @@ export default function HeaderSearchPanel({
 
   const clearHistory = async () => {
     try {
-      await fetch('/api/searchhistory', { method: 'DELETE' });
+      await clearSearchHistory();
       setHistory([]);
     } catch {
       // 静默失败
