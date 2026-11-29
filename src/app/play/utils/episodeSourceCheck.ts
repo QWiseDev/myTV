@@ -1038,6 +1038,7 @@ export async function probePlayableMediaUrl(
                         recordFirstSegment(
                           filterAdsFromM3U8(response.data, {
                             type: options.adFilterType,
+                            baseUrl: ctx.url,
                           }),
                         );
                         return originalOnSuccess(
@@ -1050,6 +1051,7 @@ export async function probePlayableMediaUrl(
 
                       void filterAdsFromM3U8Async(response.data, {
                         type: options.adFilterType,
+                        baseUrl: ctx.url,
                         customCode: trimmedCustom,
                       }).then((filtered) => {
                         if (done || options.signal.aborted) return;

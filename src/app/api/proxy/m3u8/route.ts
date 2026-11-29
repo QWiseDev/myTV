@@ -155,6 +155,8 @@ export async function GET(request: Request) {
       const filteredContent = filterAdsFromM3U8(m3u8Content, {
         type: source || '',
         customCode: config.SiteConfig?.CustomAdFilterCode || '',
+        // 传完整重定向后 URL：目录指纹需解析相对路径分片才能区分伪装目录广告岛
+        baseUrl: finalUrl,
         onCustomError: (error) => {
           console.error('执行自定义去广告代码失败，使用默认规则:', error);
         },

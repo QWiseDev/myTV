@@ -296,6 +296,56 @@ function filterAdsFromM3U8(type, m3u8Content) {
     expect(filterAdsFromM3U8(manifest)).toBe(manifest);
   });
 
+  test('drops mid-roll ad island when main is relative-path and ad is absolute-path (lz real sample)', () => {
+    // 线上真实样本（两京十五日 EP01，cj.lzcaiji.com，2026-11-29，5分06s 中插漏网）：
+    // 正片分片是相对路径（c63795276f5000000.ts，无目录指纹不参与多数派投票），
+    // 广告岛分片是绝对路径 /20261003/<hash>/2000k/hls/——广告目录反而成为基线，
+    // 「与主体一致」导致漏删。修复：调用方传入 manifest URL（baseUrl），
+    // 相对分片解析出真实目录后正片 692 票胜出，广告岛 100% 异目录被删。
+    const baseUrl =
+      'https://v.lzcdn27.com/20261120/22389_d4f5657d/2000k/hls/index.m3u8';
+    const mainSegs = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        '#EXTINF:4.000000,',
+        `${prefix}${String(i).padStart(7, '0')}.ts`,
+      ]).flat();
+    const adSegs = (count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        '#EXTINF:4.000000,',
+        `/20261003/84_9109598f/2000k/hls/751808405d7${String(i).padStart(5, '0')}.ts`,
+      ]).flat();
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:8',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      ...mainSegs('c63795276f5', 20),
+      '#EXT-X-DISCONTINUITY',
+      ...adSegs(7),
+      '#EXT-X-DISCONTINUITY',
+      ...mainSegs('c63795276f6', 20),
+      '#EXT-X-DISCONTINUITY',
+      ...adSegs(7),
+      '#EXT-X-DISCONTINUITY',
+      ...mainSegs('c63795276f7', 20),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filtered = filterAdsFromM3U8(manifest, { baseUrl });
+    expect(filtered).not.toContain('/20261003/84_9109598f/');
+    expect(filtered).toContain('c63795276f50000000.ts');
+    expect(filtered).toContain('c63795276f70000019.ts');
+    expect(filtered.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(2);
+
+    // 不传 baseUrl 时保持旧行为（相对分片无法解析目录，不误删任何分片）
+    expect(filterAdsFromM3U8(manifest)).toBe(manifest);
+
+    // 异步入口（换源检测/预热链路使用）同样按 baseUrl 生效
+    return expect(
+      filterAdsFromM3U8Async(manifest, { baseUrl }),
+    ).resolves.not.toContain('/20261003/84_9109598f/');
+  });
+
   test('drops post-roll ad island at the end of the manifest (360zy real sample)', () => {
     // 线上真实样本（360zy 源剧集片尾广告，2026-11-29）：中插两段广告岛本可删除，
     // 但片尾广告岛因「最后一节永不删」旧守卫被豁免——正片结束后整段 17.6s

@@ -580,12 +580,14 @@ export function createAdFilterHlsLoader(
               if (!customCode) {
                 response.data = filterAdsFromM3U8(response.data, {
                   type: source,
+                  baseUrl: cachedManifest?.url || ctx.url,
                 });
                 return onSuccess(response, stats, ctx, null);
               }
 
               void filterAdsFromM3U8Async(response.data, {
                 type: source,
+                baseUrl: cachedManifest?.url || ctx.url,
                 customCode,
                 onCustomError: (error) => {
                   console.error(

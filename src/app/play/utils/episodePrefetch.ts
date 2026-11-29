@@ -348,18 +348,19 @@ export async function prefetchNextEpisodeMedia(
       });
 
       const adFilterSettings = readLocalAdFilterSettings();
-      const applyFilter = async (text: string) =>
+      const applyFilter = async (text: string, base: string) =>
         adFilterSettings.enabled
           ? filterAdsFromM3U8Async(text, {
               type: options.adFilterType ?? options.sourceKey,
               customCode: adFilterSettings.customCode,
+              baseUrl: base,
             })
           : text;
 
       let mediaPlaylistText = manifestText;
       let mediaPlaylistBase = manifestBase;
       const outerEntries = pickInitialMediaSegments(
-        await applyFilter(manifestText),
+        await applyFilter(manifestText, manifestBase),
         manifestBase,
         targetSegmentCount,
       );
@@ -385,7 +386,7 @@ export async function prefetchNextEpisodeMedia(
           fetchedAt: Date.now(),
         });
         segmentUrls = pickInitialMediaSegments(
-          await applyFilter(mediaPlaylistText),
+          await applyFilter(mediaPlaylistText, mediaPlaylistBase),
           mediaPlaylistBase,
           targetSegmentCount,
         );

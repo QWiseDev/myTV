@@ -17,6 +17,13 @@ type AdFilterOptions = {
   type?: string;
   customCode?: string;
   onCustomError?: (error: unknown) => void;
+  /**
+   * 当前 m3u8 的 URL（重定向后地址优先）。
+   * 用于把相对路径分片解析成完整 URL 再提取目录指纹：
+   * 部分源（如 lz 类 CDN）正片用相对路径、广告岛用绝对路径，
+   * 不解析的话相对分片不参与多数派投票，广告目录反而会成为基线。
+   */
+  baseUrl?: string;
 };
 
 export interface AdFilterWorkerMessageEvent {
@@ -545,23 +552,40 @@ function isExplicitAdMarker(line: string): boolean {
  * 但广告与正片落在不同目录（如正片 /videos/<date>/<hash>/<ep>/、广告 /stream/<date>/<hash>/<id>/），
  * 目录指纹与全站主体不一致即是强广告证据。
  */
-function getSegmentDirectoryKey(line: string): string | null {
+function getSegmentDirectoryKey(line: string, baseUrl?: string): string | null {
   const withoutQuery = line.split(/[?#]/)[0];
-  const slashIndex = withoutQuery.lastIndexOf('/');
+  let candidate = withoutQuery;
+  if (baseUrl) {
+    try {
+      candidate = new URL(withoutQuery, baseUrl).href;
+    } catch {
+      // baseUrl 非法时退回原始行提取
+    }
+  }
+  const slashIndex = candidate.lastIndexOf('/');
   if (slashIndex < 0 || slashIndex === 0) return null;
-  return withoutQuery.slice(0, slashIndex + 1);
+  return candidate.slice(0, slashIndex + 1);
 }
 
 /**
  * 统计全 manifest 分片目录指纹的多数派（正片主体路径）。
+ * 带显式广告标记（CUE-OUT/SCTE35 等）的节不参与投票：
+ * 已知广告岛的目录不能反过来定义「主体基线」，否则正片会被误判为异目录。
  */
-function getMajorityDirectoryKey(sections: M3u8Section[]): string | null {
+function getMajorityDirectoryKey(
+  sections: M3u8Section[],
+  baseUrl?: string,
+): string | null {
   const counts = new Map<string, number>();
   sections.forEach((section) => {
+    const isMarkedAdSection = section.lines.some((line) =>
+      isExplicitAdMarker(line.trim()),
+    );
+    if (isMarkedAdSection) return;
     section.lines.forEach((line) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) return;
-      const key = getSegmentDirectoryKey(trimmed);
+      const key = getSegmentDirectoryKey(trimmed, baseUrl);
       if (!key) return;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     });
@@ -581,6 +605,7 @@ function getMajorityDirectoryKey(sections: M3u8Section[]): string | null {
 function getM3u8SectionStats(
   lines: string[],
   baselineDirectoryKey: string | null,
+  baseUrl?: string,
 ): M3u8SectionStats {
   let pendingDuration: number | null = null;
   let totalDuration = 0;
@@ -613,7 +638,7 @@ function getM3u8SectionStats(
     }
     if (
       baselineDirectoryKey !== null &&
-      (getSegmentDirectoryKey(trimmed) ?? baselineDirectoryKey) !==
+      (getSegmentDirectoryKey(trimmed, baseUrl) ?? baselineDirectoryKey) !==
         baselineDirectoryKey
     ) {
       foreignUriCount += 1;
@@ -638,9 +663,14 @@ function getM3u8SectionStats(
 function shouldDropM3u8Section(
   section: M3u8Section,
   sections: M3u8Section[],
+  baseUrl?: string,
 ): boolean {
-  const baselineDirectoryKey = getMajorityDirectoryKey(sections);
-  const stats = getM3u8SectionStats(section.lines, baselineDirectoryKey);
+  const baselineDirectoryKey = getMajorityDirectoryKey(sections, baseUrl);
+  const stats = getM3u8SectionStats(
+    section.lines,
+    baselineDirectoryKey,
+    baseUrl,
+  );
   if (stats.segmentCount === 0) return false;
 
   if (stats.hasExplicitAdMarker) {
@@ -668,7 +698,10 @@ function shouldDropM3u8Section(
   );
 }
 
-function filterAdsFromM3U8Default(m3u8Content: string): string {
+function filterAdsFromM3U8Default(
+  m3u8Content: string,
+  baseUrl?: string,
+): string {
   if (!m3u8Content) return '';
 
   const hadTrailingNewline = m3u8Content.endsWith('\n');
@@ -678,7 +711,7 @@ function filterAdsFromM3U8Default(m3u8Content: string): string {
 
   const filteredLines: string[] = [];
   sections.forEach((section) => {
-    if (shouldDropM3u8Section(section, sections)) {
+    if (shouldDropM3u8Section(section, sections, baseUrl)) {
       droppedAnySection = true;
       return;
     }
@@ -712,7 +745,7 @@ export function filterAdsFromM3U8(
     }
   }
 
-  return filterAdsFromM3U8Default(m3u8Content);
+  return filterAdsFromM3U8Default(m3u8Content, options.baseUrl);
 }
 
 /**
@@ -727,7 +760,7 @@ export async function filterAdsFromM3U8Async(
 ): Promise<string> {
   const customCode = options.customCode?.trim();
   if (!customCode) {
-    return filterAdsFromM3U8Default(m3u8Content);
+    return filterAdsFromM3U8Default(m3u8Content, options.baseUrl);
   }
 
   try {
@@ -745,6 +778,6 @@ export async function filterAdsFromM3U8Async(
     );
   } catch (error) {
     options.onCustomError?.(error);
-    return filterAdsFromM3U8Default(m3u8Content);
+    return filterAdsFromM3U8Default(m3u8Content, options.baseUrl);
   }
 }
