@@ -58,7 +58,7 @@ describe('GuestHome 多源聚合分区', () => {
     ...overrides,
   });
 
-  it('SSR 直出聚合分类行且零额外请求，来源角标可见', async () => {
+  it('SSR 直出聚合分类行且零额外请求（不固定来源展示）', async () => {
     const fetchMock = jest.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -85,8 +85,8 @@ describe('GuestHome 多源聚合分区', () => {
 
     expect(screen.getByText('电影聚合影片')).toBeInTheDocument();
     expect(screen.getByText('连续剧聚合影片')).toBeInTheDocument();
-    // 跨源来源角标
-    expect(screen.getAllByText('奶茶')).toHaveLength(2);
+    // 首页不固定来源：不渲染来源角标
+    expect(screen.queryByText('奶茶')).not.toBeInTheDocument();
     // SSR 直出后不再请求聚合接口
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -121,7 +121,6 @@ describe('GuestHome 多源聚合分区', () => {
     render(<GuestHome />);
 
     expect(await screen.findByText('补拉聚合综艺')).toBeInTheDocument();
-    expect(screen.getByText('暴风')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toBe('/api/guest-home/rows');
   });
@@ -175,11 +174,33 @@ describe('GuestHome 多源聚合分区', () => {
     });
   });
 
-  it('点击聚合条目按来源源 key 跳转播放页', async () => {
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ categoryRows: [] }),
-    }) as unknown as typeof fetch;
+  it('点击条目先跨访客源搜索可用源再进播放页（不固定来源）', async () => {
+    const fetchMock = jest.fn(async (url: string) => {
+      if (String(url).includes('/api/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: [
+              {
+                source: 'xinlangapi.com',
+                id: 'x9',
+                title: '短剧聚合影片',
+                year: '2026',
+              },
+              {
+                source: 'mtzy.me',
+                id: 'm1',
+                title: '短剧聚合影片',
+                year: '2026',
+              },
+            ],
+          }),
+        };
+      }
+      // 聚合行补拉（无 SSR 数据场景不触发，此用例走 initialData 直出）
+      return { ok: true, json: async () => ({ categoryRows: [] }) };
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
     render(
@@ -198,9 +219,50 @@ describe('GuestHome 多源聚合分区', () => {
     );
 
     fireEvent.click(screen.getByText('短剧聚合影片'));
-    expect(mockPush).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+    // 取服务端健康度/优先级排序后的首个可用源（标注源为 mtzy 也不例外）
+    const pushedUrl = decodeURIComponent(String(mockPush.mock.calls[0][0]));
+    expect(pushedUrl).toContain('/play?source=xinlangapi.com&id=x9');
+    expect(pushedUrl).toContain('title=短剧聚合影片');
+    // 精确搜索请求带 mode=exact 与标题/年份
+    const searchEntry = fetchMock.mock.calls.find((call) =>
+      String(call[0]).includes('/api/search'),
+    );
+    expect(searchEntry).toBeDefined();
+    const searchCall = String(searchEntry?.[0]);
+    expect(searchCall).toContain('mode=exact');
+    expect(decodeURIComponent(searchCall)).toContain('title=短剧聚合影片');
+    expect(decodeURIComponent(searchCall)).toContain('year=2026');
+  });
+
+  it('跨源搜索失败时降级按条目标注源直跳', async () => {
+    const fetchMock = jest.fn(async (url: string) => {
+      if (String(url).includes('/api/search')) {
+        return { ok: false, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => ({ categoryRows: [] }) };
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const GuestHome = (await import('./GuestHome')).default;
+    render(
+      <GuestHome
+        initialData={{
+          sources: [
+            {
+              key: 'mtzy.me',
+              name: '奶茶',
+              api: 'https://mtzy.me/api.php/provide/vod/',
+            },
+          ],
+          categoryRows: [row('短剧')],
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('短剧聚合影片'));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
     const pushedUrl = decodeURIComponent(String(mockPush.mock.calls[0][0]));
     expect(pushedUrl).toContain('/play?source=mtzy.me&id=m1');
-    expect(pushedUrl).toContain('title=短剧聚合影片');
   });
 });
