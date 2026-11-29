@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAvailableApiSites } from '@/lib/config';
-import { authenticateSearchRequest } from '@/lib/search-service';
+import {
+  authenticateSearchRequest,
+  prioritizeSearchSites,
+} from '@/lib/search-service';
 
 export const runtime = 'nodejs';
 
@@ -11,7 +14,9 @@ export async function GET(request: NextRequest) {
   if ('response' in auth) return auth.response;
 
   try {
-    const apiSites = await getAvailableApiSites(auth.username);
+    const apiSites = await prioritizeSearchSites(
+      await getAvailableApiSites(auth.username),
+    );
     return NextResponse.json(apiSites, {
       headers: {
         'Cache-Control': 'private, no-store',

@@ -73,24 +73,33 @@ export class SourceUpstreamError extends Error {
  * 缓存存储设计：全部走 Redis，仅 2 个 hash 聚合 key（避免 key 泛滥）
  *
  * 1) source-browser:categories   field = sourceKey
- *    → { data: SourceCategoryItem[], freshUntil }
- *    空数组表示「无分类查询能力」负缓存（上游无 class / 首分类无返回 / 上游异常），
- *    片源库据此隐藏该源；软过期后由后台复测/每小时核验自愈
+ *    → { data: SourceCategoryItem[], freshUntil, consecutiveFailures?, skipProbeUntil? }
+ *    唯一写入方为定时任务 probeSourceCapabilities（前台/API 查询严格纯读，绝不回源）：
+ *    - 非空 data：分类非空且首分类第 1 页有内容，判定为优质有效源
+ *    - 空数组 data：无效分类负缓存（无分类 / 首分类无内容 / 上游异常）
+ *    - 连续失败 >= 3 次：设置 skipProbeUntil = now + 24h，一天内不再重复探测
  *
  * 2) source-browser:lists        field = sourceKey|typeId|page
  *    → { data: SourceVideoListResult, freshUntil }
- *    仅缓存非空列表
+ *    仅缓存非空列表，前台支持 SWR 后台刷新
  *
- * 两个 hash 整 key 滑动 EXPIRE（cron 每小时核验写回时续期）；
- * softFresh 过的数据立即返回并触发后台复测（SWR），进程内仅保留
- * 并发合并与失败冷却两张协调表（非缓存）。
+ * 两个 hash 整 key 滑动 EXPIRE；进程内仅保留列表并发合并与失败冷却两张协调表（非缓存）。
  * ──────────────────────────────────────────────────────────────────────────── */
 
 const CATEGORIES_HASH_KEY = 'source-browser:categories';
 const LISTS_HASH_KEY = 'source-browser:lists';
 
-const CATEGORIES_SOFT_FRESH_MS = 10 * 60_000;
-const CATEGORIES_KEY_TTL_SECONDS = 6 * 60 * 60;
+/** 分类缓存软新鲜期：对齐每小时 cron 核验周期，供浏览器派生 Cache-Control */
+export const CATEGORIES_SOFT_FRESH_MS = 60 * 60_000;
+/** 分类 hash 整 key TTL（48 小时，安全覆盖 24h 失败冷却窗口及每日 cron 场景） */
+const CATEGORIES_KEY_TTL_SECONDS = 48 * 60 * 60;
+/** 连续无效分类达到该次数后进入 1 天免探测冷却 */
+export const CATEGORY_PROBE_MAX_CONSECUTIVE_FAILURES = 3;
+/** 连续失败后的免探测冷却时长（1 天） */
+export const CATEGORY_PROBE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+/** 定时全量核验时的上游并发上限，避免瞬间打满出口连接造成健康源误超时 */
+const CATEGORY_PROBE_CONCURRENCY = 6;
+
 const LIST_SOFT_FRESH_MS = 5 * 60_000;
 const LIST_KEY_TTL_SECONDS = 6 * 60 * 60;
 const LIST_FIELD_MAX_STALE_MS = 6 * 60 * 60 * 1000;
@@ -103,10 +112,32 @@ interface CacheEnvelope<T> {
   freshUntil: number;
 }
 
+interface CategoryCacheEnvelope extends CacheEnvelope<SourceCategoryItem[]> {
+  consecutiveFailures?: number;
+  skipProbeUntil?: number;
+}
+
 interface CacheEntry<T> {
   value: T;
   freshUntil: number;
   isStale: boolean;
+}
+
+export interface CachedSourceCategoryRecord {
+  categories: SourceCategoryItem[];
+  /** 服务端缓存下次软刷新时间，用于派生浏览器 Cache-Control */
+  freshUntil: number;
+  /** 连续无效分类（无分类 / 首分类无内容 / 上游异常）次数 */
+  consecutiveFailures: number;
+  /** 免探测冷却截止时间戳（ms，0 表示不在冷却期） */
+  skipProbeUntil: number;
+}
+
+export type SourceCategoryProbeResult = CachedSourceCategoryRecord;
+
+export interface ProbeCapabilitiesOptions {
+  /** 忽略 24 小时冷却期，强制重测所有源（供手动强制刷新使用） */
+  ignoreCooldown?: boolean;
 }
 
 const inflightRefreshes = new Map<string, Promise<CacheEntry<unknown>>>();
@@ -147,6 +178,50 @@ function parseCacheEnvelope<T>(
     freshUntil: Date.now() + 60_000,
     isStale: false,
   };
+}
+
+function parseCategoryRecord(raw: unknown): CachedSourceCategoryRecord | null {
+  if (raw === null || raw === undefined) return null;
+
+  if (
+    typeof raw === 'object' &&
+    'data' in raw &&
+    'freshUntil' in raw &&
+    typeof (raw as CategoryCacheEnvelope).freshUntil === 'number'
+  ) {
+    const envelope = raw as CategoryCacheEnvelope;
+    if (!Array.isArray(envelope.data)) return null;
+    const consecutiveFailures =
+      typeof envelope.consecutiveFailures === 'number' &&
+      Number.isFinite(envelope.consecutiveFailures) &&
+      envelope.consecutiveFailures > 0
+        ? Math.floor(envelope.consecutiveFailures)
+        : 0;
+    const skipProbeUntil =
+      typeof envelope.skipProbeUntil === 'number' &&
+      Number.isFinite(envelope.skipProbeUntil) &&
+      envelope.skipProbeUntil > 0
+        ? envelope.skipProbeUntil
+        : 0;
+    return {
+      categories: envelope.data,
+      freshUntil: envelope.freshUntil,
+      consecutiveFailures,
+      skipProbeUntil,
+    };
+  }
+
+  // 兼容旧版无信封包装的分类数组
+  if (Array.isArray(raw)) {
+    return {
+      categories: raw as SourceCategoryItem[],
+      freshUntil: Date.now() + 60_000,
+      consecutiveFailures: 0,
+      skipProbeUntil: 0,
+    };
+  }
+
+  return null;
 }
 
 async function readHashEntry<T>(
@@ -304,8 +379,12 @@ async function loadCategoriesFromUpstream(
         type_id: c.type_id ?? c.typeid ?? c.id,
         type_name: c.type_name ?? c.typename ?? c.name,
       }))
-      .filter((c): c is SourceCategoryItem =>
-        Boolean(c.type_id && c.type_name),
+      .filter(
+        (c): c is SourceCategoryItem =>
+          c.type_id !== undefined &&
+          c.type_id !== null &&
+          String(c.type_id).trim() !== '' &&
+          Boolean(c.type_name),
       );
   } finally {
     clearTimeout(timeoutId);
@@ -365,103 +444,80 @@ async function loadVideoListFromUpstream(
 }
 
 /**
- * 分类缓存的全量核验 loader：分类非空 且 第一个分类的影片列表有返回，
- * 二者缺一即写入空数组（无能力负缓存）。上游异常同样视为无能力。
+ * 定时任务核验单个源的分类能力：分类非空 且 第一个分类第 1 页列表有内容，
+ * 二者缺一或上游异常均视为无效分类（返回空数组）。
  */
-function createVerifiedCategoriesLoader(
+async function verifySourceCategoriesFromUpstream(
   source: ApiSite,
-  forceRefresh?: boolean,
-): () => Promise<SourceCategoryItem[]> {
-  return async () => {
-    let categories: SourceCategoryItem[];
-    try {
-      categories = await loadCategoriesFromUpstream(source);
-    } catch {
-      return [];
-    }
-    if (categories.length === 0) return [];
-    try {
-      const list = await fetchSourceVideoList(
-        source,
-        String(categories[0].type_id),
-        1,
-        { forceRefresh },
-      );
-      return list.items.length > 0 ? categories : [];
-    } catch {
-      return [];
-    }
-  };
-}
-
-const categoryHashConfig = (source: ApiSite, forceRefresh?: boolean) => ({
-  storeKey: CATEGORIES_HASH_KEY,
-  field: source.key,
-  softFreshMs: CATEGORIES_SOFT_FRESH_MS,
-  ttlSeconds: CATEGORIES_KEY_TTL_SECONDS,
-  loader: createVerifiedCategoriesLoader(source, forceRefresh),
-  isCacheable: (value: SourceCategoryItem[]) => Array.isArray(value),
-  forceRefresh,
-});
-
-/**
- * 获取片源分类列表（Redis hash SWR 缓存 + 并发请求合并）。
- * 返回值是经过「首分类列表可用性」核验的分类；源失去能力时返回空数组。
- */
-export async function fetchSourceCategories(
-  source: ApiSite,
-  options?: SourceFetchOptions,
 ): Promise<SourceCategoryItem[]> {
-  const entry = await readThroughHashEntry(
-    categoryHashConfig(source, options?.forceRefresh),
-  );
-  return entry.value;
+  let categories: SourceCategoryItem[];
+  try {
+    categories = await loadCategoriesFromUpstream(source);
+  } catch {
+    return [];
+  }
+  if (categories.length === 0) return [];
+  try {
+    const list = await fetchSourceVideoList(
+      source,
+      String(categories[0].type_id),
+      1,
+      { forceRefresh: true },
+    );
+    return list.items.length > 0 ? categories : [];
+  } catch {
+    return [];
+  }
 }
 
-export interface SourceCategoryProbeResult {
-  categories: SourceCategoryItem[];
-  /** 服务端缓存下次软刷新时间，用于派生浏览器 Cache-Control */
-  freshUntil: number;
-}
-
-const CAPABILITY_PROBE_BUDGET_MS = 3500;
+const EMPTY_CATEGORY_RECORD: CachedSourceCategoryRecord = {
+  categories: [],
+  freshUntil: 0,
+  consecutiveFailures: 0,
+  skipProbeUntil: 0,
+};
 
 /**
- * 探测片源「分类查询」能力（供片源库过滤无分类的源）：
- * - 非空 categories：核验通过
- * - 空 categories：核验失败（无分类 / 首分类无返回 / 上游异常），已负缓存
- * - null：探测超时未决（后台核验继续，完成后落 Redis 自愈）
- */
-export async function probeSourceCategories(
-  source: ApiSite,
-  options?: SourceFetchOptions,
-): Promise<SourceCategoryProbeResult | null> {
-  const raced = await Promise.race([
-    readThroughHashEntry(categoryHashConfig(source, options?.forceRefresh)),
-    new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), CAPABILITY_PROBE_BUDGET_MS);
-    }),
-  ]).catch(() => null);
-  if (!raced) return null;
-  return { categories: raced.value, freshUntil: raced.freshUntil };
-}
-
-/**
- * 仅读缓存的分类列表（片源库分类展示用，绝不回源）：
- * 分类数据由 cron 每小时全量核验刷新进 Redis，未命中返回空数组。
+ * 仅读定时任务生产的分类缓存（单源 HGET，绝不回源）。
+ * 未命中或读取超时返回空数组。
  */
 export async function readCachedSourceCategories(
-  source: ApiSite,
-): Promise<SourceCategoryProbeResult> {
-  const entry = await readHashEntry<SourceCategoryItem[]>(
-    CATEGORIES_HASH_KEY,
-    source.key,
-    (value) => Array.isArray(value),
-  );
-  if (!entry) {
-    return { categories: [], freshUntil: 0 };
+  source: Pick<ApiSite, 'key'>,
+): Promise<CachedSourceCategoryRecord> {
+  try {
+    const raw = await withAbortableTimeout(
+      () => db.getCacheHashField(CATEGORIES_HASH_KEY, source.key),
+      DB_READ_TIMEOUT_MS,
+    );
+    return parseCategoryRecord(raw) ?? { ...EMPTY_CATEGORY_RECORD };
+  } catch {
+    return { ...EMPTY_CATEGORY_RECORD };
   }
-  return { categories: entry.value, freshUntil: entry.freshUntil };
+}
+
+/**
+ * 批量仅读定时任务生产的全部源分类缓存（单次 HGETALL，绝不回源）。
+ * 供站点列表、TVBox 配置、搜索优质源打分与缓存预热复用，将 N 次 Redis 往返降为 1 次。
+ */
+export async function readAllCachedSourceCategories(): Promise<
+  Map<string, CachedSourceCategoryRecord>
+> {
+  const result = new Map<string, CachedSourceCategoryRecord>();
+  try {
+    const all = await withAbortableTimeout(
+      () => db.getCacheHash(CATEGORIES_HASH_KEY),
+      DB_READ_TIMEOUT_MS,
+    );
+    for (const [sourceKey, raw] of Object.entries(all || {})) {
+      const parsed = parseCategoryRecord(raw);
+      if (parsed) {
+        result.set(sourceKey, parsed);
+      }
+    }
+  } catch {
+    // 读取超时/异常时返回空 Map，由上层安全降级
+  }
+  return result;
 }
 
 export interface SourceVideoListMetaResult {
@@ -500,13 +556,36 @@ export async function fetchSourceVideoList(
   return (await fetchSourceVideoListMeta(source, typeId, page, options)).result;
 }
 
+/** 受限并发执行器 */
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let cursor = 0;
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      while (cursor < items.length) {
+        const index = cursor;
+        cursor += 1;
+        await worker(items[index]);
+      }
+    }),
+  );
+}
+
 /**
- * 定时能力探测（cron 每小时调用）：逐源强制重跑「分类 + 首分类列表」全量核验，
- * 结果写回分类 hash（失去能力的源被负缓存，片源库隐藏）。
- * 随后清理：孤儿源 field、长期未刷新的列表 field、旧版零散 string key。
+ * 定时能力探测（cron 每小时调用，分类缓存的唯一写入入口）：
+ * - 逐源执行「分类非空 + 首分类第 1 页有内容」双核验，结果写回分类 hash；
+ * - 若同一源连续 3 次核验无效（无分类 / 首分类无内容 / 上游异常），
+ *   标记 skipProbeUntil = now + 24h，之后 1 天内定时任务不再探测它；
+ * - 随后清理：孤儿源 field、长期未刷新的列表 field、旧版零散 string key。
  */
 export async function probeSourceCapabilities(
   targets: SourceWarmTarget[],
+  options?: ProbeCapabilitiesOptions,
 ): Promise<void> {
   const seenKeys = new Set<string>();
   const uniqueTargets = targets.filter((t) => {
@@ -517,12 +596,61 @@ export async function probeSourceCapabilities(
     return true;
   });
 
-  await Promise.allSettled(
-    uniqueTargets.map(({ source }) =>
-      fetchSourceCategories(source, { forceRefresh: true }).catch(
-        () => undefined,
-      ),
-    ),
+  let existingRaw: Record<string, unknown> = {};
+  try {
+    existingRaw = await db.getCacheHash(CATEGORIES_HASH_KEY);
+  } catch {
+    existingRaw = {};
+  }
+
+  await runWithConcurrency(
+    uniqueTargets,
+    CATEGORY_PROBE_CONCURRENCY,
+    async ({ source }) => {
+      const prev = parseCategoryRecord(existingRaw[source.key]);
+      const now = Date.now();
+      if (!options?.ignoreCooldown && prev && prev.skipProbeUntil > now) {
+        // 连续无效分类进入 1 天冷却期，期间直接跳过探测，避免反复打坏源
+        return;
+      }
+
+      const categories = await verifySourceCategoriesFromUpstream(source);
+      const writeNow = Date.now();
+
+      let envelope: CategoryCacheEnvelope;
+      if (categories.length > 0) {
+        envelope = {
+          data: categories,
+          freshUntil: writeNow + CATEGORIES_SOFT_FRESH_MS,
+        };
+      } else {
+        const nextFailures = (prev?.consecutiveFailures ?? 0) + 1;
+        const shouldCooldown =
+          nextFailures >= CATEGORY_PROBE_MAX_CONSECUTIVE_FAILURES;
+        const skipProbeUntil = shouldCooldown
+          ? writeNow + CATEGORY_PROBE_COOLDOWN_MS
+          : 0;
+        envelope = {
+          data: [],
+          freshUntil: shouldCooldown
+            ? skipProbeUntil
+            : writeNow + CATEGORIES_SOFT_FRESH_MS,
+          consecutiveFailures: nextFailures,
+          ...(shouldCooldown ? { skipProbeUntil } : {}),
+        };
+      }
+
+      try {
+        await db.setCacheHashField(
+          CATEGORIES_HASH_KEY,
+          source.key,
+          envelope,
+          CATEGORIES_KEY_TTL_SECONDS,
+        );
+      } catch {
+        // 单源写缓存失败不阻塞其余源核验
+      }
+    },
   );
 
   await cleanupSourceBrowserStores(
@@ -531,7 +659,7 @@ export async function probeSourceCapabilities(
 }
 
 /**
- * 存储清理：孤儿源 field、过期列表 field、旧版零散 string key
+ * 存储清理：孤儿源 field、过期列表 field、旧版零散 string key（含旧版 tvbox 分类 key）
  */
 async function cleanupSourceBrowserStores(
   validKeys: Set<string>,
@@ -569,23 +697,25 @@ async function cleanupSourceBrowserStores(
     // 清理失败不影响主流程
   }
 
-  // 旧版按源/按页拆分的 string key 一次性收敛清理。
+  // 旧版按源/按页拆分的 string key 一次性收敛清理（含旧版 tvbox:cats:*）。
   // 注意：keys 返回的是带 cache: 前缀的原始 Redis key，deleteCache 会再拼前缀，需先剥离
-  try {
-    const legacyKeys = await db.keys('cache:source-browser-*');
-    await Promise.allSettled(
-      legacyKeys.map((k) =>
-        db.deleteCache(k.startsWith('cache:') ? k.slice('cache:'.length) : k),
-      ),
-    );
-  } catch {
-    // 清理失败不影响主流程
+  for (const pattern of ['cache:source-browser-*', 'cache:tvbox:cats:*']) {
+    try {
+      const legacyKeys = await db.keys(pattern);
+      await Promise.allSettled(
+        legacyKeys.map((k) =>
+          db.deleteCache(k.startsWith('cache:') ? k.slice('cache:'.length) : k),
+        ),
+      );
+    } catch {
+      // 清理失败不影响主流程
+    }
   }
 }
 
 /**
- * 预热片源分类及默认分类首屏列表（供启动/定时 cron 调用）。
- * 不同源并发执行，单源失败不影响其余源。
+ * 预热片源默认分类首屏列表（供定时 cron 在能力核验之后调用）。
+ * 分类严格读取定时任务已生成的缓存，不再重复回源拉取分类。
  */
 export async function warmSourceBrowserSources(
   targets: SourceWarmTarget[],
@@ -598,12 +728,13 @@ export async function warmSourceBrowserSources(
     seenKeys.add(t.source.key);
     return true;
   });
+  if (uniqueTargets.length === 0) return;
+
+  const cachedCategoriesMap = await readAllCachedSourceCategories();
 
   await Promise.allSettled(
     uniqueTargets.map(async ({ source, isAdult, maxWarmCategories = 1 }) => {
-      const categories = await fetchSourceCategories(source, {
-        forceRefresh: true,
-      });
+      const categories = cachedCategoriesMap.get(source.key)?.categories ?? [];
       const defaultCategory = pickDefaultSourceCategory(
         categories,
         Boolean(isAdult),

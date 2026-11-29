@@ -120,9 +120,6 @@ export default function GuestHome({
       try {
         const res = await fetch(
           '/api/source-browser/sites?includeCategories=1&includeList=1',
-          {
-            cache: 'no-store',
-          },
         );
         if (!res.ok) throw new Error('获取片源失败');
         const data = (await res.json()) as {

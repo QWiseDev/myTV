@@ -1,7 +1,7 @@
 import { getGuestSource } from '@/lib/guest-source';
 import {
-  fetchSourceCategories,
   fetchSourceVideoList,
+  readCachedSourceCategories,
 } from '@/lib/source-browser.server';
 import {
   type GuestHomeInitialData,
@@ -53,7 +53,9 @@ export async function getServerInitialGuestHomeData(): Promise<
     }
 
     const categories = await withSoftDeadline(
-      fetchSourceCategories(guestSource).catch(() => []),
+      readCachedSourceCategories(guestSource)
+        .then((res) => res.categories)
+        .catch(() => []),
       remainingMs(),
       [],
     );

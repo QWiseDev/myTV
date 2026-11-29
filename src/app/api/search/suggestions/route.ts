@@ -9,6 +9,7 @@ import {
   authenticateSearchRequest,
   filterSearchResults,
   normalizeSearchQuery,
+  prioritizeSearchSites,
 } from '@/lib/search-service';
 import { pickFirstHealthySite } from '@/lib/site-health';
 
@@ -59,7 +60,9 @@ async function generateSuggestions(
 > {
   const queryLower = query.toLowerCase();
 
-  const apiSites = await getAvailableApiSites(username);
+  const apiSites = await prioritizeSearchSites(
+    await getAvailableApiSites(username),
+  );
   let realKeywords: string[] = [];
 
   const firstSite = pickFirstHealthySite(apiSites);

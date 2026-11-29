@@ -9,7 +9,7 @@ import {
 import { checkGuestRateLimit, getGuestSource } from '@/lib/guest-source';
 import {
   fetchSourceVideoList,
-  probeSourceCategories,
+  readAllCachedSourceCategories,
 } from '@/lib/source-browser.server';
 import {
   type SourceCategoryItem,
@@ -31,29 +31,26 @@ async function buildSitesPayload(options: {
     Boolean(s.api?.trim()),
   );
 
-  // 浏览型调用（includeCategories=1）先探测分类能力：
-  // 只有探测确认具备分类能力的源才进入片源库来源选择条。
-  // 能力数据由 cron 每小时全量核验刷新进 Redis（空数组负缓存）；
-  // 探测超时/异常按无能力处理，后台核验完成后下次加载即恢复。
+  // 浏览型调用（includeCategories=1）直接批量读取定时任务生产的分类缓存（单次 HGETALL，绝不回源）：
+  // 只有定时核验通过（分类非空且首分类有内容）的源才进入片源库来源选择条。
   let probes: Array<{
     site: ApiSite;
-    categories: SourceCategoryItem[] | null;
+    categories: SourceCategoryItem[];
     freshUntil: number;
   }> = [];
   let capableSites: ApiSite[] = [];
   if (options.includeCategories) {
-    probes = await Promise.all(
-      validSites.map(async (site) => {
-        const probe = await probeSourceCategories(site);
-        return {
-          site,
-          categories: probe?.categories ?? null,
-          freshUntil: probe?.freshUntil ?? 0,
-        };
-      }),
-    );
+    const cachedCategoriesMap = await readAllCachedSourceCategories();
+    probes = validSites.map((site) => {
+      const cached = cachedCategoriesMap.get(site.key);
+      return {
+        site,
+        categories: cached?.categories ?? [],
+        freshUntil: cached?.freshUntil ?? 0,
+      };
+    });
     capableSites = probes
-      .filter((p) => p.categories !== null && p.categories.length > 0)
+      .filter((p) => p.categories.length > 0)
       .map((p) => p.site);
   } else {
     capableSites = validSites;
@@ -100,7 +97,7 @@ async function buildSitesPayload(options: {
   // 浏览器缓存头：取所有可用源缓存中最早的下次刷新时间 - 1 分钟，
   // 源清单在窗口内不再重复请求服务器
   const freshUntils = probes
-    .filter((p) => p.categories !== null && p.categories.length > 0)
+    .filter((p) => p.categories.length > 0)
     .map((p) => p.freshUntil)
     .filter((v) => v > 0);
   const minFreshUntil = freshUntils.length ? Math.min(...freshUntils) : 0;

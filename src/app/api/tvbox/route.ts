@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
-import { withAbortableTimeout } from '@/lib/promise-timeout';
+import { readAllCachedSourceCategories } from '@/lib/source-browser.server';
 import { getCandidates, getSpiderJar } from '@/lib/spiderJar';
 import { isIpInWhitelist, isPrivateOrReservedIp } from '@/lib/url-safety';
 
@@ -69,34 +69,8 @@ async function checkRateLimit(
   }
 }
 
-// 并发控制器 - 基于队列的 FIFO 信号量（无轮询等待开销）
-class ConcurrencyLimiter {
-  private running = 0;
-  private readonly waitQueue: Array<() => void> = [];
-
-  constructor(private maxConcurrent: number) {}
-
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.running >= this.maxConcurrent) {
-      await new Promise<void>((resolve) => {
-        this.waitQueue.push(resolve);
-      });
-    }
-
-    this.running++;
-    try {
-      return await fn();
-    } finally {
-      this.running--;
-      const next = this.waitQueue.shift();
-      if (next) {
-        next();
-      }
-    }
-  }
-}
-
-const categoriesLimiter = new ConcurrencyLimiter(10); // 最多同时10个请求
+// TVBox 默认兜底分类（定时任务缓存未命中或该源无有效分类能力时使用）
+const DEFAULT_TVBOX_CATEGORIES = ['电影', '电视剧', '综艺', '动漫', '纪录片'];
 
 // 私网地址判断（统一复用 IPv4 / IPv6 保留段校验）
 function isPrivateHost(host: string): boolean {
@@ -286,6 +260,9 @@ export async function GET(request: NextRequest) {
     // 跟踪全局 spider jar（从 detail 字段中提取）
     let globalSpiderJar = '';
 
+    // 批量读取定时任务生产的源分类缓存（单次 HGETALL，绝不回源）
+    const cachedCategoriesMap = await readAllCachedSourceCategories();
+
     // 转换为TVBox格式
     let tvboxConfig: TVBoxConfig = {
       // 基础配置
@@ -404,109 +381,15 @@ export async function GET(request: NextRequest) {
             siteRetry = 1; // 重试1次
           }
 
-          // 动态获取源站分类（使用并发控制）
-          // 30 分钟缓存：TVBox 客户端会定期拉取配置，避免每次都对全部源站发起外呼
-          const TVBOX_CATEGORIES_TTL = 30 * 60;
-          const DEFAULT_CATEGORIES = [
-            '电影',
-            '电视剧',
-            '综艺',
-            '动漫',
-            '纪录片',
-          ]; // 默认分类
-
-          let categories: string[] = DEFAULT_CATEGORIES;
-          const categoriesCacheKey = `tvbox:cats:${source.api}`;
-          let cachedCategories: string[] | null = null;
-          try {
-            cachedCategories = (await db.getCache(categoriesCacheKey)) as
-              | string[]
-              | null;
-          } catch (cacheError) {
-            console.warn('[TVBox] 读取分类缓存失败:', cacheError);
-          }
-
-          if (Array.isArray(cachedCategories) && cachedCategories.length > 0) {
-            categories = cachedCategories;
-          } else {
-            categories = await categoriesLimiter.run(async () => {
-              try {
-                // 尝试获取源站的分类数据
-                const categoriesUrl = `${source.api}?ac=list`;
-
-                const response = await withAbortableTimeout(
-                  (signal) =>
-                    fetch(categoriesUrl, {
-                      signal,
-                      headers: {
-                        'User-Agent': 'TVBox/1.0.0',
-                      },
-                    }),
-                  10000, // 10秒超时
-                );
-
-                if (response.ok) {
-                  const data = await response.json();
-                  if (data.class && Array.isArray(data.class)) {
-                    return data.class
-                      .map(
-                        (cat: { type_name?: string; name?: string }) =>
-                          cat.type_name || cat.name || '',
-                      )
-                      .filter((name: string) => name);
-                  }
-                }
-              } catch (error) {
-                // 优化的错误处理：区分不同类型的错误
-                if (error instanceof Error) {
-                  if (
-                    error.name === 'TimeoutError' ||
-                    error.name === 'AbortError'
-                  ) {
-                    console.warn(
-                      `[TVBox] 获取源站 ${source.name} 分类超时(10s)，使用默认分类`,
-                    );
-                  } else if (
-                    error.message.includes('JSON') ||
-                    error.message.includes('parse')
-                  ) {
-                    console.warn(
-                      `[TVBox] 源站 ${source.name} 返回的分类数据格式错误，使用默认分类`,
-                    );
-                  } else if (
-                    error.message.includes('ENOTFOUND') ||
-                    error.message.includes('ECONNREFUSED')
-                  ) {
-                    console.warn(
-                      `[TVBox] 无法连接到源站 ${source.name}，使用默认分类`,
-                    );
-                  } else {
-                    console.warn(
-                      `[TVBox] 获取源站 ${source.name} 分类失败: ${error.message}，使用默认分类`,
-                    );
-                  }
-                } else {
-                  console.warn(
-                    `[TVBox] 获取源站 ${source.name} 分类失败（未知错误），使用默认分类`,
-                  );
-                }
-              }
-
-              // 返回默认分类
-              return DEFAULT_CATEGORIES;
-            });
-
-            // 结果写入缓存（含默认分类兜底，避免死源反复拖慢配置生成）
-            try {
-              await db.setCache(
-                categoriesCacheKey,
-                categories,
-                TVBOX_CATEGORIES_TTL,
-              );
-            } catch (cacheError) {
-              console.warn('[TVBox] 写入分类缓存失败:', cacheError);
-            }
-          }
+          // 源站分类严格复用定时任务生产的 Redis 聚合缓存（绝不回源）；
+          // 未命中或无有效分类能力时回退默认分类
+          const cachedNames = (
+            cachedCategoriesMap.get(source.key)?.categories ?? []
+          )
+            .map((cat) => cat.type_name?.trim() || '')
+            .filter(Boolean);
+          const categories =
+            cachedNames.length > 0 ? cachedNames : DEFAULT_TVBOX_CATEGORIES;
 
           return {
             key: source.key || source.name,

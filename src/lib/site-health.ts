@@ -62,6 +62,12 @@ export interface SiteHealthDecision {
   state: SiteCircuitState;
 }
 
+export interface SiteHealthBrief {
+  state: SiteCircuitState;
+  consecutiveFailures: number;
+  ewmaLatencyMs: number | null;
+}
+
 export interface SiteHealthSnapshot {
   key: string;
   state: SiteCircuitState;
@@ -124,6 +130,26 @@ export function getSiteCircuitState(
     return 'open';
   }
   return 'half_open';
+}
+
+/** 读取单站点的实时搜索健康摘要（供搜索源打分排序使用，O(1) 无副作用） */
+export function getSiteHealthState(
+  siteKey: string,
+  now = Date.now(),
+): SiteHealthBrief {
+  const state = siteStates.get(siteKey);
+  if (!state) {
+    return {
+      state: 'closed',
+      consecutiveFailures: 0,
+      ewmaLatencyMs: null,
+    };
+  }
+  return {
+    state: getSiteCircuitState(siteKey, now),
+    consecutiveFailures: state.consecutiveFailures,
+    ewmaLatencyMs: state.ewmaLatencyMs,
+  };
 }
 
 /**

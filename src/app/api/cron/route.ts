@@ -44,15 +44,18 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // 手动触发单个任务：?only=source-probe 只跑片源库能力核验（跳过其它维护任务）
+  // 手动触发单个任务：?only=source-probe 只跑片源库能力核验（跳过其它维护任务）；
+  // 可选 &force=1 忽略连续失败后的 24 小时冷却期，强制重测全部源
   const only = request.nextUrl.searchParams.get('only');
   if (only === 'source-probe') {
+    const ignoreCooldown = request.nextUrl.searchParams.get('force') === '1';
     try {
       isRunning = true;
-      await runSourceCapabilityProbe({ skipThrottle: true });
+      await runSourceCapabilityProbe({ skipThrottle: true, ignoreCooldown });
       return NextResponse.json({
         success: true,
         task: 'source-probe',
+        ignoreCooldown,
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
@@ -111,14 +114,21 @@ async function cronJob() {
     console.error('❌ 配置刷新失败:', err);
   }
 
-  // 片源库预热、能力核验与直播频道测速并行，避免被直播频道批量探测阻塞
+  // 先跑能力核验生产最新分类缓存，再预热首屏列表（复用刚写入的分类缓存，避免重复回源）；
+  // 与直播频道测速并行，互不阻塞
   await Promise.allSettled([
-    warmSourceBrowserCache().catch((err) => {
-      console.error('❌ 片源库缓存预热失败:', err);
-    }),
-    probeSourceCapabilitiesHourly().catch((err) => {
-      console.error('❌ 片源库能力核验失败:', err);
-    }),
+    (async () => {
+      try {
+        await probeSourceCapabilitiesHourly();
+      } catch (err) {
+        console.error('❌ 片源库能力核验失败:', err);
+      }
+      try {
+        await warmSourceBrowserCache();
+      } catch (err) {
+        console.error('❌ 片源库缓存预热失败:', err);
+      }
+    })(),
     refreshAllLiveChannels().catch((err) => {
       console.error('❌ 直播频道刷新失败:', err);
     }),
@@ -149,22 +159,25 @@ async function warmSourceBrowserCache() {
   await warmSourceBrowserSources(targets);
 }
 
-// 能力核验节流闸门：外部 cron 触发频率不定，此处保证核验至多每小时一次
-const CAPABILITY_PROBE_INTERVAL_MS = 60 * 60 * 1000;
+// 能力核验节流闸门：留 5 分钟余量（55 分钟），避免与 start.js 精确 60 分钟 setInterval
+// 碰撞导致前置任务稍快时隔一次跳过一次
+const CAPABILITY_PROBE_INTERVAL_MS = 55 * 60 * 1000;
 let lastCapabilityProbeAt = 0;
 
 async function probeSourceCapabilitiesHourly() {
   await runSourceCapabilityProbe({ skipThrottle: false });
 }
 
-async function runSourceCapabilityProbe(options: { skipThrottle: boolean }) {
+async function runSourceCapabilityProbe(options: {
+  skipThrottle: boolean;
+  ignoreCooldown?: boolean;
+}) {
   if (
     !options.skipThrottle &&
     Date.now() - lastCapabilityProbeAt < CAPABILITY_PROBE_INTERVAL_MS
   ) {
     return;
   }
-  lastCapabilityProbeAt = Date.now();
 
   // 所有源：片源库主模块 + 黄果模块 + 访客源（按键去重）
   const [mainSites, adultSites, guestSource] = await Promise.all([
@@ -181,7 +194,11 @@ async function runSourceCapabilityProbe(options: { skipThrottle: boolean }) {
   if (guestSource) {
     targets.push({ source: guestSource });
   }
-  await probeSourceCapabilities(targets);
+  await probeSourceCapabilities(targets, {
+    ignoreCooldown: options.ignoreCooldown,
+  });
+  // 核验成功后再更新时间戳，避免中途抛错锁死下一轮重试
+  lastCapabilityProbeAt = Date.now();
 }
 
 async function refreshAllLiveChannels() {

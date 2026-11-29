@@ -3,7 +3,7 @@
  */
 
 const mockGetGuestSource = jest.fn();
-const mockFetchSourceCategories = jest.fn();
+const mockReadCachedSourceCategories = jest.fn();
 const mockFetchSourceVideoList = jest.fn();
 
 jest.mock('@/lib/guest-source', () => ({
@@ -11,8 +11,8 @@ jest.mock('@/lib/guest-source', () => ({
 }));
 
 jest.mock('@/lib/source-browser.server', () => ({
-  fetchSourceCategories: (...args: unknown[]) =>
-    mockFetchSourceCategories(...args),
+  readCachedSourceCategories: (...args: unknown[]) =>
+    mockReadCachedSourceCategories(...args),
   fetchSourceVideoList: (...args: unknown[]) =>
     mockFetchSourceVideoList(...args),
 }));
@@ -32,7 +32,7 @@ describe('guest-home.server SSR preloading', () => {
 
   beforeEach(() => {
     mockGetGuestSource.mockReset();
-    mockFetchSourceCategories.mockReset();
+    mockReadCachedSourceCategories.mockReset();
     mockFetchSourceVideoList.mockReset();
   });
 
@@ -59,7 +59,12 @@ describe('guest-home.server SSR preloading', () => {
       meta: { page: 1, pagecount: 5, total: 100, limit: 20 },
     };
     mockGetGuestSource.mockResolvedValue(GUEST_SITE);
-    mockFetchSourceCategories.mockResolvedValue(categories);
+    mockReadCachedSourceCategories.mockResolvedValue({
+      categories,
+      freshUntil: Date.now() + 3600_000,
+      consecutiveFailures: 0,
+      skipProbeUntil: 0,
+    });
     mockFetchSourceVideoList.mockResolvedValue(initialList);
 
     const data = await getServerInitialGuestHomeData();
@@ -77,20 +82,25 @@ describe('guest-home.server SSR preloading', () => {
     mockGetGuestSource.mockResolvedValue(null);
 
     await expect(getServerInitialGuestHomeData()).resolves.toBeUndefined();
-    expect(mockFetchSourceCategories).not.toHaveBeenCalled();
+    expect(mockReadCachedSourceCategories).not.toHaveBeenCalled();
   });
 
   it('returns partial data without blocking SSR beyond the soft deadline when list stalls', async () => {
     jest.useFakeTimers();
     const categories = [{ type_id: 1, type_name: '电影' }];
     mockGetGuestSource.mockResolvedValue(GUEST_SITE);
-    mockFetchSourceCategories.mockResolvedValue(categories);
+    mockReadCachedSourceCategories.mockResolvedValue({
+      categories,
+      freshUntil: Date.now() + 3600_000,
+      consecutiveFailures: 0,
+      skipProbeUntil: 0,
+    });
     mockFetchSourceVideoList.mockReturnValue(new Promise(() => undefined));
 
     const pending = getServerInitialGuestHomeData();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 24; i += 1) {
+      await Promise.resolve();
+    }
     jest.advanceTimersByTime(1500);
 
     await expect(pending).resolves.toEqual({

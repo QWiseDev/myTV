@@ -35,14 +35,14 @@ async function flushMicrotasks(ticks = 10) {
   }
 }
 
-describe('source-browser.server cache（Redis hash 聚合存储）', () => {
+describe('source-browser.server cache（Redis hash 聚合存储与定时核验）', () => {
   let clearSourceBrowserMemoryCache: typeof import('./source-browser.server').clearSourceBrowserMemoryCache;
-  let fetchSourceCategories: typeof import('./source-browser.server').fetchSourceCategories;
   let fetchSourceVideoList: typeof import('./source-browser.server').fetchSourceVideoList;
   let warmSourceBrowserSources: typeof import('./source-browser.server').warmSourceBrowserSources;
-  let probeSourceCategories: typeof import('./source-browser.server').probeSourceCategories;
   let probeSourceCapabilities: typeof import('./source-browser.server').probeSourceCapabilities;
   let readCachedSourceCategories: typeof import('./source-browser.server').readCachedSourceCategories;
+  let readAllCachedSourceCategories: typeof import('./source-browser.server').readAllCachedSourceCategories;
+  let CATEGORY_PROBE_COOLDOWN_MS: typeof import('./source-browser.server').CATEGORY_PROBE_COOLDOWN_MS;
   let originalFetch: typeof global.fetch;
 
   const CATEGORIES_KEY = 'source-browser:categories';
@@ -61,12 +61,12 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
     originalFetch = global.fetch;
     ({
       clearSourceBrowserMemoryCache,
-      fetchSourceCategories,
       fetchSourceVideoList,
       warmSourceBrowserSources,
-      probeSourceCategories,
       probeSourceCapabilities,
       readCachedSourceCategories,
+      readAllCachedSourceCategories,
+      CATEGORY_PROBE_COOLDOWN_MS,
     } = await import('./source-browser.server'));
   });
 
@@ -131,54 +131,94 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
     });
   };
 
-  describe('fetchSourceCategories / fetchSourceVideoList', () => {
-    it('分类缓存写入 Redis hash 后，重复读取不再回源', async () => {
-      mockCmsSource();
+  describe('readCachedSourceCategories / readAllCachedSourceCategories 纯缓存读', () => {
+    it('命中 Redis 缓存返回分类与冷却元数据且绝不回源', async () => {
+      const freshUntil = Date.now() + 60_000;
+      hashStore.set(`${CATEGORIES_KEY}|test-site`, {
+        data: [{ type_id: 1, type_name: '电影' }],
+        freshUntil,
+      });
 
-      const first = await fetchSourceCategories(sampleSource);
-      const second = await fetchSourceCategories(sampleSource);
+      const result = await readCachedSourceCategories(sampleSource);
 
-      expect(first).toEqual([{ type_id: 1, type_name: '电影' }]);
-      expect(second).toEqual(first);
-      // 全量核验 = ac=list + 首分类 ac=videolist 两跳；第二次读取零回源
-      expect(global.fetch).toHaveBeenCalledTimes(2);
-      expect(mockDbSetCacheHashField).toHaveBeenCalledWith(
-        CATEGORIES_KEY,
-        'test-site',
-        expect.objectContaining({
-          data: [{ type_id: 1, type_name: '电影' }],
-        }),
-        6 * 60 * 60,
-      );
+      expect(result).toEqual({
+        categories: [{ type_id: 1, type_name: '电影' }],
+        freshUntil,
+        consecutiveFailures: 0,
+        skipProbeUntil: 0,
+      });
+      expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('兼容旧版无信封包装的 hash 数据，视为新鲜命中', async () => {
+    it('兼容旧版无信封包装的 hash 数组数据', async () => {
       hashStore.set(`${CATEGORIES_KEY}|test-site`, [
         { type_id: 57, type_name: 'AI短剧' },
       ]);
 
-      const result = await fetchSourceCategories(sampleSource);
+      const result = await readCachedSourceCategories(sampleSource);
 
-      expect(result).toEqual([{ type_id: 57, type_name: 'AI短剧' }]);
+      expect(result.categories).toEqual([{ type_id: 57, type_name: 'AI短剧' }]);
+      expect(result.freshUntil).toBeGreaterThan(Date.now());
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('过期条目立即返回旧值并触发一次去重的后台刷新', async () => {
-      const staleList = {
-        items: [
-          {
-            id: 'old-1',
-            title: '旧缓存影片',
-            poster: 'https://img.example/old.jpg',
-            year: '2025',
-            type_name: 'AI短剧',
-            remarks: '更新至01集',
-          },
-        ],
-        meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-      };
-      hashStore.set(`${LISTS_KEY}|test-site|57|1`, {
-        data: staleList,
+    it('缓存未命中返回空数组且不回源', async () => {
+      const result = await readCachedSourceCategories(sampleSource);
+
+      expect(result).toEqual({
+        categories: [],
+        freshUntil: 0,
+        consecutiveFailures: 0,
+        skipProbeUntil: 0,
+      });
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('readAllCachedSourceCategories 一次 HGETALL 批量返回全部源缓存', async () => {
+      const now = Date.now();
+      hashStore.set(`${CATEGORIES_KEY}|good`, {
+        data: [{ type_id: 1, type_name: '电影' }],
+        freshUntil: now + 3600_000,
+      });
+      hashStore.set(`${CATEGORIES_KEY}|bad`, {
+        data: [],
+        freshUntil: now + 86400_000,
+        consecutiveFailures: 3,
+        skipProbeUntil: now + 86400_000,
+      });
+
+      const all = await readAllCachedSourceCategories();
+
+      expect(mockDbGetCacheHash).toHaveBeenCalledTimes(1);
+      expect(all.get('good')?.categories).toEqual([
+        { type_id: 1, type_name: '电影' },
+      ]);
+      expect(all.get('bad')).toEqual({
+        categories: [],
+        freshUntil: now + 86400_000,
+        consecutiveFailures: 3,
+        skipProbeUntil: now + 86400_000,
+      });
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('fetchSourceVideoList（列表 SWR 缓存）', () => {
+    it('过期列表条目立即返回旧值并触发一次去重的后台刷新', async () => {
+      hashStore.set(`${LISTS_KEY}|test-site|1|1`, {
+        data: {
+          items: [
+            {
+              id: 'old',
+              title: '旧影片',
+              poster: '',
+              year: '2025',
+              type_name: '电影',
+              remarks: '',
+            },
+          ],
+          meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
+        },
         freshUntil: Date.now() - 1000,
       });
 
@@ -188,288 +228,35 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
       }>();
       (global.fetch as jest.Mock).mockReturnValue(deferred.promise);
 
-      const first = await fetchSourceVideoList(sampleSource, '57', 1);
-      const second = await fetchSourceVideoList(sampleSource, '57', 1);
+      const [first, second] = await Promise.all([
+        fetchSourceVideoList(sampleSource, '1', 1),
+        fetchSourceVideoList(sampleSource, '1', 1),
+      ]);
 
-      expect(first).toEqual(staleList);
-      expect(second).toEqual(staleList);
-      await flushMicrotasks();
+      expect(first.items[0].id).toBe('old');
+      expect(second.items[0].id).toBe('old');
+      // 并发命中过期条目只触发一次后台刷新
       expect(global.fetch).toHaveBeenCalledTimes(1);
 
       deferred.resolve({
         ok: true,
         json: async () => ({
-          list: [
-            {
-              vod_id: 'new-1',
-              vod_name: '新影片',
-              vod_pic: 'https://img.example/new.jpg',
-              vod_year: '2026',
-              type_name: 'AI短剧',
-              vod_remarks: '更新至02集',
-            },
-          ],
+          list: [{ vod_id: 'fresh', vod_name: '新影片', vod_pic: '' }],
           page: 1,
-          pagecount: 3,
-          total: 50,
+          pagecount: 1,
+          total: 1,
           limit: 20,
         }),
       });
       await flushMicrotasks();
 
-      // 后台刷新已把新结果写回 Redis，下次读取直接命中
-      const third = await fetchSourceVideoList(sampleSource, '57', 1);
-      expect(third.items[0].id).toBe('new-1');
-      expect(mockDbSetCacheHashField).toHaveBeenCalledWith(
-        LISTS_KEY,
-        'test-site|57|1',
-        expect.objectContaining({
-          data: expect.objectContaining({
-            items: [expect.objectContaining({ id: 'new-1', title: '新影片' })],
-          }),
-        }),
-        6 * 60 * 60,
-      );
-    });
-
-    it('过期条目后台刷新遇到上游失败时，负缓存为无能力并自愈停止回源', async () => {
-      hashStore.set(`${CATEGORIES_KEY}|test-site`, {
-        data: [{ type_id: 57, type_name: 'AI短剧' }],
-        freshUntil: Date.now() - 1000,
-      });
-
-      (global.fetch as jest.Mock).mockRejectedValue(new Error('upstream down'));
-
-      // 首次命中过期条目，立即返回旧值并触发后台刷新
-      const first = await fetchSourceCategories(sampleSource);
-      expect(first).toEqual([{ type_id: 57, type_name: 'AI短剧' }]);
-      await flushMicrotasks();
-      // 后台刷新上游失败 → 核验 loader 写入空数组负缓存
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      expect(hashStore.get(`${CATEGORIES_KEY}|test-site`)).toEqual(
-        expect.objectContaining({ data: [] }),
-      );
-
-      // 后续读取命中负缓存，不再回源
-      const second = await fetchSourceCategories(sampleSource);
-      expect(second).toEqual([]);
-      expect(global.fetch).toHaveBeenCalledTimes(1);
+      const third = await fetchSourceVideoList(sampleSource, '1', 1);
+      expect(third.items[0].id).toBe('fresh');
     });
   });
 
-  describe('warmSourceBrowserSources', () => {
-    it('刷新分类、首个分类能力核验列表与默认分类首屏', async () => {
-      const adultSource = {
-        key: 'jp98.vip',
-        name: '黄果',
-        api: 'https://jp98.vip/api.php/provide/vod/',
-      };
-      const guestSource = {
-        key: 'iqiyizyapi.com',
-        name: '爱奇艺',
-        api: 'https://iqiyizyapi.com/api.php/provide/vod/',
-      };
-
-      (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
-        if (url.includes('jp98.vip') && url.includes('ac=list')) {
-          return {
-            ok: true,
-            json: async () => ({
-              class: [
-                { type_id: 20, type_name: '国产' },
-                { type_id: 57, type_name: 'AI短剧' },
-              ],
-            }),
-          };
-        }
-        if (
-          url.includes('jp98.vip') &&
-          url.includes('ac=videolist') &&
-          url.includes('t=20')
-        ) {
-          // 首个分类（国产）能力核验
-          return {
-            ok: true,
-            json: async () => ({
-              list: [{ vod_id: 'n1', vod_name: '国产片', vod_pic: '' }],
-            }),
-          };
-        }
-        if (
-          url.includes('jp98.vip') &&
-          url.includes('ac=videolist&t=57&pg=1')
-        ) {
-          return {
-            ok: true,
-            json: async () => ({
-              list: [{ vod_id: 'a1', vod_name: '短剧1', vod_pic: '' }],
-            }),
-          };
-        }
-        if (url.includes('iqiyizyapi.com') && url.includes('ac=list')) {
-          throw new Error('guest timeout');
-        }
-        return { ok: false, status: 500 };
-      });
-
-      await warmSourceBrowserSources([
-        { source: adultSource, isAdult: true },
-        { source: adultSource, isAdult: true }, // 重复条目应去重
-        { source: guestSource, isAdult: false }, // 单源失败不应影响黄果源预热
-      ]);
-
-      const calls = (global.fetch as jest.Mock).mock.calls.map((c) =>
-        String(c[0]),
-      );
-      expect(calls).toHaveLength(4);
-      // 多源并发执行，顺序不保证，只断言集合
-      expect(calls).toEqual(
-        expect.arrayContaining([
-          'https://jp98.vip/api.php/provide/vod/?ac=list',
-          'https://jp98.vip/api.php/provide/vod/?ac=videolist&t=20&pg=1',
-          'https://jp98.vip/api.php/provide/vod/?ac=videolist&t=57&pg=1',
-          'https://iqiyizyapi.com/api.php/provide/vod/?ac=list',
-        ]),
-      );
-
-      // 预热后直接读取应命中 Redis 缓存，不再发请求
-      const cats = await fetchSourceCategories(adultSource);
-      const list = await fetchSourceVideoList(adultSource, '57', 1);
-      expect(cats).toHaveLength(2);
-      expect(list.items[0].id).toBe('a1');
-      expect(global.fetch).toHaveBeenCalledTimes(4);
-    });
-
-    it('预热最多覆盖 maxWarmCategories 个分类且首个分类被能力核验复用', async () => {
-      const guestSource = {
-        key: 'iqiyizyapi.com',
-        name: '爱奇艺',
-        api: 'https://iqiyizyapi.com/api.php/provide/vod/',
-      };
-
-      (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
-        if (url.includes('ac=list')) {
-          return {
-            ok: true,
-            json: async () => ({
-              class: [
-                { type_id: 1, type_name: '电影' },
-                { type_id: 2, type_name: '连续剧' },
-                { type_id: 3, type_name: '综艺' },
-              ],
-            }),
-          };
-        }
-        if (url.includes('t=2')) {
-          return { ok: false, status: 502 };
-        }
-        if (url.includes('ac=videolist')) {
-          return {
-            ok: true,
-            json: async () => ({
-              list: [{ vod_id: 'v1', vod_name: '片源', vod_pic: '' }],
-            }),
-          };
-        }
-        return { ok: false, status: 500 };
-      });
-
-      await warmSourceBrowserSources([
-        { source: guestSource, isAdult: false, maxWarmCategories: 3 },
-      ]);
-
-      expect(
-        (global.fetch as jest.Mock).mock.calls.map((c) => String(c[0])),
-      ).toEqual([
-        'https://iqiyizyapi.com/api.php/provide/vod/?ac=list',
-        'https://iqiyizyapi.com/api.php/provide/vod/?ac=videolist&t=1&pg=1',
-        'https://iqiyizyapi.com/api.php/provide/vod/?ac=videolist&t=2&pg=1',
-        'https://iqiyizyapi.com/api.php/provide/vod/?ac=videolist&t=3&pg=1',
-      ]);
-
-      // 成功的第 1、3 分类应直接命中 Redis 缓存
-      await fetchSourceVideoList(guestSource, '1', 1);
-      await fetchSourceVideoList(guestSource, '3', 1);
-      expect(global.fetch).toHaveBeenCalledTimes(4);
-    });
-  });
-
-  describe('probeSourceCategories 分类能力探测', () => {
-    it('分类非空且首个分类列表有返回的源判定为具备能力', async () => {
-      mockCmsSource();
-
-      const result = await probeSourceCategories(sampleSource);
-
-      expect(result).not.toBeNull();
-      expect(result?.categories).toEqual([{ type_id: 1, type_name: '电影' }]);
-      expect(result?.freshUntil).toBeGreaterThan(Date.now() - 1000);
-    });
-
-    it('无 class 的源返回空数组且负缓存生效（不再重复回源）', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: true,
-        json: async () => ({ list: [] }),
-      });
-
-      const first = await probeSourceCategories(sampleSource);
-      expect(first?.categories).toEqual([]);
-
-      const callsAfterFirst = (global.fetch as jest.Mock).mock.calls.length;
-      const second = await probeSourceCategories(sampleSource);
-      expect(second?.categories).toEqual([]);
-      expect((global.fetch as jest.Mock).mock.calls.length).toBe(
-        callsAfterFirst,
-      );
-    });
-
-    it('上游异常的源按无分类负缓存（返回空数组且不再重复回源）', async () => {
-      (global.fetch as jest.Mock).mockResolvedValue({
-        ok: false,
-        status: 500,
-        json: async () => ({}),
-      });
-
-      const first = await probeSourceCategories(sampleSource);
-      expect(first?.categories).toEqual([]);
-
-      const callsAfterFirst = (global.fetch as jest.Mock).mock.calls.length;
-      const second = await probeSourceCategories(sampleSource);
-      expect(second?.categories).toEqual([]);
-      expect((global.fetch as jest.Mock).mock.calls.length).toBe(
-        callsAfterFirst,
-      );
-    });
-
-    it('首个分类列表无返回的源判定为无能力（负缓存）', async () => {
-      mockCmsSource({ listItems: [] });
-
-      const result = await probeSourceCategories(sampleSource);
-      expect(result?.categories).toEqual([]);
-    });
-
-    it('响应超过探测预算的源返回 null（软超时竞速）', async () => {
-      const deferred = createDeferred<{
-        ok: boolean;
-        json: () => Promise<unknown>;
-      }>();
-      (global.fetch as jest.Mock).mockReturnValue(deferred.promise);
-
-      const result = await probeSourceCategories(sampleSource);
-      expect(result).toBeNull();
-
-      // 释放挂起的 loader，让后台核验落缓存后自然收尾
-      deferred.resolve({
-        ok: true,
-        json: async () => ({
-          class: [{ type_id: 9, type_name: '迟到的分类' }],
-        }),
-      });
-      await flushMicrotasks();
-    });
-  });
-
-  describe('probeSourceCapabilities 定时能力核验', () => {
-    it('分类与首个分类列表均可用时写入正能力缓存', async () => {
+  describe('probeSourceCapabilities 定时能力核验与连续失败 1 天冷却', () => {
+    it('分类与首个分类列表均可用时写入正能力缓存（含 48h 整 key TTL）', async () => {
       mockCmsSource({
         classList: [
           { type_id: 1, type_name: '电影' },
@@ -488,24 +275,101 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
             { type_id: 2, type_name: '剧集' },
           ],
         }),
-        6 * 60 * 60,
+        48 * 60 * 60,
       );
+      const saved = hashStore.get(`${CATEGORIES_KEY}|test-site`) as Record<
+        string,
+        unknown
+      >;
+      expect(saved.consecutiveFailures).toBeUndefined();
+      expect(saved.skipProbeUntil).toBeUndefined();
     });
 
-    it('首个分类列表无返回时写入负缓存（片源库隐藏）', async () => {
-      mockCmsSource({ listItems: [] });
+    it('支持 type_id 为 0 的合法分类', async () => {
+      mockCmsSource({
+        classList: [{ type_id: 0, type_name: '推荐' }],
+      });
 
       await probeSourceCapabilities([{ source: sampleSource }]);
 
-      expect(mockDbSetCacheHashField).toHaveBeenCalledWith(
-        CATEGORIES_KEY,
-        'test-site',
-        expect.objectContaining({ data: [] }),
-        6 * 60 * 60,
-      );
+      const result = await readCachedSourceCategories(sampleSource);
+      expect(result.categories).toEqual([{ type_id: 0, type_name: '推荐' }]);
     });
 
-    it('分类请求失败的源同样写入负缓存', async () => {
+    it('连续 3 次无分类或首分类无内容后，进入 1 天免探测冷却期，期间不再回源', async () => {
+      const baseNow = 1_760_000_000_000;
+      const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(baseNow);
+      mockCmsSource({ listItems: [] });
+
+      // 第 1 次失败：consecutiveFailures = 1，不冷却
+      await probeSourceCapabilities([{ source: sampleSource }]);
+      let rec = await readCachedSourceCategories(sampleSource);
+      expect(rec.categories).toEqual([]);
+      expect(rec.consecutiveFailures).toBe(1);
+      expect(rec.skipProbeUntil).toBe(0);
+      expect(global.fetch).toHaveBeenCalledTimes(2); // ac=list + ac=videolist
+
+      // 第 2 次失败：consecutiveFailures = 2，不冷却
+      nowSpy.mockReturnValue(baseNow + 60 * 60_000);
+      await probeSourceCapabilities([{ source: sampleSource }]);
+      rec = await readCachedSourceCategories(sampleSource);
+      expect(rec.consecutiveFailures).toBe(2);
+      expect(rec.skipProbeUntil).toBe(0);
+      expect(global.fetch).toHaveBeenCalledTimes(4);
+
+      // 第 3 次失败：consecutiveFailures = 3，触发 1 天免探测冷却
+      const thirdProbeAt = baseNow + 2 * 60 * 60_000;
+      nowSpy.mockReturnValue(thirdProbeAt);
+      await probeSourceCapabilities([{ source: sampleSource }]);
+      rec = await readCachedSourceCategories(sampleSource);
+      expect(rec.consecutiveFailures).toBe(3);
+      expect(rec.skipProbeUntil).toBe(
+        thirdProbeAt + CATEGORY_PROBE_COOLDOWN_MS,
+      );
+      expect(global.fetch).toHaveBeenCalledTimes(6);
+
+      // 冷却期内（例如 12 小时后）再次跑定时任务：直接跳过，零回源！
+      nowSpy.mockReturnValue(thirdProbeAt + 12 * 60 * 60_000);
+      await probeSourceCapabilities([{ source: sampleSource }]);
+      expect(global.fetch).toHaveBeenCalledTimes(6);
+
+      // 超过 24 小时冷却到期后恢复探测；一旦恢复正常则清零失败计数并移除冷却
+      nowSpy.mockReturnValue(thirdProbeAt + CATEGORY_PROBE_COOLDOWN_MS + 1000);
+      mockCmsSource({
+        classList: [{ type_id: 1, type_name: '电影' }],
+        listItems: [{ vod_id: 'ok', vod_name: '恢复影片', vod_pic: '' }],
+      });
+      await probeSourceCapabilities([{ source: sampleSource }]);
+      expect(global.fetch).toHaveBeenCalledTimes(8);
+      rec = await readCachedSourceCategories(sampleSource);
+      expect(rec.categories).toEqual([{ type_id: 1, type_name: '电影' }]);
+      expect(rec.consecutiveFailures).toBe(0);
+      expect(rec.skipProbeUntil).toBe(0);
+    });
+
+    it('ignoreCooldown=true 时可强制重测冷却中的源', async () => {
+      const now = 1_760_000_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      hashStore.set(`${CATEGORIES_KEY}|test-site`, {
+        data: [],
+        freshUntil: now + CATEGORY_PROBE_COOLDOWN_MS,
+        consecutiveFailures: 3,
+        skipProbeUntil: now + CATEGORY_PROBE_COOLDOWN_MS,
+      });
+      mockCmsSource();
+
+      await probeSourceCapabilities([{ source: sampleSource }], {
+        ignoreCooldown: true,
+      });
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      const rec = await readCachedSourceCategories(sampleSource);
+      expect(rec.categories).toEqual([{ type_id: 1, type_name: '电影' }]);
+      expect(rec.consecutiveFailures).toBe(0);
+      expect(rec.skipProbeUntil).toBe(0);
+    });
+
+    it('分类请求失败的源累计失败次数并写入负缓存', async () => {
       (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
         if (String(url).includes('ac=list')) {
           return { ok: false, status: 500, json: async () => ({}) };
@@ -515,17 +379,13 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
 
       await probeSourceCapabilities([{ source: sampleSource }]);
 
-      expect(mockDbSetCacheHashField).toHaveBeenCalledWith(
-        CATEGORIES_KEY,
-        'test-site',
-        expect.objectContaining({ data: [] }),
-        6 * 60 * 60,
-      );
+      const rec = await readCachedSourceCategories(sampleSource);
+      expect(rec.categories).toEqual([]);
+      expect(rec.consecutiveFailures).toBe(1);
     });
 
-    it('核验后清理孤儿源 field、过期列表 field 与旧版 string key', async () => {
+    it('核验后清理孤儿源 field、过期列表 field 与旧版 string key（含 tvbox:cats）', async () => {
       mockCmsSource();
-      // 孤儿源（已不在配置中）与过期/新鲜的列表 field
       hashStore.set(`${CATEGORIES_KEY}|orphan-src`, {
         data: [{ type_id: 1, type_name: '电影' }],
         freshUntil: Date.now(),
@@ -534,7 +394,6 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
         data: { items: [{}], meta: {} },
         freshUntil: Date.now(),
       });
-      // test-site|1|1 会被本次核验刷新为新鲜值，改用无关分类验证过期清理
       hashStore.set(`${LISTS_KEY}|test-site|9|1`, {
         data: { items: [{}], meta: {} },
         freshUntil: Date.now() - 7 * 60 * 60 * 1000,
@@ -543,7 +402,15 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
         data: { items: [{}], meta: {} },
         freshUntil: Date.now(),
       });
-      mockDbKeys.mockResolvedValue(['cache:source-browser-list-v1:x']);
+      mockDbKeys.mockImplementation(async (pattern: string) => {
+        if (pattern === 'cache:source-browser-*') {
+          return ['cache:source-browser-list-v1:x'];
+        }
+        if (pattern === 'cache:tvbox:cats:*') {
+          return ['cache:tvbox:cats:https://legacy.example/vod'];
+        }
+        return [];
+      });
 
       await probeSourceCapabilities([{ source: sampleSource }]);
 
@@ -564,34 +431,72 @@ describe('source-browser.server cache（Redis hash 聚合存储）', () => {
         'test-site|2|1',
       );
       expect(mockDbKeys).toHaveBeenCalledWith('cache:source-browser-*');
-      // keys 返回带 cache: 前缀的原始 Redis key，deleteCache 前需剥离前缀
+      expect(mockDbKeys).toHaveBeenCalledWith('cache:tvbox:cats:*');
       expect(mockDbDeleteCache).toHaveBeenCalledWith(
         'source-browser-list-v1:x',
+      );
+      expect(mockDbDeleteCache).toHaveBeenCalledWith(
+        'tvbox:cats:https://legacy.example/vod',
       );
     });
   });
 
-  describe('readCachedSourceCategories 纯缓存读', () => {
-    it('命中 Redis 缓存返回分类且绝不回源', async () => {
-      const freshUntil = Date.now() + 60_000;
-      hashStore.set(`${CATEGORIES_KEY}|test-site`, {
-        data: [{ type_id: 1, type_name: '电影' }],
+  describe('warmSourceBrowserSources（复用定时任务分类缓存预热首屏列表）', () => {
+    it('直接读取已缓存分类并预热默认分类与最多 maxWarmCategories 个分类，不回源拉分类', async () => {
+      const adultSource = {
+        key: 'jp98.vip',
+        name: '黄果',
+        api: 'https://jp98.vip/api.php/provide/vod/',
+      };
+      const guestSource = {
+        key: 'iqiyizyapi.com',
+        name: '爱奇艺',
+        api: 'https://iqiyizyapi.com/api.php/provide/vod/',
+      };
+
+      const freshUntil = Date.now() + 3600_000;
+      hashStore.set(`${CATEGORIES_KEY}|jp98.vip`, {
+        data: [
+          { type_id: 20, type_name: '国产' },
+          { type_id: 57, type_name: 'AI短剧' },
+        ],
+        freshUntil,
+      });
+      hashStore.set(`${CATEGORIES_KEY}|iqiyizyapi.com`, {
+        data: [
+          { type_id: 1, type_name: '电影' },
+          { type_id: 2, type_name: '连续剧' },
+          { type_id: 3, type_name: '综艺' },
+        ],
         freshUntil,
       });
 
-      const result = await readCachedSourceCategories(sampleSource);
+      const requestedUrls: string[] = [];
+      (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+        requestedUrls.push(String(url));
+        return {
+          ok: true,
+          json: async () => ({
+            list: [{ vod_id: 'v1', vod_name: '测试片', vod_pic: '' }],
+          }),
+        };
+      });
 
-      expect(result.categories).toEqual([{ type_id: 1, type_name: '电影' }]);
-      expect(result.freshUntil).toBe(freshUntil);
-      expect(global.fetch).not.toHaveBeenCalled();
-    });
+      await warmSourceBrowserSources([
+        { source: adultSource, isAdult: true },
+        { source: guestSource, isAdult: false, maxWarmCategories: 2 },
+      ]);
 
-    it('缓存未命中返回空数组且不回源', async () => {
-      const result = await readCachedSourceCategories(sampleSource);
-
-      expect(result.categories).toEqual([]);
-      expect(result.freshUntil).toBe(0);
-      expect(global.fetch).not.toHaveBeenCalled();
+      // 绝不再拉 ac=list，仅预热首屏列表
+      expect(requestedUrls.some((u) => u.includes('ac=list'))).toBe(false);
+      expect(requestedUrls).toEqual(
+        expect.arrayContaining([
+          'https://jp98.vip/api.php/provide/vod/?ac=videolist&t=57&pg=1',
+          'https://iqiyizyapi.com/api.php/provide/vod/?ac=videolist&t=1&pg=1',
+          'https://iqiyizyapi.com/api.php/provide/vod/?ac=videolist&t=2&pg=1',
+        ]),
+      );
+      expect(requestedUrls).toHaveLength(3);
     });
   });
 });

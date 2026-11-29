@@ -39,12 +39,24 @@ jest.mock('@/lib/downstream', () => ({
   probeSiteSearchHealth: mockProbeSiteSearchHealth,
 }));
 
+const mockReadAllCachedSourceCategories = jest.fn();
+
 jest.mock('@/lib/site-health', () => ({
+  getSiteHealthState: jest.fn(() => ({
+    state: 'closed',
+    consecutiveFailures: 0,
+    ewmaLatencyMs: null,
+  })),
   getSiteSearchTimeoutMs: jest.fn((_key: string, base: number) => base),
   isSearchTimeoutError: jest.fn(() => false),
   markSiteSearchFailure: jest.fn(),
   SEARCH_SITE_TIMEOUT_MS: 8000,
   shouldSkipSiteSearch: mockShouldSkipSiteSearch,
+}));
+
+jest.mock('@/lib/source-browser.server', () => ({
+  readAllCachedSourceCategories: (...args: unknown[]) =>
+    mockReadAllCachedSourceCategories(...args),
 }));
 
 const edgePrimitives = jest.requireActual(
@@ -118,6 +130,7 @@ describe('GET /api/search 源分组与隔离', () => {
       ],
     });
     mockSearchFromApi.mockReset().mockResolvedValue([]);
+    mockReadAllCachedSourceCategories.mockReset().mockResolvedValue(new Map());
   });
 
   const makeRequest = (query: string) =>
@@ -268,6 +281,62 @@ describe('GET /api/search 源分组与隔离', () => {
     );
     const json = await response.json();
     expect(json.results.map((r: { id: string }) => r.id)).toEqual(['match-1']);
+  });
+
+  it('prioritizes verified category sources for dispatch and result ordering', async () => {
+    mockReadAllCachedSourceCategories.mockResolvedValue(
+      new Map([
+        [
+          NORMAL_SITE.key,
+          {
+            categories: [],
+            freshUntil: Date.now() + 86400_000,
+            consecutiveFailures: 3,
+            skipProbeUntil: Date.now() + 86400_000,
+          },
+        ],
+        [
+          NORMAL_SITE_2.key,
+          {
+            categories: [{ type_id: 1, type_name: '电影' }],
+            freshUntil: Date.now() + 3600_000,
+            consecutiveFailures: 0,
+            skipProbeUntil: 0,
+          },
+        ],
+      ]),
+    );
+    mockSearchFromApi.mockImplementation(
+      async (site: { key: string; name: string }) => {
+        if (site.key === NORMAL_SITE_2.key) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return [
+          {
+            id: `${site.key}-1`,
+            title: '优质片',
+            poster: '',
+            episodes: [`https://${site.key}.example/1.m3u8`],
+            episodes_titles: [],
+            source: site.key,
+            source_name: site.name,
+            year: '2026',
+          },
+        ];
+      },
+    );
+
+    const response = await GET(makeRequest('q=优质片'));
+    expect(response.status).toBe(200);
+    // 优质源 NORMAL_SITE_2 先被派发搜索
+    expect(mockSearchFromApi.mock.calls[0][0]).toEqual(NORMAL_SITE_2);
+    expect(mockSearchFromApi.mock.calls[1][0]).toEqual(NORMAL_SITE);
+    // 即使低分源返回更快，聚合结果仍将优质源排在前面
+    const json = await response.json();
+    expect(json.results.map((r: { source: string }) => r.source)).toEqual([
+      NORMAL_SITE_2.key,
+      NORMAL_SITE.key,
+    ]);
   });
 });
 
