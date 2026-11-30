@@ -78,11 +78,14 @@ export default function PlayerAndEpisodeSection({
   return (
     <div className='space-y-4 md:h-full flex flex-col'>
       <div
-        className={`grid gap-4 md:flex-1 md:min-h-0 transition-all duration-300 ease-in-out ${
-          isCollapsed ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-4'
+        className={`grid gap-4 md:flex-1 md:min-h-0 transition-all duration-300 ease-in-out lg:gap-0 ${
+          isCollapsed
+            ? 'grid-cols-1'
+            : 'grid-cols-1 md:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_340px]'
         }`}
       >
-        <div className={`${!isCollapsed ? 'md:col-span-3' : ''}`}>
+        {/* xl 起右侧面板固定 340px（对齐爱奇艺剧场模式），播放器拿到剩余全部宽度 */}
+        <div className='min-w-0 md:col-span-3 xl:col-span-1'>
           <PlayerContainer
             ref={playerRef}
             {...playerProps}
