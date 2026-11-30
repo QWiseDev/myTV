@@ -9,7 +9,7 @@ import {
   type FrontendAgentTool,
 } from '@/lib/ai-agent/client';
 import type { WebSearchResponse } from '@/lib/ai-agent/types';
-import type { SearchResult } from '@/lib/types';
+import type { Favorite, PlayRecord, SearchResult } from '@/lib/types';
 
 import { useSite } from '@/components/SiteProvider';
 
@@ -30,6 +30,7 @@ export interface PlayPageAiContextSource {
   bangumiDetails: BangumiDetails | null;
   availableSources: SearchResult[];
   favorited: boolean;
+  playRecords?: Record<string, PlayRecord> | null;
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
 }
 
@@ -411,15 +412,20 @@ export function usePlayPageAiTools(
         };
         const rawList = Array.isArray(data.results) ? data.results : [];
 
-        // 按片名 + 年份轻度去重，优先保留集数更多/有备注的片源
+        // 按片名 + 年份轻度去重，优先保留集数更多且信息更完整（有海报/主演）的片源
+        const scoreItem = (item: SearchResult) =>
+          (item.episodes?.length || 0) * 10 +
+          (item.poster ? 5 : 0) +
+          (item.actors ? 3 : 0) +
+          (item.desc ? 1 : 0);
+
         const deduped = new Map<string, SearchResult>();
         for (const item of rawList) {
-          const key = `${item.title?.trim() || ''}::${item.year?.trim() || ''}`;
+          const cleanYear =
+            item.year && item.year !== 'unknown' ? item.year.trim() : '';
+          const key = `${item.title?.trim() || ''}::${cleanYear}`;
           const prev = deduped.get(key);
-          if (
-            !prev ||
-            (item.episodes?.length || 0) > (prev.episodes?.length || 0)
-          ) {
+          if (!prev || scoreItem(item) > scoreItem(prev)) {
             deduped.set(key, item);
           }
         }
@@ -427,19 +433,33 @@ export function usePlayPageAiTools(
         const results = Array.from(deduped.values())
           .slice(0, limit)
           .map((item) => {
+            const cleanYear =
+              item.year && item.year !== 'unknown' ? item.year.trim() : '';
             const params = new URLSearchParams({
               source: item.source,
               id: item.id,
               title: item.title,
             });
-            if (item.year) params.set('year', item.year);
+            if (cleanYear) params.set('year', cleanYear);
+            if (item.douban_id && item.douban_id > 0) {
+              params.set('douban_id', String(item.douban_id));
+            }
+            const cleanDesc = (item.desc || '').replace(/\s+/g, ' ').trim();
             return {
               title: item.title,
-              year: item.year || '',
+              year: cleanYear,
+              poster: item.poster || '',
+              actors: (item.actors || '').replace(/\s+/g, ' ').trim(),
+              director: (item.director || '').replace(/\s+/g, ' ').trim(),
+              desc:
+                cleanDesc.length > 80
+                  ? `${cleanDesc.slice(0, 79)}…`
+                  : cleanDesc,
               sourceName: item.source_name || item.source,
               episodesCount: item.episodes?.length || 0,
               remarks: item.remarks || '',
               category: item.class || item.type_name || '',
+              doubanId: item.douban_id || undefined,
               playPath: `/play?${params.toString()}`,
             };
           });
@@ -594,8 +614,124 @@ export function usePlayPageAiTools(
       },
     });
 
+    const getUserWatchHistoryTool = createFrontendTool<{
+      limit?: number;
+      includeFavorites?: boolean;
+    }>({
+      name: 'get_user_watch_history',
+      label: '读取观看历史与收藏',
+      description:
+        '读取当前登录用户的历史播放记录（片名、年份、看到第几集、观看进度、最近观看时间）与收藏夹，用于分析用户观影口味偏好、总结最近追剧清单及做个性化推荐。',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: {
+            type: 'integer',
+            description: '最多返回的播放记录条数（1-30，默认 20）',
+          },
+          includeFavorites: {
+            type: 'boolean',
+            description: '是否同时读取收藏夹列表（默认 true）',
+          },
+        },
+      },
+      execute: async (args, signal) => {
+        const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 30);
+        const includeFavorites = args.includeFavorites !== false;
+
+        let recordsMap = sourceRef.current.playRecords || null;
+        if (!recordsMap || Object.keys(recordsMap).length === 0) {
+          try {
+            const res = await fetch(`/api/playrecords?limit=${limit}`, {
+              signal,
+            });
+            if (res.ok) {
+              const data = (await res.json().catch(() => null)) as
+                | { records?: Record<string, PlayRecord> }
+                | Record<string, PlayRecord>
+                | null;
+              if (data && typeof data === 'object') {
+                recordsMap =
+                  'records' in data &&
+                  data.records &&
+                  typeof data.records === 'object'
+                    ? (data.records as Record<string, PlayRecord>)
+                    : (data as Record<string, PlayRecord>);
+              }
+            }
+          } catch {
+            // 读取播放记录接口失败时降级为空
+          }
+        }
+
+        const watchHistory = Object.values(recordsMap || {})
+          .filter((r): r is PlayRecord => Boolean(r && r.title))
+          .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
+          .slice(0, limit)
+          .map((record) => {
+            const progressPercent =
+              record.total_time > 0
+                ? Math.min(
+                    100,
+                    Math.round((record.play_time / record.total_time) * 100),
+                  )
+                : null;
+            return {
+              title: record.title,
+              year: record.year && record.year !== 'unknown' ? record.year : '',
+              currentEpisode: record.index || 1,
+              totalEpisodes: record.total_episodes || 0,
+              progressPercent,
+              remarks: record.remarks || '',
+              sourceName: record.source_name || '',
+              lastWatchedAt: record.save_time
+                ? new Date(record.save_time).toISOString().slice(0, 10)
+                : '',
+            };
+          });
+
+        let favorites: Array<{
+          title: string;
+          year: string;
+          totalEpisodes: number;
+          sourceName: string;
+        }> = [];
+        if (includeFavorites) {
+          try {
+            const favRes = await fetch('/api/favorites', { signal });
+            if (favRes.ok) {
+              const favMap = (await favRes.json().catch(() => ({}))) as Record<
+                string,
+                Favorite
+              >;
+              favorites = Object.values(favMap || {})
+                .filter((f): f is Favorite => Boolean(f && f.title))
+                .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
+                .slice(0, 20)
+                .map((fav) => ({
+                  title: fav.title,
+                  year: fav.year && fav.year !== 'unknown' ? fav.year : '',
+                  totalEpisodes: fav.total_episodes || 0,
+                  sourceName: fav.source_name || '',
+                }));
+            }
+          } catch {
+            // 忽略收藏读取失败
+          }
+        }
+
+        return {
+          totalHistoryCount: watchHistory.length,
+          watchHistory,
+          totalFavoritesCount: favorites.length,
+          favorites,
+        };
+      },
+    });
+
     return [
       getPlaybackInfoTool,
+      getUserWatchHistoryTool,
       getSiteInfoTool,
       searchSiteVideosTool,
       searchMediaInfoTool,

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
-import { getConfig, hasSpecialFeaturePermission } from '@/lib/config';
+import { getConfig } from '@/lib/config';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
@@ -19,21 +19,11 @@ export async function GET(request: NextRequest) {
   }
 
   const config = await getConfig();
-  const hasPermission = await hasSpecialFeaturePermission(
-    auth.authInfo.username,
-    'ai-recommend',
-    config,
-  );
   const aiConfig = config.AIRecommendConfig;
 
   return NextResponse.json(
     {
-      enabled: Boolean(
-        hasPermission &&
-        aiConfig?.enabled &&
-        aiConfig.apiKey &&
-        aiConfig.apiUrl,
-      ),
+      enabled: Boolean(aiConfig?.enabled && aiConfig.apiKey && aiConfig.apiUrl),
     },
     {
       headers: {

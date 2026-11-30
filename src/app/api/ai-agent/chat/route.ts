@@ -13,7 +13,7 @@ import type {
   OpenAIToolDefinition,
 } from '@/lib/ai-agent/types';
 import { requireUser } from '@/lib/auth';
-import { getConfig, hasSpecialFeaturePermission } from '@/lib/config';
+import { getConfig } from '@/lib/config';
 import { toDateKey } from '@/lib/date-utils';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
@@ -89,11 +89,12 @@ ${hintLines.length > 0 ? `\n## 当前上下文提示\n${hintLines.join('\n')}\n`
 ## 工作准则
 1. **优先调用前端工具获取实时事实，不要猜测**：
    - 涉及当前播放的剧名、详情、评分、主演、导演、当前第几集、总集数、实时播放时间/进度、播放状态、当前片源等，请调用 \`get_playback_info\`。
+   - 涉及「根据我的历史播放记录分析口味」「看我喜欢」「我最近在追什么剧」等个性化分析与推荐时，请调用 \`get_user_watch_history\` 读取用户真实的播放历史与收藏夹。
    - 涉及某部影视作品的**豆瓣评分、剧情简介、演职员与角色表、豆瓣热门短评/口碑、TMDB 分集简介、或演员代表作品**时，优先调用 \`search_media_info\`（聚合豆瓣与 TMDB，比通用网页搜索更准更全）。
    - 涉及本网站名称、版本、公告、访客模式、可用片源站或站点功能说明，请调用 \`get_site_info\`。
-   - 用户想查本站有没有某部影片、演员的其他作品或可观看资源时，请调用 \`search_site_videos\`。
+   - 用户想查本站有没有某部影片、演员的其他作品，或你做**同类推荐 / 个性化推荐**时，请顺手调用 \`search_site_videos\` 检索本站可播片源，方便用户直接点击卡片观看。
    - 涉及幕后花絮、原著对比、最新新闻热点、或豆瓣/TMDB 未覆盖的外部资料时，请调用 \`web_search\` 搜索后再回答。
-2. **结合多工具交叉回答**：可以先用 \`get_playback_info\` 确认当前观看的剧名、豆瓣 ID 与集数，再调用 \`search_media_info\` 查豆瓣短评或 TMDB 分集剧情，必要时用 \`web_search\` 补充幕后信息。
+2. **结合多工具交叉回答**：可以先用 \`get_playback_info\` 或 \`get_user_watch_history\` 获取上下文，再调用 \`search_media_info\` / \`search_site_videos\` 补充详情与站内可播卡片，必要时用 \`web_search\` 补充幕后信息。
 3. **尊重防剧透**：若用户未要求剧透，介绍剧情时优先围绕当前集数及之前内容；若用户明确问后续剧情或结局，则正常回答。
 4. **清晰简洁、中文回复**：直接给出结构清晰、易读的回答；若引用了 \`web_search\` 结果，请在回答中自然融合信息并保持事实准确，不编造链接或数据。`;
 }
@@ -185,18 +186,6 @@ export async function POST(request: NextRequest) {
     }
 
     const adminConfig = await getConfig();
-    const hasPermission = await hasSpecialFeaturePermission(
-      auth.authInfo.username,
-      'ai-recommend',
-      adminConfig,
-    );
-    if (!hasPermission) {
-      return NextResponse.json(
-        { error: '您无权使用 AI 助手功能，请联系管理员开通权限' },
-        { status: 403, headers: NO_STORE_HEADERS },
-      );
-    }
-
     const aiConfig = adminConfig.AIRecommendConfig;
     if (!aiConfig?.enabled) {
       return NextResponse.json(

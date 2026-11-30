@@ -68,10 +68,27 @@ describe('usePlayPageAiTools', () => {
                 source_name: '爱奇艺资源',
                 episodes: ['u1', 'u2', 'u3'],
                 episodes_titles: ['第1集', '第2集', '第3集'],
-                poster: '',
+                poster: 'https://img.example.com/fanhua.jpg',
+                actors: '胡歌,马伊琍,唐嫣',
                 remarks: '全30集',
               },
             ],
+          }),
+        } as Response;
+      }
+      if (url === '/api/favorites') {
+        return {
+          ok: true,
+          json: async () => ({
+            'iqiyi+202': {
+              title: '长安十二时辰',
+              year: '2019',
+              total_episodes: 48,
+              source_name: '爱奇艺资源',
+              cover: '',
+              save_time: 1730000000000,
+              search_title: '长安十二时辰',
+            },
           }),
         } as Response;
       }
@@ -155,6 +172,20 @@ describe('usePlayPageAiTools', () => {
           bangumiDetails: null,
           availableSources: [],
           favorited: true,
+          playRecords: {
+            'iqiyi+101': {
+              title: '繁花',
+              year: '2023',
+              source_name: '爱奇艺资源',
+              cover: '',
+              index: 3,
+              total_episodes: 30,
+              play_time: 1200,
+              total_time: 2400,
+              save_time: 1730000000000,
+              search_title: '繁花',
+            },
+          },
           artPlayerRef,
         }),
       { wrapper },
@@ -163,6 +194,7 @@ describe('usePlayPageAiTools', () => {
     const tools = result.current;
     expect(tools.map((t) => t.name)).toEqual([
       'get_playback_info',
+      'get_user_watch_history',
       'get_site_info',
       'search_site_videos',
       'search_media_info',
@@ -195,7 +227,19 @@ describe('usePlayPageAiTools', () => {
     expect(playbackResult.details.rating).toBe('8.7');
     expect(playbackResult.details.directors).toEqual(['王家卫']);
 
-    const siteResult = (await tools[1].execute({})) as {
+    const historyResult = (await tools[1].execute({})) as {
+      totalHistoryCount: number;
+      watchHistory: Array<{ title: string; progressPercent: number }>;
+      favorites: Array<{ title: string }>;
+    };
+    expect(historyResult.totalHistoryCount).toBe(1);
+    expect(historyResult.watchHistory[0]).toMatchObject({
+      title: '繁花',
+      progressPercent: 50,
+    });
+    expect(historyResult.favorites[0].title).toBe('长安十二时辰');
+
+    const siteResult = (await tools[2].execute({})) as {
       siteName: string;
       version: string;
       announcement: string;
@@ -208,17 +252,24 @@ describe('usePlayPageAiTools', () => {
       availableSourcesTotal: 1,
     });
 
-    const siteSearchResult = (await tools[2].execute({
+    const siteSearchResult = (await tools[3].execute({
       query: '繁花',
     })) as {
-      results: Array<{ title: string; playPath: string }>;
+      results: Array<{
+        title: string;
+        poster: string;
+        actors: string;
+        playPath: string;
+      }>;
     };
     expect(siteSearchResult.results[0]).toMatchObject({
       title: '繁花',
+      poster: 'https://img.example.com/fanhua.jpg',
+      actors: '胡歌,马伊琍,唐嫣',
       playPath: '/play?source=iqiyi&id=101&title=%E7%B9%81%E8%8A%B1&year=2023',
     });
 
-    const mediaSearchResult = (await tools[3].execute({
+    const mediaSearchResult = (await tools[4].execute({
       query: '繁花',
     })) as {
       douban: { rating: number };
@@ -227,7 +278,7 @@ describe('usePlayPageAiTools', () => {
     expect(mediaSearchResult.douban.rating).toBe(8.7);
     expect(mediaSearchResult.results[0].source).toBe('douban');
 
-    const webSearchResult = (await tools[4].execute({
+    const webSearchResult = (await tools[5].execute({
       query: '繁花 结局',
     })) as {
       engine: string;

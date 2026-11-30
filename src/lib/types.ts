@@ -243,6 +243,8 @@ export interface SearchResult {
   class?: string;
   year: string;
   desc?: string;
+  actors?: string;
+  director?: string;
   type_name?: string;
   douban_id?: number;
   remarks?: string; // 备注信息（如"已完结"、"更新至20集"等）

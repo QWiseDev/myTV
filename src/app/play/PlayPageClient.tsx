@@ -1037,6 +1037,7 @@ function PlayPageClient() {
                     bangumiDetails,
                     availableSources,
                     favorited,
+                    playRecords,
                     artPlayerRef,
                   },
                 }}

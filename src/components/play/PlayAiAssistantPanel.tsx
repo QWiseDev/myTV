@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Film,
   Globe,
+  History,
   Info,
   Loader2,
   Play,
@@ -21,6 +22,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ToolExecutionTrace } from '@/lib/ai-agent/types';
+import { processImageUrl } from '@/lib/utils';
 import { useFrontendAgent } from '@/hooks/useFrontendAgent';
 import {
   type PlayPageAiContextSource,
@@ -34,9 +36,15 @@ import SimpleMarkdown from './SimpleMarkdown';
 interface SiteSearchVideoCard {
   title: string;
   year?: string;
+  poster?: string;
+  actors?: string;
+  director?: string;
+  desc?: string;
+  category?: string;
   sourceName?: string;
   episodesCount?: number;
   remarks?: string;
+  rating?: string;
   playPath: string;
 }
 
@@ -46,16 +54,82 @@ export interface PlayAiAssistantPanelProps {
 }
 
 const QUICK_PROMPTS = [
+  '介绍一下这部剧的剧情、豆瓣评分和口碑',
+  '推荐几部类似风格的好剧，顺便查查本站能不能看',
+  '根据我的历史播放记录分析观影口味，推荐几部我会喜欢的',
   '我现在看到哪一集、什么进度了？',
-  '介绍一下这部剧的剧情、评分和主演',
-  '联网搜一下这部剧的口碑和幕后花絮',
-  '介绍一下本网站的功能和可用片源',
+  '联网搜一下这部剧的幕后花絮和原著背景',
 ];
+
+function formatActorsLabel(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .split(/[,，、/]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(' / ');
+}
+
+function collectMediaEnrichmentMap(
+  traces: ToolExecutionTrace[] | undefined,
+): Map<string, { rating?: string; actors?: string; intro?: string }> {
+  const map = new Map<
+    string,
+    { rating?: string; actors?: string; intro?: string }
+  >();
+  if (!traces) return map;
+
+  for (const trace of traces) {
+    if (
+      trace.name !== 'search_media_info' ||
+      trace.status !== 'success' ||
+      !trace.result ||
+      typeof trace.result !== 'object'
+    ) {
+      continue;
+    }
+    const res = trace.result as {
+      douban?: {
+        title?: string;
+        rating?: number | null;
+        intro?: string;
+        actors?: Array<{ name?: string }>;
+      } | null;
+      tmdb?: {
+        title?: string;
+        rating?: number | null;
+        overview?: string;
+        cast?: Array<{ name?: string }>;
+      };
+    };
+
+    const title = (res.douban?.title || res.tmdb?.title || '').trim();
+    if (!title) continue;
+
+    const ratingNum = res.douban?.rating ?? res.tmdb?.rating;
+    const rating =
+      typeof ratingNum === 'number' && ratingNum > 0
+        ? ratingNum.toFixed(1)
+        : undefined;
+    const actorsList =
+      res.douban?.actors?.map((a) => a.name).filter(Boolean) ||
+      res.tmdb?.cast?.map((c) => c.name).filter(Boolean) ||
+      [];
+    const actors = actorsList.slice(0, 4).join(' / ') || undefined;
+    const intro = res.douban?.intro || res.tmdb?.overview || undefined;
+
+    map.set(title, { rating, actors, intro });
+  }
+
+  return map;
+}
 
 function extractSiteVideoCards(
   traces: ToolExecutionTrace[] | undefined,
 ): SiteSearchVideoCard[] {
   if (!traces || traces.length === 0) return [];
+  const enrichmentMap = collectMediaEnrichmentMap(traces);
   const seen = new Set<string>();
   const cards: SiteSearchVideoCard[] = [];
 
@@ -81,9 +155,37 @@ function extractSiteVideoCards(
         continue;
       }
       seen.add(playPath);
+
+      const enriched = enrichmentMap.get(title.trim());
+      const rawActors =
+        typeof record.actors === 'string' && record.actors.trim()
+          ? formatActorsLabel(record.actors)
+          : enriched?.actors;
+      const rawDesc =
+        typeof record.desc === 'string' && record.desc.trim()
+          ? record.desc.trim()
+          : enriched?.intro;
+
       cards.push({
         title,
-        year: typeof record.year === 'string' ? record.year : undefined,
+        year:
+          typeof record.year === 'string' && record.year !== 'unknown'
+            ? record.year
+            : undefined,
+        poster:
+          typeof record.poster === 'string' && record.poster.trim()
+            ? record.poster.trim()
+            : undefined,
+        actors: rawActors,
+        director:
+          typeof record.director === 'string' && record.director.trim()
+            ? record.director.trim()
+            : undefined,
+        desc: rawDesc,
+        category:
+          typeof record.category === 'string' && record.category.trim()
+            ? record.category.trim()
+            : undefined,
         sourceName:
           typeof record.sourceName === 'string' ? record.sourceName : undefined,
         episodesCount:
@@ -92,6 +194,7 @@ function extractSiteVideoCards(
             : undefined,
         remarks:
           typeof record.remarks === 'string' ? record.remarks : undefined,
+        rating: enriched?.rating,
         playPath,
       });
     }
@@ -100,11 +203,101 @@ function extractSiteVideoCards(
   return cards.slice(0, 6);
 }
 
+function SiteVideoMiniCard({ video }: { video: SiteSearchVideoCard }) {
+  const [posterFailed, setPosterFailed] = useState(false);
+  const posterUrl =
+    video.poster && !posterFailed ? processImageUrl(video.poster) : '';
+
+  const metaParts: string[] = [];
+  if (video.year) metaParts.push(video.year);
+  if (video.category) {
+    metaParts.push(video.category.split(/[,，/\s]+/)[0]);
+  }
+  if (video.remarks) {
+    metaParts.push(video.remarks);
+  } else if (video.episodesCount && video.episodesCount > 1) {
+    metaParts.push(`共${video.episodesCount}集`);
+  }
+
+  return (
+    <Link
+      href={video.playPath}
+      className='group flex items-stretch gap-2.5 rounded-lg border border-gray-200/80 bg-white p-2 transition-all hover:border-[#00b84d]/60 hover:shadow-sm dark:border-[#2e323b] dark:bg-[#111214] dark:hover:border-[#57e07a]/50'
+    >
+      {/* 左侧 2:3 海报缩略图 */}
+      <div className='relative h-[66px] w-[46px] shrink-0 overflow-hidden rounded-md bg-gray-200/80 dark:bg-[#23262d]'>
+        {posterUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={posterUrl}
+            alt={video.title}
+            loading='lazy'
+            referrerPolicy='no-referrer'
+            onError={() => setPosterFailed(true)}
+            className='h-full w-full object-cover transition-transform duration-300 group-hover:scale-105'
+          />
+        ) : (
+          <div className='flex h-full w-full items-center justify-center text-gray-400 dark:text-gray-500'>
+            <Film className='h-4 w-4' />
+          </div>
+        )}
+        <span className='absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all group-hover:bg-black/35 group-hover:opacity-100'>
+          <span className='flex h-6 w-6 items-center justify-center rounded-full bg-[#00b84d] text-white shadow'>
+            <Play className='h-3 w-3 translate-x-[0.5px] fill-current' />
+          </span>
+        </span>
+      </div>
+
+      {/* 右侧影片信息 */}
+      <div className='flex min-w-0 flex-1 flex-col justify-between py-0.5'>
+        <div className='flex items-start justify-between gap-1.5'>
+          <div className='flex min-w-0 items-center gap-1.5'>
+            <span className='truncate text-xs font-semibold text-gray-900 transition-colors group-hover:text-[#009940] dark:text-gray-100 dark:group-hover:text-[#57e07a]'>
+              {video.title}
+            </span>
+            {video.rating && (
+              <span className='shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[10px] font-semibold text-amber-600 dark:text-amber-400'>
+                {video.rating}
+              </span>
+            )}
+          </div>
+          <span className='inline-flex shrink-0 items-center gap-0.5 rounded bg-[#00b84d]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#009940] transition-colors group-hover:bg-[#00b84d] group-hover:text-white dark:bg-[#00b84d]/15 dark:text-[#57e07a] dark:group-hover:bg-[#00d157] dark:group-hover:text-[#111214]'>
+            <Play className='h-2.5 w-2.5 fill-current' />
+            播放
+          </span>
+        </div>
+
+        {metaParts.length > 0 && (
+          <p className='truncate text-[10px] text-gray-500 dark:text-gray-400'>
+            {metaParts.join(' · ')}
+          </p>
+        )}
+
+        {video.actors ? (
+          <p className='truncate text-[10px] text-gray-500 dark:text-gray-400'>
+            主演：{video.actors}
+          </p>
+        ) : video.desc ? (
+          <p className='truncate text-[10px] text-gray-500 dark:text-gray-400'>
+            {video.desc}
+          </p>
+        ) : video.sourceName ? (
+          <p className='truncate text-[10px] text-gray-400 dark:text-gray-500'>
+            来源：{video.sourceName}
+          </p>
+        ) : null}
+      </div>
+    </Link>
+  );
+}
+
 function ToolTraceIcon({ name }: { name: string }) {
   if (name === 'web_search') return <Globe className='h-3 w-3 shrink-0' />;
   if (name === 'search_media_info')
     return <BookOpen className='h-3 w-3 shrink-0' />;
   if (name === 'get_playback_info') return <Tv className='h-3 w-3 shrink-0' />;
+  if (name === 'get_user_watch_history')
+    return <History className='h-3 w-3 shrink-0' />;
   if (name === 'get_site_info') return <Info className='h-3 w-3 shrink-0' />;
   return <Film className='h-3 w-3 shrink-0' />;
 }
@@ -323,22 +516,12 @@ export default function PlayAiAssistantPanel({
                       <p className='text-[11px] font-medium text-gray-500 dark:text-gray-400'>
                         站内可播片源
                       </p>
-                      <div className='space-y-1'>
+                      <div className='space-y-1.5'>
                         {siteVideos.map((video) => (
-                          <Link
+                          <SiteVideoMiniCard
                             key={video.playPath}
-                            href={video.playPath}
-                            className='flex items-center justify-between gap-2 rounded-lg border border-gray-200/70 bg-white px-2.5 py-1.5 text-[11px] transition-colors hover:border-[#00b84d]/50 hover:text-[#009940] dark:border-[#2e323b] dark:bg-[#111214] dark:hover:border-[#57e07a]/50 dark:hover:text-[#57e07a]'
-                          >
-                            <span className='min-w-0 truncate font-medium'>
-                              {video.title}
-                              {video.year ? ` (${video.year})` : ''}
-                            </span>
-                            <span className='inline-flex shrink-0 items-center gap-1 text-[10px] text-[#00b84d] dark:text-[#57e07a]'>
-                              <Play className='h-2.5 w-2.5 fill-current' />
-                              播放
-                            </span>
-                          </Link>
+                            video={video}
+                          />
                         ))}
                       </div>
                     </div>

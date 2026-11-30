@@ -25,6 +25,8 @@ interface ApiSearchItem {
   vod_class?: string;
   vod_year?: string;
   vod_content?: string;
+  vod_actor?: string;
+  vod_director?: string;
   vod_douban_id?: number;
   type_name?: string;
 }
@@ -141,6 +143,10 @@ async function searchWithCache(
             ? item.vod_year.match(/\d{4}/)?.[0] || ''
             : 'unknown',
           desc: cleanHtmlTags(item.vod_content || ''),
+          ...(item.vod_actor ? { actors: cleanHtmlTags(item.vod_actor) } : {}),
+          ...(item.vod_director
+            ? { director: cleanHtmlTags(item.vod_director) }
+            : {}),
           type_name: item.type_name,
           douban_id: item.vod_douban_id,
           remarks: item.vod_remarks, // 传递备注信息（如"已完结"等）
@@ -746,6 +752,12 @@ async function fetchStandardSourceDetail(
       ? videoDetail.vod_year.match(/\d{4}/)?.[0] || ''
       : 'unknown',
     desc: cleanHtmlTags(videoDetail.vod_content),
+    ...(videoDetail.vod_actor
+      ? { actors: cleanHtmlTags(videoDetail.vod_actor) }
+      : {}),
+    ...(videoDetail.vod_director
+      ? { director: cleanHtmlTags(videoDetail.vod_director) }
+      : {}),
     type_name: videoDetail.type_name,
     douban_id: videoDetail.vod_douban_id,
     remarks: videoDetail.vod_remarks, // 传递备注信息（如"已完结"等）
