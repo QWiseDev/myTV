@@ -159,9 +159,9 @@ export default function PlayerAndEpisodeSection({
   const aiExpanded = aiEnabled && showAiOverlay;
 
   return (
-    <div className='space-y-4 md:h-full flex flex-col'>
+    <div className='md:h-full flex flex-col'>
       <div
-        className={`grid gap-4 md:flex-1 md:min-h-0 transition-all duration-300 ease-in-out lg:gap-0 ${
+        className={`grid gap-0 md:flex-1 md:min-h-0 transition-all duration-300 ease-in-out ${
           isCollapsed
             ? 'grid-cols-1'
             : aiExpanded

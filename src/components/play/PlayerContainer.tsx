@@ -165,23 +165,23 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
     }, [isCoarsePointer, artPlayerRef, playerInstanceId]);
 
     return (
-      <div className='transition-all duration-300 ease-in-out rounded-xl border border-white/0 dark:border-white/30 h-full'>
-        {/* 高度参考爱奇艺剧场模式：小屏 16:9，lg 起铺满导航栏以下的视口 */}
+      <div className='transition-all duration-300 ease-in-out h-full'>
+        {/* 高度：小屏 16:9 固定 350px，md 起直接撑满导航栏以下的视口（不留底部空档） */}
         <div
-          className='relative w-full h-[350px] md:aspect-video md:h-auto lg:aspect-auto lg:h-full'
+          className='relative w-full h-[350px] md:h-full'
           onMouseEnter={() => setIsHovered(true)}
           onMouseLeave={() => setIsHovered(false)}
         >
           {/* 播放器 */}
           <div
             ref={ref}
-            className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg'
+            className='bg-black w-full h-full overflow-hidden'
           ></div>
 
           {/* 顶部信息栏：悬停时显示 剧集名称 + 集数 + 广告免责提示（爱奇艺式） */}
           {detailTitle && (
             <div
-              className={`absolute top-0 left-0 right-0 z-10 flex items-center bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 py-2.5 transition-opacity duration-300 pointer-events-none rounded-t-xl ${
+              className={`absolute top-0 left-0 right-0 z-10 flex items-center bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 py-2.5 transition-opacity duration-300 pointer-events-none ${
                 showOverlay ? 'opacity-100' : 'opacity-0'
               }`}
             >
@@ -353,7 +353,7 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
             <div
               role='status'
               aria-live='polite'
-              className='absolute inset-0 z-[500] flex items-center justify-center overflow-hidden rounded-xl bg-[#0b0d10]/88 backdrop-blur-md transition-opacity duration-300'
+              className='absolute inset-0 z-[500] flex items-center justify-center overflow-hidden bg-[#0b0d10]/88 backdrop-blur-md transition-opacity duration-300'
             >
               <div
                 aria-hidden='true'

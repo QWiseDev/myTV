@@ -951,8 +951,8 @@ function PlayPageClient() {
         <>
           {/* 剧场模式：md 及以上锁视口不滚动，播放器+右侧信息框一屏放下 */}
           <div className='px-0 md:h-full'>
-            {/* 剧场模式：全宽铺满，与爱奇艺一致 */}
-            <div className='mx-auto flex max-w-full flex-col gap-3 pt-2 pb-4 md:h-full'>
+            {/* 剧场模式：全宽铺满，与爱奇艺一致（零内边距，播放器贴住顶栏与视口底边） */}
+            <div className='mx-auto flex max-w-full flex-col md:h-full'>
               <PlayerAndEpisodeSection
                 playerRef={artRef}
                 onOpenInfoOverlay={() => setHasOpenedInfoOverlay(true)}

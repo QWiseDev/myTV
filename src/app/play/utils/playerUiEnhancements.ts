@@ -88,12 +88,26 @@ export function fixControlSelectorInteraction(): Cleanup {
 }
 
 /**
+ * 窄屏控制栏阈值：与 CSS 媒体查询保持一致。
+ * 不依赖 UA——手机、平板竖屏、桌面窄窗口都按同一套精简布局处理，
+ * 避免「窗口缩到手机宽度但 UA 仍是桌面」时底栏溢出、按钮被挤出画面。
+ */
+const COMPACT_CONTROLS_MAX_WIDTH = 767;
+
+function isCompactViewport(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.innerWidth <= COMPACT_CONTROLS_MAX_WIDTH
+  );
+}
+
+/**
  * 移动端控制栏精简。
  *
  * 小屏放不下全部控件：控制栏溢出时整行会被引擎推出可视区，最左边的
  * 播放按钮反而先消失。音量在移动端用设备键调节；画质在移动端意义不大
- * （小屏 + 自动码率），两者直接隐藏（artplayer 会给移动端 UA 的播放器
- * 加 .art-mobile 类），把空间留给播放/时间/倍速/全屏。
+ * （小屏 + 自动码率），两者直接隐藏，把空间留给播放/时间/倍速/全屏。
+ * 同时按视口宽度（而非 UA）生效，窄窗口调试/平板竖屏同样精简。
  * PiP / 网页全屏已在配置层关闭（artplayerConfig.ts）。
  */
 export function hideRedundantControlsOnMobile(): Cleanup {
@@ -107,6 +121,30 @@ export function hideRedundantControlsOnMobile(): Cleanup {
     .art-video-player.art-mobile .art-control-quality {
       display: none !important;
     }
+
+    @media (max-width: ${COMPACT_CONTROLS_MAX_WIDTH}px) {
+      /* 与 Artplayer 的 .art-mobile 变量保持一致：控件从 46px 收窄到 38px，
+         底栏 6 个控件在 320px 小屏也放得下 */
+      .art-video-player {
+        --art-bottom-gap: 10px;
+        --art-control-height: 38px;
+        --art-control-icon-scale: 1;
+        --art-state-size: 60px;
+        --art-settings-max-height: 180px;
+        --art-selector-max-height: 180px;
+        --art-control-opacity: 1;
+      }
+      .art-video-player .art-controls-left {
+        margin-left: calc(var(--art-padding) / -1);
+      }
+      .art-video-player .art-controls-right {
+        margin-right: calc(var(--art-padding) / -1);
+      }
+      .art-video-player .art-control-volume,
+      .art-video-player .art-control-quality {
+        display: none !important;
+      }
+    }
   `;
   document.head.appendChild(style);
 
@@ -116,27 +154,21 @@ export function hideRedundantControlsOnMobile(): Cleanup {
 }
 
 /**
- * 移动端把投屏（Chromecast）与画中画（PiP）按钮挪到播放器右上角。
+ * 窄屏把投屏（Chromecast）与画中画（PiP）按钮挪到播放器右上角。
  *
- * 两个按钮在移动端仍有用，但底栏空间寸土寸金，留在控制栏会把倍速/全屏
+ * 两个按钮在窄屏仍有用，但底栏空间寸土寸金，留在控制栏会把倍速/全屏
  * 挤出可视区。挂载后把它们移出 .art-controls、锚定到播放器右上角，
- * 随控制栏一起淡入淡出。
+ * 随控制栏一起淡入淡出；窗口变宽时自动归位到底栏。
  */
 export function relocateCornerControlsOnMobile(
   artPlayerRef?: ArtPlayerRefLike,
 ): Cleanup {
-  const isMobile =
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-      navigator.userAgent,
-    );
-  if (!isMobile) return noop;
-
   const styleId = 'art-cast-corner-style';
-  let style: HTMLStyleElement | null = null;
+  let createdStyle: HTMLStyleElement | null = null;
   if (!document.getElementById(styleId)) {
-    style = document.createElement('style');
-    style.id = styleId;
-    style.textContent = `
+    createdStyle = document.createElement('style');
+    createdStyle.id = styleId;
+    createdStyle.textContent = `
       .art-video-player .art-control-chromecast.art-cast-corner,
       .art-video-player .art-control-pip.art-cast-corner {
         position: absolute;
@@ -170,27 +202,74 @@ export function relocateCornerControlsOnMobile(
         pointer-events: auto;
       }
     `;
-    document.head.appendChild(style);
+    document.head.appendChild(createdStyle);
   }
 
-  const movedButtons: HTMLElement[] = [];
-  // 等待 chromecast 插件挂载控制按钮（与其他 UI 增强的延迟策略一致）
-  const setupTimer = setTimeout(() => {
+  interface MovedButton {
+    btn: HTMLElement;
+    parent: HTMLElement;
+    next: Node | null;
+  }
+  const movedButtons: MovedButton[] = [];
+  let disposed = false;
+  let resizeRaf = 0;
+
+  const sync = () => {
+    if (disposed) return;
     const player = getPlayerRoot(artPlayerRef);
     if (!player) return;
+    const compact = isCompactViewport();
+
     for (const sel of ['.art-control-chromecast', '.art-control-pip']) {
       const btn = player.querySelector(sel) as HTMLElement | null;
       if (!btn) continue;
-      btn.classList.add('art-cast-corner');
-      player.appendChild(btn);
-      movedButtons.push(btn);
+      const record = movedButtons.find((item) => item.btn === btn);
+
+      if (compact && !record) {
+        // 先记录原位再挪动，窗口变宽时按原位置归位
+        const parent = btn.parentElement;
+        if (!parent) continue;
+        const next = btn.nextSibling;
+        btn.classList.add('art-cast-corner');
+        player.appendChild(btn);
+        movedButtons.push({ btn, parent, next });
+      } else if (!compact && record) {
+        btn.classList.remove('art-cast-corner');
+        if (record.parent.isConnected) {
+          record.parent.insertBefore(btn, record.next);
+        }
+        movedButtons.splice(movedButtons.indexOf(record), 1);
+      }
     }
-  }, 1500);
+  };
+
+  // 等待 chromecast 插件/画中画控件挂载（与其他 UI 增强的延迟策略一致）
+  let attempts = 0;
+  const setupTimer = setInterval(() => {
+    sync();
+    if (movedButtons.length >= 2 || ++attempts > 20) {
+      clearInterval(setupTimer);
+    }
+  }, 300);
+
+  const onResize = () => {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(sync);
+  };
+  window.addEventListener('resize', onResize);
 
   return () => {
-    clearTimeout(setupTimer);
-    movedButtons.forEach((btn) => btn.classList.remove('art-cast-corner'));
-    style?.remove();
+    disposed = true;
+    clearInterval(setupTimer);
+    window.removeEventListener('resize', onResize);
+    cancelAnimationFrame(resizeRaf);
+    movedButtons.splice(0).forEach(({ btn, parent, next }) => {
+      btn.classList.remove('art-cast-corner');
+      if (parent.isConnected) {
+        parent.insertBefore(btn, next);
+      }
+    });
+    createdStyle?.remove();
   };
 }
 
