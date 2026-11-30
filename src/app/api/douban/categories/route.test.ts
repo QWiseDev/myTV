@@ -65,6 +65,25 @@ describe('GET /api/douban/categories', () => {
       expect.stringContaining('/subject/recent_hot/movie'),
       request.signal,
     );
+    expect(mockFetchDoubanData.mock.calls[0][0]).not.toContain(
+      'include_short_drama=true',
+    );
+  });
+
+  it('appends include_short_drama=true for tv recent_hot requests', async () => {
+    const request = new Request(
+      'http://localhost/api/douban/categories?kind=tv&category=tv&type=tv_short_drama',
+    );
+
+    const response = await GET(request);
+
+    expect(response.status).toBe(200);
+    expect(mockFetchDoubanData).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '/subject/recent_hot/tv?start=0&limit=20&category=tv&type=tv_short_drama&include_short_drama=true',
+      ),
+      request.signal,
+    );
   });
 });
 

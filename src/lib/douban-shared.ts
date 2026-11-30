@@ -57,7 +57,8 @@ export function buildDoubanCategoryUrl(
   }: DoubanCategoryUrlParams,
   host: string = DOUBAN_RECENT_HOT_HOSTS.default,
 ): string {
-  return `${host}/rexxar/api/v2/subject/recent_hot/${kind}?start=${pageStart}&limit=${pageLimit}&category=${category}&type=${type}`;
+  const shortDramaParam = kind === 'tv' ? '&include_short_drama=true' : '';
+  return `${host}/rexxar/api/v2/subject/recent_hot/${kind}?start=${pageStart}&limit=${pageLimit}&category=${category}&type=${type}${shortDramaParam}`;
 }
 
 /** 将豆瓣 recent_hot 原始数据统一映射为 DoubanItem 列表 */

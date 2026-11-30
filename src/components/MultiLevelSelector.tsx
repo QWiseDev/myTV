@@ -48,6 +48,7 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
           { label: '爱情', value: 'romance' },
           { label: '动作', value: 'action' },
           { label: '科幻', value: 'sci-fi' },
+          { label: '动画', value: 'animation' },
           { label: '悬疑', value: 'suspense' },
           { label: '犯罪', value: 'crime' },
           { label: '惊悚', value: 'thriller' },
@@ -60,7 +61,6 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
           { label: '传记', value: 'biography' },
           { label: '歌舞', value: 'musical' },
           { label: '武侠', value: 'wuxia' },
-          { label: '情色', value: 'erotic' },
           { label: '灾难', value: 'disaster' },
           { label: '西部', value: 'western' },
           { label: '纪录片', value: 'documentary' },
@@ -72,6 +72,7 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
           { label: '喜剧', value: 'comedy' },
           { label: '爱情', value: 'romance' },
           { label: '悬疑', value: 'suspense' },
+          { label: '动画', value: 'animation' },
           { label: '武侠', value: 'wuxia' },
           { label: '古装', value: 'costume' },
           { label: '家庭', value: 'family' },
@@ -259,6 +260,37 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
     }
   };
 
+  // 动态生成与豆瓣 filter_tags 一致的年代选项（自动跟随跨年更新）
+  const getYearOptions = (): MultiLevelOption[] => {
+    const currentYear = Math.max(new Date().getFullYear(), 2026);
+    const currentDecade = Math.floor(currentYear / 10) * 10;
+    const oldestIndividualYear = Math.min(2019, currentDecade - 1);
+    const recentYears: MultiLevelOption[] = [];
+    for (let year = currentYear; year >= oldestIndividualYear; year -= 1) {
+      recentYears.push({ label: String(year), value: String(year) });
+    }
+
+    const earlierDecades: MultiLevelOption[] = [];
+    for (let decade = currentDecade - 10; decade >= 2000; decade -= 10) {
+      earlierDecades.push({
+        label: `${decade}年代`,
+        value: `${decade}s`,
+      });
+    }
+
+    return [
+      { label: '全部', value: 'all' },
+      { label: `${currentDecade}年代`, value: `${currentDecade}s` },
+      ...recentYears,
+      ...earlierDecades,
+      { label: '90年代', value: '1990s' },
+      { label: '80年代', value: '1980s' },
+      { label: '70年代', value: '1970s' },
+      { label: '60年代', value: '1960s' },
+      { label: '更早', value: 'earlier' },
+    ];
+  };
+
   // 分类配置
   const categories: MultiLevelCategory[] = [
     ...(contentType !== 'anime-tv' && contentType !== 'anime-movie'
@@ -284,24 +316,7 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
     {
       key: 'year',
       label: '年代',
-      options: [
-        { label: '全部', value: 'all' },
-        { label: '2020年代', value: '2020s' },
-        { label: '2025', value: '2025' },
-        { label: '2024', value: '2024' },
-        { label: '2023', value: '2023' },
-        { label: '2022', value: '2022' },
-        { label: '2021', value: '2021' },
-        { label: '2020', value: '2020' },
-        { label: '2019', value: '2019' },
-        { label: '2010年代', value: '2010s' },
-        { label: '2000年代', value: '2000s' },
-        { label: '90年代', value: '1990s' },
-        { label: '80年代', value: '1980s' },
-        { label: '70年代', value: '1970s' },
-        { label: '60年代', value: '1960s' },
-        { label: '更早', value: 'earlier' },
-      ],
+      options: getYearOptions(),
     },
     // 只在电视剧和综艺时显示平台选项
     ...(contentType === 'tv' ||
@@ -323,7 +338,9 @@ const MultiLevelSelector: React.FC<MultiLevelSelectorProps> = ({
         { label: '近期热度', value: 'U' },
         {
           label:
-            contentType === 'tv' || contentType === 'show'
+            contentType === 'tv' ||
+            contentType === 'show' ||
+            contentType === 'anime-tv'
               ? '首播时间'
               : '首映时间',
           value: 'R',

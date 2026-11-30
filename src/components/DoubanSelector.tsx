@@ -70,15 +70,16 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
     { label: '最近热门', value: '最近热门' },
   ];
 
-  // 电视剧二级选择器选项
+  // 电视剧二级选择器选项（与豆瓣 recent_hot/tv 保持一致）
   const tvSecondaryOptions: SelectorOption[] = [
-    { label: '全部', value: 'tv' },
-    { label: '国产', value: 'tv_domestic' },
-    { label: '欧美', value: 'tv_american' },
-    { label: '日本', value: 'tv_japanese' },
-    { label: '韩国', value: 'tv_korean' },
-    { label: '动漫', value: 'tv_animation' },
+    { label: '综合', value: 'tv' },
+    { label: '国产剧', value: 'tv_domestic' },
+    { label: '欧美剧', value: 'tv_american' },
+    { label: '日剧', value: 'tv_japanese' },
+    { label: '韩剧', value: 'tv_korean' },
+    { label: '动画', value: 'tv_animation' },
     { label: '纪录片', value: 'tv_documentary' },
+    { label: '短剧', value: 'tv_short_drama' },
   ];
 
   // 综艺一级选择器选项
@@ -87,9 +88,9 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
     { label: '最近热门', value: '最近热门' },
   ];
 
-  // 综艺二级选择器选项
+  // 综艺二级选择器选项（与豆瓣 recent_hot/tv category=show 保持一致）
   const showSecondaryOptions: SelectorOption[] = [
-    { label: '全部', value: 'show' },
+    { label: '综合', value: 'show' },
     { label: '国内', value: 'show_domestic' },
     { label: '国外', value: 'show_foreign' },
   ];
