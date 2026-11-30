@@ -1,29 +1,52 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { DELAYS } from '@/lib/constants/home';
+import { AUTH_STATE_CHANGED_EVENT } from '@/lib/login-modal';
 
 // 服务端渲染时 useLayoutEffect 会告警，退回 useEffect
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const AI_STATUS_CACHE_KEY = 'home_ai_status_cache_v1';
-const AI_STATUS_CACHE_TTL = 12 * 60 * 60 * 1000;
+const AI_STATUS_ENABLED_CACHE_TTL = 12 * 60 * 60 * 1000;
+const AI_STATUS_DISABLED_CACHE_TTL = 2 * 60 * 1000;
 
-function readCachedAiStatus(): boolean | null {
+interface CachedAiStatus {
+  enabled: boolean;
+  timestamp: number;
+  authKey?: string;
+}
+
+function getCurrentAuthKey(): string {
+  return getAuthInfoFromBrowserCookie()?.username || 'anonymous';
+}
+
+function readCachedAiStatus(currentAuthKey: string): boolean | null {
   try {
     const cached = localStorage.getItem(AI_STATUS_CACHE_KEY);
     if (!cached) return null;
 
-    const parsed = JSON.parse(cached) as {
-      enabled: boolean;
-      timestamp: number;
-    };
-
+    const parsed = JSON.parse(cached) as Partial<CachedAiStatus>;
     if (
-      typeof parsed.enabled === 'boolean' &&
-      typeof parsed.timestamp === 'number' &&
-      Date.now() - parsed.timestamp < AI_STATUS_CACHE_TTL
+      typeof parsed.enabled !== 'boolean' ||
+      typeof parsed.timestamp !== 'number'
     ) {
+      return null;
+    }
+
+    // 历史未绑定账号的 false 缓存视为失效，避免未登录/旧配置污染已登录态长达 12 小时
+    if (!parsed.authKey && !parsed.enabled) {
+      return null;
+    }
+    if (parsed.authKey && parsed.authKey !== currentAuthKey) {
+      return null;
+    }
+
+    const ttl = parsed.enabled
+      ? AI_STATUS_ENABLED_CACHE_TTL
+      : AI_STATUS_DISABLED_CACHE_TTL;
+    if (Date.now() - parsed.timestamp < ttl) {
       return parsed.enabled;
     }
   } catch {
@@ -37,13 +60,14 @@ function readCachedAiStatus(): boolean | null {
   return null;
 }
 
-function cacheAiStatus(enabled: boolean) {
+function cacheAiStatus(enabled: boolean, authKey: string) {
   try {
     localStorage.setItem(
       AI_STATUS_CACHE_KEY,
       JSON.stringify({
         enabled,
         timestamp: Date.now(),
+        authKey,
       }),
     );
   } catch {
@@ -51,21 +75,52 @@ function cacheAiStatus(enabled: boolean) {
   }
 }
 
-export function useAiRecommendStatus() {
+export function clearAiRecommendStatusCache() {
+  try {
+    localStorage.removeItem(AI_STATUS_CACHE_KEY);
+  } catch {
+    /* 存储不可用时忽略 */
+  }
+}
+
+export interface UseAiRecommendStatusOptions {
+  /** 是否立即检测（播放页等直接入口跳过首页 2 秒延迟） */
+  immediate?: boolean;
+}
+
+export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
+  const immediate = options?.immediate ?? false;
   const [aiEnabled, setAiEnabled] = useState(false);
-  const aiCheckTriggeredRef = useRef(false);
+  const [authVersion, setAuthVersion] = useState(0);
+  const checkedAuthKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleAuthChange = () => {
+      checkedAuthKeyRef.current = null;
+      setAuthVersion((v) => v + 1);
+    };
+    window.addEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChange);
+    return () => {
+      window.removeEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChange);
+    };
+  }, []);
 
   // 用 layout effect 在首次绘制前读取本地缓存，避免 AI 按钮晚一帧出现把内容顶下去
   useIsomorphicLayoutEffect(() => {
-    if (aiCheckTriggeredRef.current || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return undefined;
 
-    const cachedAiStatus = readCachedAiStatus();
+    const currentAuthKey = getCurrentAuthKey();
+    if (checkedAuthKeyRef.current === currentAuthKey) return undefined;
+
+    const cachedAiStatus = readCachedAiStatus(currentAuthKey);
     if (cachedAiStatus !== null) {
       setAiEnabled(cachedAiStatus);
-      aiCheckTriggeredRef.current = true;
-      return;
+      checkedAuthKeyRef.current = currentAuthKey;
+      return undefined;
     }
 
+    let cancelled = false;
     const checkAIStatus = async () => {
       try {
         const response = await fetch('/api/ai-recommend/status');
@@ -73,20 +128,35 @@ export function useAiRecommendStatus() {
           ? await response.json().catch(() => ({ enabled: false }))
           : { enabled: false };
         const enabled = response.ok ? Boolean(data.enabled) : false;
+        if (cancelled) return;
         setAiEnabled(enabled);
         if (response.ok || response.status === 401 || response.status === 403) {
-          cacheAiStatus(enabled);
+          cacheAiStatus(enabled, currentAuthKey);
         }
       } catch {
-        setAiEnabled(false);
+        if (!cancelled) {
+          setAiEnabled(false);
+        }
       } finally {
-        aiCheckTriggeredRef.current = true;
+        if (!cancelled) {
+          checkedAuthKeyRef.current = currentAuthKey;
+        }
       }
     };
 
+    if (immediate) {
+      void checkAIStatus();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const timeoutId = setTimeout(checkAIStatus, DELAYS.AI_STATUS_CHECK);
-    return () => clearTimeout(timeoutId);
-  }, []);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
+  }, [immediate, authVersion]);
 
   return aiEnabled;
 }

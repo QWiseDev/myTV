@@ -54,4 +54,31 @@ describe('useAiRecommendStatus', () => {
     expect(result.current).toBe(true);
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  it('ignores legacy false cache without authKey and fetches immediately when immediate=true', async () => {
+    localStorage.setItem(
+      'home_ai_status_cache_v1',
+      JSON.stringify({
+        enabled: false,
+        timestamp: Date.now(),
+      }),
+    );
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ enabled: true }),
+    } as Response);
+
+    const { result } = renderHook(() =>
+      useAiRecommendStatus({ immediate: true }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(global.fetch).toHaveBeenCalledWith('/api/ai-recommend/status');
+    expect(result.current).toBe(true);
+  });
 });

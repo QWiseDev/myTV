@@ -17,6 +17,7 @@ import { generateStorageKey } from '@/lib/db.client';
 import { isInternalPlayUrlSync } from '@/lib/play-navigation';
 import type { SearchResult } from '@/lib/types';
 import { isUsableImageUrl, selectUsableImageUrl } from '@/lib/utils';
+import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { usePlayPageAnalytics } from '@/hooks/usePlayPageAnalytics';
@@ -101,6 +102,7 @@ function PlayPageClient() {
   // 登录态：访客隐藏换源/收藏/网盘等登录功能，也跳过需登录的共享弹幕缓存请求
   const isLoggedIn = useIsLoggedIn();
   const isLoggedInRef = useSyncedRef(isLoggedIn);
+  const aiAssistantEnabled = useAiRecommendStatus({ immediate: true });
 
   // 🚀 内存监控 - 集成性能优化
   const { pressure: memoryPressure }: { pressure: MemoryPressure } =
@@ -1018,6 +1020,25 @@ function PlayPageClient() {
                   onToggle: handleDanmuOperationOptimized,
                   onResetDisplaySettings: resetDanmakuSettings,
                   canUseSharedCache: isLoggedIn,
+                }}
+                aiAssistantProps={{
+                  enabled: isLoggedIn && aiAssistantEnabled,
+                  contextSource: {
+                    videoTitle,
+                    videoYear,
+                    videoDoubanId,
+                    currentSource,
+                    currentId,
+                    currentEpisodeIndex,
+                    totalEpisodes,
+                    videoDuration,
+                    detail,
+                    movieDetails,
+                    bangumiDetails,
+                    availableSources,
+                    favorited,
+                    artPlayerRef,
+                  },
                 }}
               />
             </div>

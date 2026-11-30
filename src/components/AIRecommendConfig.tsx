@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
+import { clearAiRecommendStatusCache } from '@/hooks/useAiRecommendStatus';
 
 interface AIRecommendConfigProps {
   config: AdminConfig | null;
@@ -108,6 +109,7 @@ const AIRecommendConfig = ({
         throw new Error(errorData.error || '保存失败');
       }
 
+      clearAiRecommendStatusCache();
       showMessage('success', 'AI推荐配置保存成功');
       await refreshConfig();
     } catch (err) {

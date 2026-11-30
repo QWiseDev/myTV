@@ -1,0 +1,645 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+import {
+  createDsmlStreamFilter,
+  extractDsmlToolCalls,
+} from '@/lib/ai-agent/dsml';
+import type {
+  AgentChatApiRequest,
+  AgentChatApiResponse,
+  AgentProtocolMessage,
+  AgentStreamEvent,
+  OpenAIToolCall,
+  OpenAIToolDefinition,
+} from '@/lib/ai-agent/types';
+import { requireUser } from '@/lib/auth';
+import { getConfig, hasSpecialFeaturePermission } from '@/lib/config';
+import { toDateKey } from '@/lib/date-utils';
+import { ensureUserAccessOrResponse } from '@/lib/user-access';
+
+export const runtime = 'nodejs';
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Expires: '0',
+  Pragma: 'no-cache',
+  'Surrogate-Control': 'no-store',
+};
+
+const MAX_MESSAGES = 40;
+const MAX_TOOLS = 16;
+const CONNECT_TIMEOUT_MS = 60000;
+const CHUNK_IDLE_TIMEOUT_MS = 45000;
+const TOTAL_STREAM_TIMEOUT_MS = 150000;
+
+function isValidMessage(value: unknown): value is AgentProtocolMessage {
+  if (!value || typeof value !== 'object') return false;
+  const msg = value as Record<string, unknown>;
+  if (msg.role === 'user' || msg.role === 'system') {
+    return typeof msg.content === 'string';
+  }
+  if (msg.role === 'assistant') {
+    return (
+      (typeof msg.content === 'string' || msg.content === null) &&
+      (msg.tool_calls === undefined || Array.isArray(msg.tool_calls))
+    );
+  }
+  if (msg.role === 'tool') {
+    return (
+      typeof msg.tool_call_id === 'string' && typeof msg.content === 'string'
+    );
+  }
+  return false;
+}
+
+function sanitizeTools(tools: unknown): OpenAIToolDefinition[] {
+  if (!Array.isArray(tools)) return [];
+  return tools
+    .filter((item): item is OpenAIToolDefinition => {
+      if (!item || typeof item !== 'object') return false;
+      const tool = item as Record<string, unknown>;
+      const fn = tool.function as Record<string, unknown> | undefined;
+      return (
+        tool.type === 'function' &&
+        Boolean(fn) &&
+        typeof fn?.name === 'string' &&
+        typeof fn?.description === 'string' &&
+        Boolean(fn?.parameters) &&
+        typeof fn?.parameters === 'object'
+      );
+    })
+    .slice(0, MAX_TOOLS);
+}
+
+function buildSystemPrompt(
+  siteName: string,
+  contextHint?: AgentChatApiRequest['contextHint'],
+): string {
+  const currentDate = toDateKey();
+  const hintLines: string[] = [];
+  if (contextHint?.page) {
+    hintLines.push(`- 当前所在页面：${contextHint.page}`);
+  }
+  if (contextHint?.videoTitle) {
+    hintLines.push(`- 页面当前影片标题：${contextHint.videoTitle}`);
+  }
+
+  return `你是「${siteName}」播放页面的智能观影助手（支持前端工具调用与联网搜索）。当前日期：${currentDate}。
+${hintLines.length > 0 ? `\n## 当前上下文提示\n${hintLines.join('\n')}\n` : ''}
+## 工作准则
+1. **优先调用前端工具获取实时事实，不要猜测**：
+   - 涉及当前播放的剧名、详情、评分、主演、导演、当前第几集、总集数、实时播放时间/进度、播放状态、当前片源等，请调用 \`get_playback_info\`。
+   - 涉及某部影视作品的**豆瓣评分、剧情简介、演职员与角色表、豆瓣热门短评/口碑、TMDB 分集简介、或演员代表作品**时，优先调用 \`search_media_info\`（聚合豆瓣与 TMDB，比通用网页搜索更准更全）。
+   - 涉及本网站名称、版本、公告、访客模式、可用片源站或站点功能说明，请调用 \`get_site_info\`。
+   - 用户想查本站有没有某部影片、演员的其他作品或可观看资源时，请调用 \`search_site_videos\`。
+   - 涉及幕后花絮、原著对比、最新新闻热点、或豆瓣/TMDB 未覆盖的外部资料时，请调用 \`web_search\` 搜索后再回答。
+2. **结合多工具交叉回答**：可以先用 \`get_playback_info\` 确认当前观看的剧名、豆瓣 ID 与集数，再调用 \`search_media_info\` 查豆瓣短评或 TMDB 分集剧情，必要时用 \`web_search\` 补充幕后信息。
+3. **尊重防剧透**：若用户未要求剧透，介绍剧情时优先围绕当前集数及之前内容；若用户明确问后续剧情或结局，则正常回答。
+4. **清晰简洁、中文回复**：直接给出结构清晰、易读的回答；若引用了 \`web_search\` 结果，请在回答中自然融合信息并保持事实准确，不编造链接或数据。`;
+}
+
+function normalizeJsonResult(
+  aiResult: {
+    model?: string;
+    choices?: Array<{
+      finish_reason?: string;
+      message?: {
+        role?: string;
+        content?: string | null;
+        reasoning_content?: string;
+        tool_calls?: OpenAIToolCall[];
+      };
+    }>;
+    usage?: AgentChatApiResponse['usage'];
+  },
+  fallbackModel: string,
+): AgentChatApiResponse | null {
+  const choice = aiResult.choices?.[0];
+  const message = choice?.message;
+  if (!choice || !message) return null;
+
+  const normalizedToolCalls = Array.isArray(message.tool_calls)
+    ? message.tool_calls.filter(
+        (tc): tc is OpenAIToolCall =>
+          Boolean(tc?.id) &&
+          tc.type === 'function' &&
+          typeof tc.function?.name === 'string' &&
+          typeof tc.function?.arguments === 'string',
+      )
+    : undefined;
+
+  const parsedDsml =
+    !normalizedToolCalls || normalizedToolCalls.length === 0
+      ? extractDsmlToolCalls(
+          typeof message.content === 'string' ? message.content : null,
+        )
+      : {
+          cleanedContent:
+            typeof message.content === 'string' ? message.content : null,
+          toolCalls: [],
+        };
+
+  const finalToolCalls =
+    normalizedToolCalls && normalizedToolCalls.length > 0
+      ? normalizedToolCalls
+      : parsedDsml.toolCalls;
+
+  return {
+    message: {
+      role: 'assistant',
+      content: parsedDsml.cleanedContent,
+      ...(typeof message.reasoning_content === 'string' &&
+      message.reasoning_content
+        ? { reasoning_content: message.reasoning_content }
+        : {}),
+      ...(finalToolCalls.length > 0 ? { tool_calls: finalToolCalls } : {}),
+    },
+    finishReason:
+      finalToolCalls.length > 0 &&
+      (!choice.finish_reason || choice.finish_reason === 'stop')
+        ? 'tool_calls'
+        : choice.finish_reason || 'stop',
+    model: aiResult.model || fallbackModel,
+    usage: aiResult.usage,
+  };
+}
+
+interface StreamToolCallAccumulator {
+  id: string;
+  type: 'function';
+  name: string;
+  arguments: string;
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const auth = await requireUser(request);
+    if (!auth.authInfo) return auth.response;
+
+    const guardResult = await ensureUserAccessOrResponse(
+      auth.authInfo.username,
+      auth.authInfo.timestamp,
+    );
+    if ('response' in guardResult) {
+      return guardResult.response;
+    }
+
+    const adminConfig = await getConfig();
+    const hasPermission = await hasSpecialFeaturePermission(
+      auth.authInfo.username,
+      'ai-recommend',
+      adminConfig,
+    );
+    if (!hasPermission) {
+      return NextResponse.json(
+        { error: '您无权使用 AI 助手功能，请联系管理员开通权限' },
+        { status: 403, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    const aiConfig = adminConfig.AIRecommendConfig;
+    if (!aiConfig?.enabled) {
+      return NextResponse.json(
+        { error: 'AI 功能未启用，请联系管理员开启' },
+        { status: 403, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    if (!aiConfig.apiKey || !aiConfig.apiUrl) {
+      return NextResponse.json(
+        { error: 'AI 配置不完整，请联系管理员检查 API 地址与密钥' },
+        { status: 500, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    const body = (await request
+      .json()
+      .catch(() => null)) as Partial<AgentChatApiRequest> | null;
+
+    if (
+      !body ||
+      !Array.isArray(body.messages) ||
+      body.messages.length === 0 ||
+      !body.messages.every(isValidMessage)
+    ) {
+      return NextResponse.json(
+        { error: '请求消息格式无效' },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    // 剥离客户端传入的 system 消息，统一由服务端构造可信系统提示词
+    const userMessages = body.messages
+      .filter((m) => m.role !== 'system')
+      .slice(-MAX_MESSAGES);
+    const tools = sanitizeTools(body.tools);
+
+    const siteName =
+      body.contextHint?.siteName ||
+      adminConfig.SiteConfig?.SiteName ||
+      '卡拉米影视';
+    const systemPrompt = buildSystemPrompt(siteName, body.contextHint);
+
+    const requestModel = aiConfig.model || 'gpt-3.5-turbo';
+    let tokenLimit = aiConfig.maxTokens || 3000;
+    const useMaxCompletionTokens =
+      requestModel.startsWith('o1') ||
+      requestModel.startsWith('o3') ||
+      requestModel.startsWith('o4') ||
+      requestModel.includes('gpt-5');
+
+    if (useMaxCompletionTokens) {
+      tokenLimit = Math.max(tokenLimit, 1500);
+      tokenLimit = Math.min(tokenLimit, 100000);
+    } else {
+      tokenLimit = Math.max(tokenLimit, 500);
+    }
+
+    const requestBody: Record<string, unknown> = {
+      model: requestModel,
+      messages: [{ role: 'system', content: systemPrompt }, ...userMessages],
+      stream: true,
+    };
+
+    if (!useMaxCompletionTokens) {
+      requestBody.temperature = aiConfig.temperature ?? 0.7;
+      requestBody.max_tokens = tokenLimit;
+    } else {
+      requestBody.max_completion_tokens = tokenLimit;
+    }
+
+    if (tools.length > 0) {
+      requestBody.tools = tools;
+      requestBody.tool_choice = 'auto';
+    }
+
+    const endpoint = aiConfig.apiUrl.endsWith('/chat/completions')
+      ? aiConfig.apiUrl
+      : `${aiConfig.apiUrl.replace(/\/$/, '')}/chat/completions`;
+
+    const upstreamController = new AbortController();
+    const onClientAbort = () => upstreamController.abort();
+    request.signal.addEventListener('abort', onClientAbort, { once: true });
+
+    const connectTimer = setTimeout(
+      () => upstreamController.abort(),
+      CONNECT_TIMEOUT_MS,
+    );
+
+    let openaiResponse: Response;
+    try {
+      openaiResponse = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+          Authorization: `Bearer ${aiConfig.apiKey}`,
+        },
+        body: JSON.stringify(requestBody),
+        signal: upstreamController.signal,
+      });
+    } catch (error) {
+      clearTimeout(connectTimer);
+      request.signal.removeEventListener('abort', onClientAbort);
+      console.error('[ai-agent/chat] upstream connect error:', {
+        endpoint,
+        model: requestModel,
+        error,
+      });
+      const isAbort =
+        error instanceof Error &&
+        (error.name === 'AbortError' || error.message.includes('abort'));
+      return NextResponse.json(
+        {
+          error: isAbort
+            ? 'AI 响应超时（上游首包超过 60 秒），请稍后重试'
+            : '无法连接到 AI 服务，请检查网络或上游接口配置',
+        },
+        { status: 500, headers: NO_STORE_HEADERS },
+      );
+    } finally {
+      clearTimeout(connectTimer);
+    }
+
+    if (!openaiResponse.ok) {
+      request.signal.removeEventListener('abort', onClientAbort);
+      const errorText = await openaiResponse.text().catch(() => '');
+      let errorDetails = errorText.slice(0, 240);
+      try {
+        const parsed = JSON.parse(errorText) as {
+          error?: { message?: string };
+        };
+        if (parsed.error?.message) {
+          errorDetails = parsed.error.message;
+        }
+      } catch {
+        // 保留原始截断文本
+      }
+
+      let errorMessage = 'AI 服务暂时不可用，请稍后重试';
+      if (openaiResponse.status === 401) {
+        errorMessage = 'API 密钥无效，请联系管理员检查配置';
+      } else if (openaiResponse.status === 429) {
+        errorMessage = 'API 请求频率受限，请稍后重试';
+      } else if (openaiResponse.status === 400) {
+        errorMessage = 'AI 模型不支持当前请求参数或工具调用';
+      }
+
+      console.error('[ai-agent/chat] upstream non-OK:', {
+        status: openaiResponse.status,
+        model: requestModel,
+        details: errorDetails,
+      });
+
+      return NextResponse.json(
+        { error: errorMessage, details: errorDetails },
+        { status: 500, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    const contentType = (
+      openaiResponse.headers.get('content-type') || ''
+    ).toLowerCase();
+
+    // 某些中转站忽略 stream: true 直接返回 application/json，无缝兼容
+    if (!contentType.includes('text/event-stream') || !openaiResponse.body) {
+      request.signal.removeEventListener('abort', onClientAbort);
+      const aiResult = (await openaiResponse.json().catch(() => null)) as {
+        model?: string;
+        choices?: Array<{
+          finish_reason?: string;
+          message?: {
+            role?: string;
+            content?: string | null;
+            reasoning_content?: string;
+            tool_calls?: OpenAIToolCall[];
+          };
+        }>;
+        usage?: AgentChatApiResponse['usage'];
+      } | null;
+
+      const payload = aiResult
+        ? normalizeJsonResult(aiResult, requestModel)
+        : null;
+      if (!payload) {
+        return NextResponse.json(
+          { error: 'AI 服务返回结构异常，请稍后重试' },
+          { status: 500, headers: NO_STORE_HEADERS },
+        );
+      }
+
+      return NextResponse.json(payload, { headers: NO_STORE_HEADERS });
+    }
+
+    // 流式解析上游 OpenAI SSE，向前端输出 NDJSON（支持实时打字、思考态与 tool_calls 聚合）
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const upstreamReader = openaiResponse.body.getReader();
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const emit = (event: AgentStreamEvent) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        };
+
+        let totalTimer: ReturnType<typeof setTimeout> | null = null;
+        let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const clearTimers = () => {
+          if (totalTimer) clearTimeout(totalTimer);
+          if (idleTimer) clearTimeout(idleTimer);
+          totalTimer = null;
+          idleTimer = null;
+        };
+
+        const resetIdleTimer = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            upstreamController.abort();
+          }, CHUNK_IDLE_TIMEOUT_MS);
+        };
+
+        totalTimer = setTimeout(() => {
+          upstreamController.abort();
+        }, TOTAL_STREAM_TIMEOUT_MS);
+        resetIdleTimer();
+
+        let buffer = '';
+        let contentAcc = '';
+        let reasoningAcc = '';
+        let thinkingNotified = false;
+        let finishReason = 'stop';
+        let resolvedModel = requestModel;
+        let usage: AgentChatApiResponse['usage'];
+        const toolCallMap = new Map<number, StreamToolCallAccumulator>();
+        const dsmlFilter = createDsmlStreamFilter();
+
+        const handleSsePayload = (rawData: string) => {
+          if (!rawData || rawData === '[DONE]') return;
+          let parsed: {
+            model?: string;
+            usage?: AgentChatApiResponse['usage'];
+            choices?: Array<{
+              finish_reason?: string | null;
+              delta?: {
+                content?: string | null;
+                reasoning_content?: string | null;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  type?: string;
+                  function?: {
+                    name?: string;
+                    arguments?: string;
+                  };
+                }>;
+              };
+            }>;
+          };
+          try {
+            parsed = JSON.parse(rawData);
+          } catch {
+            return;
+          }
+
+          if (parsed.model) resolvedModel = parsed.model;
+          if (parsed.usage) usage = parsed.usage;
+
+          const choice = parsed.choices?.[0];
+          if (!choice) return;
+          if (choice.finish_reason) {
+            finishReason = choice.finish_reason;
+          }
+
+          const delta = choice.delta;
+          if (!delta) return;
+
+          if (
+            typeof delta.reasoning_content === 'string' &&
+            delta.reasoning_content.length > 0
+          ) {
+            reasoningAcc += delta.reasoning_content;
+            if (!thinkingNotified) {
+              thinkingNotified = true;
+              emit({ type: 'thinking' });
+            }
+          }
+
+          if (typeof delta.content === 'string' && delta.content.length > 0) {
+            contentAcc += delta.content;
+            const safeDelta = dsmlFilter.push(delta.content);
+            if (safeDelta) {
+              emit({ type: 'delta', content: safeDelta });
+            }
+          }
+
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = typeof tc.index === 'number' ? tc.index : 0;
+              const existing = toolCallMap.get(idx) || {
+                id: tc.id || `call_${idx}_${Date.now()}`,
+                type: 'function' as const,
+                name: '',
+                arguments: '',
+              };
+              if (tc.id) existing.id = tc.id;
+              if (tc.function?.name) {
+                existing.name += tc.function.name;
+              }
+              if (tc.function?.arguments) {
+                existing.arguments += tc.function.arguments;
+              }
+              toolCallMap.set(idx, existing);
+            }
+          }
+        };
+
+        try {
+          while (true) {
+            const { done, value } = await upstreamReader.read();
+            if (done) break;
+            resetIdleTimer();
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const rawData = trimmed.slice(5).trim();
+              handleSsePayload(rawData);
+            }
+          }
+
+          if (buffer.trim().startsWith('data:')) {
+            handleSsePayload(buffer.trim().slice(5).trim());
+          }
+
+          const trailingDelta = dsmlFilter.flush();
+          if (trailingDelta) {
+            emit({ type: 'delta', content: trailingDelta });
+          }
+
+          const streamedToolCalls: OpenAIToolCall[] = Array.from(
+            toolCallMap.entries(),
+          )
+            .sort((a, b) => a[0] - b[0])
+            .map(([, acc]) => ({
+              id: acc.id,
+              type: 'function' as const,
+              function: {
+                name: acc.name,
+                arguments: acc.arguments,
+              },
+            }))
+            .filter((tc) => Boolean(tc.function.name));
+
+          // 兼容中转站未解析 DeepSeek DSML 标记的场景：提取出真正的 tool_calls 并清洗文本
+          const dsmlFallback =
+            streamedToolCalls.length === 0
+              ? extractDsmlToolCalls(contentAcc || null)
+              : {
+                  cleanedContent: contentAcc || null,
+                  toolCalls: [],
+                };
+
+          const toolCalls =
+            streamedToolCalls.length > 0
+              ? streamedToolCalls
+              : tools.length > 0
+                ? dsmlFallback.toolCalls
+                : [];
+
+          const payload: AgentChatApiResponse = {
+            message: {
+              role: 'assistant',
+              content: dsmlFallback.cleanedContent,
+              ...(reasoningAcc ? { reasoning_content: reasoningAcc } : {}),
+              ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+            },
+            finishReason:
+              toolCalls.length > 0 && finishReason === 'stop'
+                ? 'tool_calls'
+                : finishReason,
+            model: resolvedModel,
+            usage,
+          };
+
+          emit({ type: 'done', payload });
+        } catch (error) {
+          if (!request.signal.aborted) {
+            console.error('[ai-agent/chat] stream read error:', {
+              endpoint,
+              model: requestModel,
+              error,
+            });
+            const isAbort =
+              error instanceof Error &&
+              (error.name === 'AbortError' || error.message.includes('abort'));
+            emit({
+              type: 'error',
+              error: isAbort
+                ? 'AI 响应超时，请稍后重试'
+                : 'AI 流式读取失败，请稍后重试',
+            });
+          }
+        } finally {
+          clearTimers();
+          request.signal.removeEventListener('abort', onClientAbort);
+          try {
+            await upstreamReader.cancel();
+          } catch {
+            // 忽略取消时的重复关闭错误
+          }
+          controller.close();
+        }
+      },
+      cancel() {
+        upstreamController.abort();
+      },
+    });
+
+    return new NextResponse(stream, {
+      status: 200,
+      headers: {
+        ...NO_STORE_HEADERS,
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  } catch (error) {
+    console.error('[ai-agent/chat] error:', error);
+    const isAbort =
+      error instanceof Error &&
+      (error.name === 'AbortError' || error.message.includes('abort'));
+    return NextResponse.json(
+      {
+        error: isAbort
+          ? 'AI 响应超时，请稍后重试'
+          : 'AI 对话请求失败，请稍后重试',
+      },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
+}

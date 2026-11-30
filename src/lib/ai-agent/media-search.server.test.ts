@@ -1,0 +1,171 @@
+/**
+ * @jest-environment node
+ */
+
+jest.mock('@/lib/db', () => ({
+  db: {
+    getCache: jest.fn().mockResolvedValue(null),
+    setCache: jest.fn().mockResolvedValue(undefined),
+  },
+}));
+
+jest.mock('@/lib/config', () => ({
+  getConfig: jest.fn(),
+}));
+
+jest.mock('@/lib/douban-anti-crawler', () => ({
+  fetchDoubanWithVerification: jest.fn(),
+}));
+
+import { getConfig } from '@/lib/config';
+import { db } from '@/lib/db';
+import { fetchDoubanWithVerification } from '@/lib/douban-anti-crawler';
+
+import { normalizeMediaQuery, performMediaSearch } from './media-search.server';
+
+describe('ai-agent media-search.server', () => {
+  const originalFetch = global.fetch;
+  const mockedGetConfig = getConfig as jest.MockedFunction<typeof getConfig>;
+  const mockedDoubanFetch = fetchDoubanWithVerification as jest.MockedFunction<
+    typeof fetchDoubanWithVerification
+  >;
+  const mockedGetCache = db.getCache as jest.MockedFunction<typeof db.getCache>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedGetCache.mockResolvedValue(null);
+    mockedGetConfig.mockResolvedValue({
+      SiteConfig: {
+        TMDBApiKey: 'test-tmdb-key',
+      },
+    } as never);
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('normalizes noisy resource titles with attached year and quality tags', () => {
+    const parsed = normalizeMediaQuery('长安的荔枝2025 HD国语');
+    expect(parsed.inferredYear).toBe('2025');
+    expect(parsed.variants[0]).toBe('长安的荔枝');
+  });
+
+  it('aggregates Douban details + hot comments and TMDB details + episode info', async () => {
+    mockedDoubanFetch.mockImplementation(async (url: string) => {
+      if (url.includes('subject_suggest')) {
+        return {
+          ok: true,
+          json: async () => [
+            { id: '36185502', title: '长安的荔枝', year: '2025', type: 'tv' },
+          ],
+        } as Response;
+      }
+      if (url.includes('/interests')) {
+        return {
+          ok: true,
+          json: async () => ({
+            interests: [
+              {
+                comment: '节奏紧凑，还原马伯庸原著精髓。',
+                vote_count: 320,
+                create_time: '2025-06-10',
+                rating: { value: 5 },
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          id: '36185502',
+          title: '长安的荔枝',
+          year: '2025',
+          intro: '大唐小吏李善德千里运送鲜荔枝的故事。',
+          genres: ['剧情', '古装'],
+          rating: { value: 8.2, count: 12000 },
+          directors: [{ name: '曹盾' }],
+          actors: [{ name: '雷佳音', roles: ['饰 李善德'] }],
+        }),
+      } as Response;
+    });
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/search/multi')) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: [
+              {
+                id: 245678,
+                media_type: 'tv',
+                name: '长安的荔枝',
+                first_air_date: '2025-06-07',
+                popularity: 95,
+              },
+            ],
+          }),
+        } as Response;
+      }
+      if (url.includes('/season/1')) {
+        return {
+          ok: true,
+          json: async () => ({
+            season_number: 1,
+            episodes: [
+              {
+                episode_number: 2,
+                name: '第 2 集',
+                air_date: '2025-06-07',
+                overview: '李善德接下荔枝使差事。',
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          id: 245678,
+          name: '长安的荔枝',
+          first_air_date: '2025-06-07',
+          vote_average: 7.9,
+          vote_count: 88,
+          overview: '唐天宝年间转运鲜荔枝的传奇。',
+          genres: [{ name: '剧情' }],
+          number_of_episodes: 35,
+          credits: {
+            cast: [{ name: '雷佳音', character: '李善德' }],
+            crew: [{ name: '曹盾', job: 'Director' }],
+          },
+        }),
+      } as Response;
+    }) as unknown as typeof fetch;
+
+    const result = await performMediaSearch({
+      query: '长安的荔枝2025 HD国语',
+      episodeNumber: 2,
+    });
+
+    expect(result.douban).toMatchObject({
+      id: 36185502,
+      title: '长安的荔枝',
+      rating: 8.2,
+    });
+    expect(result.douban?.hotComments?.[0]?.comment).toContain('马伯庸');
+    expect(result.tmdb).toMatchObject({
+      configured: true,
+      id: 245678,
+      mediaType: 'tv',
+      rating: 7.9,
+      episodeDetail: {
+        seasonNumber: 1,
+        episodeNumber: 2,
+        overview: '李善德接下荔枝使差事。',
+      },
+    });
+    expect(result.results.map((r) => r.source)).toEqual(['douban', 'tmdb']);
+  });
+});

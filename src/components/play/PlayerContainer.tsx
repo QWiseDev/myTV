@@ -1,4 +1,4 @@
-import { Film, MessageSquare, RefreshCw } from 'lucide-react';
+import { Film, MessageSquare, RefreshCw, Sparkles } from 'lucide-react';
 import type { MutableRefObject } from 'react';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 
@@ -32,6 +32,7 @@ interface PlayerContainerProps {
   isEpisodeSelectorCollapsed: boolean;
   onToggleEpisodePanel?: () => void;
   onOpenDanmuModal?: () => void;
+  onOpenAiAssistant?: () => void;
 }
 
 const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
@@ -54,6 +55,7 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
       isEpisodeSelectorCollapsed,
       onToggleEpisodePanel,
       onOpenDanmuModal,
+      onOpenAiAssistant,
     },
     ref,
   ) => {
@@ -211,7 +213,8 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
 
           {/* 控制按钮组 - 播放器内右上角（悬停播放器时显示） */}
           {((canConfigureSkip && currentSource && currentId) ||
-            (isEpisodeSelectorCollapsed && onOpenDanmuModal)) && (
+            (isEpisodeSelectorCollapsed &&
+              (onOpenDanmuModal || onOpenAiAssistant))) && (
             <div
               className={`absolute top-3 right-3 z-10 flex flex-col gap-1.5 transition-opacity duration-300 ${
                 showOverlay ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -263,6 +266,25 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
                   <MessageSquare className='w-3.5 h-3.5 text-white/90 drop-shadow-sm' />
                   <div className='absolute right-full mr-2 top-1/2 transform -translate-y-1/2 px-2 py-1 bg-gray-900/90 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap pointer-events-none'>
                     弹幕管理
+                  </div>
+                </button>
+              )}
+
+              {isEpisodeSelectorCollapsed && onOpenAiAssistant && (
+                <button
+                  type='button'
+                  onClick={onOpenAiAssistant}
+                  aria-label='AI 观影助手'
+                  className='group relative flex items-center justify-center w-8 h-8 bg-[#00b84d]/30 hover:bg-[#00b84d]/45 backdrop-blur-md rounded-lg border border-[#57e07a]/40 hover:border-[#57e07a]/70 shadow-md hover:shadow-lg transition-all duration-300 transform hover:scale-105 active:scale-95'
+                  title='AI 观影助手'
+                  style={{
+                    backdropFilter: 'blur(16px) saturate(180%)',
+                    WebkitBackdropFilter: 'blur(16px) saturate(180%)',
+                  }}
+                >
+                  <Sparkles className='w-3.5 h-3.5 text-[#57e07a] drop-shadow-sm' />
+                  <div className='absolute right-full mr-2 top-1/2 transform -translate-y-1/2 px-2 py-1 bg-gray-900/90 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap pointer-events-none'>
+                    AI 观影助手
                   </div>
                 </button>
               )}
