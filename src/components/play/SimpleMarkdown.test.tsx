@@ -36,4 +36,28 @@ describe('SimpleMarkdown', () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText(/危险链接/)).toBeInTheDocument();
   });
+
+  it('renders GFM markdown tables with alignment and inline formatting', () => {
+    const tableContent = [
+      '| 剧名 | 豆瓣评分 | 推荐理由 |',
+      '| :--- | :---: | ---: |',
+      '| **长安十二时辰** | 8.1 | 紧凑刺激 |',
+      '| 风起陇西 | 8.1 | 古装谍战 |',
+    ].join('\n');
+
+    render(<SimpleMarkdown content={tableContent} />);
+
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(
+      screen.getByRole('columnheader', { name: '剧名' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '豆瓣评分' })).toHaveClass(
+      'text-center',
+    );
+    expect(screen.getByRole('columnheader', { name: '推荐理由' })).toHaveClass(
+      'text-right',
+    );
+    expect(screen.getByText('长安十二时辰').tagName).toBe('STRONG');
+    expect(screen.getByText('古装谍战')).toBeInTheDocument();
+  });
 });

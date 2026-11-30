@@ -156,17 +156,21 @@ export default function PlayerAndEpisodeSection({
     setShowAiOverlay(true);
   };
 
+  const aiExpanded = aiEnabled && showAiOverlay;
+
   return (
     <div className='space-y-4 md:h-full flex flex-col'>
       <div
         className={`grid gap-4 md:flex-1 md:min-h-0 transition-all duration-300 ease-in-out lg:gap-0 ${
           isCollapsed
             ? 'grid-cols-1'
-            : 'grid-cols-1 md:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_340px]'
+            : aiExpanded
+              ? 'grid-cols-1 md:grid-cols-4 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px] 2xl:grid-cols-[minmax(0,1fr)_500px]'
+              : 'grid-cols-1 md:grid-cols-4 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_400px]'
         }`}
       >
-        {/* xl 起右侧面板固定 340px（对齐爱奇艺剧场模式），播放器拿到剩余全部宽度 */}
-        <div className='min-w-0 md:col-span-3 xl:col-span-1'>
+        {/* 常态右侧面板保持紧凑（360~400px），打开 AI 观影助手时自动展宽（420~500px）便于阅读对话与表格 */}
+        <div className='min-w-0 md:col-span-3 lg:col-span-1'>
           <PlayerContainer
             ref={playerRef}
             {...playerProps}

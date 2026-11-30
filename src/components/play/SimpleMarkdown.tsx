@@ -111,6 +111,74 @@ function renderLinesWithBreaks(lines: string[], keyPrefix: string): ReactNode {
   ));
 }
 
+type CellAlign = 'left' | 'center' | 'right';
+
+function splitTableCells(line: string): string[] {
+  let working = line.trim();
+  if (working.startsWith('|')) working = working.slice(1);
+  if (working.endsWith('|') && !working.endsWith('\\|')) {
+    working = working.slice(0, -1);
+  }
+
+  const cells: string[] = [];
+  let current = '';
+  for (let idx = 0; idx < working.length; idx += 1) {
+    if (working[idx] === '\\' && working[idx + 1] === '|') {
+      current += '|';
+      idx += 1;
+      continue;
+    }
+    if (working[idx] === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += working[idx];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSeparator(line: string): CellAlign[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return null;
+  const cells = splitTableCells(trimmed);
+  if (cells.length === 0) return null;
+
+  const alignments: CellAlign[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) {
+      return null;
+    }
+    const startsColon = cell.startsWith(':');
+    const endsColon = cell.endsWith(':');
+    if (startsColon && endsColon) {
+      alignments.push('center');
+    } else if (endsColon) {
+      alignments.push('right');
+    } else {
+      alignments.push('left');
+    }
+  }
+  return alignments;
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  if (index + 1 >= lines.length) return false;
+  const headerLine = lines[index].trim();
+  if (!headerLine.includes('|')) return false;
+  const separator = parseTableSeparator(lines[index + 1]);
+  if (!separator) return false;
+  const headerCells = splitTableCells(headerLine);
+  return headerCells.length > 0 && headerCells.length === separator.length;
+}
+
+function alignClass(align: CellAlign | undefined): string {
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  return 'text-left';
+}
+
 export default function SimpleMarkdown({ content }: { content: string }) {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
@@ -246,6 +314,61 @@ export default function SimpleMarkdown({ content }: { content: string }) {
       continue;
     }
 
+    // GFM 表格（表头行 + 分隔行 + 数据行）
+    if (isTableStart(lines, i)) {
+      const headers = splitTableCells(lines[i]);
+      const alignments = parseTableSeparator(lines[i + 1]) || [];
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length) {
+        const rowLine = lines[i].trim();
+        if (!rowLine || !rowLine.includes('|')) break;
+        bodyRows.push(splitTableCells(rowLine));
+        i += 1;
+      }
+
+      const blockIdx = blocks.length;
+      blocks.push(
+        <div
+          key={`b-${blockIdx}`}
+          className='overflow-x-auto rounded-lg border border-gray-200/80 dark:border-[#2e323b]'
+        >
+          <table className='w-full border-collapse text-[11px]'>
+            <thead className='bg-gray-100/80 dark:bg-[#23262d]'>
+              <tr>
+                {headers.map((header, colIdx) => (
+                  <th
+                    key={`th-${blockIdx}-${colIdx}`}
+                    className={`border-b border-gray-200/80 px-2 py-1.5 font-semibold text-gray-900 whitespace-nowrap dark:border-[#2e323b] dark:text-gray-100 ${alignClass(alignments[colIdx])}`}
+                  >
+                    {renderInlineMarkdown(header, `th-${blockIdx}-${colIdx}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className='divide-y divide-gray-200/60 bg-white/70 dark:divide-[#292c33] dark:bg-[#14161b]'>
+              {bodyRows.map((row, rowIdx) => (
+                <tr key={`tr-${blockIdx}-${rowIdx}`}>
+                  {headers.map((_, colIdx) => (
+                    <td
+                      key={`td-${blockIdx}-${rowIdx}-${colIdx}`}
+                      className={`px-2 py-1.5 align-top text-gray-700 dark:text-gray-300 ${alignClass(alignments[colIdx])}`}
+                    >
+                      {renderInlineMarkdown(
+                        row[colIdx] || '',
+                        `td-${blockIdx}-${rowIdx}-${colIdx}`,
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
     // 普通段落（合并连续普通文本行，遇到空行或其他块级语法停止）
     const paraLines: string[] = [];
     while (i < lines.length) {
@@ -258,7 +381,8 @@ export default function SimpleMarkdown({ content }: { content: string }) {
         /^(#{1,4})\s+/.test(currTrim) ||
         /^[-*•]\s+/.test(currTrim) ||
         /^\d+\.\s+/.test(currTrim) ||
-        /^(-{3,}|\*{3,}|_{3,})$/.test(currTrim)
+        /^(-{3,}|\*{3,}|_{3,})$/.test(currTrim) ||
+        isTableStart(lines, i)
       ) {
         break;
       }
