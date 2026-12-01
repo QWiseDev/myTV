@@ -16,8 +16,6 @@ import {
 import { cleanEpgData } from '@/lib/live-epg';
 import { m3u8Loader } from '@/lib/live-hls';
 
-import PageLayout from '@/components/PageLayout';
-
 import { setupArtplayerGlobals } from '@/app/play/utils/artplayerConfig';
 
 import { ChannelInfoPanel } from './_components/ChannelInfoPanel';
@@ -773,306 +771,296 @@ function LivePageClient() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/live' theater>
-        <div className='flex items-center justify-center min-h-screen bg-transparent'>
-          <div className='text-center max-w-md mx-auto px-6'>
-            {/* 动画直播图标 */}
-            <div className='relative mb-8'>
-              <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                <div className='text-white text-4xl'>📺</div>
-                {/* 旋转光环 */}
-                <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-              </div>
-
-              {/* 浮动粒子效果 */}
-              <div className='absolute top-0 left-0 w-full h-full pointer-events-none'>
-                <div className='absolute top-2 left-2 w-2 h-2 bg-green-400 rounded-full animate-bounce'></div>
-                <div
-                  className='absolute top-4 right-4 w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce'
-                  style={{ animationDelay: '0.5s' }}
-                ></div>
-                <div
-                  className='absolute bottom-3 left-6 w-1 h-1 bg-lime-400 rounded-full animate-bounce'
-                  style={{ animationDelay: '1s' }}
-                ></div>
-              </div>
+      <div className='flex items-center justify-center min-h-screen bg-transparent'>
+        <div className='text-center max-w-md mx-auto px-6'>
+          {/* 动画直播图标 */}
+          <div className='relative mb-8'>
+            <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
+              <div className='text-white text-4xl'>📺</div>
+              {/* 旋转光环 */}
+              <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
             </div>
 
-            {/* 进度指示器 */}
-            <div className='mb-6 w-80 mx-auto'>
-              <div className='flex justify-center space-x-2 mb-4'>
-                <div
-                  className={`w-3 h-3 rounded-full transition-all duration-500 ${
-                    loadingStage === 'loading'
-                      ? 'bg-green-500 scale-125'
-                      : 'bg-green-500'
-                  }`}
-                ></div>
-                <div
-                  className={`w-3 h-3 rounded-full transition-all duration-500 ${
-                    loadingStage === 'fetching'
-                      ? 'bg-green-500 scale-125'
-                      : 'bg-green-500'
-                  }`}
-                ></div>
-                <div
-                  className={`w-3 h-3 rounded-full transition-all duration-500 ${
-                    loadingStage === 'ready'
-                      ? 'bg-green-500 scale-125'
-                      : 'bg-gray-300'
-                  }`}
-                ></div>
-              </div>
-
-              {/* 进度条 */}
-              <div className='w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden'>
-                <div
-                  className='h-full bg-gradient-to-r from-green-500 to-emerald-600 rounded-full transition-all duration-1000 ease-out'
-                  style={{
-                    width:
-                      loadingStage === 'loading'
-                        ? '33%'
-                        : loadingStage === 'fetching'
-                          ? '66%'
-                          : '100%',
-                  }}
-                ></div>
-              </div>
-            </div>
-
-            {/* 加载消息 */}
-            <div className='space-y-2'>
-              <p className='text-xl font-semibold text-gray-800 dark:text-gray-200 animate-pulse'>
-                {loadingMessage}
-              </p>
+            {/* 浮动粒子效果 */}
+            <div className='absolute top-0 left-0 w-full h-full pointer-events-none'>
+              <div className='absolute top-2 left-2 w-2 h-2 bg-green-400 rounded-full animate-bounce'></div>
+              <div
+                className='absolute top-4 right-4 w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce'
+                style={{ animationDelay: '0.5s' }}
+              ></div>
+              <div
+                className='absolute bottom-3 left-6 w-1 h-1 bg-lime-400 rounded-full animate-bounce'
+                style={{ animationDelay: '1s' }}
+              ></div>
             </div>
           </div>
+
+          {/* 进度指示器 */}
+          <div className='mb-6 w-80 mx-auto'>
+            <div className='flex justify-center space-x-2 mb-4'>
+              <div
+                className={`w-3 h-3 rounded-full transition-all duration-500 ${
+                  loadingStage === 'loading'
+                    ? 'bg-green-500 scale-125'
+                    : 'bg-green-500'
+                }`}
+              ></div>
+              <div
+                className={`w-3 h-3 rounded-full transition-all duration-500 ${
+                  loadingStage === 'fetching'
+                    ? 'bg-green-500 scale-125'
+                    : 'bg-green-500'
+                }`}
+              ></div>
+              <div
+                className={`w-3 h-3 rounded-full transition-all duration-500 ${
+                  loadingStage === 'ready'
+                    ? 'bg-green-500 scale-125'
+                    : 'bg-gray-300'
+                }`}
+              ></div>
+            </div>
+
+            {/* 进度条 */}
+            <div className='w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden'>
+              <div
+                className='h-full bg-gradient-to-r from-green-500 to-emerald-600 rounded-full transition-all duration-1000 ease-out'
+                style={{
+                  width:
+                    loadingStage === 'loading'
+                      ? '33%'
+                      : loadingStage === 'fetching'
+                        ? '66%'
+                        : '100%',
+                }}
+              ></div>
+            </div>
+          </div>
+
+          {/* 加载消息 */}
+          <div className='space-y-2'>
+            <p className='text-xl font-semibold text-gray-800 dark:text-gray-200 animate-pulse'>
+              {loadingMessage}
+            </p>
+          </div>
         </div>
-      </PageLayout>
+      </div>
     );
   }
 
   if (error) {
     return (
-      <PageLayout activePath='/live' theater>
-        <div className='flex items-center justify-center min-h-screen bg-transparent'>
-          <div className='text-center max-w-md mx-auto px-6'>
-            {/* 错误图标 */}
-            <div className='relative mb-8'>
-              <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-red-500 to-orange-500 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                <div className='text-white text-4xl'>😵</div>
-                {/* 脉冲效果 */}
-                <div className='absolute -inset-2 bg-gradient-to-r from-red-500 to-orange-500 rounded-2xl opacity-20 animate-pulse'></div>
-              </div>
-            </div>
-
-            {/* 错误信息 */}
-            <div className='space-y-4 mb-8'>
-              <h2 className='text-2xl font-bold text-gray-800 dark:text-gray-200'>
-                哎呀，出现了一些问题
-              </h2>
-              <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4'>
-                <p className='text-red-600 dark:text-red-400 font-medium'>
-                  {error}
-                </p>
-              </div>
-              <p className='text-sm text-gray-500 dark:text-gray-400'>
-                请检查网络连接或尝试刷新页面
-              </p>
-            </div>
-
-            {/* 操作按钮 */}
-            <div className='space-y-3'>
-              <button
-                onClick={() => window.location.reload()}
-                className='w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-cyan-600 text-white rounded-xl font-medium hover:from-blue-600 hover:to-cyan-700 transform hover:scale-105 transition-all duration-200 shadow-lg hover:shadow-xl'
-              >
-                🔄 重新尝试
-              </button>
+      <div className='flex items-center justify-center min-h-screen bg-transparent'>
+        <div className='text-center max-w-md mx-auto px-6'>
+          {/* 错误图标 */}
+          <div className='relative mb-8'>
+            <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-red-500 to-orange-500 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
+              <div className='text-white text-4xl'>😵</div>
+              {/* 脉冲效果 */}
+              <div className='absolute -inset-2 bg-gradient-to-r from-red-500 to-orange-500 rounded-2xl opacity-20 animate-pulse'></div>
             </div>
           </div>
+
+          {/* 错误信息 */}
+          <div className='space-y-4 mb-8'>
+            <h2 className='text-2xl font-bold text-gray-800 dark:text-gray-200'>
+              哎呀，出现了一些问题
+            </h2>
+            <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4'>
+              <p className='text-red-600 dark:text-red-400 font-medium'>
+                {error}
+              </p>
+            </div>
+            <p className='text-sm text-gray-500 dark:text-gray-400'>
+              请检查网络连接或尝试刷新页面
+            </p>
+          </div>
+
+          {/* 操作按钮 */}
+          <div className='space-y-3'>
+            <button
+              onClick={() => window.location.reload()}
+              className='w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-cyan-600 text-white rounded-xl font-medium hover:from-blue-600 hover:to-cyan-700 transform hover:scale-105 transition-all duration-200 shadow-lg hover:shadow-xl'
+            >
+              🔄 重新尝试
+            </button>
+          </div>
         </div>
-      </PageLayout>
+      </div>
     );
   }
 
   return (
-    <PageLayout activePath='/live' theater>
-      <div className='flex flex-col gap-2 px-5 pb-4 lg:px-[3rem] 2xl:px-20 md:h-full'>
-        {/* 播放器区：顶着菜单栏，高度铺满视口剩余部分（参考爱奇艺剧场模式） */}
+    <div className='flex flex-col gap-2 px-5 pb-4 lg:px-[3rem] 2xl:px-20 md:h-full'>
+      {/* 播放器区：顶着菜单栏，高度铺满视口剩余部分（参考爱奇艺剧场模式） */}
+      <div
+        className={`grid gap-2 md:h-full transition-all duration-300 ease-in-out ${
+          isChannelListCollapsed ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-4'
+        }`}
+      >
+        {/* 播放器列 */}
         <div
-          className={`grid gap-2 md:h-full transition-all duration-300 ease-in-out ${
-            isChannelListCollapsed
-              ? 'grid-cols-1'
-              : 'grid-cols-1 md:grid-cols-4'
+          className={`relative h-full transition-all duration-300 ease-in-out ${
+            isChannelListCollapsed ? 'col-span-1' : 'md:col-span-3'
           }`}
         >
-          {/* 播放器列 */}
-          <div
-            className={`relative h-full transition-all duration-300 ease-in-out ${
-              isChannelListCollapsed ? 'col-span-1' : 'md:col-span-3'
-            }`}
-          >
-            <div className='relative w-full aspect-video md:aspect-auto md:h-full'>
-              <div
-                ref={artRef}
-                className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30'
-              ></div>
+          <div className='relative w-full aspect-video md:aspect-auto md:h-full'>
+            <div
+              ref={artRef}
+              className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30'
+            ></div>
 
-              {/* 频道标题悬浮层（爱奇艺式：覆盖在播放器顶部） */}
-              <div className='absolute top-0 left-0 right-0 z-[500] flex items-center justify-between bg-gradient-to-b from-black/70 via-black/30 to-transparent p-2 lg:p-3 pointer-events-none rounded-t-xl'>
-                <div className='min-w-0 flex-1 flex items-center gap-1.5 text-xs lg:text-sm font-semibold text-white/95 drop-shadow'>
-                  <Radio className='w-4 h-4 text-blue-400 flex-shrink-0' />
-                  <span className='truncate'>
-                    {currentSource?.name}
-                    {currentSource && currentChannel && (
-                      <span className='text-white/70'>
-                        {` > ${currentChannel.name}`}
-                      </span>
-                    )}
-                    {currentSource && !currentChannel && (
-                      <span className='text-white/70'>
-                        {` > ${currentSource.name}`}
-                      </span>
-                    )}
-                  </span>
-                </div>
-                {/* 折叠控制 - 仅在 lg 及以上屏幕显示 */}
-                <button
-                  onClick={() =>
-                    setIsChannelListCollapsed(!isChannelListCollapsed)
-                  }
-                  className='hidden lg:flex pointer-events-auto items-center space-x-1.5 px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 transition-all duration-200'
-                  title={
-                    isChannelListCollapsed ? '显示频道列表' : '隐藏频道列表'
-                  }
-                >
-                  <svg
-                    className={`w-3.5 h-3.5 text-white/80 transition-transform duration-200 ${
-                      isChannelListCollapsed ? 'rotate-180' : 'rotate-0'
-                    }`}
-                    fill='none'
-                    stroke='currentColor'
-                    viewBox='0 0 24 24'
-                  >
-                    <path
-                      strokeLinecap='round'
-                      strokeLinejoin='round'
-                      strokeWidth='2'
-                      d='M9 5l7 7-7 7'
-                    />
-                  </svg>
-                  <span className='text-xs font-medium text-white/85'>
-                    {isChannelListCollapsed ? '显示' : '隐藏'}
-                  </span>
-                  <div
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isChannelListCollapsed
-                        ? 'bg-orange-400 animate-pulse'
-                        : 'bg-green-400'
-                    }`}
-                  ></div>
-                </button>
+            {/* 频道标题悬浮层（爱奇艺式：覆盖在播放器顶部） */}
+            <div className='absolute top-0 left-0 right-0 z-[500] flex items-center justify-between bg-gradient-to-b from-black/70 via-black/30 to-transparent p-2 lg:p-3 pointer-events-none rounded-t-xl'>
+              <div className='min-w-0 flex-1 flex items-center gap-1.5 text-xs lg:text-sm font-semibold text-white/95 drop-shadow'>
+                <Radio className='w-4 h-4 text-blue-400 flex-shrink-0' />
+                <span className='truncate'>
+                  {currentSource?.name}
+                  {currentSource && currentChannel && (
+                    <span className='text-white/70'>
+                      {` > ${currentChannel.name}`}
+                    </span>
+                  )}
+                  {currentSource && !currentChannel && (
+                    <span className='text-white/70'>
+                      {` > ${currentSource.name}`}
+                    </span>
+                  )}
+                </span>
               </div>
+              {/* 折叠控制 - 仅在 lg 及以上屏幕显示 */}
+              <button
+                onClick={() =>
+                  setIsChannelListCollapsed(!isChannelListCollapsed)
+                }
+                className='hidden lg:flex pointer-events-auto items-center space-x-1.5 px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/20 transition-all duration-200'
+                title={isChannelListCollapsed ? '显示频道列表' : '隐藏频道列表'}
+              >
+                <svg
+                  className={`w-3.5 h-3.5 text-white/80 transition-transform duration-200 ${
+                    isChannelListCollapsed ? 'rotate-180' : 'rotate-0'
+                  }`}
+                  fill='none'
+                  stroke='currentColor'
+                  viewBox='0 0 24 24'
+                >
+                  <path
+                    strokeLinecap='round'
+                    strokeLinejoin='round'
+                    strokeWidth='2'
+                    d='M9 5l7 7-7 7'
+                  />
+                </svg>
+                <span className='text-xs font-medium text-white/85'>
+                  {isChannelListCollapsed ? '显示' : '隐藏'}
+                </span>
+                <div
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isChannelListCollapsed
+                      ? 'bg-orange-400 animate-pulse'
+                      : 'bg-green-400'
+                  }`}
+                ></div>
+              </button>
+            </div>
 
-              {/* 不支持的直播类型提示 */}
-              {unsupportedType && (
-                <div className='absolute inset-0 bg-black/90 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[600] transition-all duration-300'>
-                  <div className='text-center max-w-md mx-auto px-6'>
-                    <div className='relative mb-8'>
-                      <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                        <div className='text-white text-4xl'>⚠️</div>
-                        <div className='absolute -inset-2 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl opacity-20 animate-pulse'></div>
-                      </div>
-                    </div>
-                    <div className='space-y-4'>
-                      <h3 className='text-xl font-semibold text-white'>
-                        {unsupportedType === 'channel-unavailable'
-                          ? '该频道暂时不可用'
-                          : '暂不支持的直播流类型'}
-                      </h3>
-                      <div className='bg-orange-500/20 border border-orange-500/30 rounded-lg p-4'>
-                        <p className='text-orange-300 font-medium'>
-                          {unsupportedType === 'channel-unavailable'
-                            ? '频道可能需要特殊访问权限或链接已过期'
-                            : `当前频道直播流类型：${unsupportedType.toUpperCase()}`}
-                        </p>
-                        <p className='text-sm text-orange-200 mt-2'>
-                          {unsupportedType === 'channel-unavailable'
-                            ? '请联系IPTV提供商或尝试其他频道'
-                            : '目前仅支持 M3U8 格式的直播流'}
-                        </p>
-                      </div>
-                      <p className='text-sm text-gray-300'>请尝试其他频道</p>
+            {/* 不支持的直播类型提示 */}
+            {unsupportedType && (
+              <div className='absolute inset-0 bg-black/90 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[600] transition-all duration-300'>
+                <div className='text-center max-w-md mx-auto px-6'>
+                  <div className='relative mb-8'>
+                    <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
+                      <div className='text-white text-4xl'>⚠️</div>
+                      <div className='absolute -inset-2 bg-gradient-to-r from-orange-500 to-red-600 rounded-2xl opacity-20 animate-pulse'></div>
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* 视频加载蒙层 */}
-              {isVideoLoading && (
-                <div className='absolute inset-0 bg-black/85 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[500] transition-all duration-300'>
-                  <div className='text-center max-w-md mx-auto px-6'>
-                    <div className='relative mb-8'>
-                      <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
-                        <div className='text-white text-4xl'>📺</div>
-                        <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
-                      </div>
-                    </div>
-                    <div className='space-y-2'>
-                      <p className='text-xl font-semibold text-white animate-pulse'>
-                        🔄 IPTV 加载中...
+                  <div className='space-y-4'>
+                    <h3 className='text-xl font-semibold text-white'>
+                      {unsupportedType === 'channel-unavailable'
+                        ? '该频道暂时不可用'
+                        : '暂不支持的直播流类型'}
+                    </h3>
+                    <div className='bg-orange-500/20 border border-orange-500/30 rounded-lg p-4'>
+                      <p className='text-orange-300 font-medium'>
+                        {unsupportedType === 'channel-unavailable'
+                          ? '频道可能需要特殊访问权限或链接已过期'
+                          : `当前频道直播流类型：${unsupportedType.toUpperCase()}`}
+                      </p>
+                      <p className='text-sm text-orange-200 mt-2'>
+                        {unsupportedType === 'channel-unavailable'
+                          ? '请联系IPTV提供商或尝试其他频道'
+                          : '目前仅支持 M3U8 格式的直播流'}
                       </p>
                     </div>
+                    <p className='text-sm text-gray-300'>请尝试其他频道</p>
                   </div>
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+            )}
 
-          {/* 频道列表 */}
-          <ChannelSidebar
-            isChannelListCollapsed={isChannelListCollapsed}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            searchQuery={searchQuery}
-            onSearchChange={handleSearchChange}
-            currentSource={currentSource}
-            currentChannel={currentChannel}
-            isSwitchingSource={isSwitchingSource}
-            groupedChannels={groupedChannels}
-            selectedGroup={selectedGroup}
-            onGroupChange={handleGroupChange}
-            groupContainerRef={groupContainerRef}
-            groupButtonRefs={groupButtonRefs}
-            filteredChannels={filteredChannels}
-            channelListRef={channelListRef}
-            onChannelChange={handleChannelChange}
-            currentSourceSearchResults={currentSourceSearchResults}
-            liveSources={liveSources}
-            isRefreshingSource={isRefreshingSource}
-            onRefresh={refreshLiveSources}
-            autoRefreshEnabled={autoRefreshEnabled}
-            onAutoRefreshEnabledChange={setAutoRefreshEnabled}
-            autoRefreshInterval={autoRefreshInterval}
-            onAutoRefreshIntervalChange={setAutoRefreshInterval}
-            onSourceChange={handleSourceChange}
-          />
+            {/* 视频加载蒙层 */}
+            {isVideoLoading && (
+              <div className='absolute inset-0 bg-black/85 backdrop-blur-sm rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30 flex items-center justify-center z-[500] transition-all duration-300'>
+                <div className='text-center max-w-md mx-auto px-6'>
+                  <div className='relative mb-8'>
+                    <div className='relative mx-auto w-24 h-24 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl shadow-2xl flex items-center justify-center transform hover:scale-105 transition-transform duration-300'>
+                      <div className='text-white text-4xl'>📺</div>
+                      <div className='absolute -inset-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl opacity-20 animate-spin'></div>
+                    </div>
+                  </div>
+                  <div className='space-y-2'>
+                    <p className='text-xl font-semibold text-white animate-pulse'>
+                      🔄 IPTV 加载中...
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* 当前频道信息 */}
-        {currentChannel && (
-          <ChannelInfoPanel
-            currentChannel={currentChannel}
-            currentSource={currentSource}
-            favorited={favorited}
-            onToggleFavorite={handleToggleFavorite}
-            programs={epgData?.programs || []}
-            isEpgLoading={isEpgLoading}
-          />
-        )}
+        {/* 频道列表 */}
+        <ChannelSidebar
+          isChannelListCollapsed={isChannelListCollapsed}
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          searchQuery={searchQuery}
+          onSearchChange={handleSearchChange}
+          currentSource={currentSource}
+          currentChannel={currentChannel}
+          isSwitchingSource={isSwitchingSource}
+          groupedChannels={groupedChannels}
+          selectedGroup={selectedGroup}
+          onGroupChange={handleGroupChange}
+          groupContainerRef={groupContainerRef}
+          groupButtonRefs={groupButtonRefs}
+          filteredChannels={filteredChannels}
+          channelListRef={channelListRef}
+          onChannelChange={handleChannelChange}
+          currentSourceSearchResults={currentSourceSearchResults}
+          liveSources={liveSources}
+          isRefreshingSource={isRefreshingSource}
+          onRefresh={refreshLiveSources}
+          autoRefreshEnabled={autoRefreshEnabled}
+          onAutoRefreshEnabledChange={setAutoRefreshEnabled}
+          autoRefreshInterval={autoRefreshInterval}
+          onAutoRefreshIntervalChange={setAutoRefreshInterval}
+          onSourceChange={handleSourceChange}
+        />
       </div>
-    </PageLayout>
+
+      {/* 当前频道信息 */}
+      {currentChannel && (
+        <ChannelInfoPanel
+          currentChannel={currentChannel}
+          currentSource={currentSource}
+          favorited={favorited}
+          onToggleFavorite={handleToggleFavorite}
+          programs={epgData?.programs || []}
+          isEpgLoading={isEpgLoading}
+        />
+      )}
+    </div>
   );
 }
 

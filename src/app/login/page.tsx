@@ -100,6 +100,8 @@ function LoginPageClient() {
 
         const redirect = searchParams.get('redirect') || '/';
         router.replace(redirect);
+        // 登录态已变化，重新获取服务端布局，避免沿用访客预取结果。
+        router.refresh();
       } else if (res.status === 401) {
         const data = await res.json().catch(() => ({}));
         setError(data.error ?? '密码错误');

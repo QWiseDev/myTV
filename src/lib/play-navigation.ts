@@ -38,12 +38,8 @@ export function resetInternalPlayUrlSyncForTests(): void {
   lastInternalSyncedQuery = null;
 }
 
-export function isPlayPagePath(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.location.pathname.includes('/play');
-}
-
-export function saveProgressAndNavigate(href: string): void {
+export function saveProgressBeforeNavigation(href: string): void {
+  if (window.location.pathname !== '/play') return;
   try {
     window.dispatchEvent(
       new CustomEvent('savePlayProgress', {
@@ -56,6 +52,4 @@ export function saveProgressAndNavigate(href: string): void {
   } catch (error) {
     console.warn('保存播放进度失败:', error);
   }
-
-  window.location.href = href;
 }

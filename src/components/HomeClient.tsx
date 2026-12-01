@@ -15,7 +15,6 @@ import AnnouncementModal from '@/components/AnnouncementModal';
 import HomeTabContent, {
   type HomeContinueWatchingState,
 } from '@/components/HomeTabContent';
-import PageLayout from '@/components/PageLayout';
 import { useSite } from '@/components/SiteProvider';
 
 import {
@@ -116,7 +115,7 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
   }, [activeTab]);
 
   return (
-    <PageLayout initialLoggedIn>
+    <>
       <div className='overflow-visible'>
         {activeTab === 'favorites' && (
           <Suspense fallback={null}>
@@ -152,7 +151,7 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
       <Suspense fallback={null}>
         <SlotMachineFloatButton />
       </Suspense>
-    </PageLayout>
+    </>
   );
 }
 

@@ -2,20 +2,12 @@
 
 import { AlertCircle, RotateCw } from 'lucide-react';
 
-import PageLayout from '@/components/PageLayout';
-
 interface ErrorScreenProps {
   error: string;
-  withLayout?: boolean;
-  guest?: boolean;
 }
 
-export default function ErrorScreen({
-  error,
-  withLayout = true,
-  guest = false,
-}: ErrorScreenProps) {
-  const content = (
+export default function ErrorScreen({ error }: ErrorScreenProps) {
+  return (
     <div className='flex min-h-[calc(100vh-4rem)] items-center justify-center bg-transparent px-4 md:h-full md:min-h-0'>
       <div className='mx-auto w-full max-w-md rounded-2xl border border-gray-200/70 bg-white/80 p-8 text-center shadow-xl backdrop-blur-md dark:border-white/10 dark:bg-[#17191d]/90'>
         <div className='relative mx-auto mb-6 flex h-16 w-16 items-center justify-center'>
@@ -49,15 +41,5 @@ export default function ErrorScreen({
         </button>
       </div>
     </div>
-  );
-
-  if (!withLayout) {
-    return content;
-  }
-
-  return (
-    <PageLayout activePath='/play' fullWidth theater guest={guest}>
-      {content}
-    </PageLayout>
   );
 }

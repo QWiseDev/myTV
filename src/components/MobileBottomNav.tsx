@@ -2,58 +2,37 @@
 
 import { LayoutGrid } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
-import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
-import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
+import { saveProgressBeforeNavigation } from '@/lib/play-navigation';
+import type { NavMenuItem } from '@/hooks/useNavMenus';
 
 interface MobileBottomNavProps {
-  /**
-   * 主动指定当前激活的路径。当未提供时，自动使用 usePathname() 获取的路径。
-   */
-  activePath?: string;
+  activePath: string;
+  menuItems: NavMenuItem[];
 }
 
 // 底部导航常驻入口数量，其余频道（动漫/综艺/直播/黄果等）收进「更多」弹层
 const PRIMARY_NAV_COUNT = 5;
 
-const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
-  const pathname = usePathname();
+const MobileBottomNav = ({ activePath, menuItems }: MobileBottomNavProps) => {
   const [moreOpen, setMoreOpen] = useState(false);
 
-  // 当前激活路径：优先使用传入的 activePath，否则回退到浏览器地址
-  const currentActive = activePath ?? pathname;
-
   // 全站共享菜单：底部导航仅保留首页 + 内容频道
-  const navItems = useNavMenuItems().filter(
+  const navItems = menuItems.filter(
     (item) => item.label === '首页' || item.group === 'channel',
   );
   const primaryItems = navItems.slice(0, PRIMARY_NAV_COUNT);
   const moreItems = navItems.slice(PRIMARY_NAV_COUNT);
   // 「更多」里任一频道激活时，更多按钮本身也高亮
-  const moreActive = moreItems.some((item) =>
-    isNavActive(currentActive, item.href),
-  );
-
-  // 处理导航点击，特别是在播放页面时的特殊处理
-  const handleNavClick = useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
-      if (isPlayPagePath()) {
-        e.preventDefault();
-        e.stopPropagation();
-        saveProgressAndNavigate(href);
-      }
-    },
-    [],
-  );
+  const moreActive = moreItems.some((item) => activePath === item.href);
 
   const renderNavLink = (item: (typeof navItems)[number]) => {
-    const active = isNavActive(currentActive, item.href);
+    const active = activePath === item.href;
     return (
       <Link
         href={item.href}
-        onClick={(e) => handleNavClick(e, item.href)}
+        onNavigate={() => saveProgressBeforeNavigation(item.href)}
         className='group relative flex flex-col items-center justify-center w-full h-14 gap-1 text-xs'
       >
         {/* 图标容器：激活态暖色圆角底 + 微浮起，呼应首页板块图标风格 */}
@@ -102,13 +81,13 @@ const MobileBottomNav = ({ activePath }: MobileBottomNavProps) => {
               }}
             >
               {moreItems.map((item) => {
-                const active = isNavActive(currentActive, item.href);
+                const active = activePath === item.href;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={(e) => {
-                      handleNavClick(e, item.href);
+                    onNavigate={() => {
+                      saveProgressBeforeNavigation(item.href);
                       setMoreOpen(false);
                     }}
                     className='group flex flex-col items-center justify-center gap-1 rounded-xl py-2.5 text-xs transition-colors hover:bg-[#eef0f4] dark:hover:bg-[#292c33]/60'

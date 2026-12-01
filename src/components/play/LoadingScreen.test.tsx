@@ -2,12 +2,6 @@ import { act, render, screen } from '@testing-library/react';
 
 import LoadingScreen from './LoadingScreen';
 
-jest.mock('@/components/PageLayout', () => {
-  return function MockPageLayout({ children }: { children: React.ReactNode }) {
-    return <div data-testid='mock-page-layout'>{children}</div>;
-  };
-});
-
 describe('LoadingScreen', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -20,7 +14,6 @@ describe('LoadingScreen', () => {
   test('renders stage messaging, title context, and speed test progress', () => {
     render(
       <LoadingScreen
-        withLayout={false}
         loadingStage='preferring'
         loadingMessage='⚡ 正在优选流畅线路'
         videoTitle='庆余年'
@@ -34,7 +27,6 @@ describe('LoadingScreen', () => {
       />,
     );
 
-    expect(screen.queryByTestId('mock-page-layout')).not.toBeInTheDocument();
     expect(screen.getByText('正在优选流畅线路')).toBeInTheDocument();
     expect(screen.getByText('智能优选')).toBeInTheDocument();
     expect(screen.getAllByText('庆余年').length).toBeGreaterThanOrEqual(1);
@@ -48,7 +40,6 @@ describe('LoadingScreen', () => {
   test('shows reassuring slow-wait subtitle after threshold', () => {
     render(
       <LoadingScreen
-        withLayout={false}
         loadingStage='searching'
         loadingMessage='正在匹配高清播放线路'
       />,
@@ -67,10 +58,10 @@ describe('LoadingScreen', () => {
     ).toBeInTheDocument();
   });
 
-  test('wraps content with PageLayout by default', () => {
+  test('renders entering stage without duplicating navigation', () => {
     render(<LoadingScreen loadingStage='entering' />);
 
-    expect(screen.getByTestId('mock-page-layout')).toBeInTheDocument();
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument();
     expect(screen.getByText('正在进入影院')).toBeInTheDocument();
   });
 });

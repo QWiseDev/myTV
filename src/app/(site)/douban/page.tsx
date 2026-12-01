@@ -19,11 +19,12 @@ import { useBackToTopController } from '@/hooks/useBackToTopController';
 
 import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
-import PageLayout from '@/components/PageLayout';
 import VirtualDoubanGrid from '@/components/VirtualDoubanGrid';
 
-function DoubanPageClient() {
-  const searchParams = useSearchParams();
+function DoubanPageClient({ channel }: { channel: string }) {
+  const isShortDrama = channel === 'short-drama';
+  const type = isShortDrama ? 'tv' : channel;
+  const tvCategory = isShortDrama ? 'tv_short_drama' : 'tv';
   const [doubanData, setDoubanData] = useState<DoubanItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
@@ -45,8 +46,6 @@ function DoubanPageClient() {
     currentPage: 0,
   });
 
-  const type = searchParams.get('type') || 'movie';
-
   // 获取 runtimeConfig 中的自定义分类数据
   const [customCategories, setCustomCategories] = useState<
     Array<{ name: string; type: 'movie' | 'tv'; query: string }>
@@ -61,7 +60,7 @@ function DoubanPageClient() {
   });
   const [secondarySelection, setSecondarySelection] = useState<string>(() => {
     if (type === 'movie') return '全部';
-    if (type === 'tv') return 'tv';
+    if (type === 'tv') return tvCategory;
     if (type === 'show') return 'show';
     return '全部';
   });
@@ -163,7 +162,7 @@ function DoubanPageClient() {
         setSecondarySelection('全部');
       } else if (type === 'tv') {
         setPrimarySelection('最近热门');
-        setSecondarySelection('tv');
+        setSecondarySelection(tvCategory);
       } else if (type === 'show') {
         setPrimarySelection('最近热门');
         setSecondarySelection('show');
@@ -192,7 +191,7 @@ function DoubanPageClient() {
     }, 50);
 
     return () => clearTimeout(timer);
-  }, [type, customCategories]);
+  }, [type, tvCategory, customCategories]);
 
   // 生成API请求参数的辅助函数
   const getRequestParams = useCallback(
@@ -577,7 +576,7 @@ function DoubanPageClient() {
           if ((type === 'tv' || type === 'show') && value === '最近热门') {
             setPrimarySelection(value);
             if (type === 'tv') {
-              setSecondarySelection('tv');
+              setSecondarySelection(tvCategory);
             } else if (type === 'show') {
               setSecondarySelection('show');
             }
@@ -587,7 +586,7 @@ function DoubanPageClient() {
         }
       }
     },
-    [primarySelection, type, customCategories],
+    [primarySelection, type, tvCategory, customCategories],
   );
 
   const handleSecondaryChange = useCallback(
@@ -649,6 +648,7 @@ function DoubanPageClient() {
   }, [hasMore, isLoadingMore]);
 
   const getPageTitle = () => {
+    if (isShortDrama) return '短剧';
     // 根据 type 生成标题
     return type === 'movie'
       ? '电影'
@@ -668,17 +668,8 @@ function DoubanPageClient() {
     return '来自豆瓣的精选内容';
   };
 
-  const getActivePath = () => {
-    const params = new URLSearchParams();
-    if (type) params.set('type', type);
-
-    const queryString = params.toString();
-    const activePath = `/douban${queryString ? `?${queryString}` : ''}`;
-    return activePath;
-  };
-
   return (
-    <PageLayout activePath={getActivePath()}>
+    <>
       <div className='px-4 sm:px-10 py-4 sm:py-8 overflow-visible'>
         {/* 页面标题和选择器 */}
         <div className='mb-6 sm:mb-8 space-y-4 sm:space-y-6'>
@@ -693,38 +684,32 @@ function DoubanPageClient() {
           </div>
 
           {/* 选择器组件 */}
-          {type !== 'custom' ? (
+          {!isShortDrama && (
             <div className='relative bg-gradient-to-br from-white/80 via-blue-50/30 to-purple-50/30 dark:from-gray-800/60 dark:via-blue-900/20 dark:to-purple-900/20 rounded-2xl p-4 sm:p-6 border border-blue-200/40 dark:border-blue-700/40 backdrop-blur-md shadow-lg hover:shadow-xl transition-all duration-300'>
               {/* 装饰性光晕 */}
               <div className='absolute -top-20 -right-20 w-40 h-40 bg-gradient-to-br from-blue-300/20 to-purple-300/20 rounded-full blur-3xl pointer-events-none'></div>
               <div className='absolute -bottom-20 -left-20 w-40 h-40 bg-gradient-to-br from-green-300/20 to-teal-300/20 rounded-full blur-3xl pointer-events-none'></div>
 
               <div className='relative'>
-                <DoubanSelector
-                  type={type as 'movie' | 'tv' | 'show' | 'anime'}
-                  primarySelection={primarySelection}
-                  secondarySelection={secondarySelection}
-                  onPrimaryChange={handlePrimaryChange}
-                  onSecondaryChange={handleSecondaryChange}
-                  onMultiLevelChange={handleMultiLevelChange}
-                  onWeekdayChange={handleWeekdayChange}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className='relative bg-gradient-to-br from-white/80 via-blue-50/30 to-purple-50/30 dark:from-gray-800/60 dark:via-blue-900/20 dark:to-purple-900/20 rounded-2xl p-4 sm:p-6 border border-blue-200/40 dark:border-blue-700/40 backdrop-blur-md shadow-lg hover:shadow-xl transition-all duration-300'>
-              {/* 装饰性光晕 */}
-              <div className='absolute -top-20 -right-20 w-40 h-40 bg-gradient-to-br from-blue-300/20 to-purple-300/20 rounded-full blur-3xl pointer-events-none'></div>
-              <div className='absolute -bottom-20 -left-20 w-40 h-40 bg-gradient-to-br from-green-300/20 to-teal-300/20 rounded-full blur-3xl pointer-events-none'></div>
-
-              <div className='relative'>
-                <DoubanCustomSelector
-                  customCategories={customCategories}
-                  primarySelection={primarySelection}
-                  secondarySelection={secondarySelection}
-                  onPrimaryChange={handlePrimaryChange}
-                  onSecondaryChange={handleSecondaryChange}
-                />
+                {type === 'custom' ? (
+                  <DoubanCustomSelector
+                    customCategories={customCategories}
+                    primarySelection={primarySelection}
+                    secondarySelection={secondarySelection}
+                    onPrimaryChange={handlePrimaryChange}
+                    onSecondaryChange={handleSecondaryChange}
+                  />
+                ) : (
+                  <DoubanSelector
+                    type={type as 'movie' | 'tv' | 'show' | 'anime'}
+                    primarySelection={primarySelection}
+                    secondarySelection={secondarySelection}
+                    onPrimaryChange={handlePrimaryChange}
+                    onSecondaryChange={handleSecondaryChange}
+                    onMultiLevelChange={handleMultiLevelChange}
+                    onWeekdayChange={handleWeekdayChange}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -757,14 +742,19 @@ function DoubanPageClient() {
       >
         <ChevronUp className='w-6 h-6 transition-transform group-hover:scale-110' />
       </button>
-    </PageLayout>
+    </>
   );
+}
+
+function DoubanChannel() {
+  const channel = useSearchParams().get('type') || 'movie';
+  return <DoubanPageClient key={channel} channel={channel} />;
 }
 
 export default function DoubanPage() {
   return (
     <Suspense>
-      <DoubanPageClient />
+      <DoubanChannel />
     </Suspense>
   );
 }

@@ -10,8 +10,6 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import PageLayout from '@/components/PageLayout';
-
 export interface SpeedTestProgressInfo {
   current: number;
   total: number;
@@ -25,10 +23,6 @@ interface LoadingScreenProps {
   speedTestProgress?: SpeedTestProgressInfo | null;
   videoTitle?: string;
   videoYear?: string;
-  /** 是否自带 PageLayout；在 PlayPageClient 内复用同一顶栏时传 false 避免切换闪烁 */
-  withLayout?: boolean;
-  /** 访客态透传给 PageLayout，防止顶栏回流 */
-  guest?: boolean;
 }
 
 interface StagePresentation {
@@ -102,8 +96,6 @@ export default function LoadingScreen({
   speedTestProgress,
   videoTitle,
   videoYear,
-  withLayout = true,
-  guest = false,
 }: LoadingScreenProps) {
   const [isSlowWait, setIsSlowWait] = useState(false);
 
@@ -154,7 +146,7 @@ export default function LoadingScreen({
             ? Clapperboard
             : Film;
 
-  const content = (
+  return (
     <div className='px-0 xl:px-6 md:h-full'>
       <div className='mx-auto flex max-w-full flex-col gap-3 pt-2 pb-4 md:h-full'>
         <div className='flex h-full flex-col space-y-4'>
@@ -363,15 +355,5 @@ export default function LoadingScreen({
         </div>
       </div>
     </div>
-  );
-
-  if (!withLayout) {
-    return content;
-  }
-
-  return (
-    <PageLayout activePath='/play' fullWidth theater guest={guest}>
-      {content}
-    </PageLayout>
   );
 }
