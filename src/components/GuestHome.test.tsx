@@ -7,21 +7,6 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
-jest.mock('@/components/PageLayout', () => ({
-  __esModule: true,
-  default: ({
-    children,
-    guest,
-  }: {
-    children: React.ReactNode;
-    guest?: boolean;
-  }) => (
-    <div data-testid='page-layout' data-guest={String(Boolean(guest))}>
-      {children}
-    </div>
-  ),
-}));
-
 describe('GuestHome 多源聚合分区', () => {
   const originalFetch = global.fetch;
 
@@ -141,7 +126,7 @@ describe('GuestHome 多源聚合分区', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('强制访客布局并在挂载时清理残留登录 cookie', async () => {
+  it('访客首页挂载时清理残留登录 cookie', async () => {
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({ username: 'qiuwei', role: 'owner' }),
     )}; path=/`;
@@ -165,10 +150,6 @@ describe('GuestHome 多源聚合分区', () => {
       />,
     );
 
-    expect(screen.getByTestId('page-layout')).toHaveAttribute(
-      'data-guest',
-      'true',
-    );
     await waitFor(() => {
       expect(document.cookie).not.toContain('user_auth=');
     });

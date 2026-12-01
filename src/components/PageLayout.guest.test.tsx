@@ -5,12 +5,14 @@ import { clearBrowserAuthCookies } from '@/lib/login-modal';
 
 import PageLayout from './PageLayout';
 
+let mockPathname = '/';
+let mockQuery = '';
 const mockPush = jest.fn();
 
 jest.mock('next/navigation', () => ({
-  usePathname: () => '/',
+  usePathname: () => mockPathname,
   useRouter: () => ({ push: mockPush }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mockQuery),
 }));
 
 jest.mock('./HeaderSearchPanel', () => ({
@@ -32,6 +34,8 @@ function clearTestCookies() {
 describe('PageLayout guest mode & auth cookie sync', () => {
   beforeEach(() => {
     clearTestCookies();
+    mockPathname = '/';
+    mockQuery = '';
     localStorage.clear();
   });
 
@@ -50,7 +54,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     )}; path=/`;
 
     const { container } = render(
-      <PageLayout activePath='/' guest>
+      <PageLayout initialLoggedIn={false}>
         <div>访客内容</div>
       </PageLayout>,
     );
@@ -71,6 +75,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
   });
 
   it('treats expired timestamp cookie as logged out on non-guest routes like /play', () => {
+    mockPathname = '/play';
     const expiredTs = Date.now() - 8 * 24 * 60 * 60 * 1000;
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({
@@ -82,7 +87,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     )}; path=/`;
 
     const { container } = render(
-      <PageLayout activePath='/play'>
+      <PageLayout initialLoggedIn={false}>
         <div>播放内容</div>
       </PageLayout>,
     );
@@ -105,7 +110,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     )}; path=/`;
 
     const { container } = render(
-      <PageLayout activePath='/'>
+      <PageLayout initialLoggedIn>
         <div>首页内容</div>
       </PageLayout>,
     );
@@ -127,6 +132,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
   });
 
   it('keeps mobile bottom nav padding in theater mode for logged-in users and clears it at md+', () => {
+    mockPathname = '/play';
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({
         username: 'qiuwei',
@@ -137,7 +143,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     )}; path=/`;
 
     const { container } = render(
-      <PageLayout activePath='/play' fullWidth theater>
+      <PageLayout initialLoggedIn>
         <div>播放内容</div>
       </PageLayout>,
     );
@@ -150,5 +156,32 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     expect(main?.className).toContain('md:pb-0');
     expect(main?.className).toContain('md:h-screen');
     expect(main?.style.paddingBottom).toBe('');
+  });
+  it('keeps the same navigation nodes while content and active channel change', () => {
+    document.cookie = `user_auth=${encodeURIComponent(JSON.stringify({ username: 'tester', role: 'user', signature: 'sig', timestamp: Date.now() }))}; path=/`;
+    const { container, rerender } = render(
+      <PageLayout initialLoggedIn>首页内容</PageLayout>,
+    );
+    const navigation = () =>
+      Array.from(container.querySelectorAll('header, aside, nav'));
+    const original = navigation();
+    expect(original).toHaveLength(4);
+    for (const [path, query, href] of [
+      ['/source-browser', 'source=test&type_id=3', '/source-browser'],
+      ['/source-browser', 'group=adult', '/source-browser?group=adult'],
+      ['/douban', 'type=tv', '/douban?type=tv'],
+      ['/douban', 'type=short-drama', '/douban?type=short-drama'],
+      ['/douban', 'type=tv', '/douban?type=tv'],
+    ]) {
+      mockPathname = path;
+      mockQuery = query;
+      rerender(<PageLayout initialLoggedIn>{href}</PageLayout>);
+      expect(screen.getByRole('main')).toHaveTextContent(href);
+      expect(navigation()).toHaveLength(original.length);
+      navigation().forEach((node, i) => expect(node).toBe(original[i]));
+      expect(
+        container.querySelector('aside a[data-active="true"]'),
+      ).toHaveAttribute('href', href);
+    }
   });
 });

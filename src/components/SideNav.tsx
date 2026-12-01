@@ -1,39 +1,21 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
 
-import { isPlayPagePath, saveProgressAndNavigate } from '@/lib/play-navigation';
-import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
+import type { NavMenuItem } from '@/hooks/useNavMenus';
 
 import Logo from './Logo';
 
 interface SideNavProps {
-  activePath?: string;
+  activePath: string;
+  menuItems: NavMenuItem[];
 }
 
 /**
  * 爱奇艺式左侧固定导航栏（桌面端 md+ 展示，移动端由底部导航承接）：
  * 顶部 Logo，菜单按「全局入口 / 内容频道」分组，激活项绿色文字 + 左侧绿色指示条。
  */
-const SideNav = ({ activePath = '/' }: SideNavProps) => {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const menuItems = useNavMenuItems();
-
-  const [active, setActive] = useState(activePath);
-
-  useEffect(() => {
-    // 优先使用传入的 activePath，否则使用当前完整路径（含 query）
-    if (activePath) {
-      setActive(activePath);
-      return;
-    }
-    const queryString = searchParams.toString();
-    setActive(queryString ? `${pathname}?${queryString}` : pathname);
-  }, [activePath, pathname, searchParams]);
-
+const SideNav = ({ activePath, menuItems }: SideNavProps) => {
   const primaryItems = menuItems.filter(
     (item) =>
       item.group === 'primary' &&
@@ -43,7 +25,7 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
   const channelItems = menuItems.filter((item) => item.group === 'channel');
 
   const renderItem = (item: (typeof menuItems)[number]) => {
-    const isActive = isNavActive(active, item.href);
+    const isActive = activePath === item.href;
     const Icon = item.icon;
 
     return (
@@ -51,18 +33,6 @@ const SideNav = ({ activePath = '/' }: SideNavProps) => {
         key={item.label}
         href={item.href}
         data-active={isActive}
-        onClick={(e) => {
-          if (isPlayPagePath()) {
-            e.preventDefault();
-            e.stopPropagation();
-            saveProgressAndNavigate(item.href);
-            return;
-          }
-          if (item.onClick) {
-            e.preventDefault();
-            item.onClick();
-          }
-        }}
         className='group relative flex h-11 items-center gap-2.5 rounded-lg px-2 text-base transition-all duration-200 text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#1f1f1f] dark:hover:text-[#f5f7fc] dark:data-[active=true]:text-[#57e07a]'
       >
         {/* 爱奇艺式激活态：无背景块、无指示条，仅绿色文字 + 字号放大加粗 */}

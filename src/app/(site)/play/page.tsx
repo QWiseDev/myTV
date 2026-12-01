@@ -7,7 +7,7 @@ import {
   shouldRedirectGuestToLogin,
 } from '@/lib/guest-access.server';
 
-import PlayPage from './PlayPageClient';
+import PlayPage from '@/app/play/PlayPageClient';
 
 /**
  * 播放页标签页标题（爱奇艺式）：跟随 URL 中的剧名。

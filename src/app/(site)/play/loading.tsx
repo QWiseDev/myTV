@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 
 import LoadingScreen from '@/components/play/LoadingScreen';
 
-import { preloadPlayerModules } from './utils/artplayerLoader';
+import { preloadPlayerModules } from '@/app/play/utils/artplayerLoader';
 
 export default function PlayLoading() {
   useEffect(() => {

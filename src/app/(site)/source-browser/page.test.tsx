@@ -13,13 +13,6 @@ jest.mock('next/navigation', () => ({
   usePathname: () => '/source-browser',
 }));
 
-jest.mock('@/components/PageLayout', () => ({
-  __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid='page-layout'>{children}</div>
-  ),
-}));
-
 jest.mock('@/hooks/useSourceBrowserAnalytics', () => ({
   useSourceBrowserAnalytics: () => ({
     handleSourceListLoad: jest.fn(),

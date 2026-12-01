@@ -30,8 +30,6 @@ import { createPortal } from 'react-dom';
 
 import { AdminConfig, AdminConfigResult } from '@/lib/admin.types';
 
-import PageLayout from '@/components/PageLayout';
-
 import {
   AlertModal,
   buttonStyles,
@@ -274,25 +272,23 @@ function AdminPageClient() {
 
   if (loading) {
     return (
-      <PageLayout activePath='/admin'>
-        <div className='px-2 sm:px-10 py-4 sm:py-8'>
-          <div className='max-w-[95%] mx-auto'>
-            <h1 className='text-2xl font-bold text-gray-900 dark:text-gray-100 mb-8'>
-              管理员设置
-            </h1>
-            <div className='space-y-6'>
-              {Array.from({ length: 3 }).map((_, index) => (
-                <div
-                  key={index}
-                  className='relative h-24 bg-gradient-to-r from-gray-100 via-gray-200 to-gray-100 dark:from-gray-800 dark:via-gray-700 dark:to-gray-800 rounded-xl overflow-hidden'
-                >
-                  <div className='absolute inset-0 -translate-x-full animate-[shimmer_2s_infinite] bg-gradient-to-r from-transparent via-white/20 to-transparent'></div>
-                </div>
-              ))}
-            </div>
+      <div className='px-2 sm:px-10 py-4 sm:py-8'>
+        <div className='max-w-[95%] mx-auto'>
+          <h1 className='text-2xl font-bold text-gray-900 dark:text-gray-100 mb-8'>
+            管理员设置
+          </h1>
+          <div className='space-y-6'>
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div
+                key={index}
+                className='relative h-24 bg-gradient-to-r from-gray-100 via-gray-200 to-gray-100 dark:from-gray-800 dark:via-gray-700 dark:to-gray-800 rounded-xl overflow-hidden'
+              >
+                <div className='absolute inset-0 -translate-x-full animate-[shimmer_2s_infinite] bg-gradient-to-r from-transparent via-white/20 to-transparent'></div>
+              </div>
+            ))}
           </div>
         </div>
-      </PageLayout>
+      </div>
     );
   }
 
@@ -302,7 +298,7 @@ function AdminPageClient() {
   }
 
   return (
-    <PageLayout activePath='/admin'>
+    <>
       <div className='px-2 sm:px-10 py-4 sm:py-8'>
         <div className='max-w-[95%] mx-auto'>
           {/* 标题 + 重置配置按钮 */}
@@ -706,7 +702,7 @@ function AdminPageClient() {
           </div>,
           document.body,
         )}
-    </PageLayout>
+    </>
   );
 }
 

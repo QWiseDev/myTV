@@ -79,7 +79,7 @@ describe('Header AI assistant entry', () => {
 
     render(
       <SiteProvider siteName='测试站'>
-        <Header activePath='/' initialLoggedIn />
+        <Header activePath='/' menuItems={[]} />
       </SiteProvider>,
     );
 
@@ -109,7 +109,7 @@ describe('Header AI assistant entry', () => {
 
     render(
       <SiteProvider siteName='测试站'>
-        <Header activePath='/play' theater initialLoggedIn />
+        <Header activePath='/play' theater menuItems={[]} />
       </SiteProvider>,
     );
 
@@ -130,7 +130,7 @@ describe('Header AI assistant entry', () => {
 
     render(
       <SiteProvider siteName='测试站'>
-        <Header activePath='/' guest />
+        <Header activePath='/' guest menuItems={[]} />
       </SiteProvider>,
     );
 

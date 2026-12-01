@@ -395,7 +395,7 @@ export function usePlayProgress({
       }
     };
 
-    // 顶栏/侧栏/底栏/Logo 调用 saveProgressAndNavigate 时同步派发该事件，立即发送信标避免进度丢失
+    // 顶栏/侧栏/底栏/Logo 调用 saveProgressBeforeNavigation 时同步派发该事件，立即发送信标避免进度丢失
     const handleSavePlayProgressEvent = () => {
       saveOnPageExit();
     };

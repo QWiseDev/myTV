@@ -30,7 +30,6 @@ import HeroCarousel, {
   type HeroContinueItem,
   type HeroRecommendedItem,
 } from '@/components/HeroCarousel';
-import PageLayout from '@/components/PageLayout';
 
 /**
  * 竖版海报卡：聚合分类行共用。点击后先跨访客源搜索可用源再进 /play，
@@ -204,7 +203,7 @@ function RowSkeleton() {
  * 访客版首页（爱奇艺式多源聚合分区）：未登录用户可见，展示访客源集合
  * 聚合去重后的各分类最新内容；搜索走顶部搜索框进 /search（服务端已限访客源）。
  * 点击条目不固定来源：先跨访客源精确搜索可用源再进 /play，「更多」跳片源库。
- * 登录后由 src/app/page.tsx 切换回常规首页。
+ * 登录后由 首页路由 切换回常规首页。
  */
 export default function GuestHome({
   initialData,
@@ -401,50 +400,48 @@ export default function GuestHome({
   }, [rows, primarySourceKey, brokenPosterIds, heroContinueItems, goPlay]);
 
   return (
-    <PageLayout activePath='/' guest>
-      <div className='overflow-visible pb-10'>
-        {/* 爱奇艺式首屏大轮播：替换原空置「精选推荐」，继续播放取本地缓存，其余帧位由访客源精选补齐 */}
-        <HeroCarousel
-          continueItems={heroContinueItems}
-          recommendedItems={heroRecommendedItems}
-          loading={fetchingRows && rows.length === 0 && !rowsFetchFailed}
-          deferEnrich={!guestRecordsHydrated}
-          enableTrailer={false}
-        />
+    <div className='overflow-visible pb-10'>
+      {/* 爱奇艺式首屏大轮播：替换原空置「精选推荐」，继续播放取本地缓存，其余帧位由访客源精选补齐 */}
+      <HeroCarousel
+        continueItems={heroContinueItems}
+        recommendedItems={heroRecommendedItems}
+        loading={fetchingRows && rows.length === 0 && !rowsFetchFailed}
+        deferEnrich={!guestRecordsHydrated}
+        enableTrailer={false}
+      />
 
-        {rows.length === 0 ? (
-          fetchingRows && !rowsFetchFailed ? (
-            /* 聚合行补拉中：骨架占位 */
-            <div className='space-y-6 pt-4'>
-              <RowSkeleton />
-              <RowSkeleton />
-            </div>
-          ) : (
-            /* 聚合缓存未就绪（cron 未跑/聚合失败） */
-            <div className='py-12 text-center'>
-              <div className='mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#e5e8ee] dark:bg-[#292c33]'>
-                <Tv className='h-7 w-7 text-[#868c96]' />
-              </div>
-              <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
-                内容准备中，请稍后刷新重试
-              </p>
-            </div>
-          )
+      {rows.length === 0 ? (
+        fetchingRows && !rowsFetchFailed ? (
+          /* 聚合行补拉中：骨架占位 */
+          <div className='space-y-6 pt-4'>
+            <RowSkeleton />
+            <RowSkeleton />
+          </div>
         ) : (
-          /* 爱奇艺式多源聚合分区行 */
-          rows.map((row) => (
-            <CategoryRowItems
-              key={row.typeName}
-              sourceKey={primarySourceKey}
-              row={row}
-              pendingPlayKey={pendingPlayKey}
-              brokenPosterIds={brokenPosterIds}
-              onBrokenPoster={onBrokenPoster}
-              onPlay={goPlay}
-            />
-          ))
-        )}
-      </div>
-    </PageLayout>
+          /* 聚合缓存未就绪（cron 未跑/聚合失败） */
+          <div className='py-12 text-center'>
+            <div className='mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-[#e5e8ee] dark:bg-[#292c33]'>
+              <Tv className='h-7 w-7 text-[#868c96]' />
+            </div>
+            <p className='text-sm text-[#5c626c] dark:text-[#9aa0ab]'>
+              内容准备中，请稍后刷新重试
+            </p>
+          </div>
+        )
+      ) : (
+        /* 爱奇艺式多源聚合分区行 */
+        rows.map((row) => (
+          <CategoryRowItems
+            key={row.typeName}
+            sourceKey={primarySourceKey}
+            row={row}
+            pendingPlayKey={pendingPlayKey}
+            brokenPosterIds={brokenPosterIds}
+            onBrokenPoster={onBrokenPoster}
+            onPlay={goPlay}
+          />
+        ))
+      )}
+    </div>
   );
 }

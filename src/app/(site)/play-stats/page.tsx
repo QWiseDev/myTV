@@ -18,8 +18,6 @@ import {
 } from '@/lib/watching-updates';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
 
-import PageLayout from '@/components/PageLayout';
-
 import { PlayStatsResult } from '@/app/api/admin/play-stats/route';
 
 const SectionSkeleton = () => (
@@ -299,107 +297,97 @@ const PlayStatsPage = () => {
 
   if (!authInfo) {
     return (
-      <PageLayout activePath='/play-stats'>
-        <div className='text-center py-12'>
-          <div className='inline-flex items-center space-x-2 text-gray-600 dark:text-gray-400'>
-            <svg
-              className='w-6 h-6 animate-spin'
-              fill='none'
-              stroke='currentColor'
-              viewBox='0 0 24 24'
-            >
-              <path
-                strokeLinecap='round'
-                strokeLinejoin='round'
-                strokeWidth='2'
-                d='M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15'
-              />
-            </svg>
-            <span>检查权限中...</span>
-          </div>
+      <div className='text-center py-12'>
+        <div className='inline-flex items-center space-x-2 text-gray-600 dark:text-gray-400'>
+          <svg
+            className='w-6 h-6 animate-spin'
+            fill='none'
+            stroke='currentColor'
+            viewBox='0 0 24 24'
+          >
+            <path
+              strokeLinecap='round'
+              strokeLinejoin='round'
+              strokeWidth='2'
+              d='M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15'
+            />
+          </svg>
+          <span>检查权限中...</span>
         </div>
-      </PageLayout>
+      </div>
     );
   }
 
   if (loading) {
     return (
-      <PageLayout activePath='/play-stats'>
-        <div className='text-center py-12'>
-          <div className='inline-flex items-center space-x-2 text-gray-600 dark:text-gray-400'>
-            <svg
-              className='w-6 h-6 animate-spin'
-              fill='none'
-              stroke='currentColor'
-              viewBox='0 0 24 24'
-            >
-              <path
-                strokeLinecap='round'
-                strokeLinejoin='round'
-                strokeWidth='2'
-                d='M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15'
-              />
-            </svg>
-            <span>正在加载{isAdmin ? '播放统计' : '个人统计'}...</span>
-          </div>
+      <div className='text-center py-12'>
+        <div className='inline-flex items-center space-x-2 text-gray-600 dark:text-gray-400'>
+          <svg
+            className='w-6 h-6 animate-spin'
+            fill='none'
+            stroke='currentColor'
+            viewBox='0 0 24 24'
+          >
+            <path
+              strokeLinecap='round'
+              strokeLinejoin='round'
+              strokeWidth='2'
+              d='M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15'
+            />
+          </svg>
+          <span>正在加载{isAdmin ? '播放统计' : '个人统计'}...</span>
         </div>
-      </PageLayout>
+      </div>
     );
   }
 
   if (isAdmin && statsData && userStats) {
     return (
-      <PageLayout activePath='/play-stats'>
-        <AdminStatsPanel
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onRefresh={handleRefreshClick}
-          loading={loading}
-          error={error}
-          statsData={statsData}
-          userStats={userStats}
-          watchingUpdates={watchingUpdates}
-          expandedUsers={expandedUsers}
-          toggleUserExpanded={toggleUserExpanded}
-          handlePlayRecord={handlePlayRecord}
-          upcomingReleases={upcomingReleases}
-          upcomingLoading={upcomingLoading}
-          upcomingInitialized={upcomingInitialized}
-          onNavigateReleaseCalendar={navigateToReleaseCalendar}
-          showBackToTop={showBackToTop}
-          scrollToTop={scrollToTop}
-        />
-      </PageLayout>
+      <AdminStatsPanel
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onRefresh={handleRefreshClick}
+        loading={loading}
+        error={error}
+        statsData={statsData}
+        userStats={userStats}
+        watchingUpdates={watchingUpdates}
+        expandedUsers={expandedUsers}
+        toggleUserExpanded={toggleUserExpanded}
+        handlePlayRecord={handlePlayRecord}
+        upcomingReleases={upcomingReleases}
+        upcomingLoading={upcomingLoading}
+        upcomingInitialized={upcomingInitialized}
+        onNavigateReleaseCalendar={navigateToReleaseCalendar}
+        showBackToTop={showBackToTop}
+        scrollToTop={scrollToTop}
+      />
     );
   }
 
   if (!isAdmin && userStats) {
     return (
-      <PageLayout activePath='/play-stats'>
-        <PersonalStatsPanel
-          userStats={userStats}
-          loading={loading}
-          error={error}
-          onRefresh={handleRefreshClick}
-          watchingUpdates={watchingUpdates}
-          upcomingReleases={upcomingReleases}
-          upcomingLoading={upcomingLoading}
-          upcomingInitialized={upcomingInitialized}
-          onNavigateReleaseCalendar={navigateToReleaseCalendar}
-          handlePlayRecord={handlePlayRecord}
-          showBackToTop={showBackToTop}
-          scrollToTop={scrollToTop}
-        />
-      </PageLayout>
+      <PersonalStatsPanel
+        userStats={userStats}
+        loading={loading}
+        error={error}
+        onRefresh={handleRefreshClick}
+        watchingUpdates={watchingUpdates}
+        upcomingReleases={upcomingReleases}
+        upcomingLoading={upcomingLoading}
+        upcomingInitialized={upcomingInitialized}
+        onNavigateReleaseCalendar={navigateToReleaseCalendar}
+        handlePlayRecord={handlePlayRecord}
+        showBackToTop={showBackToTop}
+        scrollToTop={scrollToTop}
+      />
     );
   }
 
   return (
-    <PageLayout activePath='/play-stats'>
-      <div className='text-center py-12 text-gray-600 dark:text-gray-400'>
-        暂无可显示的数据
-      </div>
-    </PageLayout>
+    <div className='text-center py-12 text-gray-600 dark:text-gray-400'>
+      暂无可显示的数据
+    </div>
   );
 };
 

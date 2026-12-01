@@ -23,7 +23,6 @@ import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { usePlayPageAnalytics } from '@/hooks/usePlayPageAnalytics';
 import { useSyncedRef } from '@/hooks/useSyncedRef';
 
-import PageLayout from '@/components/PageLayout';
 import BackToTopButton from '@/components/play/BackToTopButton';
 import ErrorScreen from '@/components/play/ErrorScreen';
 import LoadingScreen from '@/components/play/LoadingScreen';
@@ -937,122 +936,113 @@ function PlayPageClient() {
     };
   }, [cleanupPlayer, releaseWakeLock]);
 
-  return (
-    <PageLayout activePath='/play' fullWidth theater guest={!isLoggedIn}>
-      {loading ? (
-        <LoadingScreen
-          withLayout={false}
-          loadingStage={loadingStage}
-          loadingMessage={loadingMessage}
-          speedTestProgress={speedTestProgress}
-          videoTitle={videoTitle || searchTitle}
-          videoYear={videoYear}
-        />
-      ) : error ? (
-        <ErrorScreen withLayout={false} error={error} />
-      ) : (
-        <>
-          {/* 剧场模式：md 及以上锁视口不滚动，播放器+右侧信息框一屏放下 */}
-          <div className='px-0 md:h-full'>
-            {/* 剧场模式：全宽铺满，与爱奇艺一致（零内边距，播放器贴住顶栏与视口底边） */}
-            <div className='mx-auto flex max-w-full flex-col md:h-full'>
-              <PlayerAndEpisodeSection
-                playerRef={artRef}
-                onOpenInfoOverlay={() => setHasOpenedInfoOverlay(true)}
-                playerProps={{
-                  isVideoLoading,
-                  videoLoadingStage,
-                  playerInstanceId,
-                  currentSource,
-                  currentId,
-                  detailTitle: detail?.title,
-                  episodeName: detail?.episodes_titles?.[currentEpisodeIndex],
-                  episodeIndex: currentEpisodeIndex,
-                  artPlayerRef,
-                  duration: videoDuration,
-                  isSkipSettingOpen,
-                  onSkipSettingChange: setIsSkipSettingOpen,
-                  onNextEpisode: handleNextEpisode,
-                  canConfigureSkip: isLoggedIn,
-                }}
-                episodePanelProps={{
-                  detail,
-                  currentEpisodeIndex,
-                  totalEpisodes,
-                  onEpisodeChange: handleEpisodeChange,
-                  onSourceChange: handleSourceChange,
-                  currentSource,
-                  currentId,
-                  videoTitle: searchTitle || videoTitle,
-                  availableSources,
-                  onLoadSources: loadAvailableSources,
-                  sourceSearchLoading,
-                  sourceSearchError,
-                  switchingSourceKey,
-                  isSourceSwitching:
-                    isVideoLoading && videoLoadingStage === 'sourceChanging',
-                  // 换源对访客开放：候选源范围由 /api/search 服务端限定为访客源集合
-                  disableSourceSwitch: false,
-                }}
-                infoProps={{
-                  detail,
-                  videoTitle,
-                  videoYear,
-                  bangumiDetails,
-                  movieDetails,
-                  loadingBangumiDetails,
-                  loadingMovieDetails,
-                  favorited,
-                  onToggleFavorite: handleFavoriteWithAnalytics,
-                  netdiskResults,
-                  netdiskLoading,
-                  netdiskError,
-                  netdiskTotal,
-                  onNetDiskSearch: handleNetDiskSearch,
-                  videoDoubanId: videoDoubanId || 0,
-                }}
-                danmakuProps={{
-                  mediaKey: danmakuMediaKey(
-                    videoTitle,
-                    videoYear,
-                    videoDoubanId,
-                  ),
-                  title: videoTitle,
-                  episodeIndex: currentEpisodeIndex,
-                  enabled: externalDanmuEnabled,
-                  onToggle: handleDanmuOperationOptimized,
-                  onResetDisplaySettings: resetDanmakuSettings,
-                  canUseSharedCache: isLoggedIn,
-                }}
-                aiAssistantProps={{
-                  enabled: isLoggedIn && aiAssistantEnabled,
-                  contextSource: {
-                    videoTitle,
-                    videoYear,
-                    videoDoubanId,
-                    currentSource,
-                    currentId,
-                    currentEpisodeIndex,
-                    totalEpisodes,
-                    videoDuration,
-                    detail,
-                    movieDetails,
-                    bangumiDetails,
-                    availableSources,
-                    favorited,
-                    playRecords,
-                    artPlayerRef,
-                  },
-                }}
-              />
-            </div>
-          </div>
+  return loading ? (
+    <LoadingScreen
+      loadingStage={loadingStage}
+      loadingMessage={loadingMessage}
+      speedTestProgress={speedTestProgress}
+      videoTitle={videoTitle || searchTitle}
+      videoYear={videoYear}
+    />
+  ) : error ? (
+    <ErrorScreen error={error} />
+  ) : (
+    <>
+      {/* 剧场模式：md 及以上锁视口不滚动，播放器+右侧信息框一屏放下 */}
+      <div className='px-0 md:h-full'>
+        {/* 剧场模式：全宽铺满，与爱奇艺一致（零内边距，播放器贴住顶栏与视口底边） */}
+        <div className='mx-auto flex max-w-full flex-col md:h-full'>
+          <PlayerAndEpisodeSection
+            playerRef={artRef}
+            onOpenInfoOverlay={() => setHasOpenedInfoOverlay(true)}
+            playerProps={{
+              isVideoLoading,
+              videoLoadingStage,
+              playerInstanceId,
+              currentSource,
+              currentId,
+              detailTitle: detail?.title,
+              episodeName: detail?.episodes_titles?.[currentEpisodeIndex],
+              episodeIndex: currentEpisodeIndex,
+              artPlayerRef,
+              duration: videoDuration,
+              isSkipSettingOpen,
+              onSkipSettingChange: setIsSkipSettingOpen,
+              onNextEpisode: handleNextEpisode,
+              canConfigureSkip: isLoggedIn,
+            }}
+            episodePanelProps={{
+              detail,
+              currentEpisodeIndex,
+              totalEpisodes,
+              onEpisodeChange: handleEpisodeChange,
+              onSourceChange: handleSourceChange,
+              currentSource,
+              currentId,
+              videoTitle: searchTitle || videoTitle,
+              availableSources,
+              onLoadSources: loadAvailableSources,
+              sourceSearchLoading,
+              sourceSearchError,
+              switchingSourceKey,
+              isSourceSwitching:
+                isVideoLoading && videoLoadingStage === 'sourceChanging',
+              // 换源对访客开放：候选源范围由 /api/search 服务端限定为访客源集合
+              disableSourceSwitch: false,
+            }}
+            infoProps={{
+              detail,
+              videoTitle,
+              videoYear,
+              bangumiDetails,
+              movieDetails,
+              loadingBangumiDetails,
+              loadingMovieDetails,
+              favorited,
+              onToggleFavorite: handleFavoriteWithAnalytics,
+              netdiskResults,
+              netdiskLoading,
+              netdiskError,
+              netdiskTotal,
+              onNetDiskSearch: handleNetDiskSearch,
+              videoDoubanId: videoDoubanId || 0,
+            }}
+            danmakuProps={{
+              mediaKey: danmakuMediaKey(videoTitle, videoYear, videoDoubanId),
+              title: videoTitle,
+              episodeIndex: currentEpisodeIndex,
+              enabled: externalDanmuEnabled,
+              onToggle: handleDanmuOperationOptimized,
+              onResetDisplaySettings: resetDanmakuSettings,
+              canUseSharedCache: isLoggedIn,
+            }}
+            aiAssistantProps={{
+              enabled: isLoggedIn && aiAssistantEnabled,
+              contextSource: {
+                videoTitle,
+                videoYear,
+                videoDoubanId,
+                currentSource,
+                currentId,
+                currentEpisodeIndex,
+                totalEpisodes,
+                videoDuration,
+                detail,
+                movieDetails,
+                bangumiDetails,
+                availableSources,
+                favorited,
+                playRecords,
+                artPlayerRef,
+              },
+            }}
+          />
+        </div>
+      </div>
 
-          {/* 返回顶部悬浮按钮 */}
-          <BackToTopButton show={showBackToTop} onClick={scrollToTop} />
-        </>
-      )}
-    </PageLayout>
+      {/* 返回顶部悬浮按钮 */}
+      <BackToTopButton show={showBackToTop} onClick={scrollToTop} />
+    </>
   );
 }
 

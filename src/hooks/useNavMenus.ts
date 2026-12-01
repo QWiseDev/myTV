@@ -1,10 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { Citrus, Search, Star } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { Citrus, Clapperboard, Search, Star } from 'lucide-react';
 import { useEffect, useState } from 'react';
-
-import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
 import {
   IqiyiAnimeIcon,
@@ -26,7 +23,6 @@ export interface NavMenuItem {
   group: 'primary' | 'channel';
   /** 爱奇艺官方图标：激活态自动切换为官方绿渐变样式 */
   iqiyi?: boolean;
-  onClick?: () => void;
 }
 
 const CONTENT_MENU_ITEMS: Array<{
@@ -52,6 +48,11 @@ const CONTENT_MENU_ITEMS: Array<{
     label: '剧集',
     href: '/douban?type=tv',
     iqiyi: true,
+  },
+  {
+    icon: Clapperboard,
+    label: '短剧',
+    href: '/douban?type=short-drama',
   },
   {
     icon: IqiyiVideoIcon,
@@ -83,9 +84,7 @@ const CONTENT_MENU_ITEMS: Array<{
  * 全站共享的导航菜单数据：侧边栏、顶栏移动端下拉、底部导航共用，
  * 运行时配置的自定义分类挂载后追加到频道组末尾。
  */
-export function useNavMenuItems(): NavMenuItem[] {
-  const router = useRouter();
-  const isLoggedIn = useIsLoggedIn();
+export function useNavMenuItems(isLoggedIn: boolean): NavMenuItem[] {
   const [hasCustomCategories, setHasCustomCategories] = useState(false);
 
   useEffect(() => {
@@ -115,7 +114,6 @@ export function useNavMenuItems(): NavMenuItem[] {
       label: '搜索',
       href: '/search',
       group: 'primary',
-      onClick: () => router.push('/search'),
     },
     ...CONTENT_MENU_ITEMS.map((item) => ({
       ...item,
@@ -143,19 +141,4 @@ export function useNavMenuItems(): NavMenuItem[] {
   }
 
   return items;
-}
-
-/** 按当前完整路径（含 query）判断菜单项是否激活 */
-export function isNavActive(currentPath: string, href: string): boolean {
-  const typeMatch = href.match(/type=([^&]+)/)?.[1];
-
-  const decodedCurrent = decodeURIComponent(currentPath);
-  const decodedHref = decodeURIComponent(href);
-
-  return (
-    decodedCurrent === decodedHref ||
-    (decodedCurrent.startsWith('/douban') &&
-      decodedCurrent.includes(`type=${typeMatch}`)) ||
-    (href === '/shortvideo' && decodedCurrent.startsWith('/shortvideo'))
-  );
 }
