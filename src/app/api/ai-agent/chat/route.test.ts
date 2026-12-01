@@ -7,9 +7,14 @@ import { getConfig } from '@/lib/config';
 import { POST } from './route';
 
 jest.mock('@/lib/auth', () => ({ requireUser: jest.fn() }));
-jest.mock('@/lib/config', () => ({ getConfig: jest.fn() }));
+jest.mock('@/lib/config', () => ({
+  getConfig: jest.fn(),
+  hasSpecialFeaturePermission: async () => true,
+}));
 jest.mock('@/lib/user-access', () => ({
-  ensureUserAccessOrResponse: async () => ({}),
+  ensureUserAccessOrResponse: async () => ({
+    resolved: { config: await getConfig() },
+  }),
 }));
 
 const question = { role: 'user', content: '推荐电影' };
@@ -182,4 +187,37 @@ it('aborts a JSON response whose headers arrive but whose body stalls', async ()
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('keeps playback spoiler instructions in a tool-free summary', async () => {
+  await post({
+    messages: [question],
+    tools: [],
+    contextHint: { page: '播放页 (/play)', videoTitle: '三体' },
+  });
+  const body = JSON.parse(String(jest.mocked(fetch).mock.calls[0][1]?.body));
+  expect(body.messages[0].content).toContain('严守防剧透底线');
+  expect(body.tools).toBeUndefined();
+});
+
+it('ends a partial answer with an error when the upstream emits an SSE error', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  jest
+    .mocked(fetch)
+    .mockResolvedValueOnce(
+      new Response(
+        [
+          'data: {"choices":[{"delta":{"content":"这部剧的主角是"}}]}',
+          'data: {"error":{"message":"upstream error"}}',
+          'data: [DONE]',
+        ].join('\n\n'),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+  const events = (await (await post({ messages: [question] })).text())
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(events.map((event) => event.type)).toEqual(['delta', 'error']);
+  expect(events.at(-1).error).toContain('重试');
 });

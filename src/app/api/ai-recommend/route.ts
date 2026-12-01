@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { requireAiUser } from '@/lib/ai-agent/access.server';
 import {
   aiCacheDigest,
   MAX_MESSAGES,
   modelParameters,
   readAiRequest,
 } from '@/lib/ai-agent/request.server';
-import { requireUser } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
 import { toDateKey } from '@/lib/date-utils';
 import { db } from '@/lib/db';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -26,22 +24,13 @@ interface ChatRequest {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
-    const authInfo = auth.authInfo;
+    const access = await requireAiUser(request);
+    if (access instanceof Response) return access;
 
-    const guardResult = await ensureUserAccessOrResponse(
-      authInfo.username,
-      authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    const username = authInfo.username;
+    const { username } = access;
 
     // 获取配置检查AI功能是否启用
-    const adminConfig = await getConfig();
+    const adminConfig = access.config;
     const aiConfig = adminConfig.AIRecommendConfig;
 
     if (!aiConfig?.enabled) {
@@ -509,19 +498,10 @@ ${
 // 获取AI推荐历史
 export async function GET(request: NextRequest) {
   try {
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
-    const authInfo = auth.authInfo;
+    const access = await requireAiUser(request);
+    if (access instanceof Response) return access;
 
-    const guardResult = await ensureUserAccessOrResponse(
-      authInfo.username,
-      authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    const username = authInfo.username;
+    const { username } = access;
     const historyKey = `ai-recommend-history-${username}`;
     const history = (await db.getCache(historyKey)) || [];
 

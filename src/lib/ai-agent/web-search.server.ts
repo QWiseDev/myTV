@@ -12,6 +12,7 @@ const MAX_RESULTS_DEFAULT = 6;
 const MAX_RESULTS_LIMIT = 8;
 const FETCH_TIMEOUT_MS = 8000;
 const FALLBACK_TIMEOUT_MS = 4000;
+const SEARCH_TIMEOUT_MS = 12000;
 const CACHE_TTL_SECONDS = 600;
 
 const BROWSER_USER_AGENT =
@@ -123,36 +124,25 @@ export function parseDuckDuckGoHtml(
   return deduplicateResults(results, limit);
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit & { allowPrivateNetwork?: boolean } = {},
-): Promise<Response> {
-  return safeFetch(url, {
-    ...init,
-    signal: init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-}
-
 async function searchViaBocha(
   query: string,
   limit: number,
   apiKey: string,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
-  const response = await fetchWithTimeout(
-    'https://api.bochaai.com/v1/web-search',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        query,
-        count: limit,
-        summary: true,
-      }),
+  const response = await safeFetch('https://api.bochaai.com/v1/web-search', {
+    signal,
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
     },
-  );
+    body: JSON.stringify({
+      query,
+      count: limit,
+      summary: true,
+    }),
+  });
   if (!response.ok) return [];
   const data = (await response.json()) as {
     data?: {
@@ -181,8 +171,10 @@ async function searchViaTavily(
   query: string,
   limit: number,
   apiKey: string,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
-  const response = await fetchWithTimeout('https://api.tavily.com/search', {
+  const response = await safeFetch('https://api.tavily.com/search', {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -211,8 +203,10 @@ async function searchViaSerper(
   query: string,
   limit: number,
   apiKey: string,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
-  const response = await fetchWithTimeout('https://google.serper.dev/search', {
+  const response = await safeFetch('https://google.serper.dev/search', {
+    signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -239,6 +233,7 @@ async function searchViaSearXNG(
   query: string,
   limit: number,
   baseUrl: string,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
   const endpoint = new URL(baseUrl.trim());
   endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, '')}/search`;
@@ -246,7 +241,8 @@ async function searchViaSearXNG(
   endpoint.searchParams.set('format', 'json');
   endpoint.searchParams.set('language', 'zh-CN');
 
-  const response = await fetchWithTimeout(endpoint.toString(), {
+  const response = await safeFetch(endpoint.toString(), {
+    signal,
     allowPrivateNetwork: true,
     headers: {
       Accept: 'application/json',
@@ -271,10 +267,11 @@ async function searchViaSearXNG(
 async function searchViaBing(
   query: string,
   limit: number,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
   const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-CN&cc=CN`;
-  const response = await fetchWithTimeout(url, {
-    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
+  const response = await safeFetch(url, {
+    signal,
     headers: {
       'User-Agent': BROWSER_USER_AGENT,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -289,10 +286,11 @@ async function searchViaBing(
 async function searchViaDuckDuckGo(
   query: string,
   limit: number,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const response = await fetchWithTimeout(url, {
-    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
+  const response = await safeFetch(url, {
+    signal,
     headers: {
       'User-Agent': BROWSER_USER_AGENT,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -345,13 +343,14 @@ export function parseBaiduBaikeCard(
 
 async function searchViaBaiduBaike(
   query: string,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
   const entityKey = query.trim();
   if (/\s/.test(entityKey) || entityKey.length > 40) return [];
 
   const url = `https://baike.baidu.com/api/openapi/BaikeLemmaCardApi?scope=103&format=json&appid=379020&bk_key=${encodeURIComponent(entityKey)}&bk_length=600`;
-  const response = await fetchWithTimeout(url, {
-    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
+  const response = await safeFetch(url, {
+    signal,
     headers: {
       'User-Agent': BROWSER_USER_AGENT,
       Accept: 'application/json',
@@ -367,12 +366,13 @@ async function searchViaBaiduBaike(
 async function searchViaWikipedia(
   query: string,
   limit: number,
+  signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
   const url = `https://zh.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
     query,
   )}&format=json&utf8=1&srlimit=${limit}`;
-  const response = await fetchWithTimeout(url, {
-    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
+  const response = await safeFetch(url, {
+    signal,
     headers: {
       'User-Agent': 'KlmTV-AI-Agent/1.0 (https://github.com)',
       Accept: 'application/json',
@@ -410,6 +410,7 @@ async function searchViaWikipedia(
 export async function performWebSearch(
   rawQuery: string,
   rawLimit = MAX_RESULTS_DEFAULT,
+  signal?: AbortSignal,
 ): Promise<WebSearchResponse> {
   const query = rawQuery.trim().slice(0, 160);
   const limit = Math.min(
@@ -421,10 +422,18 @@ export async function performWebSearch(
     return { query: '', engine: 'none', results: [], error: '搜索关键词为空' };
   }
 
+  const deadline = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+  const searchSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  searchSignal.throwIfAborted();
   const cacheKey = `ai-agent-web-search-${aiCacheDigest(`${query.toLowerCase()}::${limit}`)}`;
   try {
     const cached = (await db.getCache(cacheKey)) as WebSearchResponse | null;
-    if (cached && Array.isArray(cached.results) && cached.results.length > 0) {
+    if (
+      !searchSignal.aborted &&
+      cached &&
+      Array.isArray(cached.results) &&
+      cached.results.length > 0
+    ) {
       return { ...cached, cached: true };
     }
   } catch {
@@ -433,48 +442,65 @@ export async function performWebSearch(
 
   const providers: Array<{
     name: string;
-    run: () => Promise<WebSearchResultItem[]>;
+    timeoutMs?: number;
+    run: (signal: AbortSignal) => Promise<WebSearchResultItem[]>;
   }> = [];
 
   if (process.env.BOCHA_API_KEY?.trim()) {
     const key = process.env.BOCHA_API_KEY.trim();
     providers.push({
       name: 'bocha',
-      run: () => searchViaBocha(query, limit, key),
+      timeoutMs: FETCH_TIMEOUT_MS,
+      run: (signal) => searchViaBocha(query, limit, key, signal),
     });
   }
   if (process.env.TAVILY_API_KEY?.trim()) {
     const key = process.env.TAVILY_API_KEY.trim();
     providers.push({
       name: 'tavily',
-      run: () => searchViaTavily(query, limit, key),
+      timeoutMs: FETCH_TIMEOUT_MS,
+      run: (signal) => searchViaTavily(query, limit, key, signal),
     });
   }
   if (process.env.SERPER_API_KEY?.trim()) {
     const key = process.env.SERPER_API_KEY.trim();
     providers.push({
       name: 'serper',
-      run: () => searchViaSerper(query, limit, key),
+      timeoutMs: FETCH_TIMEOUT_MS,
+      run: (signal) => searchViaSerper(query, limit, key, signal),
     });
   }
   if (process.env.SEARXNG_URL?.trim()) {
     const baseUrl = process.env.SEARXNG_URL.trim();
     providers.push({
       name: 'searxng',
-      run: () => searchViaSearXNG(query, limit, baseUrl),
+      timeoutMs: FETCH_TIMEOUT_MS,
+      run: (signal) => searchViaSearXNG(query, limit, baseUrl, signal),
     });
   }
 
   providers.push(
-    { name: 'bing', run: () => searchViaBing(query, limit) },
-    { name: 'duckduckgo', run: () => searchViaDuckDuckGo(query, limit) },
-    { name: 'baike', run: () => searchViaBaiduBaike(query) },
-    { name: 'wikipedia', run: () => searchViaWikipedia(query, limit) },
+    { name: 'bing', run: (signal) => searchViaBing(query, limit, signal) },
+    {
+      name: 'duckduckgo',
+      run: (signal) => searchViaDuckDuckGo(query, limit, signal),
+    },
+    { name: 'baike', run: (signal) => searchViaBaiduBaike(query, signal) },
+    {
+      name: 'wikipedia',
+      run: (signal) => searchViaWikipedia(query, limit, signal),
+    },
   );
 
   for (const provider of providers) {
+    searchSignal.throwIfAborted();
+    const providerSignal = AbortSignal.any([
+      searchSignal,
+      AbortSignal.timeout(provider.timeoutMs ?? FALLBACK_TIMEOUT_MS),
+    ]);
     try {
-      const results = await provider.run();
+      const results = await provider.run(providerSignal);
+      searchSignal.throwIfAborted();
       if (results.length > 0) {
         const payload: WebSearchResponse = {
           query,
@@ -489,6 +515,7 @@ export async function performWebSearch(
         return payload;
       }
     } catch (error) {
+      searchSignal.throwIfAborted();
       console.warn(
         `[ai-agent] web search provider "${provider.name}" failed:`,
         error,

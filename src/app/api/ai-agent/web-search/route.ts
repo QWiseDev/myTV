@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { requireAiUser } from '@/lib/ai-agent/access.server';
 import { performWebSearch } from '@/lib/ai-agent/web-search.server';
-import { requireUser } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -13,18 +11,10 @@ const NO_STORE_HEADERS = {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
+    const access = await requireAiUser(request);
+    if (access instanceof Response) return access;
 
-    const guardResult = await ensureUserAccessOrResponse(
-      auth.authInfo.username,
-      auth.authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    const adminConfig = await getConfig();
+    const adminConfig = access.config;
     if (!adminConfig.AIRecommendConfig?.enabled) {
       return NextResponse.json(
         { error: 'AI 功能未启用' },
@@ -49,9 +39,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await performWebSearch(query, limit);
+    const result = await performWebSearch(query, limit, request.signal);
     return NextResponse.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
+    if (request.signal.aborted) return new NextResponse(null, { status: 499 });
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      return NextResponse.json(
+        { error: '联网搜索超时，请稍后重试' },
+        { status: 504, headers: NO_STORE_HEADERS },
+      );
+    }
     console.error('[ai-agent/web-search] failed:', error);
     return NextResponse.json(
       { error: '联网搜索失败，请稍后重试' },

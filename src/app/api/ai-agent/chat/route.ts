@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { requireAiUser } from '@/lib/ai-agent/access.server';
 import {
   createDsmlStreamFilter,
   extractDsmlToolCalls,
@@ -18,10 +19,7 @@ import type {
   OpenAIToolCall,
   OpenAIToolDefinition,
 } from '@/lib/ai-agent/types';
-import { requireUser } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
 import { toDateKey } from '@/lib/date-utils';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -76,6 +74,7 @@ function sanitizeTools(tools: unknown): OpenAIToolDefinition[] {
 function buildSystemPrompt(
   siteName: string,
   tools: OpenAIToolDefinition[],
+  isPlaybackPage: boolean,
 ): string {
   const currentDate = toDateKey();
   const hasPlaybackTool = tools.some(
@@ -88,6 +87,11 @@ function buildSystemPrompt(
 - 你就像一个手捧焦糖爆米花、随时窝在沙发旁陪用户刷剧的好朋友：轻松活泼、懂剧有梗、真情实感，聊剧情、嗑角色、安利下饭神剧、提醒避雷烂尾都很在行。
 - 语气自然亲切、偶尔带一点俏皮的追剧口吻，但**克制不油腻、不堆砌颜文字、不废话凑字数**；信息呈现依然结构清晰、重点突出、干脆利落。`;
 
+  const spoilerRule =
+    '严守防剧透底线：若用户未要求剧透，介绍剧情时只围绕当前集数及之前内容；若用户明确问后续剧情或结局，则正常回答。';
+  if (!tools.length) {
+    return `${personaIntro}\n请用中文根据已有信息直接作答。${isPlaybackPage ? spoilerRule : ''}`;
+  }
   if (!hasPlaybackTool) {
     return `${personaIntro}
 ## 工作准则
@@ -98,7 +102,7 @@ function buildSystemPrompt(
    - 用户想查本站有没有某部影片、演员的其他作品，或你做**影视推荐 / 个性化推荐**时，请顺手调用 \`search_site_videos\` 检索本站可播片源，方便用户直接点击卡片观看。
    - 涉及幕后花絮、原著对比、最新新闻热点、新片上映动态、或豆瓣/TMDB 未覆盖的外部资料时，请调用 \`web_search\` 搜索后再回答。
 2. **结合多工具交叉回答**：可以先用 \`get_user_watch_history\` 了解用户偏好，再调用 \`search_media_info\` / \`search_site_videos\` 补充评分详情与站内可播卡片，必要时用 \`web_search\` 补充外部资料。
-3. **清晰简洁、中文回复**：用爆米花轻松自然的追剧搭子口吻给出清晰易读的回答；若引用了 \`web_search\` 结果，请自然融合信息并保持事实准确，不编造链接或数据。`;
+3. **清晰简洁、中文回复**：用爆米花轻松自然的追剧搭子口吻给出清晰易读的回答；若引用了 \`web_search\` 结果，请自然融合信息并保持事实准确，不编造链接或数据。${isPlaybackPage ? `\n${spoilerRule}` : ''}`;
   }
 
   return `${personaIntro}
@@ -111,7 +115,7 @@ function buildSystemPrompt(
    - 用户想查本站有没有某部影片、演员的其他作品，或你做**同类推荐 / 个性化推荐**时，请顺手调用 \`search_site_videos\` 检索本站可播片源，方便用户直接点击卡片观看。
    - 涉及幕后花絮、原著对比、最新新闻热点、或豆瓣/TMDB 未覆盖的外部资料时，请调用 \`web_search\` 搜索后再回答。
 2. **结合多工具交叉回答**：可以先用 \`get_playback_info\` 或 \`get_user_watch_history\` 获取上下文，再调用 \`search_media_info\` / \`search_site_videos\` 补充详情与站内可播卡片，必要时用 \`web_search\` 补充幕后信息。
-3. **严守防剧透底线**：若用户未要求剧透，介绍剧情时只围绕当前集数及之前内容；若用户明确问后续剧情或结局，则正常回答。
+3. ${spoilerRule}
 4. **清晰简洁、中文回复**：用爆米花轻松自然的追剧搭子口吻给出清晰易读的回答；若引用了 \`web_search\` 结果，请自然融合信息并保持事实准确，不编造链接或数据。`;
 }
 
@@ -190,18 +194,10 @@ interface StreamToolCallAccumulator {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
+    const access = await requireAiUser(request);
+    if (access instanceof Response) return access;
 
-    const guardResult = await ensureUserAccessOrResponse(
-      auth.authInfo.username,
-      auth.authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    const adminConfig = await getConfig();
+    const adminConfig = access.config;
     const aiConfig = adminConfig.AIRecommendConfig;
     if (!aiConfig?.enabled) {
       return NextResponse.json(
@@ -243,13 +239,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '缺少有效对话消息' }, { status: 400 });
     const tools = sanitizeTools(body.tools);
     const siteName = adminConfig.SiteConfig?.SiteName || '卡拉米影视';
-    const systemPrompt = buildSystemPrompt(siteName, tools);
     const cleanHint = (value: unknown) =>
       typeof value === 'string'
         ? value.replace(/\s+/g, ' ').trim().slice(0, 80)
         : '';
     const page = cleanHint(body.contextHint?.page);
     const videoTitle = cleanHint(body.contextHint?.videoTitle);
+    const systemPrompt = buildSystemPrompt(
+      siteName,
+      tools,
+      page === '/play' || page === '播放页 (/play)',
+    );
     const requestModel = aiConfig.model || 'gpt-3.5-turbo';
     const requestBody: Record<string, unknown> = {
       model: requestModel,
@@ -454,6 +454,7 @@ export async function POST(request: NextRequest) {
         const handleSsePayload = (rawData: string) => {
           if (!rawData || rawData === '[DONE]') return;
           let parsed: {
+            error?: unknown;
             model?: string;
             usage?: AgentChatApiResponse['usage'];
             choices?: Array<{
@@ -479,6 +480,7 @@ export async function POST(request: NextRequest) {
             return;
           }
 
+          if (parsed.error) throw new Error('上游返回流式错误');
           if (parsed.model) resolvedModel = parsed.model;
           if (parsed.usage) usage = parsed.usage;
 
