@@ -25,22 +25,25 @@ const Logo = ({ compact = false }: { compact?: boolean }) => {
     <Link
       href='/'
       aria-label={siteName}
-      className='flex h-16 select-none items-center group'
+      title={siteName}
+      className='group flex h-16 min-w-0 select-none items-center gap-1.5'
       onClick={handleLogoClick}
     >
       <Image
         src='/icons/icon-192x192.png'
         unoptimized
-        width={compact ? 38 : 32}
-        height={compact ? 38 : 32}
+        width={compact ? 30 : 32}
+        height={compact ? 30 : 32}
         alt=''
         className='shrink-0 rounded-[24%] transition-transform group-hover:scale-105'
       />
-      {!compact && (
-        <span className='ml-2 max-w-[7em] truncate text-[17px] font-extrabold tracking-tight text-[#07863c] dark:text-[#8dfa32]'>
-          {siteName}
-        </span>
-      )}
+      <span
+        className={`max-w-[7em] truncate font-extrabold tracking-tight text-[#183321] dark:text-[#f1f5ef] ${
+          compact ? 'text-[15px]' : 'text-[17px]'
+        }`}
+      >
+        {siteName}
+      </span>
     </Link>
   );
 };

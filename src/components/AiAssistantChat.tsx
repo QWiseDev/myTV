@@ -11,8 +11,8 @@ import {
   Info,
   Loader2,
   Play,
+  Popcorn,
   Send,
-  Sparkles,
   Square,
   Trash2,
   Tv,
@@ -431,11 +431,14 @@ export default function AiAssistantChat({
           className={`flex min-w-0 items-center ${isModal ? 'gap-2.5' : 'gap-2'}`}
         >
           <span
-            className={`flex shrink-0 items-center justify-center bg-[#00b84d]/15 text-[#00b84d] dark:bg-[#00b84d]/20 dark:text-[#57e07a] ${
-              isModal ? 'h-8 w-8 rounded-lg' : 'h-6 w-6 rounded-md'
+            className={`flex shrink-0 items-center justify-center rounded-full bg-[#1b2820] text-[#a4ef69] ring-1 ring-inset ring-[#415044] ${
+              isModal ? 'h-9 w-9' : 'h-7 w-7'
             }`}
           >
-            <Sparkles className={isModal ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+            <Popcorn
+              aria-hidden='true'
+              className={isModal ? 'h-5 w-5' : 'h-4 w-4'}
+            />
           </span>
           <div className='min-w-0'>
             {isModal ? (

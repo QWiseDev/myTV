@@ -1,7 +1,8 @@
-import { Film, MessageSquare, RefreshCw, Sparkles } from 'lucide-react';
+import { Film, MessageSquare, RefreshCw } from 'lucide-react';
 import type { MutableRefObject } from 'react';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 
+import AIRecommendButton from '@/components/AIRecommendButton';
 import SkipController from '@/components/SkipController';
 
 import type { ArtPlayerLike } from '@/app/play/utils/danmakuRuntime';
@@ -271,22 +272,14 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
               )}
 
               {isEpisodeSelectorCollapsed && onOpenAiAssistant && (
-                <button
-                  type='button'
+                <AIRecommendButton
                   onClick={onOpenAiAssistant}
-                  aria-label='爆米花 · 追剧搭子'
-                  className='group relative flex items-center justify-center w-8 h-8 bg-[#00b84d]/30 hover:bg-[#00b84d]/45 backdrop-blur-md rounded-lg border border-[#57e07a]/40 hover:border-[#57e07a]/70 shadow-md hover:shadow-lg transition-all duration-300 transform hover:scale-105 active:scale-95'
-                  title='爆米花 · 追剧搭子'
-                  style={{
-                    backdropFilter: 'blur(16px) saturate(180%)',
-                    WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-                  }}
+                  className='h-8 w-8'
                 >
-                  <Sparkles className='w-3.5 h-3.5 text-[#57e07a] drop-shadow-sm' />
                   <div className='absolute right-full mr-2 top-1/2 transform -translate-y-1/2 px-2 py-1 bg-gray-900/90 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap pointer-events-none'>
                     爆米花
                   </div>
-                </button>
+                </AIRecommendButton>
               )}
             </div>
           )}

@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, Filter, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, Filter, Search } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -12,6 +12,7 @@ import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { isNavActive, useNavMenuItems } from '@/hooks/useNavMenus';
 
+import AIRecommendButton from './AIRecommendButton';
 import HeaderHistoryPanel from './HeaderHistoryPanel';
 import HeaderSearchPanel from './HeaderSearchPanel';
 import IqiyiSearchIcon from './icons/IqiyiSearchIcon';
@@ -414,24 +415,14 @@ const Header = ({
                 </form>
 
                 {showHeaderAiAssistant && (
-                  <button
-                    type='button'
+                  <AIRecommendButton
                     onClick={handleOpenAiModal}
-                    aria-label='爆米花 · 追剧搭子'
-                    title='爆米花 · 你的追剧搭子'
-                    className={`flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition-all ${
-                      theater
-                        ? 'border-[#57e07a]/35 bg-[#00b84d]/20 text-[#57e07a] hover:border-[#57e07a]/60 hover:bg-[#00b84d] hover:text-white'
-                        : heroHeaderTransparent
-                          ? 'border-[#00b84d]/45 bg-[#00b84d]/15 text-[#009940] backdrop-blur-sm hover:border-[#00b84d] hover:bg-[#00b84d] hover:text-white dark:border-[#57e07a]/40 dark:bg-black/40 dark:text-[#57e07a] dark:hover:border-[#00b84d] dark:hover:bg-[#00b84d] dark:hover:text-white'
-                          : 'border-[#00b84d]/40 bg-[#00b84d]/10 text-[#009940] hover:border-[#00b84d] hover:bg-[#00b84d] hover:text-white dark:border-[#57e07a]/35 dark:bg-[#00b84d]/15 dark:text-[#57e07a] dark:hover:border-[#00b84d] dark:hover:bg-[#00b84d] dark:hover:text-white'
-                    }`}
+                    aria-haspopup='dialog'
                   >
-                    <Sparkles className='h-4 w-4 shrink-0' />
                     <span className={theater ? 'hidden xl:inline' : ''}>
                       爆米花
                     </span>
-                  </button>
+                  </AIRecommendButton>
                 )}
               </div>
             )}
@@ -462,19 +453,11 @@ const Header = ({
 
                   {/* 移动端爆米花入口（紧邻移动端搜索按钮） */}
                   {showHeaderAiAssistant && (
-                    <button
-                      type='button'
+                    <AIRecommendButton
                       onClick={handleOpenAiModal}
-                      aria-label='爆米花 · 追剧搭子'
-                      title='爆米花 · 你的追剧搭子'
-                      className={
-                        theater
-                          ? 'p-2 text-[#57e07a] transition-colors hover:text-white md:hidden'
-                          : 'p-2 text-[#009940] transition-colors hover:text-[#00b84d] dark:text-[#57e07a] dark:hover:text-white md:hidden'
-                      }
-                    >
-                      <Sparkles className='h-4 w-4' />
-                    </button>
+                      aria-haspopup='dialog'
+                      className='h-9 w-9 md:hidden'
+                    />
                   )}
 
                   {/* 移动端搜索入口 */}

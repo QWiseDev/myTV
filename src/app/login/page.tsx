@@ -7,6 +7,8 @@ import {
   Compass,
   Lock,
   MessageSquare,
+  Pause,
+  Play,
   Send,
   User,
   X,
@@ -31,6 +33,8 @@ function LoginPageClient() {
   const [username, setUsername] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const [motionPaused, setMotionPaused] = useState(false);
 
   // 留言功能状态
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
@@ -145,7 +149,7 @@ function LoginPageClient() {
   };
 
   return (
-    <main className='relative isolate flex min-h-[100svh] flex-col bg-[#091410] text-[#f5f7f6]'>
+    <main className='fixed inset-x-0 top-0 isolate flex h-dvh flex-col overflow-hidden bg-[#091410] text-[#f5f7f6]'>
       <div
         aria-hidden='true'
         className='pointer-events-none absolute inset-0 -z-10 overflow-hidden'
@@ -157,11 +161,12 @@ function LoginPageClient() {
           unoptimized
           fill
           sizes='100vw'
-          className={`${styles.cinemaScene} object-cover object-[15%_center] md:object-center`}
+          style={{ animationPlayState: motionPaused ? 'paused' : 'running' }}
+          className={`${styles.cinemaScene} object-cover object-[15%_center] lg:object-center`}
         />
         <div className='absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-[#08130f]/95 md:bg-gradient-to-r md:from-black/10 md:via-transparent md:to-[#08130f]/75' />
       </div>
-      <header className='mx-auto flex w-full max-w-[1600px] items-center justify-between gap-4 px-6 py-5 sm:px-[5vw] sm:py-8'>
+      <header className='mx-auto flex w-full max-w-[1600px] shrink-0 items-center justify-between gap-4 px-6 py-5 sm:px-[5vw] sm:py-[clamp(0.75rem,2.5dvh,2rem)]'>
         <div className='flex min-w-0 items-center gap-2.5'>
           <Image
             src='/icons/icon-192x192.png'
@@ -175,18 +180,29 @@ function LoginPageClient() {
             {siteName}
           </span>
         </div>
-        <button
-          type='button'
-          onClick={() => setShowFeedbackModal(true)}
-          className='flex shrink-0 items-center gap-2 rounded-full border border-white/20 bg-black/35 px-4 py-2 text-sm text-white hover:bg-black/60'
-        >
-          <MessageSquare size={16} />
-          留言反馈
-        </button>
+        <div className='flex shrink-0 items-center gap-2'>
+          <button
+            type='button'
+            aria-label={motionPaused ? '播放背景动画' : '暂停背景动画'}
+            title={motionPaused ? '播放背景动画' : '暂停背景动画'}
+            onClick={() => setMotionPaused((paused) => !paused)}
+            className='hidden h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/35 text-white hover:bg-black/60 motion-safe:flex'
+          >
+            {motionPaused ? <Play size={15} /> : <Pause size={15} />}
+          </button>
+          <button
+            type='button'
+            onClick={() => setShowFeedbackModal(true)}
+            className='flex shrink-0 items-center gap-2 rounded-full border border-white/20 bg-black/35 px-4 py-2 text-sm text-white hover:bg-black/60'
+          >
+            <MessageSquare size={16} />
+            留言反馈
+          </button>
+        </div>
       </header>
-      <div className='mx-auto flex w-full max-w-[1520px] flex-1 items-end justify-center px-4 pb-[max(clamp(3rem,10svh,6rem),env(safe-area-inset-bottom))] pt-8 sm:px-[6vw] md:items-center md:justify-end md:pb-24 md:pt-8'>
-        <section className='w-full max-w-[304px] rounded-[20px] md:max-w-[420px] md:rounded-[26px] border border-white/15 bg-[#101c16]/60 px-5 pb-2 pt-5 shadow-[0_8px_30px_#0004] backdrop-blur-md md:bg-[#111d19]/95 md:px-10 md:py-11 md:shadow-[0_18px_64px_#0006] md:backdrop-blur-xl'>
-          <div className='mb-4 md:mb-8'>
+      <div className='mx-auto flex min-h-0 w-full max-w-[1520px] flex-1 flex-col items-center overflow-y-auto overscroll-contain px-4 pb-[max(clamp(1rem,10dvh,6rem),env(safe-area-inset-bottom))] pt-4 sm:px-[6vw] md:items-end md:pb-[clamp(1rem,4dvh,3rem)]'>
+        <section className='mt-auto w-full max-w-[304px] shrink-0 md:mb-auto rounded-[20px] md:max-w-[420px] md:rounded-[26px] border border-white/15 bg-[#101c16]/60 px-5 pb-2 pt-5 shadow-[0_8px_30px_#0004] backdrop-blur-md md:bg-[#111d19]/95 md:px-10 md:py-[clamp(1rem,3dvh,2.75rem)] md:shadow-[0_18px_64px_#0006] md:backdrop-blur-xl'>
+          <div className='mb-4 md:mb-[clamp(1rem,2.5dvh,2rem)]'>
             <h1 className='text-[22px] md:text-[32px] font-bold leading-tight tracking-tight'>
               欢迎回来
             </h1>
@@ -194,7 +210,10 @@ function LoginPageClient() {
               登录账户，继续观看。
             </p>
           </div>
-          <form onSubmit={handleSubmit} className='space-y-2.5 md:space-y-5'>
+          <form
+            onSubmit={handleSubmit}
+            className='space-y-2.5 md:space-y-[clamp(0.75rem,2dvh,1.25rem)]'
+          >
             <div className='group'>
               <label
                 htmlFor='username'
@@ -210,7 +229,7 @@ function LoginPageClient() {
                   id='username'
                   type='text'
                   autoComplete='username'
-                  className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                  className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-[clamp(0.5rem,1.3dvh,0.875rem)] pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
                   placeholder='请输入用户名'
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -233,7 +252,7 @@ function LoginPageClient() {
                   id='password'
                   type='password'
                   autoComplete='current-password'
-                  className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                  className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-[clamp(0.5rem,1.3dvh,0.875rem)] pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
                   placeholder='请输入密码'
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -252,7 +271,7 @@ function LoginPageClient() {
             <button
               type='submit'
               disabled={loading}
-              className='flex w-full items-center justify-center gap-2 rounded-full bg-[#90ef38] min-h-11 py-2 md:py-3.5 text-base font-bold text-[#102006] transition-colors hover:bg-[#abff58] active:bg-[#7bdf2e] disabled:cursor-wait disabled:opacity-60'
+              className='flex w-full items-center justify-center gap-2 rounded-full bg-[#90ef38] min-h-11 py-2 md:py-[clamp(0.5rem,1.3dvh,0.875rem)] text-base font-bold text-[#102006] transition-colors hover:bg-[#abff58] active:bg-[#7bdf2e] disabled:cursor-wait disabled:opacity-60'
             >
               {loading ? '登录中...' : '立即登录'}{' '}
               <ArrowRight size={18} aria-hidden />
@@ -285,7 +304,7 @@ function LoginPageClient() {
       {/* 留言弹窗 */}
       {showFeedbackModal && (
         <div className='fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in'>
-          <div className='relative w-full max-w-md rounded-2xl border border-[#2e3138] bg-[#1c1d1f] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.5)] animate-scaleIn'>
+          <div className='relative max-h-full w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-[#2e3138] bg-[#1c1d1f] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.5)] animate-scaleIn'>
             <button
               aria-label='关闭留言反馈'
               onClick={() => setShowFeedbackModal(false)}
@@ -361,7 +380,7 @@ function LoginPageClient() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className='min-h-[100svh] bg-[#091410]' />}>
+    <Suspense fallback={<div className='fixed inset-0 bg-[#091410]' />}>
       <LoginPageClient />
     </Suspense>
   );

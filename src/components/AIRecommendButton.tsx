@@ -1,23 +1,21 @@
-'use client';
+import { Popcorn } from 'lucide-react';
+import type { ComponentPropsWithoutRef } from 'react';
 
-import { Brain } from 'lucide-react';
-
-interface AIRecommendButtonProps {
-  onClick: () => void;
-}
-
-/**
- * AI 推荐按钮组件
- */
-export default function AIRecommendButton({ onClick }: AIRecommendButtonProps) {
+export default function AIRecommendButton({
+  children,
+  className = 'h-9 px-3 text-sm',
+  ...props
+}: ComponentPropsWithoutRef<'button'>) {
   return (
     <button
-      onClick={onClick}
-      className='relative flex items-center space-x-2 rounded-md border border-[#009940]/30 bg-[#00b84d] px-4 py-2 font-medium text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#009940] hover:shadow-md dark:border-[#57e07a]/30 dark:bg-[#00d157] dark:text-[#111214] dark:hover:bg-[#57e07a]'
-      title='AI影视推荐'
+      type='button'
+      title='爆米花 · 你的追剧搭子'
+      aria-label='爆米花 · 追剧搭子'
+      {...props}
+      className={`group relative inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#415044] bg-[#1b2820] font-semibold text-[#edf4e9] transition-colors hover:border-[#7d9e63] hover:bg-[#293b2b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#90ef38] ${className}`}
     >
-      <Brain className='h-4 w-4 transition-transform duration-300 group-hover:rotate-6' />
-      <span>AI推荐</span>
+      <Popcorn aria-hidden='true' className='h-4 w-4 shrink-0 text-[#a4ef69]' />
+      {children}
     </button>
   );
 }

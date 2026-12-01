@@ -1,6 +1,6 @@
 'use client';
 
-import { MessageSquare, Sparkles, X } from 'lucide-react';
+import { MessageSquare, Popcorn, X } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import {
   ComponentProps,
@@ -13,6 +13,7 @@ import {
 import { SearchResult } from '@/lib/types';
 import type { PlayPageAiContextSource } from '@/hooks/usePlayPageAiTools';
 
+import AIRecommendButton from '@/components/AIRecommendButton';
 import DanmakuPanel from '@/components/play/DanmakuPanel';
 import EpisodePanel from '@/components/play/EpisodePanel';
 import PlayerContainer from '@/components/play/PlayerContainer';
@@ -194,29 +195,14 @@ export default function PlayerAndEpisodeSection({
                   <div className='relative flex flex-shrink-0 items-center gap-2.5 whitespace-nowrap'>
                     {aiEnabled && (
                       <div className='relative'>
-                        <button
-                          type='button'
+                        <AIRecommendButton
                           onClick={openAiAssistant}
-                          className={`relative flex items-center gap-1 rounded-md bg-[#00b84d]/10 px-2 py-1 text-xs font-medium text-[#009940] transition-all hover:bg-[#00b84d]/20 dark:bg-[#00b84d]/15 dark:text-[#57e07a] dark:hover:bg-[#00b84d]/25 ${
-                            showAiGuide
-                              ? 'ring-2 ring-[#00b84d]/50 dark:ring-[#57e07a]/50'
-                              : ''
-                          }`}
+                          className='h-7 px-2.5 text-xs'
                           aria-label='打开爆米花 · 追剧搭子'
                           title='爆米花 · 追剧搭子（陪看防剧透 + 豆瓣口碑 + 联网搜索）'
                         >
-                          <Sparkles size={13} />
                           爆米花
-                          {showAiGuide && (
-                            <span
-                              aria-hidden='true'
-                              className='absolute -right-0.5 -top-0.5 flex h-2 w-2'
-                            >
-                              <span className='motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00b84d] opacity-75 dark:bg-[#57e07a]' />
-                              <span className='relative inline-flex h-2 w-2 rounded-full bg-[#00b84d] dark:bg-[#57e07a]' />
-                            </span>
-                          )}
-                        </button>
+                        </AIRecommendButton>
                         {showAiGuide && (
                           <span
                             aria-hidden='true'
@@ -257,7 +243,7 @@ export default function PlayerAndEpisodeSection({
                       >
                         <div className='flex items-start justify-between gap-2'>
                           <div className='flex items-center gap-1.5 text-xs font-semibold text-gray-900 dark:text-gray-100'>
-                            <Sparkles className='h-3.5 w-3.5 shrink-0 text-[#00b84d] dark:text-[#57e07a]' />
+                            <Popcorn className='h-3.5 w-3.5 shrink-0 text-[#00b84d] dark:text-[#57e07a]' />
                             <span>认识一下追剧搭子「爆米花」</span>
                           </div>
                           <button
