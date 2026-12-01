@@ -43,7 +43,12 @@ export const MAX_SEARCH_CACHE_SIZE = 1000;
 const searchCache = new Map<string, CachedPageEntry>();
 
 /** Single-Flight 并发合并表：同一 (source, normalizedQuery, page) 仅发 1 次上游请求 */
-const inFlightRequests = new Map<string, Promise<unknown>>();
+interface SearchFlight<T> {
+  promise: Promise<T>;
+  controller: AbortController;
+  readers: number;
+}
+const inFlightRequests = new Map<string, SearchFlight<unknown>>();
 
 const cacheCounters = {
   hits: 0,
@@ -140,34 +145,44 @@ export function setCachedSearchPage(
  * 多个请求同时查询同一 (source, query, page) 且缓存未命中时，共享同一次上游请求，
  * 避免缓存击穿，也与 /api/search 软截止早退形成配合（后续请求直接搭便车复用在飞请求）。
  */
-export function runSearchPageSingleFlight<T>(
+export async function runSearchPageSingleFlight<T>(
   sourceKey: string,
   query: string,
   page: number,
-  fetcher: () => Promise<T>,
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
+  if (signal?.aborted) throw signal.reason;
   const key = makeSearchCacheKey(sourceKey, query, page);
-  const existing = inFlightRequests.get(key) as Promise<T> | undefined;
-  if (existing) {
+  let flight = inFlightRequests.get(key) as SearchFlight<T> | undefined;
+  if (flight) {
     cacheCounters.coalesced += 1;
-    return existing;
+  } else {
+    const controller = new AbortController();
+    const promise = fetcher(controller.signal).finally(() => {
+      if (inFlightRequests.get(key)?.controller === controller)
+        inFlightRequests.delete(key);
+    });
+    flight = { controller, promise, readers: 0 };
+    inFlightRequests.set(key, flight);
   }
 
-  let rawPromise: Promise<T>;
-  try {
-    rawPromise = Promise.resolve(fetcher());
-  } catch (error) {
-    return Promise.reject(error);
-  }
-
-  const promise = rawPromise.finally(() => {
-    if (inFlightRequests.get(key) === promise) {
-      inFlightRequests.delete(key);
-    }
+  flight.readers += 1;
+  if (!signal) return flight.promise;
+  const shared = flight;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => {
+      if (--shared.readers === 0) {
+        if (inFlightRequests.get(key) === shared) inFlightRequests.delete(key);
+        shared.controller.abort();
+      }
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    shared.promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort));
   });
-
-  inFlightRequests.set(key, promise);
-  return promise;
 }
 
 /**

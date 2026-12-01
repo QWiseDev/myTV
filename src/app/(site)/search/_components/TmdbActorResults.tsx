@@ -11,16 +11,10 @@ export interface TmdbActorResultsProps {
   tmdbActorType: 'movie' | 'tv';
   tmdbFilterState: TMDBFilterState;
   tmdbFilterVisible: boolean;
-  /** 搜索框内容与 URL q 参数合并后的当前搜索词 */
-  currentQuery: string | null;
   setTmdbActorType: (type: 'movie' | 'tv') => void;
   setTmdbFilterState: (state: TMDBFilterState) => void;
   setTmdbFilterVisible: (visible: boolean) => void;
-  handleTmdbActorSearch: (
-    query: string,
-    type?: 'movie' | 'tv',
-    filterState?: TMDBFilterState,
-  ) => Promise<void>;
+  onRetry: () => void;
 }
 
 /**
@@ -34,11 +28,10 @@ export function TmdbActorResults({
   tmdbActorType,
   tmdbFilterState,
   tmdbFilterVisible,
-  currentQuery,
   setTmdbActorType,
   setTmdbFilterState,
   setTmdbFilterVisible,
-  handleTmdbActorSearch,
+  onRetry,
 }: TmdbActorResultsProps) {
   return (
     <>
@@ -66,13 +59,6 @@ export function TmdbActorResults({
                 key={type.key}
                 onClick={() => {
                   setTmdbActorType(type.key as 'movie' | 'tv');
-                  if (currentQuery) {
-                    handleTmdbActorSearch(
-                      currentQuery,
-                      type.key as 'movie' | 'tv',
-                      tmdbFilterState,
-                    );
-                  }
                 }}
                 className={`px-3 py-1 text-sm rounded-full border transition-colors ${
                   tmdbActorType === type.key
@@ -94,13 +80,6 @@ export function TmdbActorResults({
             filters={tmdbFilterState}
             onFiltersChange={(newFilterState) => {
               setTmdbFilterState(newFilterState);
-              if (currentQuery) {
-                handleTmdbActorSearch(
-                  currentQuery,
-                  tmdbActorType,
-                  newFilterState,
-                );
-              }
             }}
             isVisible={tmdbFilterVisible}
             onToggleVisible={() => setTmdbFilterVisible(!tmdbFilterVisible)}
@@ -113,15 +92,7 @@ export function TmdbActorResults({
         <div className='text-center py-8'>
           <div className='text-red-500 mb-2'>{tmdbActorError}</div>
           <button
-            onClick={() => {
-              if (currentQuery) {
-                handleTmdbActorSearch(
-                  currentQuery,
-                  tmdbActorType,
-                  tmdbFilterState,
-                );
-              }
-            }}
+            onClick={onRetry}
             className='px-4 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg transition-colors'
           >
             重试

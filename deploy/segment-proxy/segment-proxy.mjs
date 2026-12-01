@@ -186,20 +186,20 @@ async function handleRequest(req, res) {
     headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS, HEAD';
     headers['Access-Control-Allow-Headers'] =
       'Content-Type, Range, Origin, Accept, User-Agent';
-    headers['Accept-Ranges'] = 'bytes';
     headers['Access-Control-Expose-Headers'] =
       'Content-Length, Content-Range, Content-Type, Accept-Ranges';
     headers['Cache-Control'] = 'public, max-age=300';
     for (const name of [
       'Content-Length',
       'Content-Range',
+      'Accept-Ranges',
       'Last-Modified',
       'ETag',
     ]) {
       const value = upstream.headers.get(name);
       if (value) headers[name] = value;
     }
-    res.writeHead(200, headers);
+    res.writeHead(upstream.status, headers);
     if (req.method === 'HEAD' || !upstream.body) {
       res.end();
       return;

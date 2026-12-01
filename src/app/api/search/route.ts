@@ -58,6 +58,7 @@ export async function GET(request: NextRequest) {
       apiSites,
       query,
       {
+        signal: request.signal,
         isAdultSearch,
         disableYellowFilter: config.SiteConfig.DisableYellowFilter,
         ...(isExactMode

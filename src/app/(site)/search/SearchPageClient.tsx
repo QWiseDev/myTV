@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useEffect, useState } from 'react';
 
 import {
+  addSearchHistory,
   clearSearchHistory,
   deleteSearchHistory,
   getSearchHistory,
@@ -57,7 +58,12 @@ function SearchPageClient() {
   const router = useRouter();
   usePrefetchPlayRoute();
   const searchParams = useSearchParams();
-  const [searchQuery, setSearchQuery] = useState('');
+  const submittedQuery = searchParams.get('q')?.trim() || '';
+  const [searchQuery, setSearchQuery] = useState(submittedQuery);
+  const [revision, setRevision] = useState(0);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const showResults = Boolean(submittedQuery);
+  const retrySearch = () => setRevision((value) => value + 1);
 
   // 访客（未登录）仅保留综合影视搜索，隐藏网盘 / YouTube / 演员页签
   const isLoggedIn = useIsLoggedIn();
@@ -110,33 +116,24 @@ function SearchPageClient() {
   const {
     searchResults,
     isLoading,
-    showResults,
-    showSuggestions,
     totalSources,
     completedSources,
     useFluidSearch,
-    setShowResults,
-    setIsLoading,
-    setShowSuggestions,
   } = useVideoSearch({
     viewMode,
     filterAgg,
     filterAll,
-    onQueryChange: setSearchQuery,
+    query: effectiveSearchType === 'video' ? submittedQuery : '',
+    revision,
     analytics,
   });
 
   // 网盘 / YouTube / TMDB演员三路搜索（各拆分至独立 hook）
-  const {
-    netdiskResults,
-    setNetdiskResults,
-    netdiskLoading,
-    netdiskError,
-    setNetdiskError,
-    netdiskTotal,
-    setNetdiskTotal,
-    handleNetDiskSearch,
-  } = useNetdiskSearch();
+  const { netdiskResults, netdiskLoading, netdiskError, netdiskTotal } =
+    useNetdiskSearch(
+      effectiveSearchType === 'netdisk' ? submittedQuery : '',
+      revision,
+    );
   const {
     youtubeResults,
     setYoutubeResults,
@@ -149,20 +146,24 @@ function SearchPageClient() {
     setYoutubeContentType,
     youtubeSortOrder,
     setYoutubeSortOrder,
-    handleYouTubeSearch,
-  } = useYouTubeSearch();
+  } = useYouTubeSearch(
+    effectiveSearchType === 'youtube' && youtubeMode === 'search'
+      ? submittedQuery
+      : '',
+    revision,
+  );
   const {
     tmdbActorResults,
-    setTmdbActorResults,
     tmdbActorLoading,
     tmdbActorError,
-    setTmdbActorError,
     tmdbActorType,
     setTmdbActorType,
     tmdbFilterState,
     setTmdbFilterState,
-    handleTmdbActorSearch,
-  } = useTmdbActorSearch();
+  } = useTmdbActorSearch(
+    effectiveSearchType === 'tmdb-actor' ? submittedQuery : '',
+    revision,
+  );
 
   // 过滤/排序与聚合分组（拆分至 useSearchFilters）
   const { filterOptions, filteredAllResults, filteredAggResults } =
@@ -181,17 +182,6 @@ function SearchPageClient() {
 
     // 初始加载搜索历史
     getSearchHistory().then(setSearchHistory);
-
-    // 检查URL参数并处理初始搜索
-    const initialQuery = searchParams.get('q');
-    if (initialQuery) {
-      setSearchQuery(initialQuery);
-      setShowResults(true);
-      // 如果当前是网盘搜索模式（仅登录态有效），触发网盘搜索
-      if (effectiveSearchType === 'netdisk') {
-        handleNetDiskSearch(initialQuery);
-      }
-    }
 
     // 监听搜索历史更新事件
     const unsubscribe = subscribeToDataUpdates(
@@ -213,57 +203,11 @@ function SearchPageClient() {
     }
   }, [isLoggedIn, searchType]);
 
-  // 监听搜索类型变化，如果切换到网盘/YouTube/TMDB演员搜索且有搜索词，立即搜索
   useEffect(() => {
-    if (
-      isLoggedIn &&
-      (effectiveSearchType === 'netdisk' ||
-        effectiveSearchType === 'youtube' ||
-        effectiveSearchType === 'tmdb-actor') &&
-      showResults
-    ) {
-      const currentQuery = searchQuery.trim() || searchParams.get('q');
-      if (currentQuery) {
-        if (
-          effectiveSearchType === 'netdisk' &&
-          !netdiskLoading &&
-          !netdiskResults &&
-          !netdiskError
-        ) {
-          handleNetDiskSearch(currentQuery);
-        } else if (
-          effectiveSearchType === 'youtube' &&
-          !youtubeLoading &&
-          !youtubeResults &&
-          !youtubeError
-        ) {
-          handleYouTubeSearch(currentQuery);
-        } else if (
-          effectiveSearchType === 'tmdb-actor' &&
-          !tmdbActorLoading &&
-          !tmdbActorResults &&
-          !tmdbActorError
-        ) {
-          handleTmdbActorSearch(currentQuery, tmdbActorType, tmdbFilterState);
-        }
-      }
-    }
-  }, [
-    isLoggedIn,
-    effectiveSearchType,
-    showResults,
-    searchQuery,
-    searchParams,
-    netdiskLoading,
-    netdiskResults,
-    netdiskError,
-    youtubeLoading,
-    youtubeResults,
-    youtubeError,
-    tmdbActorLoading,
-    tmdbActorResults,
-    tmdbActorError,
-  ]);
+    setSearchQuery(submittedQuery);
+    setShowSuggestions(false);
+    if (submittedQuery) void addSearchHistory(submittedQuery);
+  }, [submittedQuery]);
 
   // 输入框内容变化时触发，显示搜索建议
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -284,97 +228,27 @@ function SearchPageClient() {
     }
   };
 
-  // 搜索类型切换：统一清空各路搜索状态（含此前各按钮遗漏的
-  // youtubeWarning / netdiskTotal），再按目标类型触发对应搜索
-  const handleSearchTypeSwitch = (
-    type: 'video' | 'netdisk' | 'youtube' | 'tmdb-actor',
-  ) => {
-    // 📊 分析埋点：搜索类型切换
-    analytics.handleFilterChange('search_type', type);
-    setSearchType(type);
-
-    setNetdiskResults(null);
-    setNetdiskError(null);
-    setNetdiskTotal(0);
-    setYoutubeResults(null);
-    setYoutubeError(null);
-    setYoutubeWarning(null);
-    // 注意：不重置 YouTube 排序和内容类型，保持用户选择
-    setTmdbActorResults(null);
-    setTmdbActorError(null);
-
-    const currentQuery = searchQuery.trim() || searchParams?.get('q');
-    if (!currentQuery || !showResults) return;
-
-    if (type === 'netdisk') {
-      handleNetDiskSearch(currentQuery);
-    } else if (type === 'youtube') {
-      // 强制脱离当前事件批次重新搜索
-      setTimeout(() => handleYouTubeSearch(currentQuery), 0);
-    } else if (type === 'tmdb-actor') {
-      handleTmdbActorSearch(currentQuery, tmdbActorType, tmdbFilterState);
-    } else {
-      // 影视搜索由 searchParams 变化的 effect 处理
-      setIsLoading(true);
-      router.push(`/search?q=${encodeURIComponent(currentQuery)}`);
-    }
-  };
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
-    if (!trimmed) return;
-
-    // 回显搜索框
-    setSearchQuery(trimmed);
+  const submitQuery = (value: string) => {
+    const query = value.trim().replace(/\s+/g, ' ');
+    if (!query) return;
+    setSearchQuery(query);
     setShowSuggestions(false);
-    setShowResults(true);
-
-    if (effectiveSearchType === 'netdisk') {
-      // 网盘搜索 - 也更新URL保持一致性
-      router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-      handleNetDiskSearch(trimmed);
-    } else if (effectiveSearchType === 'youtube') {
-      // YouTube搜索
-      router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-      handleYouTubeSearch(trimmed);
-    } else if (effectiveSearchType === 'tmdb-actor') {
-      // TMDB演员搜索
-      router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-      handleTmdbActorSearch(trimmed, tmdbActorType, tmdbFilterState);
-    } else {
-      // 原有的影视搜索逻辑
-      setIsLoading(true);
-      router.push(`/search?q=${encodeURIComponent(trimmed)}`);
-
-      // 其余由 searchParams 变化的 effect 处理
-    }
+    if (query === submittedQuery) retrySearch();
+    else router.push(`/search?q=${encodeURIComponent(query)}`);
   };
-
-  const handleSuggestionSelect = (suggestion: string) => {
-    // 📊 分析埋点：搜索建议点击
-    analytics.handleSuggestionClick(suggestion, searchQuery, 0);
-
-    setSearchQuery(suggestion);
-    setShowSuggestions(false);
-
-    // 自动执行搜索
-    setIsLoading(true);
-    setShowResults(true);
-
-    router.push(`/search?q=${encodeURIComponent(suggestion)}`);
-    // 其余由 searchParams 变化的 effect 处理
-  };
-
-  // 当前搜索词：搜索框内容优先，其次 URL q 参数（各结果区组件共用）
-  const currentQuery = searchQuery.trim() || searchParams?.get('q');
 
   return (
     <>
       <div className='mx-auto mb-10 max-w-7xl overflow-visible px-4 py-4 sm:px-8 md:py-6'>
         {/* 移动端搜索条（桌面端复用页头搜索框，爱奇艺式） */}
         <div className='mb-5 md:hidden'>
-          <form onSubmit={handleSearch} className='relative'>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submitQuery(searchQuery);
+            }}
+            className='relative'
+          >
             <Search className='pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#868c96]' />
             <input
               id='searchInput'
@@ -405,21 +279,12 @@ function SearchPageClient() {
             <SearchSuggestions
               query={searchQuery}
               isVisible={showSuggestions}
-              onSelect={handleSuggestionSelect}
-              onClose={() => setShowSuggestions(false)}
-              onEnterKey={() => {
-                // 当用户按回车键时，使用搜索框的实际内容进行搜索
-                const trimmed = searchQuery.trim().replace(/\s+/g, ' ');
-                if (!trimmed) return;
-
-                // 回显搜索框
-                setSearchQuery(trimmed);
-                setIsLoading(true);
-                setShowResults(true);
-                setShowSuggestions(false);
-
-                router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+              onSelect={(value) => {
+                analytics.handleSuggestionClick(value, searchQuery, 0);
+                submitQuery(value);
               }}
+              onClose={() => setShowSuggestions(false)}
+              onEnterKey={() => submitQuery(searchQuery)}
             />
           </form>
         </div>
@@ -432,7 +297,10 @@ function SearchPageClient() {
               <button
                 key={tab.key}
                 type='button'
-                onClick={() => handleSearchTypeSwitch(tab.key)}
+                onClick={() => {
+                  analytics.handleFilterChange('search_type', tab.key);
+                  setSearchType(tab.key);
+                }}
                 className={`relative pb-2 text-[15px] transition-colors ${
                   isActive
                     ? 'font-semibold text-[#111214] dark:text-white'
@@ -481,11 +349,10 @@ function SearchPageClient() {
                   tmdbActorType={tmdbActorType}
                   tmdbFilterState={tmdbFilterState}
                   tmdbFilterVisible={tmdbFilterVisible}
-                  currentQuery={currentQuery}
                   setTmdbActorType={setTmdbActorType}
                   setTmdbFilterState={setTmdbFilterState}
                   setTmdbFilterVisible={setTmdbFilterVisible}
-                  handleTmdbActorSearch={handleTmdbActorSearch}
+                  onRetry={retrySearch}
                 />
               ) : effectiveSearchType === 'youtube' ? (
                 /* YouTube搜索结果 */
@@ -497,14 +364,13 @@ function SearchPageClient() {
                   youtubeMode={youtubeMode}
                   youtubeContentType={youtubeContentType}
                   youtubeSortOrder={youtubeSortOrder}
-                  currentQuery={currentQuery}
                   setYoutubeMode={setYoutubeMode}
                   setYoutubeResults={setYoutubeResults}
                   setYoutubeError={setYoutubeError}
                   setYoutubeWarning={setYoutubeWarning}
                   setYoutubeContentType={setYoutubeContentType}
                   setYoutubeSortOrder={setYoutubeSortOrder}
-                  handleYouTubeSearch={handleYouTubeSearch}
+                  onRetry={retrySearch}
                 />
               ) : (
                 /* 影视搜索结果（爱奇艺搜索页式横向卡片） */
@@ -563,12 +429,7 @@ function SearchPageClient() {
                     {searchHistory.map((item) => (
                       <div key={item} className='relative group'>
                         <button
-                          onClick={() => {
-                            setSearchQuery(item);
-                            router.push(
-                              `/search?q=${encodeURIComponent(item.trim())}`,
-                            );
-                          }}
+                          onClick={() => submitQuery(item)}
                           className='rounded-full bg-[#eef0f4] px-3.5 py-1.5 text-sm text-[#5c626c] transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
                         >
                           {item}

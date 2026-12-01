@@ -78,7 +78,9 @@ async function searchWithCache(
   url: string,
   timeoutMs: number,
   fast: boolean,
+  signal?: AbortSignal,
 ): Promise<{ results: SearchResult[]; pageCount?: number }> {
+  if (signal?.aborted) throw signal.reason;
   // 先查内存 LRU 缓存
   const cached = getCachedSearchPage(apiSite.key, query, page);
   if (cached) {
@@ -90,9 +92,11 @@ async function searchWithCache(
 
   // Single-Flight：并发相同 (source, query, page) 复用同一次上游请求
   const flightQuery = fast ? `fast:${query}` : `normal:${query}`;
-  return runSearchPageSingleFlight(apiSite.key, flightQuery, page, async () => {
+  const fetchPage = async (sharedSignal: AbortSignal) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const abort = () => controller.abort();
+    sharedSignal.addEventListener('abort', abort, { once: true });
     const startedAt = Date.now();
 
     try {
@@ -186,6 +190,7 @@ async function searchWithCache(
       );
       return { results: sanitized.results, pageCount };
     } catch (error: any) {
+      if (sharedSignal.aborted) throw error;
       // 识别被 AbortController 中止（超时）
       const aborted =
         error?.name === 'AbortError' ||
@@ -201,8 +206,16 @@ async function searchWithCache(
       return { results: [] };
     } finally {
       clearTimeout(timeoutId);
+      sharedSignal.removeEventListener('abort', abort);
     }
-  });
+  };
+  return runSearchPageSingleFlight(
+    apiSite.key,
+    flightQuery,
+    page,
+    fetchPage,
+    signal,
+  );
 }
 
 /**
@@ -263,6 +276,7 @@ export async function searchFromApi(
   options?: {
     timeoutMs?: number;
     maxPages?: number;
+    signal?: AbortSignal;
     skipVariants?: boolean;
     fast?: boolean;
   },
@@ -294,6 +308,7 @@ export async function searchFromApi(
       primaryUrl,
       requestTimeoutMs,
       fast,
+      options?.signal,
     );
 
     let results: SearchResult[] = [];
@@ -326,6 +341,7 @@ export async function searchFromApi(
                 apiUrl,
                 requestTimeoutMs,
                 fast,
+                options?.signal,
               );
 
               if (firstPageResult.results.length > 0) {
@@ -341,6 +357,7 @@ export async function searchFromApi(
                 };
               }
             } catch {
+              if (options?.signal?.aborted) throw options.signal.reason;
               /* 忽略错误 */
             }
             return null;
@@ -405,6 +422,7 @@ export async function searchFromApi(
               pageUrl,
               requestTimeoutMs,
               fast,
+              options?.signal,
             ).then((pageResult) => pageResult.results);
           },
         );
@@ -420,6 +438,7 @@ export async function searchFromApi(
 
     return results;
   } catch (error) {
+    if (options?.signal?.aborted) throw error;
     return [];
   }
 }

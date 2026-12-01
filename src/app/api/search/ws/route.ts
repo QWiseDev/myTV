@@ -45,6 +45,7 @@ export async function GET(request: NextRequest) {
     streamClosed = true;
     abortController.abort();
   };
+  if (request.signal?.aborted) return new Response(null, { status: 204 });
   request.signal?.addEventListener('abort', handleAbort, { once: true });
 
   const stream = new ReadableStream({

@@ -55,6 +55,34 @@ describe('prefetchNextEpisodeMedia', () => {
     expect(cancel).toHaveBeenCalled();
   });
 
+  test.each([false, true])(
+    '范围清单仅预取播放列表（含主清单 %s）',
+    async (nested) => {
+      const media = 'https://media.example/list.m3u8';
+      const master = 'https://media.example/master.m3u8';
+      const manifest =
+        '#EXTM3U\n#EXT-X-BYTERANGE:16@0\nmovie.ts\n#EXT-X-BYTERANGE:16@16\nmovie.ts';
+      const fetchMock = jest.fn(
+        async (url) =>
+          new Response(
+            url === master
+              ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nlist.m3u8'
+              : manifest,
+          ),
+      );
+      global.fetch = fetchMock;
+      expect(
+        await prefetchNextEpisodeMedia(nested ? master : media, {
+          segmentCount: 2,
+        }),
+      ).toBe(true);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(
+        nested ? [master, media] : [media],
+      );
+      expect(consumePrefetchedManifest(media)?.text).toBe(manifest);
+    },
+  );
+
   test('skips when saveData is enabled or URL is empty', async () => {
     const fetchMock = jest.fn();
     global.fetch = fetchMock as unknown as typeof fetch;

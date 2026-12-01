@@ -125,6 +125,33 @@ describe('searchFromApi 变体优化与分页修复', () => {
     jest.restoreAllMocks();
   });
 
+  test('取消共享搜索仅在最后一个使用者退出后停止回源，不写入故障缓存', async () => {
+    const fetchMock = jest.mocked(fetch);
+    let upstream: AbortSignal | null | undefined;
+    fetchMock.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          upstream = init?.signal;
+          upstream?.addEventListener('abort', () =>
+            reject(new DOMException('取消', 'AbortError')),
+          );
+        }),
+    );
+    const first = new AbortController();
+    const second = new AbortController();
+    const query = '死神来了：血脉诅咒';
+    const a = searchFromApi(apiSite, query, { signal: first.signal });
+    const b = searchFromApi(apiSite, query, { signal: second.signal });
+    first.abort();
+    expect(upstream?.aborted).toBe(false);
+    second.abort();
+    expect(upstream?.aborted).toBe(true);
+    await Promise.allSettled([a, b]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getCachedSearchPage(apiSite.key, query, 1)).toBeNull();
+    expect(getSiteHealthSnapshot()).toEqual([]);
+  });
+
   test('快速搜索超时不污染并发普通查询、共享缓存或熔断统计', async () => {
     const fetchMock = jest.mocked(fetch);
     let finishNormal!: (response: Response) => void;

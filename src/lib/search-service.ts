@@ -314,10 +314,8 @@ export async function executeSingleSiteSearch(
 
   try {
     const results = (await withAbortableTimeout(
-      async () =>
-        requestTimeoutMs < DEFAULT_DOWNSTREAM_TIMEOUT_MS
-          ? searchFromApi(site, query, { timeoutMs: requestTimeoutMs })
-          : searchFromApi(site, query),
+      (signal) =>
+        searchFromApi(site, query, { timeoutMs: requestTimeoutMs, signal }),
       outerTimeoutMs,
       options.signal,
     )) as SearchResult[];
@@ -348,6 +346,7 @@ export async function runAggregatedSearch(
     isAdultSearch?: boolean;
     disableYellowFilter?: boolean;
     softDeadline?: SoftDeadlineOptions;
+    signal?: AbortSignal;
     maxPages?: number;
     maxSites?: number;
     skipVariants?: boolean;
@@ -405,15 +404,13 @@ export async function runAggregatedSearch(
     if (options.skipVariants) {
       searchOptions.skipVariants = true;
     }
-    const hasSearchOptions = Object.keys(searchOptions).length > 0;
 
     const task = withAbortableTimeout(
-      async () =>
-        hasSearchOptions
-          ? searchFromApi(site, query, searchOptions)
-          : searchFromApi(site, query),
+      (signal) => searchFromApi(site, query, { ...searchOptions, signal }),
       outerTimeoutMs,
+      options.signal,
     ).catch((err) => {
+      if (options.signal?.aborted) return [];
       if (!options.fast && isSearchTimeoutError(err)) {
         markSiteSearchFailure(site.key, 'timeout');
       }

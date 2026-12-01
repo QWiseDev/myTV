@@ -174,7 +174,9 @@ describe('GET /api/search 源分组与隔离', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(mockGetAvailableApiSites).not.toHaveBeenCalled();
     expect(mockSearchFromApi).toHaveBeenCalledTimes(1);
-    expect(mockSearchFromApi).toHaveBeenCalledWith(ADULT_SITE_2, '测试剧集');
+    expect(mockSearchFromApi).toHaveBeenCalledWith(ADULT_SITE_2, '测试剧集', {
+      signal: expect.anything(),
+    });
     const json = await response.json();
     expect(json.results).toHaveLength(1);
     expect(json.results[0]).toMatchObject({
@@ -202,7 +204,9 @@ describe('GET /api/search 源分组与隔离', () => {
     expect(response.status).toBe(200);
     expect(mockGetAdultApiSites).not.toHaveBeenCalled();
     expect(mockSearchFromApi).toHaveBeenCalledTimes(1);
-    expect(mockSearchFromApi).toHaveBeenCalledWith(NORMAL_SITE_2, '南部档案');
+    expect(mockSearchFromApi).toHaveBeenCalledWith(NORMAL_SITE_2, '南部档案', {
+      signal: expect.anything(),
+    });
   });
 
   it('skips half-open sites without waiting and triggers background health probe', async () => {
@@ -229,7 +233,9 @@ describe('GET /api/search 源分组与隔离', () => {
     expect(mockProbeSiteSearchHealth).toHaveBeenCalledTimes(1);
     expect(mockProbeSiteSearchHealth).toHaveBeenCalledWith(NORMAL_SITE);
     expect(mockSearchFromApi).toHaveBeenCalledTimes(1);
-    expect(mockSearchFromApi).toHaveBeenCalledWith(NORMAL_SITE_2, '后会友期');
+    expect(mockSearchFromApi).toHaveBeenCalledWith(NORMAL_SITE_2, '后会友期', {
+      signal: expect.anything(),
+    });
   });
 
   it('mode=exact limits downstream to 1 page and filters unrelated results on server', async () => {
@@ -277,7 +283,7 @@ describe('GET /api/search 源分组与隔离', () => {
     expect(mockSearchFromApi).toHaveBeenCalledWith(
       NORMAL_SITE,
       '现在就出发 第四季',
-      { maxPages: 1 },
+      { maxPages: 1, signal: expect.anything() },
     );
     const json = await response.json();
     expect(json.results.map((r: { id: string }) => r.id)).toEqual(['match-1']);
@@ -375,6 +381,7 @@ describe('GET /api/search 源分组与隔离', () => {
     // 最多只向排序靠前的 8 个源发起请求
     expect(mockSearchFromApi).toHaveBeenCalledTimes(8);
     expect(mockSearchFromApi).toHaveBeenCalledWith(manySites[0], '三体', {
+      signal: expect.anything(),
       fast: true,
       timeoutMs: 2500,
       maxPages: 1,

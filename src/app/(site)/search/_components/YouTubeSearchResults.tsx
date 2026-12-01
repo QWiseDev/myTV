@@ -101,19 +101,13 @@ export interface YouTubeSearchResultsProps {
   youtubeMode: 'search' | 'direct';
   youtubeContentType: YouTubeContentType;
   youtubeSortOrder: YouTubeSortOrder;
-  /** 搜索框内容与 URL q 参数合并后的当前搜索词 */
-  currentQuery: string | null;
   setYoutubeMode: (mode: 'search' | 'direct') => void;
   setYoutubeResults: (results: any[] | null) => void;
   setYoutubeError: (error: string | null) => void;
   setYoutubeWarning: (warning: string | null) => void;
   setYoutubeContentType: (type: YouTubeContentType) => void;
   setYoutubeSortOrder: (order: YouTubeSortOrder) => void;
-  handleYouTubeSearch: (
-    query: string,
-    contentType?: YouTubeContentType,
-    sortOrder?: YouTubeSortOrder,
-  ) => Promise<void>;
+  onRetry: () => void;
 }
 
 /**
@@ -127,14 +121,13 @@ export function YouTubeSearchResults({
   youtubeMode,
   youtubeContentType,
   youtubeSortOrder,
-  currentQuery,
   setYoutubeMode,
   setYoutubeResults,
   setYoutubeError,
   setYoutubeWarning,
   setYoutubeContentType,
   setYoutubeSortOrder,
-  handleYouTubeSearch,
+  onRetry,
 }: YouTubeSearchResultsProps) {
   return (
     <>
@@ -180,13 +173,6 @@ export function YouTubeSearchResults({
                 key={type.key}
                 onClick={() => {
                   setYoutubeContentType(type.key as any);
-                  if (currentQuery) {
-                    handleYouTubeSearch(
-                      currentQuery,
-                      type.key as any,
-                      youtubeSortOrder,
-                    );
-                  }
                 }}
                 className={`px-3 py-1 text-sm rounded-full border transition-colors ${
                   youtubeContentType === type.key
@@ -217,13 +203,6 @@ export function YouTubeSearchResults({
                   key={sort.key}
                   onClick={() => {
                     setYoutubeSortOrder(sort.key as any);
-                    if (currentQuery) {
-                      handleYouTubeSearch(
-                        currentQuery,
-                        youtubeContentType,
-                        sort.key as any,
-                      );
-                    }
                   }}
                   className={`px-2 py-1 text-xs rounded border transition-colors flex items-center gap-1 ${
                     youtubeSortOrder === sort.key
@@ -263,15 +242,7 @@ export function YouTubeSearchResults({
             <div className='text-center py-8'>
               <div className='text-red-500 mb-2'>{youtubeError}</div>
               <button
-                onClick={() => {
-                  if (currentQuery) {
-                    handleYouTubeSearch(
-                      currentQuery,
-                      youtubeContentType,
-                      youtubeSortOrder,
-                    );
-                  }
-                }}
+                onClick={onRetry}
                 className='px-4 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg transition-colors'
               >
                 重试

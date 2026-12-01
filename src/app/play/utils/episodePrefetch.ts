@@ -392,6 +392,9 @@ export async function prefetchNextEpisodeMedia(
         );
       }
 
+      // 范围分片共享文件 URL，播放时需要各自的 Range，只预热清单。
+      if (/^#EXT-X-BYTERANGE:/m.test(mediaPlaylistText)) return true;
+
       const concreteSegments = segmentUrls.filter(
         (segUrl) => !isLikelyHlsUrl(segUrl),
       );

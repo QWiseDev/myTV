@@ -55,9 +55,11 @@ export async function GET(request: Request) {
   const timeoutId = setTimeout(() => controller.abort(), 30000);
 
   try {
+    const range = request.headers.get('range');
     const response = await safeFetch(targetUrl, {
       signal: controller.signal,
       headers: {
+        ...(range ? { Range: range } : {}),
         'User-Agent': ua,
         Accept: 'video/mp2t, video/*, */*',
         'Accept-Encoding': 'identity',
@@ -91,7 +93,6 @@ export async function GET(request: Request) {
       'Access-Control-Allow-Headers',
       'Content-Type, Range, Origin, Accept, User-Agent',
     );
-    headers.set('Accept-Ranges', 'bytes');
     headers.set(
       'Access-Control-Expose-Headers',
       'Content-Length, Content-Range, Content-Type, Accept-Ranges',
@@ -102,6 +103,7 @@ export async function GET(request: Request) {
     const importantHeaders = [
       'Content-Length',
       'Content-Range',
+      'Accept-Ranges',
       'Last-Modified',
       'ETag',
     ];
@@ -114,7 +116,7 @@ export async function GET(request: Request) {
 
     // Node fetch 的 body 本身就是 ReadableStream：直接透传，
     // 自带背压（客户端消费慢则上游读取慢），客户端断开时自动取消上游连接
-    return new Response(response.body, { headers });
+    return new Response(response.body, { status: response.status, headers });
   } catch (error: any) {
     segmentStats.errors++;
 
