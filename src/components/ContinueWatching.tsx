@@ -26,7 +26,11 @@ import {
   peekCachedTMDBHeroInfo,
 } from '@/lib/tmdb-hero.client';
 import type { PlayRecord } from '@/lib/types';
-import { getImageFallbackUrls, processImageUrl } from '@/lib/utils';
+import {
+  getImageFallbackUrls,
+  IMAGE_PLACEHOLDER_URL,
+  processImageUrl,
+} from '@/lib/utils';
 import {
   navigateVideoCardPlayUrl,
   shouldUseUnoptimizedImage,
@@ -118,7 +122,7 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
   const posterSrc =
     fallbackUrls[posterFallbackIndex] ||
     processImageUrl(record.cover || '') ||
-    '/logo.svg';
+    IMAGE_PLACEHOLDER_URL;
   const posterUnoptimized = shouldUseUnoptimizedImage(posterSrc);
   const effectiveBackdrop =
     backdropUrl && !backdropFailed ? backdropUrl : undefined;

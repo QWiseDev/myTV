@@ -2,8 +2,13 @@
 
 import Image from 'next/image';
 
-import { navigateVideoCardPlayUrl } from '@/lib/video-card-utils';
+import {
+  navigateVideoCardPlayUrl,
+  shouldUseUnoptimizedImage,
+} from '@/lib/video-card-utils';
 import { useImageFallback } from '@/hooks/useImageFallback';
+
+import { RatingBadge } from '@/components/VideoCardBadges';
 
 interface RecommendationItem {
   id: string;
@@ -38,11 +43,7 @@ function RecommendationPoster({ poster, title }: RecommendationPosterProps) {
       alt={title}
       fill
       sizes='(min-width: 1280px) 16vw, (min-width: 1024px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw'
-      unoptimized={
-        imageSrc.startsWith('http://') ||
-        imageSrc.startsWith('https://') ||
-        imageSrc.startsWith('/api/image-proxy')
-      }
+      unoptimized={shouldUseUnoptimizedImage(imageSrc)}
       referrerPolicy='no-referrer'
       className='w-full h-full object-cover transition-transform duration-300 group-hover:scale-105'
       onError={handleError}
@@ -95,9 +96,7 @@ export default function RecommendationsSection({
 
               {/* 评分标签 */}
               {item.rate && parseFloat(item.rate) > 0 && (
-                <div className='absolute top-2 right-2 bg-yellow-500/90 backdrop-blur-sm text-white text-xs font-bold px-1.5 py-0.5 rounded shadow-lg'>
-                  ⭐ {item.rate}
-                </div>
+                <RatingBadge rate={item.rate} />
               )}
 
               {/* 标题 */}

@@ -4,11 +4,7 @@ import { Calendar, Clapperboard, Star } from 'lucide-react';
 import { memo } from 'react';
 
 import { isSeriesCompleted } from '@/lib/utils';
-import {
-  getRatingBadgeStyle,
-  noSelectStyle,
-  preventContextMenu,
-} from '@/lib/video-card-utils';
+import { noSelectStyle, preventContextMenu } from '@/lib/video-card-utils';
 
 interface BaseBadgeProps {
   className?: string;
@@ -110,18 +106,11 @@ export const RatingBadge = memo(function RatingBadge({
 }: RatingBadgeProps) {
   if (!rate) return null;
 
-  const badgeStyle = getRatingBadgeStyle(rate);
-
   return (
-    <div
-      className={`absolute top-2 right-2 ${badgeStyle.bgColor} ${badgeStyle.ringColor} ${badgeStyle.shadowColor} ${badgeStyle.textColor} ${badgeStyle.glowClass} text-xs font-bold rounded-full flex flex-col items-center justify-center transition-all duration-300 ease-out group-hover:scale-110 backdrop-blur-sm w-9 h-9 sm:w-10 sm:h-10`}
-      style={noSelectStyle}
-      onContextMenu={preventContextMenu}
-    >
-      <Star size={10} className='fill-current mb-0.5' />
-      <span className='text-[10px] sm:text-xs font-extrabold leading-none'>
-        {rate}
-      </span>
-    </div>
+    <span className='pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-md bg-green-400 px-1.5 py-0.5 text-xs font-bold tabular-nums text-gray-950 shadow-sm'>
+      <Star aria-hidden='true' size={12} className='fill-current' />
+      <span className='sr-only'>评分 </span>
+      {rate}
+    </span>
   );
 });

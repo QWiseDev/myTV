@@ -61,7 +61,7 @@ describe('processImageUrl', () => {
   });
 
   it('uses local placeholder for known invalid source logos', () => {
-    expect(processImageUrl(invalidSourceLogo)).toBe('/logo.svg');
+    expect(processImageUrl(invalidSourceLogo)).toBe('/poster-fallback.webp');
   });
 });
 
@@ -91,13 +91,13 @@ describe('getImageFallbackUrls', () => {
       'https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2884182275.jpg',
     );
     expect(urls).not.toContain(doubanImage);
-    expect(urls.at(-1)).toBe('/logo.svg');
+    expect(urls.at(-1)).toBe('/poster-fallback.webp');
   });
 
   it('falls back from regular external images to the local placeholder', () => {
     expect(getImageFallbackUrls('https://cdn.example/poster.jpg')).toEqual([
       'https://cdn.example/poster.jpg',
-      '/logo.svg',
+      '/poster-fallback.webp',
     ]);
   });
 
@@ -139,19 +139,33 @@ describe('getImageFallbackUrls', () => {
 
     expect(urls).toEqual([
       `/api/image-proxy?url=${encodeURIComponent(bangumiImage)}`,
-      '/logo.svg',
+      '/poster-fallback.webp',
     ]);
   });
 
+  it.each(['', '/logo.svg', '/poster-fallback.webp'])(
+    'uses only the current placeholder for a missing or cached cover (%s)',
+    (cover) => {
+      expect(getImageFallbackUrls(cover)).toEqual(['/poster-fallback.webp']);
+    },
+  );
+
   it('does not request known invalid source logos', () => {
-    expect(getImageFallbackUrls(invalidSourceLogo)).toEqual(['/logo.svg']);
+    expect(getImageFallbackUrls(invalidSourceLogo)).toEqual([
+      '/poster-fallback.webp',
+    ]);
   });
 });
 
 describe('selectUsableImageUrl', () => {
   it('skips placeholders and known invalid source logos', () => {
     expect(
-      selectUsableImageUrl('', '/logo.svg', invalidSourceLogo, doubanImage),
+      selectUsableImageUrl(
+        '',
+        '/poster-fallback.webp',
+        invalidSourceLogo,
+        doubanImage,
+      ),
     ).toBe(doubanImage);
   });
 });

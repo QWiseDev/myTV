@@ -78,6 +78,7 @@ const IMAGE_OPTIMIZER_PATH = '/_next/image';
 const GUEST_PAGE_PATHS = ['/', '/play', '/search', '/history'];
 const GUEST_EXACT_PATHS = [
   ...GUEST_PAGE_PATHS,
+  '/poster-fallback.webp',
   '/api/tvbox',
   '/api/feedback',
   '/api/search',

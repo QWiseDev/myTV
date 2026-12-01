@@ -3,6 +3,7 @@ import Image from 'next/image';
 
 import type { SearchResult } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
+import { shouldUseUnoptimizedImage } from '@/lib/video-card-utils';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
 import type {
@@ -142,11 +143,7 @@ export default function VideoDetailsPanel({
               alt={videoTitle}
               fill
               sizes='124px'
-              unoptimized={
-                poster.startsWith('http://') ||
-                poster.startsWith('https://') ||
-                poster.startsWith('/api/image-proxy')
-              }
+              unoptimized={shouldUseUnoptimizedImage(poster)}
               referrerPolicy='no-referrer'
               className='object-cover'
             />

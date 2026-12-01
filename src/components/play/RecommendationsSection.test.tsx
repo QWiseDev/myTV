@@ -26,6 +26,7 @@ jest.mock('next/image', () => ({
 }));
 
 jest.mock('@/lib/video-card-utils', () => ({
+  ...jest.requireActual('@/lib/video-card-utils'),
   navigateVideoCardPlayUrl: jest.fn(),
 }));
 

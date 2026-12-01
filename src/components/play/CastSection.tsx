@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { memo, useCallback } from 'react';
 
 import type { Celebrity } from '@/lib/types';
+import { shouldUseUnoptimizedImage } from '@/lib/video-card-utils';
 import { useImageFallback } from '@/hooks/useImageFallback';
 
 interface CastSectionProps {
@@ -30,11 +31,7 @@ function CastAvatar({ avatar, name }: CastAvatarProps) {
       alt={name}
       width={80}
       height={80}
-      unoptimized={
-        imageSrc.startsWith('http://') ||
-        imageSrc.startsWith('https://') ||
-        imageSrc.startsWith('/api/image-proxy')
-      }
+      unoptimized={shouldUseUnoptimizedImage(imageSrc)}
       referrerPolicy='no-referrer'
       className='w-full h-full object-cover'
       onError={handleError}

@@ -91,7 +91,7 @@ const DOUBAN_IMAGE_FALLBACK_TYPES: DoubanImageProxyType[] = [
   'server',
 ];
 
-export const IMAGE_PLACEHOLDER_URL = '/logo.svg';
+export const IMAGE_PLACEHOLDER_URL = '/poster-fallback.webp';
 
 function getRuntimeConfigValue(key: string): string {
   if (typeof window === 'undefined') return '';
@@ -181,6 +181,9 @@ function isBangumiImageUrl(url: string): boolean {
 }
 
 export function isKnownInvalidImageUrl(url: string): boolean {
+  // 旧收藏或缓存可能将站点 Logo 记录为海报。
+  if (url === '/logo.svg') return true;
+
   try {
     const parsedUrl = new URL(url);
     return (
@@ -246,7 +249,7 @@ export function processImageUrl(originalUrl: string): string {
 }
 
 export function getImageFallbackUrls(originalUrl: string): string[] {
-  if (isKnownInvalidImageUrl(originalUrl)) {
+  if (!isUsableImageUrl(originalUrl)) {
     return [IMAGE_PLACEHOLDER_URL];
   }
 

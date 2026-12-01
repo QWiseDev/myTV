@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import React, { useEffect, useRef, useState } from 'react';
 
 import { SearchResult } from '@/lib/types';
-import { getImageFallbackUrls, processImageUrl } from '@/lib/utils';
+import { getImageFallbackUrls } from '@/lib/utils';
 import { buildPlayUrl } from '@/lib/video-card-utils';
 
 import type { SearchFilterCategory } from '@/components/SearchResultFilter';
@@ -151,9 +151,7 @@ function PosterBlock({
 }) {
   const [srcIndex, setSrcIndex] = useState(0);
   // 与 VideoCard 相同的图片链：主图（含豆瓣代理）+ 兜底，全部失败露出占位
-  const candidates = poster
-    ? [processImageUrl(poster), ...getImageFallbackUrls(poster)]
-    : [];
+  const candidates = getImageFallbackUrls(poster);
   const src = candidates[Math.min(srcIndex, candidates.length - 1)];
   return (
     <div className='relative aspect-[2/3] w-[104px] shrink-0 overflow-hidden rounded-lg bg-[#eef0f4] transition-transform duration-300 group-hover:scale-[1.03] dark:bg-[#232426] sm:w-[128px]'>

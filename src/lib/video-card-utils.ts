@@ -1,5 +1,7 @@
 import React from 'react';
 
+import { IMAGE_PLACEHOLDER_URL } from './utils';
+
 /**
  * VideoCard 相关常量和工具函数
  */
@@ -39,6 +41,7 @@ export const preventDragStart = (e: React.DragEvent) => {
 
 export function shouldUseUnoptimizedImage(src: string): boolean {
   return (
+    src === IMAGE_PLACEHOLDER_URL ||
     src.startsWith('http://') ||
     src.startsWith('https://') ||
     src.startsWith('/api/image-proxy')
@@ -218,59 +221,6 @@ export function buildPlayUrl(params: BuildPlayUrlParams): string {
   }
 
   return '';
-}
-
-/**
- * 根据评分获取徽章样式
- */
-export interface RatingBadgeStyle {
-  bgColor: string;
-  ringColor: string;
-  shadowColor: string;
-  textColor: string;
-  glowClass: string;
-}
-
-export function getRatingBadgeStyle(rateStr: string): RatingBadgeStyle {
-  const rateNum = parseFloat(rateStr);
-
-  if (rateNum >= 8.5) {
-    return {
-      bgColor: 'bg-[#111111]/90 dark:bg-[#f5f5f5]/90',
-      ringColor: 'ring-1 ring-white/25',
-      shadowColor: 'shadow-sm',
-      textColor: 'text-white',
-      glowClass: 'dark:text-[#111111]',
-    };
-  }
-
-  if (rateNum >= 7.0) {
-    return {
-      bgColor: 'bg-[#00be06]/92',
-      ringColor: 'ring-1 ring-white/25',
-      shadowColor: 'shadow-sm',
-      textColor: 'text-white',
-      glowClass: 'dark:bg-[#1acd50]/92 dark:text-[#111111]',
-    };
-  }
-
-  if (rateNum >= 6.0) {
-    return {
-      bgColor: 'bg-[#008602]/92',
-      ringColor: 'ring-1 ring-white/25',
-      shadowColor: 'shadow-sm',
-      textColor: 'text-white',
-      glowClass: 'dark:bg-[#c87858]/92 dark:text-[#111111]',
-    };
-  }
-
-  return {
-    bgColor: 'bg-[#5f5f5f]/92 dark:bg-[#d9d9d9]/92',
-    ringColor: 'ring-1 ring-white/25',
-    shadowColor: 'shadow-sm',
-    textColor: 'text-white',
-    glowClass: 'dark:text-[#111111]',
-  };
 }
 
 /**

@@ -205,7 +205,7 @@ describe('VideoCard behavior', () => {
     fireEvent.error(image);
 
     await waitFor(() => {
-      expect(image.getAttribute('src')).toBe('/logo.svg');
+      expect(image.getAttribute('src')).toBe('/poster-fallback.webp');
     });
   });
 
@@ -222,7 +222,7 @@ describe('VideoCard behavior', () => {
     fireEvent.error(image);
 
     await waitFor(() => {
-      expect(image.getAttribute('src')).toBe('/logo.svg');
+      expect(image.getAttribute('src')).toBe('/poster-fallback.webp');
     });
   });
 
@@ -233,7 +233,7 @@ describe('VideoCard behavior', () => {
     fireEvent.error(cardImage);
 
     await waitFor(() => {
-      expect(cardImage.getAttribute('src')).toBe('/logo.svg');
+      expect(cardImage.getAttribute('src')).toBe('/poster-fallback.webp');
     });
 
     openActionSheet();
@@ -241,9 +241,9 @@ describe('VideoCard behavior', () => {
     const actionSheetImage = screen
       .getAllByAltText('测试影片')
       .find((image) => image !== cardImage);
-    expect(actionSheetImage?.getAttribute('src')).toBe('/logo.svg');
+    expect(actionSheetImage?.getAttribute('src')).toBe('/poster-fallback.webp');
     expect(actionSheetImage?.getAttribute('sizes')).toBe('48px');
-    expect(actionSheetImage?.getAttribute('data-unoptimized')).toBe('false');
+    expect(actionSheetImage?.getAttribute('data-unoptimized')).toBe('true');
   });
 
   it('keeps external action sheet posters unoptimized', () => {
@@ -272,7 +272,7 @@ describe('VideoCard behavior', () => {
     fireEvent.error(image);
 
     await waitFor(() => {
-      expect(image.getAttribute('src')).toBe('/logo.svg');
+      expect(image.getAttribute('src')).toBe('/poster-fallback.webp');
     });
 
     act(() => {
