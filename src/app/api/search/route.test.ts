@@ -338,6 +338,58 @@ describe('GET /api/search 源分组与隔离', () => {
       NORMAL_SITE.key,
     ]);
   });
+
+  it('mode=fast caps sites, skips variants/extra pages, and returns early once enough sources hit', async () => {
+    const manySites = Array.from({ length: 12 }, (_, idx) => ({
+      key: `site-${idx + 1}`,
+      name: `片源${idx + 1}`,
+      api: `https://site-${idx + 1}.example.com/`,
+    }));
+    mockGetAvailableApiSites.mockResolvedValue(manySites);
+
+    const slowResolvers: Array<(value: unknown[]) => void> = [];
+    mockSearchFromApi.mockImplementation(
+      (site: { key: string; name: string }) => {
+        if (site.key === 'site-1' || site.key === 'site-2') {
+          return Promise.resolve([
+            {
+              id: `${site.key}-1`,
+              title: '三体',
+              poster: '',
+              episodes: [`https://${site.key}.example.com/1.m3u8`],
+              episodes_titles: [],
+              source: site.key,
+              source_name: site.name,
+              year: '2023',
+            },
+          ]);
+        }
+        return new Promise((resolve) => {
+          slowResolvers.push(resolve);
+        });
+      },
+    );
+
+    const response = await GET(makeRequest('q=三体&mode=fast'));
+    expect(response.status).toBe(200);
+    // 最多只向排序靠前的 8 个源发起请求
+    expect(mockSearchFromApi).toHaveBeenCalledTimes(8);
+    expect(mockSearchFromApi).toHaveBeenCalledWith(manySites[0], '三体', {
+      timeoutMs: 2500,
+      maxPages: 1,
+      skipVariants: true,
+    });
+    expect(response.headers.get('Cache-Control')).toBe('private, max-age=15');
+
+    const json = await response.json();
+    expect(json.results.map((r: { source: string }) => r.source)).toEqual([
+      'site-1',
+      'site-2',
+    ]);
+
+    // 清理挂起中的慢源 Promise，避免 Jest open handles 告警
+    slowResolvers.forEach((resolve) => resolve([]));
+  });
 });
 
 export {};

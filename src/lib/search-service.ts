@@ -349,12 +349,32 @@ export async function runAggregatedSearch(
     disableYellowFilter?: boolean;
     softDeadline?: SoftDeadlineOptions;
     maxPages?: number;
+    maxSites?: number;
+    skipVariants?: boolean;
+    requestTimeoutMs?: number;
+    outerTimeoutMs?: number;
     exactMatch?: StrictSourceMatchContext;
   } = {},
 ): Promise<{ results: SearchResult[]; earlyReturned: boolean }> {
   const activeTasks: Array<Promise<SearchResult[]>> = [];
+  const maxSites =
+    typeof options.maxSites === 'number' && options.maxSites > 0
+      ? Math.floor(options.maxSites)
+      : Infinity;
+  const baseRequestTimeoutMs =
+    typeof options.requestTimeoutMs === 'number' && options.requestTimeoutMs > 0
+      ? options.requestTimeoutMs
+      : DEFAULT_DOWNSTREAM_TIMEOUT_MS;
+  const baseOuterTimeoutMs =
+    typeof options.outerTimeoutMs === 'number' && options.outerTimeoutMs > 0
+      ? options.outerTimeoutMs
+      : SEARCH_SITE_TIMEOUT_MS;
 
   for (const site of apiSites) {
+    if (activeTasks.length >= maxSites) {
+      break;
+    }
+
     const decision = shouldSkipSiteSearch(site.key);
     if (decision.skip) {
       if (decision.shouldBackgroundProbe) {
@@ -365,18 +385,22 @@ export async function runAggregatedSearch(
 
     const requestTimeoutMs = getSiteSearchTimeoutMs(
       site.key,
-      DEFAULT_DOWNSTREAM_TIMEOUT_MS,
+      baseRequestTimeoutMs,
     );
-    const outerTimeoutMs = getSiteSearchTimeoutMs(
-      site.key,
-      SEARCH_SITE_TIMEOUT_MS,
-    );
-    const searchOptions: { timeoutMs?: number; maxPages?: number } = {};
+    const outerTimeoutMs = getSiteSearchTimeoutMs(site.key, baseOuterTimeoutMs);
+    const searchOptions: {
+      timeoutMs?: number;
+      maxPages?: number;
+      skipVariants?: boolean;
+    } = {};
     if (requestTimeoutMs < DEFAULT_DOWNSTREAM_TIMEOUT_MS) {
       searchOptions.timeoutMs = requestTimeoutMs;
     }
     if (typeof options.maxPages === 'number') {
       searchOptions.maxPages = options.maxPages;
+    }
+    if (options.skipVariants) {
+      searchOptions.skipVariants = true;
     }
     const hasSearchOptions = Object.keys(searchOptions).length > 0;
 

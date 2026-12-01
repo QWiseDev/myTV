@@ -202,11 +202,11 @@ export default function PlayerAndEpisodeSection({
                               ? 'ring-2 ring-[#00b84d]/50 dark:ring-[#57e07a]/50'
                               : ''
                           }`}
-                          aria-label='打开 AI 观影助手'
-                          title='AI 观影助手（读取播放信息 + 豆瓣/TMDB + 联网搜索）'
+                          aria-label='打开爆米花 · 追剧搭子'
+                          title='爆米花 · 追剧搭子（陪看防剧透 + 豆瓣口碑 + 联网搜索）'
                         >
                           <Sparkles size={13} />
-                          AI
+                          爆米花
                           {showAiGuide && (
                             <span
                               aria-hidden='true'
@@ -258,19 +258,19 @@ export default function PlayerAndEpisodeSection({
                         <div className='flex items-start justify-between gap-2'>
                           <div className='flex items-center gap-1.5 text-xs font-semibold text-gray-900 dark:text-gray-100'>
                             <Sparkles className='h-3.5 w-3.5 shrink-0 text-[#00b84d] dark:text-[#57e07a]' />
-                            <span>试试 AI 观影助手</span>
+                            <span>认识一下追剧搭子「爆米花」</span>
                           </div>
                           <button
                             type='button'
                             onClick={dismissAiGuide}
                             className='-mr-1 -mt-1 flex h-5 w-5 items-center justify-center rounded text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-[#2a2e38] dark:hover:text-gray-200'
-                            aria-label='关闭 AI 功能指引'
+                            aria-label='关闭爆米花功能指引'
                           >
                             <X size={12} />
                           </button>
                         </div>
                         <p className='mt-1 text-[11px] leading-relaxed text-gray-600 dark:text-gray-300'>
-                          支持实时读取当前剧集与进度，查豆瓣口碑、分集简介及联网资料。
+                          陪你同步追剧不剧透，查豆瓣口碑、分集看点、找同类好剧都能聊。
                         </p>
                         <div className='mt-2 flex items-center justify-end gap-2'>
                           <button
@@ -285,7 +285,7 @@ export default function PlayerAndEpisodeSection({
                             onClick={openAiAssistant}
                             className='rounded-md bg-[#00b84d] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#009940] dark:bg-[#00d157] dark:text-[#111214] dark:hover:bg-[#57e07a]'
                           >
-                            试试看
+                            去聊聊
                           </button>
                         </div>
                       </div>

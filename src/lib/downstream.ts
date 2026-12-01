@@ -258,13 +258,14 @@ export async function probeSiteSearchHealth(
 export async function searchFromApi(
   apiSite: ApiSite,
   query: string,
-  options?: { timeoutMs?: number; maxPages?: number },
+  options?: { timeoutMs?: number; maxPages?: number; skipVariants?: boolean },
 ): Promise<SearchResult[]> {
   const requestTimeoutMs = options?.timeoutMs ?? 8000;
   const maxPagesCap =
     typeof options?.maxPages === 'number' && options.maxPages >= 1
       ? Math.floor(options.maxPages)
       : undefined;
+  const skipVariants = options?.skipVariants === true;
   try {
     const apiBaseUrl = apiSite.api;
     const trimmedQuery = query.trim();
@@ -292,7 +293,7 @@ export async function searchFromApi(
 
     if (primaryPage.results.length > 0) {
       results = primaryPage.results.slice();
-    } else if (searchVariants.length > 1) {
+    } else if (!skipVariants && searchVariants.length > 1) {
       const fallbackVariants = searchVariants.slice(1);
       const allVariantResults: Array<{
         variant: string;

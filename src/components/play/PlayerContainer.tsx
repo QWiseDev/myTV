@@ -274,9 +274,9 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
                 <button
                   type='button'
                   onClick={onOpenAiAssistant}
-                  aria-label='AI 观影助手'
+                  aria-label='爆米花 · 追剧搭子'
                   className='group relative flex items-center justify-center w-8 h-8 bg-[#00b84d]/30 hover:bg-[#00b84d]/45 backdrop-blur-md rounded-lg border border-[#57e07a]/40 hover:border-[#57e07a]/70 shadow-md hover:shadow-lg transition-all duration-300 transform hover:scale-105 active:scale-95'
-                  title='AI 观影助手'
+                  title='爆米花 · 追剧搭子'
                   style={{
                     backdropFilter: 'blur(16px) saturate(180%)',
                     WebkitBackdropFilter: 'blur(16px) saturate(180%)',
@@ -284,7 +284,7 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
                 >
                   <Sparkles className='w-3.5 h-3.5 text-[#57e07a] drop-shadow-sm' />
                   <div className='absolute right-full mr-2 top-1/2 transform -translate-y-1/2 px-2 py-1 bg-gray-900/90 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap pointer-events-none'>
-                    AI 观影助手
+                    爆米花
                   </div>
                 </button>
               )}

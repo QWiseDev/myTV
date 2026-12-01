@@ -17,6 +17,10 @@ export interface SoftDeadlineOptions {
   softDeadlineMs?: number;
   minNonEmptySources?: number;
   minCompletedRatio?: number;
+  /** 命中源数达到 minNonEmptySources 时不等软截止直接早退返回（供轻量快速模式使用） */
+  earlyExitOnMinNonEmptySources?: boolean;
+  /** 硬截止时长（ms）：即使此时仍为 0 结果也立即返回，避免无片源时干等所有源超时 */
+  hardDeadlineMs?: number;
 }
 
 export interface SoftDeadlineResult<T> {
@@ -45,6 +49,12 @@ export function collectSearchResultsWithSoftDeadline<T>(
     options.minNonEmptySources ?? DEFAULT_MIN_NON_EMPTY_SOURCES;
   const minCompletedRatio =
     options.minCompletedRatio ?? DEFAULT_MIN_COMPLETED_RATIO;
+  const earlyExitOnMinNonEmptySources =
+    options.earlyExitOnMinNonEmptySources ?? false;
+  const hardDeadlineMs =
+    typeof options.hardDeadlineMs === 'number' && options.hardDeadlineMs > 0
+      ? options.hardDeadlineMs
+      : null;
 
   return new Promise((resolve) => {
     const collected: T[] = [];
@@ -52,6 +62,8 @@ export function collectSearchResultsWithSoftDeadline<T>(
     let nonEmptySourceCount = 0;
     let softDeadlineReached = false;
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (earlyReturned: boolean) => {
       if (settled) return;
@@ -59,6 +71,10 @@ export function collectSearchResultsWithSoftDeadline<T>(
       if (timer) {
         clearTimeout(timer);
         timer = null;
+      }
+      if (hardTimer) {
+        clearTimeout(hardTimer);
+        hardTimer = null;
       }
       resolve({
         results: collected.slice(),
@@ -73,13 +89,20 @@ export function collectSearchResultsWithSoftDeadline<T>(
       (nonEmptySourceCount >= minNonEmptySources ||
         completedCount / totalCount >= minCompletedRatio);
 
-    let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    timer = setTimeout(() => {
       timer = null;
       softDeadlineReached = true;
       if (hasEnoughForEarlyReturn()) {
         finish(true);
       }
     }, softDeadlineMs);
+
+    if (hardDeadlineMs !== null) {
+      hardTimer = setTimeout(() => {
+        hardTimer = null;
+        finish(true);
+      }, hardDeadlineMs);
+    }
 
     tasks.forEach((task) => {
       task
@@ -94,6 +117,14 @@ export function collectSearchResultsWithSoftDeadline<T>(
 
           if (completedCount >= totalCount) {
             finish(false);
+            return;
+          }
+
+          if (
+            earlyExitOnMinNonEmptySources &&
+            nonEmptySourceCount >= minNonEmptySources
+          ) {
+            finish(true);
             return;
           }
 

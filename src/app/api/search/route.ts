@@ -10,6 +10,14 @@ import {
 
 export const runtime = 'nodejs';
 
+/** mode=fast 轻量快速搜索参数（供 AI 观影助手等高时效场景使用） */
+const FAST_MODE_MAX_SITES = 8;
+const FAST_MODE_REQUEST_TIMEOUT_MS = 2_500;
+const FAST_MODE_OUTER_TIMEOUT_MS = 2_800;
+const FAST_MODE_SOFT_DEADLINE_MS = 1_200;
+const FAST_MODE_HARD_DEADLINE_MS = 2_600;
+const FAST_MODE_MIN_NON_EMPTY_SOURCES = 2;
+
 export async function GET(request: NextRequest) {
   const auth = await authenticateSearchRequest(request);
   if ('response' in auth) return auth.response;
@@ -20,6 +28,7 @@ export async function GET(request: NextRequest) {
   const forSource = searchParams.get('forSource') || '';
   const mode = (searchParams.get('mode') || '').trim().toLowerCase();
   const isExactMode = mode === 'exact';
+  const isFastMode = mode === 'fast';
   const exactTitle = normalizeSearchQuery(searchParams.get('title')) || query;
   const exactYear = (searchParams.get('year') || '').trim();
   const exactType = (searchParams.get('type') || '').trim();
@@ -60,7 +69,21 @@ export async function GET(request: NextRequest) {
                 searchType: exactType || undefined,
               },
             }
-          : {}),
+          : isFastMode
+            ? {
+                maxPages: 1,
+                maxSites: FAST_MODE_MAX_SITES,
+                skipVariants: true,
+                requestTimeoutMs: FAST_MODE_REQUEST_TIMEOUT_MS,
+                outerTimeoutMs: FAST_MODE_OUTER_TIMEOUT_MS,
+                softDeadline: {
+                  softDeadlineMs: FAST_MODE_SOFT_DEADLINE_MS,
+                  hardDeadlineMs: FAST_MODE_HARD_DEADLINE_MS,
+                  minNonEmptySources: FAST_MODE_MIN_NON_EMPTY_SOURCES,
+                  earlyExitOnMinNonEmptySources: true,
+                },
+              }
+            : {}),
       },
     );
 

@@ -81,4 +81,27 @@ describe('useAiRecommendStatus', () => {
     expect(global.fetch).toHaveBeenCalledWith('/api/ai-recommend/status');
     expect(result.current).toBe(true);
   });
+
+  it('skips status check and returns false when enabled=false', async () => {
+    localStorage.setItem(
+      'home_ai_status_cache_v1',
+      JSON.stringify({
+        enabled: true,
+        timestamp: Date.now(),
+      }),
+    );
+    global.fetch = jest.fn();
+
+    const { result } = renderHook(() =>
+      useAiRecommendStatus({ enabled: false, immediate: true }),
+    );
+
+    await act(async () => {
+      jest.advanceTimersByTime(2500);
+      await Promise.resolve();
+    });
+
+    expect(result.current).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
 });

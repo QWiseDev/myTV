@@ -1,18 +1,16 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
 
 import { logAccess } from '@/lib/access-log';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import type { HomeData, HomeInitialPlaybackData } from '@/lib/home-data-types';
-import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import { useAnnouncementVisibility } from '@/hooks/useAnnouncementVisibility';
 import { useFavoriteItems } from '@/hooks/useFavoriteItems';
 import { useHomeData } from '@/hooks/useHomeData';
 import { usePrefetchPlayRoute } from '@/hooks/usePrefetchPlayRoute';
 
-import AIRecommendButton from '@/components/AIRecommendButton';
 import AnnouncementModal from '@/components/AnnouncementModal';
 import HomeTabContent, {
   type HomeContinueWatchingState,
@@ -25,7 +23,6 @@ import {
   usePlaybackData,
 } from '@/contexts/PlayPageContext';
 
-const AIRecommendModal = lazy(() => import('@/components/AIRecommendModal'));
 const FavoritesSection = lazy(() => import('@/components/FavoritesSection'));
 const SlotMachineFloatButton = lazy(
   () => import('@/components/SlotMachineFloatButton'),
@@ -39,7 +36,6 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
   const searchParams = useSearchParams();
   const activeTab: HomeTab =
     searchParams.get('tab') === 'favorites' ? 'favorites' : 'home';
-  const [showAIRecommendModal, setShowAIRecommendModal] = useState(false);
 
   // 记录是否曾浏览过首页主列表：在首页与收藏夹间往返时保活 DOM 以保留横向滚动位置，
   // 同时若直接从 URL 打开 /?tab=favorites 则延迟挂载首页主列表，减少非活跃 DOM 开销。
@@ -83,7 +79,6 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
   const { announcement } = useSite();
   const { showAnnouncement, closeAnnouncement } =
     useAnnouncementVisibility(announcement);
-  const aiEnabled = useAiRecommendStatus();
 
   const continueWatching = useMemo<HomeContinueWatchingState>(
     () => ({
@@ -123,12 +118,6 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
   return (
     <PageLayout initialLoggedIn>
       <div className='overflow-visible'>
-        {aiEnabled && (
-          <div className='mb-4 flex justify-end'>
-            <AIRecommendButton onClick={() => setShowAIRecommendModal(true)} />
-          </div>
-        )}
-
         {activeTab === 'favorites' && (
           <Suspense fallback={null}>
             <FavoritesSection
@@ -159,15 +148,6 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
         isOpen={showAnnouncement}
         onClose={closeAnnouncement}
       />
-
-      {showAIRecommendModal && (
-        <Suspense fallback={null}>
-          <AIRecommendModal
-            isOpen={showAIRecommendModal}
-            onClose={() => setShowAIRecommendModal(false)}
-          />
-        </Suspense>
-      )}
 
       <Suspense fallback={null}>
         <SlotMachineFloatButton />

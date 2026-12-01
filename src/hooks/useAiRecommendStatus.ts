@@ -86,16 +86,19 @@ export function clearAiRecommendStatusCache() {
 export interface UseAiRecommendStatusOptions {
   /** 是否立即检测（播放页等直接入口跳过首页 2 秒延迟） */
   immediate?: boolean;
+  /** 是否启用检测（访客态或无需展示入口的页面传 false 以避免无效请求） */
+  enabled?: boolean;
 }
 
 export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
   const immediate = options?.immediate ?? false;
+  const enabled = options?.enabled ?? true;
   const [aiEnabled, setAiEnabled] = useState(false);
   const [authVersion, setAuthVersion] = useState(0);
   const checkedAuthKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
+    if (typeof window === 'undefined' || !enabled) return undefined;
     const handleAuthChange = () => {
       checkedAuthKeyRef.current = null;
       setAuthVersion((v) => v + 1);
@@ -104,11 +107,17 @@ export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
     return () => {
       window.removeEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChange);
     };
-  }, []);
+  }, [enabled]);
 
   // 用 layout effect 在首次绘制前读取本地缓存，避免 AI 按钮晚一帧出现把内容顶下去
   useIsomorphicLayoutEffect(() => {
     if (typeof window === 'undefined') return undefined;
+
+    if (!enabled) {
+      setAiEnabled(false);
+      checkedAuthKeyRef.current = null;
+      return undefined;
+    }
 
     const currentAuthKey = getCurrentAuthKey();
     if (checkedAuthKeyRef.current === currentAuthKey) return undefined;
@@ -127,11 +136,11 @@ export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
         const data = response.ok
           ? await response.json().catch(() => ({ enabled: false }))
           : { enabled: false };
-        const enabled = response.ok ? Boolean(data.enabled) : false;
+        const enabledResult = response.ok ? Boolean(data.enabled) : false;
         if (cancelled) return;
-        setAiEnabled(enabled);
+        setAiEnabled(enabledResult);
         if (response.ok || response.status === 401 || response.status === 403) {
-          cacheAiStatus(enabled, currentAuthKey);
+          cacheAiStatus(enabledResult, currentAuthKey);
         }
       } catch {
         if (!cancelled) {
@@ -156,7 +165,7 @@ export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-  }, [immediate, authVersion]);
+  }, [immediate, enabled, authVersion]);
 
   return aiEnabled;
 }

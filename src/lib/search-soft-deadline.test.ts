@@ -95,4 +95,44 @@ describe('collectSearchResultsWithSoftDeadline 聚合搜索软截止早退', () 
     expect(res.earlyReturned).toBe(true);
     expect(res.results).toEqual(['rare-movie']);
   });
+
+  test('earlyExitOnMinNonEmptySources=true 在软截止前命中足够源数即立刻返回', async () => {
+    const slowSource = createDeferred<string[]>();
+
+    const promise = collectSearchResultsWithSoftDeadline(
+      [
+        Promise.resolve(['hit-1']),
+        Promise.resolve(['hit-2']),
+        slowSource.promise,
+      ],
+      {
+        softDeadlineMs: 1200,
+        minNonEmptySources: 2,
+        earlyExitOnMinNonEmptySources: true,
+      },
+    );
+
+    const res = await promise;
+    expect(res.earlyReturned).toBe(true);
+    expect(res.completedCount).toBe(2);
+    expect(res.results).toEqual(['hit-1', 'hit-2']);
+  });
+
+  test('hardDeadlineMs 到达时即使 0 命中也立刻早退返回空结果', async () => {
+    const deadSource1 = createDeferred<string[]>();
+    const deadSource2 = createDeferred<string[]>();
+
+    const promise = collectSearchResultsWithSoftDeadline(
+      [deadSource1.promise, deadSource2.promise],
+      {
+        softDeadlineMs: 1200,
+        hardDeadlineMs: 2600,
+      },
+    );
+
+    jest.advanceTimersByTime(2600);
+    const res = await promise;
+    expect(res.earlyReturned).toBe(true);
+    expect(res.results).toEqual([]);
+  });
 });
