@@ -1,6 +1,6 @@
 import { getConfig } from '@/lib/config';
-import { clearSearchCache } from '@/lib/search-cache';
-import { resetSiteHealth } from '@/lib/site-health';
+import { clearSearchCache, getCachedSearchPage } from '@/lib/search-cache';
+import { getSiteHealthSnapshot, resetSiteHealth } from '@/lib/site-health';
 
 import { getDetailFromApi, searchFromApi } from './downstream';
 
@@ -123,6 +123,50 @@ describe('searchFromApi 变体优化与分页修复', () => {
   afterEach(() => {
     global.fetch = originalFetch;
     jest.restoreAllMocks();
+  });
+
+  test('快速搜索超时不污染并发普通查询、共享缓存或熔断统计', async () => {
+    const fetchMock = jest.mocked(fetch);
+    let finishNormal!: (response: Response) => void;
+    fetchMock
+      .mockImplementationOnce(
+        (_url, init) =>
+          new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('超时', 'AbortError')),
+            ),
+          ),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishNormal = resolve;
+          }),
+      );
+    const fast = searchFromApi(apiSite, '三体', {
+      fast: true,
+      skipVariants: true,
+      timeoutMs: 1,
+    });
+    const normal = searchFromApi(apiSite, '三体');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await fast).toEqual([]);
+    expect(getCachedSearchPage(apiSite.key, '三体', 1)).toBeNull();
+    expect(getSiteHealthSnapshot()).toEqual([]);
+    finishNormal(
+      await mockJsonResponse({
+        list: [
+          {
+            vod_id: 1,
+            vod_name: '三体',
+            vod_play_url: 'HD$https://cdn.example/1.m3u8',
+          },
+        ],
+      }),
+    );
+    expect(await normal).toHaveLength(1);
+    expect(await searchFromApi(apiSite, '三体')).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   test('原始关键词首查已命中时不再白发多余变体请求', async () => {

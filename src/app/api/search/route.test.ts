@@ -375,6 +375,7 @@ describe('GET /api/search 源分组与隔离', () => {
     // 最多只向排序靠前的 8 个源发起请求
     expect(mockSearchFromApi).toHaveBeenCalledTimes(8);
     expect(mockSearchFromApi).toHaveBeenCalledWith(manySites[0], '三体', {
+      fast: true,
       timeoutMs: 2500,
       maxPages: 1,
       skipVariants: true,

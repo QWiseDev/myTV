@@ -202,9 +202,13 @@ async function requestAgentTurn(
           processLine(line);
         }
       }
+      buffer += decoder.decode();
       if (buffer.trim()) {
         processLine(buffer);
       }
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      throw error;
     } finally {
       reader.releaseLock();
     }

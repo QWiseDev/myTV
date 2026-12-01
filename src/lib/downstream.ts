@@ -76,7 +76,8 @@ async function searchWithCache(
   query: string,
   page: number,
   url: string,
-  timeoutMs = 8000,
+  timeoutMs: number,
+  fast: boolean,
 ): Promise<{ results: SearchResult[]; pageCount?: number }> {
   // 先查内存 LRU 缓存
   const cached = getCachedSearchPage(apiSite.key, query, page);
@@ -88,7 +89,8 @@ async function searchWithCache(
   }
 
   // Single-Flight：并发相同 (source, query, page) 复用同一次上游请求
-  return runSearchPageSingleFlight(apiSite.key, query, page, async () => {
+  const flightQuery = fast ? `fast:${query}` : `normal:${query}`;
+  return runSearchPageSingleFlight(apiSite.key, flightQuery, page, async () => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     const startedAt = Date.now();
@@ -98,8 +100,6 @@ async function searchWithCache(
         headers: API_CONFIG.search.headers,
         signal: controller.signal,
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -186,12 +186,12 @@ async function searchWithCache(
       );
       return { results: sanitized.results, pageCount };
     } catch (error: any) {
-      clearTimeout(timeoutId);
       // 识别被 AbortController 中止（超时）
       const aborted =
         error?.name === 'AbortError' ||
         error?.code === 20 ||
         error?.message?.includes('aborted');
+      if (aborted && fast) return { results: [] };
       if (aborted) {
         setCachedSearchPage(apiSite.key, query, page, 'timeout', []);
         markSiteSearchFailure(apiSite.key, 'timeout');
@@ -199,6 +199,8 @@ async function searchWithCache(
         markSiteSearchFailure(apiSite.key, 'network_error');
       }
       return { results: [] };
+    } finally {
+      clearTimeout(timeoutId);
     }
   });
 }
@@ -258,13 +260,19 @@ export async function probeSiteSearchHealth(
 export async function searchFromApi(
   apiSite: ApiSite,
   query: string,
-  options?: { timeoutMs?: number; maxPages?: number; skipVariants?: boolean },
+  options?: {
+    timeoutMs?: number;
+    maxPages?: number;
+    skipVariants?: boolean;
+    fast?: boolean;
+  },
 ): Promise<SearchResult[]> {
   const requestTimeoutMs = options?.timeoutMs ?? 8000;
   const maxPagesCap =
     typeof options?.maxPages === 'number' && options.maxPages >= 1
       ? Math.floor(options.maxPages)
       : undefined;
+  const fast = options?.fast === true;
   const skipVariants = options?.skipVariants === true;
   try {
     const apiBaseUrl = apiSite.api;
@@ -285,6 +293,7 @@ export async function searchFromApi(
       1,
       primaryUrl,
       requestTimeoutMs,
+      fast,
     );
 
     let results: SearchResult[] = [];
@@ -316,6 +325,7 @@ export async function searchFromApi(
                 1,
                 apiUrl,
                 requestTimeoutMs,
+                fast,
               );
 
               if (firstPageResult.results.length > 0) {
@@ -394,6 +404,7 @@ export async function searchFromApi(
               page,
               pageUrl,
               requestTimeoutMs,
+              fast,
             ).then((pageResult) => pageResult.results);
           },
         );

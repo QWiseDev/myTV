@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import {
+  aiCacheDigest,
+  MAX_MESSAGES,
+  modelParameters,
+  readAiRequest,
+} from '@/lib/ai-agent/request.server';
 import { requireUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { toDateKey } from '@/lib/date-utils';
@@ -16,10 +22,6 @@ interface OpenAIMessage {
 
 interface ChatRequest {
   messages: OpenAIMessage[];
-  model?: string;
-  temperature?: number;
-  max_tokens?: number;
-  max_completion_tokens?: number;
 }
 
 export async function POST(request: NextRequest) {
@@ -70,19 +72,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { messages, model, temperature, max_tokens, max_completion_tokens } =
-      (await request.json()) as ChatRequest;
-
-    // 验证请求格式
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+    const body = await readAiRequest<ChatRequest | null>(request);
+    if (body instanceof NextResponse) return body;
+    if (
+      !Array.isArray(body?.messages) ||
+      body.messages.length > MAX_MESSAGES ||
+      !body.messages.every(
+        (m) =>
+          m &&
+          ['system', 'user', 'assistant'].includes(m.role) &&
+          typeof m.content === 'string',
+      )
+    ) {
       return NextResponse.json(
-        {
-          error: 'Invalid messages format',
-        },
+        { error: 'Invalid messages format' },
         { status: 400 },
       );
     }
-
+    const messages = body.messages
+      .filter((m) => m.role !== 'system')
+      .map(({ role, content }) => ({ role, content }));
+    if (!messages.some((m) => m.role === 'user'))
+      return NextResponse.json({ error: '缺少用户消息' }, { status: 400 });
     // 优化缓存策略 - 只对简单的单轮问答进行短时缓存
     let cacheKey: string | null = null;
     let cachedResponse = null;
@@ -93,9 +104,9 @@ export async function POST(request: NextRequest) {
       messages[0].role === 'user' &&
       messages[0].content.length < 50
     ) {
-      const questionHash = Buffer.from(messages[0].content.trim().toLowerCase())
-        .toString('base64')
-        .slice(0, 16);
+      const questionHash = aiCacheDigest(
+        JSON.stringify([username, aiConfig.model, messages[0].content]),
+      );
       cacheKey = `ai-recommend-simple-${questionHash}`;
       cachedResponse = await db.getCache(cacheKey);
     }
@@ -126,7 +137,10 @@ export async function POST(request: NextRequest) {
         /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/v\/)([a-zA-Z0-9_-]+)/g;
       const matches = [];
       let match;
-      while ((match = youtubePattern.exec(content)) !== null) {
+      while (
+        matches.length < 4 &&
+        (match = youtubePattern.exec(content)) !== null
+      ) {
         matches.push({
           originalUrl: match[0],
           videoId: match[1],
@@ -227,59 +241,19 @@ ${
       ...messages,
     ];
 
-    // 使用配置中的参数或请求参数
-    const requestModel = model || aiConfig.model;
-    let tokenLimit = max_tokens || max_completion_tokens || aiConfig.maxTokens;
-
-    // 判断是否是需要使用max_completion_tokens的模型
-    // o系列推理模型(o1,o3,o4等)和GPT-5系列使用max_completion_tokens
-    const useMaxCompletionTokens =
-      requestModel.startsWith('o1') ||
-      requestModel.startsWith('o3') ||
-      requestModel.startsWith('o4') ||
-      requestModel.includes('gpt-5');
-
-    // 根据搜索结果优化token限制，避免空回复
-    if (useMaxCompletionTokens) {
-      // 推理模型需要更高的token限制
-      // GPT-5: 最大128,000, o3/o4-mini: 最大100,000
-      if (requestModel.includes('gpt-5')) {
-        tokenLimit = Math.max(tokenLimit, 2000); // GPT-5最小2000 tokens
-        tokenLimit = Math.min(tokenLimit, 128000); // GPT-5最大128k tokens
-      } else if (
-        requestModel.startsWith('o3') ||
-        requestModel.startsWith('o4')
-      ) {
-        tokenLimit = Math.max(tokenLimit, 1500); // o3/o4最小1500 tokens
-        tokenLimit = Math.min(tokenLimit, 100000); // o3/o4最大100k tokens
-      } else {
-        tokenLimit = Math.max(tokenLimit, 1000); // 其他推理模型最小1000 tokens
-      }
-    } else {
-      // 普通模型确保最小token数避免空回复
-      tokenLimit = Math.max(tokenLimit, 500); // 最小500 tokens
-      if (requestModel.includes('gpt-4')) {
-        tokenLimit = Math.min(tokenLimit, 32768); // GPT-4系列最大32k tokens
-      }
-    }
-
-    const requestBody: Record<string, unknown> = {
+    const requestModel = aiConfig.model || 'gpt-3.5-turbo';
+    const tokenLimit = aiConfig.maxTokens || 3000;
+    const parameters = modelParameters(
+      requestModel,
+      tokenLimit,
+      aiConfig.temperature ?? 0.7,
+    );
+    const useMaxCompletionTokens = 'max_completion_tokens' in parameters;
+    const requestBody = {
       model: requestModel,
       messages: chatMessages,
+      ...parameters,
     };
-
-    // 推理模型不支持某些参数
-    if (!useMaxCompletionTokens) {
-      requestBody.temperature = temperature ?? aiConfig.temperature;
-    }
-
-    // 根据模型类型使用正确的token限制参数
-    if (useMaxCompletionTokens) {
-      requestBody.max_completion_tokens = tokenLimit;
-      // 推理模型不支持这些参数
-    } else {
-      requestBody.max_tokens = tokenLimit;
-    }
 
     // 调用AI API
     const openaiResponse = await fetch(
@@ -293,6 +267,7 @@ ${
           Authorization: `Bearer ${aiConfig.apiKey}`,
         },
         body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(60000),
       },
     );
 
@@ -576,6 +551,7 @@ async function handleVideoLinkParsing(
         // 使用YouTube oEmbed API获取视频信息（公开，无需API Key）
         const response = await fetch(
           `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${link.videoId}&format=json`,
+          { signal: AbortSignal.timeout(8000) },
         );
 
         if (response.ok) {
@@ -630,16 +606,12 @@ function buildChatResponse(
     object: 'chat.completion',
     created: aiResult.created || Math.floor(Date.now() / 1000),
     model: aiResult.model || requestBody.model,
-    choices: aiResult.choices || [
-      {
-        index: 0,
-        message: {
-          role: 'assistant',
-          content,
-        },
-        finish_reason: aiResult.choices?.[0]?.finish_reason || 'stop',
-      },
-    ],
+    choices: aiResult.choices.map(
+      (choice: { message: OpenAIMessage }, index: number) =>
+        index === 0
+          ? { ...choice, message: { ...choice.message, content } }
+          : choice,
+    ),
     usage: aiResult.usage || {
       prompt_tokens: 0,
       completion_tokens: 0,
@@ -688,7 +660,9 @@ async function searchYouTubeVideos(
         searchUrl.searchParams.set('maxResults', '1');
         searchUrl.searchParams.set('order', 'relevance');
 
-        const response = await fetch(searchUrl.toString());
+        const response = await fetch(searchUrl.toString(), {
+          signal: AbortSignal.timeout(8000),
+        });
 
         if (response.ok) {
           const data = await response.json();

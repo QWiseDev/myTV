@@ -19,7 +19,11 @@ function isSafeInternalPlayPath(raw: string): boolean {
 const INLINE_TOKEN_RE =
   /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+?)\*\*)|(__([^_\n]+?)__)|(\*([^*\n]+?)\*)/g;
 
-function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
+function renderInlineMarkdown(
+  text: string,
+  keyPrefix: string,
+  onInternalNavigate?: () => void,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
   let tokenIndex = 0;
@@ -52,6 +56,7 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
           <Link
             key={key}
             href={href}
+            onNavigate={onInternalNavigate}
             className='font-medium text-[#009940] underline decoration-[#009940]/40 underline-offset-2 hover:text-[#00b84d] dark:text-[#57e07a]'
           >
             {label}
@@ -102,11 +107,15 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-function renderLinesWithBreaks(lines: string[], keyPrefix: string): ReactNode {
+function renderLinesWithBreaks(
+  lines: string[],
+  keyPrefix: string,
+  onInternalNavigate?: () => void,
+): ReactNode {
   return lines.map((line, idx) => (
     <span key={`${keyPrefix}-l-${idx}`}>
       {idx > 0 && <br />}
-      {renderInlineMarkdown(line, `${keyPrefix}-l-${idx}`)}
+      {renderInlineMarkdown(line, `${keyPrefix}-l-${idx}`, onInternalNavigate)}
     </span>
   ));
 }
@@ -179,7 +188,13 @@ function alignClass(align: CellAlign | undefined): string {
   return 'text-left';
 }
 
-export default function SimpleMarkdown({ content }: { content: string }) {
+export default function SimpleMarkdown({
+  content,
+  onInternalNavigate,
+}: {
+  content: string;
+  onInternalNavigate?: () => void;
+}) {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -231,7 +246,11 @@ export default function SimpleMarkdown({ content }: { content: string }) {
           key={`b-${blocks.length}`}
           className={`${sizeClass} text-gray-900 dark:text-gray-100`}
         >
-          {renderInlineMarkdown(headingText, `h-${blocks.length}`)}
+          {renderInlineMarkdown(
+            headingText,
+            `h-${blocks.length}`,
+            onInternalNavigate,
+          )}
         </p>,
       );
       i += 1;
@@ -262,7 +281,11 @@ export default function SimpleMarkdown({ content }: { content: string }) {
           key={`b-${blocks.length}`}
           className='border-l-2 border-[#00b84d]/60 pl-2.5 text-gray-600 dark:border-[#57e07a]/50 dark:text-gray-300'
         >
-          {renderLinesWithBreaks(quoteLines, `q-${blocks.length}`)}
+          {renderLinesWithBreaks(
+            quoteLines,
+            `q-${blocks.length}`,
+            onInternalNavigate,
+          )}
         </blockquote>,
       );
       continue;
@@ -283,7 +306,11 @@ export default function SimpleMarkdown({ content }: { content: string }) {
         >
           {items.map((item, idx) => (
             <li key={`ul-${blockIdx}-${idx}`} className='break-words'>
-              {renderInlineMarkdown(item, `ul-${blockIdx}-${idx}`)}
+              {renderInlineMarkdown(
+                item,
+                `ul-${blockIdx}-${idx}`,
+                onInternalNavigate,
+              )}
             </li>
           ))}
         </ul>,
@@ -306,7 +333,11 @@ export default function SimpleMarkdown({ content }: { content: string }) {
         >
           {items.map((item, idx) => (
             <li key={`ol-${blockIdx}-${idx}`} className='break-words'>
-              {renderInlineMarkdown(item, `ol-${blockIdx}-${idx}`)}
+              {renderInlineMarkdown(
+                item,
+                `ol-${blockIdx}-${idx}`,
+                onInternalNavigate,
+              )}
             </li>
           ))}
         </ol>,
@@ -341,7 +372,11 @@ export default function SimpleMarkdown({ content }: { content: string }) {
                     key={`th-${blockIdx}-${colIdx}`}
                     className={`border-b border-gray-200/80 px-2 py-1.5 font-semibold text-gray-900 whitespace-nowrap dark:border-[#2e323b] dark:text-gray-100 ${alignClass(alignments[colIdx])}`}
                   >
-                    {renderInlineMarkdown(header, `th-${blockIdx}-${colIdx}`)}
+                    {renderInlineMarkdown(
+                      header,
+                      `th-${blockIdx}-${colIdx}`,
+                      onInternalNavigate,
+                    )}
                   </th>
                 ))}
               </tr>
@@ -357,6 +392,7 @@ export default function SimpleMarkdown({ content }: { content: string }) {
                       {renderInlineMarkdown(
                         row[colIdx] || '',
                         `td-${blockIdx}-${rowIdx}-${colIdx}`,
+                        onInternalNavigate,
                       )}
                     </td>
                   ))}
@@ -392,7 +428,7 @@ export default function SimpleMarkdown({ content }: { content: string }) {
     const blockIdx = blocks.length;
     blocks.push(
       <p key={`b-${blockIdx}`} className='break-words'>
-        {renderLinesWithBreaks(paraLines, `p-${blockIdx}`)}
+        {renderLinesWithBreaks(paraLines, `p-${blockIdx}`, onInternalNavigate)}
       </p>,
     );
   }

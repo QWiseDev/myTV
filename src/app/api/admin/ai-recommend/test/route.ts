@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
+import { modelParameters } from '@/lib/ai-agent/request.server';
+import { assertPublicHttpUrl, safeFetch } from '@/lib/url-safety';
 
 export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request);
-  if ('response' in admin) return admin.response;
+  if (admin.response) return admin.response;
 
   try {
     const { apiUrl, apiKey, model } = await request.json();
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
       : `${trimmedUrl.replace(/\/$/, '')}/chat/completions`;
 
     try {
-      await resolveAndValidateRemoteUrl(testUrl, { allowHttp: true });
+      assertPublicHttpUrl(testUrl, { allowPrivateNetwork: true });
     } catch (validationError) {
       return NextResponse.json(
         {
@@ -52,28 +53,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-    let response: Response;
-    try {
-      response = await safeFetch(testUrl, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: model || 'gpt-3.5-turbo',
-          messages: testMessages,
-          max_tokens: 50,
-          temperature: 0.1,
-        }),
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    const requestModel =
+      typeof model === 'string' && model.trim()
+        ? model.trim()
+        : 'gpt-3.5-turbo';
+    const response = await safeFetch(testUrl, {
+      allowPrivateNetwork: true,
+      maxRedirects: 0,
+      method: 'POST',
+      signal: AbortSignal.timeout(60000),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: requestModel,
+        messages: testMessages,
+        ...modelParameters(requestModel, 1500, 0.1),
+      }),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();

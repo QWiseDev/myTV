@@ -63,6 +63,7 @@ export function useFrontendAgent({
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
     };
   }, []);
 
@@ -89,7 +90,7 @@ export function useFrontendAgent({
   const sendMessage = useCallback(
     async (rawInput: string) => {
       const content = rawInput.trim();
-      if (!content || isRunning) return;
+      if (!content || abortControllerRef.current) return;
 
       const userMessage: AgentChatMessage = {
         id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -118,6 +119,8 @@ export function useFrontendAgent({
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      const isCurrent = () =>
+        abortControllerRef.current === controller && !controller.signal.aborted;
 
       try {
         const result = await runFrontendAgent({
@@ -128,18 +131,22 @@ export function useFrontendAgent({
           maxSteps,
           signal: controller.signal,
           onToolTracesUpdate: (traces) => {
+            if (!isCurrent()) return;
             setIsThinking(false);
             setLiveTraces(traces);
           },
           onThinking: () => {
+            if (!isCurrent()) return;
             setIsThinking(true);
           },
           onTextDelta: (text) => {
+            if (!isCurrent()) return;
             if (text) setIsThinking(false);
             setStreamingContent(text);
           },
         });
 
+        if (!isCurrent()) return;
         const assistantMessage: AgentChatMessage = {
           id: `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           role: 'assistant',
@@ -153,7 +160,7 @@ export function useFrontendAgent({
         setMessages((prev) => [...prev, assistantMessage]);
       } catch (err) {
         if (
-          controller.signal.aborted ||
+          !isCurrent() ||
           (err instanceof Error && err.name === 'AbortError')
         ) {
           return;
@@ -174,14 +181,14 @@ export function useFrontendAgent({
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
+          setIsRunning(false);
+          setIsThinking(false);
+          setStreamingContent('');
+          setLiveTraces([]);
         }
-        setIsRunning(false);
-        setIsThinking(false);
-        setStreamingContent('');
-        setLiveTraces([]);
       }
     },
-    [endpoint, isRunning, maxSteps],
+    [endpoint, maxSteps],
   );
 
   return {

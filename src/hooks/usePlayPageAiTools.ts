@@ -8,6 +8,7 @@ import {
   formatPlaybackTime,
   type FrontendAgentTool,
 } from '@/lib/ai-agent/client';
+import { TOOL_DEFINITIONS } from '@/lib/ai-agent/tool-definitions';
 import type { PlayRecord, SearchResult } from '@/lib/types';
 import { useSiteAiTools } from '@/hooks/useSiteAiTools';
 
@@ -139,20 +140,8 @@ export function usePlayPageAiTools(
   const getPlaybackInfoTool = useMemo(
     () =>
       createFrontendTool({
-        name: 'get_playback_info',
+        ...TOOL_DEFINITIONS.get_playback_info,
         label: '读取当前播放信息',
-        description:
-          '实时获取当前播放页面正在观看的剧名、年份、类型、简介、评分、导演、主演、当前第几集、集名、总集数、实时播放时间、总时长、进度百分比、播放/暂停状态、倍速、当前片源与候选片源等详细信息。',
-        parameters: {
-          type: 'object',
-          properties: {
-            fetchDoubanDetailsIfMissing: {
-              type: 'boolean',
-              description:
-                '当页面尚未加载豆瓣详情且存在豆瓣 ID 时，是否主动调用站内豆瓣详情接口补全（默认 true）。',
-            },
-          },
-        },
         execute: async (args, signal) => {
           const ctx = sourceRef.current;
           const live = readLivePlayerSnapshot(

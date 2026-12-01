@@ -4,6 +4,12 @@ import {
   createDsmlStreamFilter,
   extractDsmlToolCalls,
 } from '@/lib/ai-agent/dsml';
+import {
+  MAX_MESSAGES,
+  modelParameters,
+  readAiRequest,
+} from '@/lib/ai-agent/request.server';
+import { TOOL_DEFINITIONS } from '@/lib/ai-agent/tool-definitions';
 import type {
   AgentChatApiRequest,
   AgentChatApiResponse,
@@ -26,11 +32,16 @@ const NO_STORE_HEADERS = {
   'Surrogate-Control': 'no-store',
 };
 
-const MAX_MESSAGES = 40;
-const MAX_TOOLS = 16;
 const CONNECT_TIMEOUT_MS = 60000;
 const CHUNK_IDLE_TIMEOUT_MS = 45000;
 const TOTAL_STREAM_TIMEOUT_MS = 150000;
+
+function isAbortError(error: unknown) {
+  return (
+    (error as { name?: string } | null)?.name === 'AbortError' ||
+    (error instanceof Error && error.message.includes('abort'))
+  );
+}
 
 function isValidMessage(value: unknown): value is AgentProtocolMessage {
   if (!value || typeof value !== 'object') return false;
@@ -54,37 +65,19 @@ function isValidMessage(value: unknown): value is AgentProtocolMessage {
 
 function sanitizeTools(tools: unknown): OpenAIToolDefinition[] {
   if (!Array.isArray(tools)) return [];
-  return tools
-    .filter((item): item is OpenAIToolDefinition => {
-      if (!item || typeof item !== 'object') return false;
-      const tool = item as Record<string, unknown>;
-      const fn = tool.function as Record<string, unknown> | undefined;
-      return (
-        tool.type === 'function' &&
-        Boolean(fn) &&
-        typeof fn?.name === 'string' &&
-        typeof fn?.description === 'string' &&
-        Boolean(fn?.parameters) &&
-        typeof fn?.parameters === 'object'
-      );
-    })
-    .slice(0, MAX_TOOLS);
+  const names = new Set(
+    tools.filter((t) => t?.type === 'function').map((t) => t.function?.name),
+  );
+  return Object.values(TOOL_DEFINITIONS)
+    .filter((fn) => names.has(fn.name))
+    .map((fn) => ({ type: 'function', function: fn }));
 }
 
 function buildSystemPrompt(
   siteName: string,
-  contextHint?: AgentChatApiRequest['contextHint'],
-  tools: OpenAIToolDefinition[] = [],
+  tools: OpenAIToolDefinition[],
 ): string {
   const currentDate = toDateKey();
-  const hintLines: string[] = [];
-  if (contextHint?.page) {
-    hintLines.push(`- 当前所在页面：${contextHint.page}`);
-  }
-  if (contextHint?.videoTitle) {
-    hintLines.push(`- 页面当前影片标题：${contextHint.videoTitle}`);
-  }
-
   const hasPlaybackTool = tools.some(
     (tool) => tool.function.name === 'get_playback_info',
   );
@@ -97,7 +90,6 @@ function buildSystemPrompt(
 
   if (!hasPlaybackTool) {
     return `${personaIntro}
-${hintLines.length > 0 ? `\n## 当前上下文提示\n${hintLines.join('\n')}\n` : ''}
 ## 工作准则
 1. **优先调用前端工具获取实时事实，不要猜测**：
    - 涉及「根据我的历史播放记录分析口味」「看我喜欢」「我最近在追什么剧」等个性化分析与推荐时，请调用 \`get_user_watch_history\` 读取用户真实的播放历史与收藏夹。
@@ -110,7 +102,6 @@ ${hintLines.length > 0 ? `\n## 当前上下文提示\n${hintLines.join('\n')}\n`
   }
 
   return `${personaIntro}
-${hintLines.length > 0 ? `\n## 当前上下文提示\n${hintLines.join('\n')}\n` : ''}
 ## 工作准则
 1. **优先调用前端工具获取实时事实，不要猜测**：
    - 涉及当前播放的剧名、详情、评分、主演、导演、当前第几集、总集数、实时播放时间/进度、播放状态、当前片源等，请调用 \`get_playback_info\`。
@@ -226,9 +217,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = (await request
-      .json()
-      .catch(() => null)) as Partial<AgentChatApiRequest> | null;
+    const body = await readAiRequest<Partial<AgentChatApiRequest> | null>(
+      request,
+    );
+    if (body instanceof NextResponse) return body;
 
     if (
       !body ||
@@ -246,41 +238,40 @@ export async function POST(request: NextRequest) {
     const userMessages = body.messages
       .filter((m) => m.role !== 'system')
       .slice(-MAX_MESSAGES);
+    while (userMessages[0]?.role === 'tool') userMessages.shift();
+    if (!userMessages.length)
+      return NextResponse.json({ error: '缺少有效对话消息' }, { status: 400 });
     const tools = sanitizeTools(body.tools);
-
-    const siteName =
-      body.contextHint?.siteName ||
-      adminConfig.SiteConfig?.SiteName ||
-      '卡拉米影视';
-    const systemPrompt = buildSystemPrompt(siteName, body.contextHint, tools);
-
+    const siteName = adminConfig.SiteConfig?.SiteName || '卡拉米影视';
+    const systemPrompt = buildSystemPrompt(siteName, tools);
+    const cleanHint = (value: unknown) =>
+      typeof value === 'string'
+        ? value.replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
+    const page = cleanHint(body.contextHint?.page);
+    const videoTitle = cleanHint(body.contextHint?.videoTitle);
     const requestModel = aiConfig.model || 'gpt-3.5-turbo';
-    let tokenLimit = aiConfig.maxTokens || 3000;
-    const useMaxCompletionTokens =
-      requestModel.startsWith('o1') ||
-      requestModel.startsWith('o3') ||
-      requestModel.startsWith('o4') ||
-      requestModel.includes('gpt-5');
-
-    if (useMaxCompletionTokens) {
-      tokenLimit = Math.max(tokenLimit, 1500);
-      tokenLimit = Math.min(tokenLimit, 100000);
-    } else {
-      tokenLimit = Math.max(tokenLimit, 500);
-    }
-
     const requestBody: Record<string, unknown> = {
       model: requestModel,
-      messages: [{ role: 'system', content: systemPrompt }, ...userMessages],
+      ...modelParameters(
+        requestModel,
+        aiConfig.maxTokens || 3000,
+        aiConfig.temperature ?? 0.7,
+      ),
+      messages: [
+        { role: 'system', content: systemPrompt },
+        ...(page || videoTitle
+          ? [
+              {
+                role: 'user',
+                content: `页面上下文：${JSON.stringify({ page, videoTitle })}`,
+              },
+            ]
+          : []),
+        ...userMessages,
+      ],
       stream: true,
     };
-
-    if (!useMaxCompletionTokens) {
-      requestBody.temperature = aiConfig.temperature ?? 0.7;
-      requestBody.max_tokens = tokenLimit;
-    } else {
-      requestBody.max_completion_tokens = tokenLimit;
-    }
 
     if (tools.length > 0) {
       requestBody.tools = tools;
@@ -293,7 +284,9 @@ export async function POST(request: NextRequest) {
 
     const upstreamController = new AbortController();
     const onClientAbort = () => upstreamController.abort();
-    request.signal.addEventListener('abort', onClientAbort, { once: true });
+    if (request.signal.aborted) upstreamController.abort();
+    else
+      request.signal.addEventListener('abort', onClientAbort, { once: true });
 
     const connectTimer = setTimeout(
       () => upstreamController.abort(),
@@ -320,9 +313,7 @@ export async function POST(request: NextRequest) {
         model: requestModel,
         error,
       });
-      const isAbort =
-        error instanceof Error &&
-        (error.name === 'AbortError' || error.message.includes('abort'));
+      const isAbort = isAbortError(error);
       return NextResponse.json(
         {
           error: isAbort
@@ -335,9 +326,22 @@ export async function POST(request: NextRequest) {
       clearTimeout(connectTimer);
     }
 
+    const readBody = async <T>(read: () => Promise<T>) => {
+      const timer = setTimeout(
+        () => upstreamController.abort(),
+        CHUNK_IDLE_TIMEOUT_MS,
+      );
+      try {
+        return await read();
+      } finally {
+        clearTimeout(timer);
+        request.signal.removeEventListener('abort', onClientAbort);
+      }
+    };
     if (!openaiResponse.ok) {
-      request.signal.removeEventListener('abort', onClientAbort);
-      const errorText = await openaiResponse.text().catch(() => '');
+      const errorText = await readBody(() => openaiResponse.text()).catch(
+        () => '',
+      );
       let errorDetails = errorText.slice(0, 240);
       try {
         const parsed = JSON.parse(errorText) as {
@@ -377,8 +381,7 @@ export async function POST(request: NextRequest) {
 
     // 某些中转站忽略 stream: true 直接返回 application/json，无缝兼容
     if (!contentType.includes('text/event-stream') || !openaiResponse.body) {
-      request.signal.removeEventListener('abort', onClientAbort);
-      const aiResult = (await openaiResponse.json().catch(() => null)) as {
+      const aiResult = (await readBody(() => openaiResponse.json())) as {
         model?: string;
         choices?: Array<{
           finish_reason?: string;
@@ -546,6 +549,7 @@ export async function POST(request: NextRequest) {
             }
           }
 
+          buffer += decoder.decode();
           if (buffer.trim().startsWith('data:')) {
             handleSsePayload(buffer.trim().slice(5).trim());
           }
@@ -608,9 +612,7 @@ export async function POST(request: NextRequest) {
               model: requestModel,
               error,
             });
-            const isAbort =
-              error instanceof Error &&
-              (error.name === 'AbortError' || error.message.includes('abort'));
+            const isAbort = isAbortError(error);
             emit({
               type: 'error',
               error: isAbort
@@ -644,9 +646,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error('[ai-agent/chat] error:', error);
-    const isAbort =
-      error instanceof Error &&
-      (error.name === 'AbortError' || error.message.includes('abort'));
+    const isAbort = isAbortError(error);
     return NextResponse.json(
       {
         error: isAbort

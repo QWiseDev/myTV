@@ -37,6 +37,28 @@ describe('ai-agent web-search.server', () => {
     delete process.env.SEARXNG_URL;
   });
 
+  it('preserves the SearXNG subpath and distinguishes long queries and limits', async () => {
+    process.env.SEARXNG_URL = 'https://example.test/searxng/';
+    mockedSafeFetch.mockImplementation(async () =>
+      Response.json({
+        results: [{ title: '结果', url: 'https://example.test/result' }],
+      }),
+    );
+    const prefix = '长关键词'.repeat(8);
+    for (const [suffix, limit] of [
+      ['甲', 3],
+      ['乙', 3],
+      ['甲', 4],
+    ] as const)
+      await performWebSearch(prefix + suffix, limit);
+    expect(new Set(mockedGetCache.mock.calls.map((call) => call[0])).size).toBe(
+      3,
+    );
+    expect(new URL(mockedSafeFetch.mock.calls[0][0]).pathname).toBe(
+      '/searxng/search',
+    );
+  });
+
   it('parses Bing search HTML results and deduplicates URLs', () => {
     const html = `
       <ol id="b_results">
@@ -90,10 +112,6 @@ describe('ai-agent web-search.server', () => {
       .mockResolvedValueOnce({
         ok: true,
         text: async () => '<html><body></body></html>',
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({}),
       } as Response)
       .mockResolvedValueOnce({
         ok: true,

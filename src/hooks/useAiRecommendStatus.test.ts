@@ -82,6 +82,23 @@ describe('useAiRecommendStatus', () => {
     expect(result.current).toBe(true);
   });
 
+  it('rechecks cached enabled status at expiry while the page stays mounted', async () => {
+    localStorage.setItem(
+      'home_ai_status_cache_v1',
+      JSON.stringify({ enabled: true, timestamp: Date.now() - 4 * 60000 }),
+    );
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue(Response.json({ enabled: false }));
+    const { result } = renderHook(() => useAiRecommendStatus());
+    expect(result.current).toBe(true);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60000);
+    });
+    expect(result.current).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('skips status check and returns false when enabled=false', async () => {
     localStorage.setItem(
       'home_ai_status_cache_v1',

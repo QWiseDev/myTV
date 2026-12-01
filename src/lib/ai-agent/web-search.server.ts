@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 
+import { aiCacheDigest } from '@/lib/ai-agent/request.server';
 import type {
   WebSearchResponse,
   WebSearchResultItem,
@@ -10,6 +11,7 @@ import { safeFetch } from '@/lib/url-safety';
 const MAX_RESULTS_DEFAULT = 6;
 const MAX_RESULTS_LIMIT = 8;
 const FETCH_TIMEOUT_MS = 8000;
+const FALLBACK_TIMEOUT_MS = 4000;
 const CACHE_TTL_SECONDS = 600;
 
 const BROWSER_USER_AGENT =
@@ -125,16 +127,10 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit & { allowPrivateNetwork?: boolean } = {},
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await safeFetch(url, {
-      ...init,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  return safeFetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
 }
 
 async function searchViaBocha(
@@ -244,7 +240,8 @@ async function searchViaSearXNG(
   limit: number,
   baseUrl: string,
 ): Promise<WebSearchResultItem[]> {
-  const endpoint = new URL('/search', baseUrl.trim());
+  const endpoint = new URL(baseUrl.trim());
+  endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, '')}/search`;
   endpoint.searchParams.set('q', query);
   endpoint.searchParams.set('format', 'json');
   endpoint.searchParams.set('language', 'zh-CN');
@@ -277,6 +274,7 @@ async function searchViaBing(
 ): Promise<WebSearchResultItem[]> {
   const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-CN&cc=CN`;
   const response = await fetchWithTimeout(url, {
+    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
     headers: {
       'User-Agent': BROWSER_USER_AGENT,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -294,6 +292,7 @@ async function searchViaDuckDuckGo(
 ): Promise<WebSearchResultItem[]> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const response = await fetchWithTimeout(url, {
+    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
     headers: {
       'User-Agent': BROWSER_USER_AGENT,
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -347,12 +346,12 @@ export function parseBaiduBaikeCard(
 async function searchViaBaiduBaike(
   query: string,
 ): Promise<WebSearchResultItem[]> {
-  // 百科词条接口适合单个实体词，取空格分隔的主词作为查询键
-  const entityKey = query.trim().split(/\s+/)[0] || query.trim();
-  if (!entityKey || entityKey.length > 40) return [];
+  const entityKey = query.trim();
+  if (/\s/.test(entityKey) || entityKey.length > 40) return [];
 
   const url = `https://baike.baidu.com/api/openapi/BaikeLemmaCardApi?scope=103&format=json&appid=379020&bk_key=${encodeURIComponent(entityKey)}&bk_length=600`;
   const response = await fetchWithTimeout(url, {
+    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
     headers: {
       'User-Agent': BROWSER_USER_AGENT,
       Accept: 'application/json',
@@ -373,6 +372,7 @@ async function searchViaWikipedia(
     query,
   )}&format=json&utf8=1&srlimit=${limit}`;
   const response = await fetchWithTimeout(url, {
+    signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
     headers: {
       'User-Agent': 'KlmTV-AI-Agent/1.0 (https://github.com)',
       Accept: 'application/json',
@@ -421,7 +421,7 @@ export async function performWebSearch(
     return { query: '', engine: 'none', results: [], error: '搜索关键词为空' };
   }
 
-  const cacheKey = `ai-agent-web-search-${Buffer.from(`${query.toLowerCase()}::${limit}`).toString('base64url').slice(0, 64)}`;
+  const cacheKey = `ai-agent-web-search-${aiCacheDigest(`${query.toLowerCase()}::${limit}`)}`;
   try {
     const cached = (await db.getCache(cacheKey)) as WebSearchResponse | null;
     if (cached && Array.isArray(cached.results) && cached.results.length > 0) {
@@ -467,8 +467,8 @@ export async function performWebSearch(
 
   providers.push(
     { name: 'bing', run: () => searchViaBing(query, limit) },
-    { name: 'baike', run: () => searchViaBaiduBaike(query) },
     { name: 'duckduckgo', run: () => searchViaDuckDuckGo(query, limit) },
+    { name: 'baike', run: () => searchViaBaiduBaike(query) },
     { name: 'wikipedia', run: () => searchViaWikipedia(query, limit) },
   );
 

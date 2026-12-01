@@ -87,7 +87,11 @@ const AIRecommendConfig = ({
         showMessage('error', '温度参数应在0-2之间');
         return;
       }
-      if (aiSettings.maxTokens < 1 || aiSettings.maxTokens > 150000) {
+      if (
+        !Number.isInteger(aiSettings.maxTokens) ||
+        aiSettings.maxTokens < 1 ||
+        aiSettings.maxTokens > 150000
+      ) {
         showMessage(
           'error',
           '最大Token数应在1-150000之间（GPT-5支持128k，推理模型建议2000+）',
@@ -454,12 +458,12 @@ const AIRecommendConfig = ({
                 <input
                   type='number'
                   min='1'
-                  max='4000'
-                  value={aiSettings.maxTokens}
+                  max='150000'
+                  value={aiSettings.maxTokens || ''}
                   onChange={(e) =>
                     setAiSettings((prev) => ({
                       ...prev,
-                      maxTokens: parseInt(e.target.value),
+                      maxTokens: Number(e.target.value),
                     }))
                   }
                   className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 focus:border-blue-500'

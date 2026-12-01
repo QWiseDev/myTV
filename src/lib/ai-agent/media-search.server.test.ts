@@ -45,6 +45,26 @@ describe('ai-agent media-search.server', () => {
     global.fetch = originalFetch;
   });
 
+  it('keeps single-character titles and years that belong to the title', () => {
+    expect(normalizeMediaQuery('影').variants).toEqual(['影']);
+    expect(normalizeMediaQuery('2001太空漫游 HD国语')).toMatchObject({
+      variants: expect.arrayContaining(['2001太空漫游']),
+      inferredYear: undefined,
+    });
+    expect(normalizeMediaQuery('2001太空漫游').variants[0]).toBe(
+      '2001太空漫游',
+    );
+  });
+
+  it('uses distinct cache keys for episodes of the same long title', async () => {
+    mockedGetCache.mockResolvedValue({ tmdb: { id: 1 } });
+    for (const episodeNumber of [1, 20])
+      await performMediaSearch({ query: '长片名'.repeat(12), episodeNumber });
+    expect(mockedGetCache.mock.calls[0][0]).not.toBe(
+      mockedGetCache.mock.calls[1][0],
+    );
+  });
+
   it('normalizes noisy resource titles with attached year and quality tags', () => {
     const parsed = normalizeMediaQuery('长安的荔枝2025 HD国语');
     expect(parsed.inferredYear).toBe('2025');

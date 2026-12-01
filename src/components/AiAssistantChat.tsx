@@ -559,7 +559,10 @@ export default function AiAssistantChat({
                       {msg.content}
                     </div>
                   ) : (
-                    <SimpleMarkdown content={msg.content} />
+                    <SimpleMarkdown
+                      onInternalNavigate={onVideoNavigate}
+                      content={msg.content}
+                    />
                   )}
 
                   {/* 站内片源快捷播放卡片 */}
@@ -636,7 +639,10 @@ export default function AiAssistantChat({
             >
               {liveTraces.length > 0 && <ToolTraceList traces={liveTraces} />}
               {streamingContent ? (
-                <SimpleMarkdown content={streamingContent} />
+                <SimpleMarkdown
+                  onInternalNavigate={onVideoNavigate}
+                  content={streamingContent}
+                />
               ) : (
                 <div className='flex items-center gap-1.5 text-gray-600 dark:text-gray-300'>
                   <Loader2 className='h-3.5 w-3.5 animate-spin text-[#00b84d] dark:text-[#57e07a]' />
@@ -672,7 +678,12 @@ export default function AiAssistantChat({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                e.nativeEvent.keyCode !== 229
+              ) {
                 e.preventDefault();
                 void handleSubmit();
               }

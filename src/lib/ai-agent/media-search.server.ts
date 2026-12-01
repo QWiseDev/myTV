@@ -1,3 +1,4 @@
+import { aiCacheDigest } from '@/lib/ai-agent/request.server';
 import type { WebSearchResultItem } from '@/lib/ai-agent/types';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
@@ -127,7 +128,9 @@ export function normalizeMediaQuery(
   const trimmed = rawQuery.trim();
   if (!trimmed) return { variants: [], inferredYear: explicitYear?.trim() };
 
-  const yearMatch = trimmed.match(/(19\d{2}|20\d{2})/);
+  const yearMatch = trimmed.match(
+    /(?:^|[^\d])((?:19|20)\d{2})(?=\s*(?:年|[)）]|$|HD|BD|4K|1080P|720P))/i,
+  );
   const inferredYear = explicitYear?.trim() || yearMatch?.[1];
 
   const baseVariants = buildTMDBTitleVariants(trimmed);
@@ -139,20 +142,22 @@ export function normalizeMediaQuery(
       .replace(/[\s·\-_/]+$/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (cleaned.length >= 2 && !seen.has(cleaned)) {
+    if (cleaned.length >= 1 && !seen.has(cleaned)) {
       seen.add(cleaned);
       variants.push(cleaned);
     }
   };
 
-  // 先尝试去掉紧贴在中文片名后的年份与清晰度（如「长安的荔枝2025 HD国语」）
-  const strippedTight = trimmed
+  const cleanTitle = trimmed
     .replace(
-      /(?:HD|BD|4K|1080P|720P|TC|TS)?(?:国语|粤语|中字|双语|原声|未删减|完整版|高清|超清)+/gi,
-      ' ',
+      /(?:HD|BD|4K|1080P|720P|TC|TS)?(?:国语|粤语|中字|双语|原声|未删减|完整版|高清|超清)+\s*$/i,
+      '',
     )
-    .replace(/(?:19|20)\d{2}/g, ' ');
-  push(strippedTight);
+    .trim();
+  // 资源名尾部常附发行年份，片首及片中的数字可能属于正式片名。
+  if (yearMatch && cleanTitle !== trimmed)
+    push(cleanTitle.replace(/(?:19|20)\d{2}$/, ''));
+  push(cleanTitle);
 
   for (const v of baseVariants) {
     push(v);
@@ -711,7 +716,7 @@ export async function performMediaSearch(
     e: params.episodeNumber || 0,
     c: includeComments,
   });
-  const cacheKey = `ai-agent-media-search-${Buffer.from(cacheKeyRaw).toString('base64url').slice(0, 72)}`;
+  const cacheKey = `ai-agent-media-search-${aiCacheDigest(cacheKeyRaw)}`;
 
   try {
     const cached = (await db.getCache(cacheKey)) as MediaSearchResponse | null;

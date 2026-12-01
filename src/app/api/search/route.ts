@@ -72,6 +72,7 @@ export async function GET(request: NextRequest) {
           : isFastMode
             ? {
                 maxPages: 1,
+                fast: true,
                 maxSites: FAST_MODE_MAX_SITES,
                 skipVariants: true,
                 requestTimeoutMs: FAST_MODE_REQUEST_TIMEOUT_MS,

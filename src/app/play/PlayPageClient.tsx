@@ -102,7 +102,10 @@ function PlayPageClient() {
   // 登录态：访客隐藏换源/收藏/网盘等登录功能，也跳过需登录的共享弹幕缓存请求
   const isLoggedIn = useIsLoggedIn();
   const isLoggedInRef = useSyncedRef(isLoggedIn);
-  const aiAssistantEnabled = useAiRecommendStatus({ immediate: true });
+  const aiAssistantEnabled = useAiRecommendStatus({
+    immediate: true,
+    enabled: isLoggedIn,
+  });
 
   // 🚀 内存监控 - 集成性能优化
   const { pressure: memoryPressure }: { pressure: MemoryPressure } =

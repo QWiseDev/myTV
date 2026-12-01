@@ -351,6 +351,7 @@ export async function runAggregatedSearch(
     maxPages?: number;
     maxSites?: number;
     skipVariants?: boolean;
+    fast?: boolean;
     requestTimeoutMs?: number;
     outerTimeoutMs?: number;
     exactMatch?: StrictSourceMatchContext;
@@ -392,7 +393,9 @@ export async function runAggregatedSearch(
       timeoutMs?: number;
       maxPages?: number;
       skipVariants?: boolean;
+      fast?: boolean;
     } = {};
+    if (options.fast) searchOptions.fast = true;
     if (requestTimeoutMs < DEFAULT_DOWNSTREAM_TIMEOUT_MS) {
       searchOptions.timeoutMs = requestTimeoutMs;
     }
@@ -411,7 +414,7 @@ export async function runAggregatedSearch(
           : searchFromApi(site, query),
       outerTimeoutMs,
     ).catch((err) => {
-      if (isSearchTimeoutError(err)) {
+      if (!options.fast && isSearchTimeoutError(err)) {
         markSiteSearchFailure(site.key, 'timeout');
       }
       console.warn(

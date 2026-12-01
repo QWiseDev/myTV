@@ -40,6 +40,21 @@ describe('HeaderAiAssistantModal', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('按回车确认输入法候选词后，普通回车才发送', () => {
+    render(
+      <SiteProvider siteName='测试站'>
+        <HeaderAiAssistantModal isOpen onClose={jest.fn()} />
+      </SiteProvider>,
+    );
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '电影' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(mockSendMessage).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(mockSendMessage).toHaveBeenCalledWith('电影');
+  });
+
   it('renders dialog, sends quick prompt, and closes on Escape or close button', () => {
     const onClose = jest.fn();
     render(

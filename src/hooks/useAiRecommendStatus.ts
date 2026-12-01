@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { DELAYS } from '@/lib/constants/home';
@@ -8,8 +8,9 @@ import { AUTH_STATE_CHANGED_EVENT } from '@/lib/login-modal';
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
+const STATUS_INVALIDATED_EVENT = 'ai-recommend-status-invalidated';
 const AI_STATUS_CACHE_KEY = 'home_ai_status_cache_v1';
-const AI_STATUS_ENABLED_CACHE_TTL = 12 * 60 * 60 * 1000;
+const AI_STATUS_ENABLED_CACHE_TTL = 5 * 60 * 1000;
 const AI_STATUS_DISABLED_CACHE_TTL = 2 * 60 * 1000;
 
 interface CachedAiStatus {
@@ -22,7 +23,7 @@ function getCurrentAuthKey(): string {
   return getAuthInfoFromBrowserCookie()?.username || 'anonymous';
 }
 
-function readCachedAiStatus(currentAuthKey: string): boolean | null {
+function readCachedAiStatus(currentAuthKey: string) {
   try {
     const cached = localStorage.getItem(AI_STATUS_CACHE_KEY);
     if (!cached) return null;
@@ -46,8 +47,9 @@ function readCachedAiStatus(currentAuthKey: string): boolean | null {
     const ttl = parsed.enabled
       ? AI_STATUS_ENABLED_CACHE_TTL
       : AI_STATUS_DISABLED_CACHE_TTL;
-    if (Date.now() - parsed.timestamp < ttl) {
-      return parsed.enabled;
+    const remainingMs = parsed.timestamp + ttl - Date.now();
+    if (remainingMs > 0) {
+      return { enabled: parsed.enabled, remainingMs };
     }
   } catch {
     try {
@@ -78,6 +80,7 @@ function cacheAiStatus(enabled: boolean, authKey: string) {
 export function clearAiRecommendStatusCache() {
   try {
     localStorage.removeItem(AI_STATUS_CACHE_KEY);
+    window.dispatchEvent(new Event(STATUS_INVALIDATED_EVENT));
   } catch {
     /* 存储不可用时忽略 */
   }
@@ -95,16 +98,16 @@ export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
   const enabled = options?.enabled ?? true;
   const [aiEnabled, setAiEnabled] = useState(false);
   const [authVersion, setAuthVersion] = useState(0);
-  const checkedAuthKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !enabled) return undefined;
     const handleAuthChange = () => {
-      checkedAuthKeyRef.current = null;
       setAuthVersion((v) => v + 1);
     };
     window.addEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChange);
+    window.addEventListener(STATUS_INVALIDATED_EVENT, handleAuthChange);
     return () => {
+      window.removeEventListener(STATUS_INVALIDATED_EVENT, handleAuthChange);
       window.removeEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChange);
     };
   }, [enabled]);
@@ -115,21 +118,13 @@ export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
 
     if (!enabled) {
       setAiEnabled(false);
-      checkedAuthKeyRef.current = null;
       return undefined;
     }
 
     const currentAuthKey = getCurrentAuthKey();
-    if (checkedAuthKeyRef.current === currentAuthKey) return undefined;
-
     const cachedAiStatus = readCachedAiStatus(currentAuthKey);
-    if (cachedAiStatus !== null) {
-      setAiEnabled(cachedAiStatus);
-      checkedAuthKeyRef.current = currentAuthKey;
-      return undefined;
-    }
-
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
     const checkAIStatus = async () => {
       try {
         const response = await fetch('/api/ai-recommend/status');
@@ -142,28 +137,30 @@ export function useAiRecommendStatus(options?: UseAiRecommendStatusOptions) {
         if (response.ok || response.status === 401 || response.status === 403) {
           cacheAiStatus(enabledResult, currentAuthKey);
         }
+        timer = setTimeout(
+          checkAIStatus,
+          enabledResult
+            ? AI_STATUS_ENABLED_CACHE_TTL
+            : AI_STATUS_DISABLED_CACHE_TTL,
+        );
       } catch {
         if (!cancelled) {
           setAiEnabled(false);
-        }
-      } finally {
-        if (!cancelled) {
-          checkedAuthKeyRef.current = currentAuthKey;
+          timer = setTimeout(checkAIStatus, AI_STATUS_DISABLED_CACHE_TTL);
         }
       }
     };
-
-    if (immediate) {
+    if (cachedAiStatus) {
+      setAiEnabled(cachedAiStatus.enabled);
+      timer = setTimeout(checkAIStatus, cachedAiStatus.remainingMs);
+    } else if (immediate) {
       void checkAIStatus();
-      return () => {
-        cancelled = true;
-      };
+    } else {
+      timer = setTimeout(checkAIStatus, DELAYS.AI_STATUS_CHECK);
     }
-
-    const timeoutId = setTimeout(checkAIStatus, DELAYS.AI_STATUS_CHECK);
     return () => {
       cancelled = true;
-      clearTimeout(timeoutId);
+      clearTimeout(timer);
     };
   }, [immediate, enabled, authVersion]);
 
