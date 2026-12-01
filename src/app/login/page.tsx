@@ -2,22 +2,27 @@
 
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle,
   Compass,
   Lock,
   MessageSquare,
   Send,
   User,
-  UserPlus,
   X,
 } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 
+import styles from './login.module.css';
+
 import { useGuestEnabled } from '@/hooks/useGuestEnabled';
 
 import { useSite } from '@/components/SiteProvider';
+
+import cinemaNight from './cinema-night.webp';
 
 function LoginPageClient() {
   const router = useRouter();
@@ -140,129 +145,149 @@ function LoginPageClient() {
   };
 
   return (
-    // py-10 产生滚动余地：iOS 键盘不收缩布局视口，内容溢出才能滚动到被键盘遮住的按钮
-    <div className='relative min-h-screen flex items-center justify-center px-4 py-10 overflow-y-auto bg-[#111214] text-[#f5f7fc]'>
-      {/* 暗色底 + 品牌绿微光 */}
-      <div className='absolute inset-0 bg-[radial-gradient(circle_at_20%_0%,rgba(0, 184, 77,0.10),transparent_30rem)]' />
-
-      <div className='relative z-10 w-full max-w-md rounded-2xl border border-[#2e3138] bg-[#1c1d1f] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.45)] animate-fade-in sm:p-10'>
-        {/* 标题区域 */}
-        <div className='text-center mb-8'>
-          <div className='mb-5 inline-flex h-12 w-12 items-center justify-center rounded-lg bg-[#00b84d]/15'>
-            <span className='h-3.5 w-3.5 rounded-full bg-[#00b84d]' />
-          </div>
-          <h1 className='mb-2 text-3xl font-bold text-[#f5f7fc]'>{siteName}</h1>
-          <p className='text-sm text-[#9aa0ab]'>欢迎回来，请登录您的账户</p>
-        </div>
-
-        <form onSubmit={handleSubmit} className='space-y-5'>
-          <div className='group'>
-            <label
-              htmlFor='username'
-              className='block text-sm font-medium text-[#d5d9e0] mb-2'
-            >
-              用户名
-            </label>
-            <div className='relative'>
-              <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <User className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
-              </div>
-              <input
-                id='username'
-                type='text'
-                autoComplete='username'
-                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
-                placeholder='请输入用户名'
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className='group'>
-            <label
-              htmlFor='password'
-              className='block text-sm font-medium text-[#d5d9e0] mb-2'
-            >
-              密码
-            </label>
-            <div className='relative'>
-              <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <Lock className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
-              </div>
-              <input
-                id='password'
-                type='password'
-                autoComplete='current-password'
-                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
-                placeholder='请输入密码'
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {error && (
-            <div className='flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 animate-slide-down'>
-              <AlertCircle className='h-4 w-4 text-red-400 flex-shrink-0' />
-              <p className='text-sm text-red-400'>{error}</p>
-            </div>
-          )}
-
-          {/* 登录按钮：仅 loading 时禁用，空值提交给出明确提示而非无响应 */}
-          <button
-            type='submit'
-            disabled={loading}
-            className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00b84d] py-3.5 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#009940] disabled:cursor-not-allowed disabled:opacity-50'
-          >
-            <Lock className='h-5 w-5' />
-            {loading ? '登录中...' : '立即登录'}
-          </button>
-
-          {/* 注册链接 */}
-          <div className='pt-5 border-t border-[#2e3138]'>
-            <p className='text-center text-[#9aa0ab] text-sm mb-3'>
-              还没有账户？
-            </p>
-            <a
-              href='/register'
-              className='group flex items-center justify-center gap-2 w-full px-6 py-2.5 rounded-lg border border-[#3a3d44] text-[#f5f7fc] text-sm font-medium hover:border-[#00b84d] hover:text-[#00b84d] transition-colors'
-            >
-              <UserPlus className='w-4 h-4' />
-              <span>立即注册</span>
-              <span className='inline-block transition-transform group-hover:translate-x-1'>
-                →
-              </span>
-            </a>
-
-            {/* 游客访问入口：仅管理页开启访客访问时显示 */}
-            {guestEnabled && (
-              <Link
-                href='/'
-                className='group flex items-center justify-center gap-2 w-full mt-3 px-6 py-2.5 rounded-lg text-[#9aa0ab] text-sm font-medium hover:text-[#00b84d] transition-colors'
-              >
-                <Compass className='w-4 h-4' />
-                <span>游客访问，随便逛逛</span>
-              </Link>
-            )}
-          </div>
-        </form>
-      </div>
-
-      {/* 留言按钮 */}
-      <button
-        onClick={() => setShowFeedbackModal(true)}
-        className='fixed bottom-4 right-4 z-20 flex items-center gap-2 px-4 py-2 rounded-lg border border-[#2e3138] bg-[#1c1d1f]/90 backdrop-blur-sm shadow-sm hover:shadow-md transition-all duration-200 text-[#d5d9e0] hover:-translate-y-0.5'
+    <main className='relative isolate flex min-h-[100svh] flex-col bg-[#091410] text-[#f5f7f6]'>
+      <div
+        aria-hidden='true'
+        className='pointer-events-none absolute inset-0 -z-10 overflow-hidden'
       >
-        <MessageSquare className='w-4 h-4' />
-        <span className='text-sm font-medium'>留言反馈</span>
-      </button>
+        <Image
+          src={cinemaNight}
+          alt=''
+          priority
+          unoptimized
+          fill
+          sizes='100vw'
+          className={`${styles.cinemaScene} object-cover object-[15%_center] md:object-center`}
+        />
+        <div className='absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-[#08130f]/95 md:bg-gradient-to-r md:from-black/10 md:via-transparent md:to-[#08130f]/75' />
+      </div>
+      <header className='mx-auto flex w-full max-w-[1600px] items-center justify-between gap-4 px-6 py-5 sm:px-[5vw] sm:py-8'>
+        <div className='flex min-w-0 items-center gap-2.5'>
+          <Image
+            src='/icons/icon-192x192.png'
+            unoptimized
+            width={40}
+            height={40}
+            alt=''
+            className='rounded-xl'
+          />
+          <span className='truncate text-xl font-extrabold tracking-tight text-white drop-shadow-md sm:text-2xl'>
+            {siteName}
+          </span>
+        </div>
+        <button
+          type='button'
+          onClick={() => setShowFeedbackModal(true)}
+          className='flex shrink-0 items-center gap-2 rounded-full border border-white/20 bg-black/35 px-4 py-2 text-sm text-white hover:bg-black/60'
+        >
+          <MessageSquare size={16} />
+          留言反馈
+        </button>
+      </header>
+      <div className='mx-auto flex w-full max-w-[1520px] flex-1 items-end justify-center px-4 pb-[max(clamp(3rem,10svh,6rem),env(safe-area-inset-bottom))] pt-8 sm:px-[6vw] md:items-center md:justify-end md:pb-24 md:pt-8'>
+        <section className='w-full max-w-[304px] rounded-[20px] md:max-w-[420px] md:rounded-[26px] border border-white/15 bg-[#101c16]/60 px-5 pb-2 pt-5 shadow-[0_8px_30px_#0004] backdrop-blur-md md:bg-[#111d19]/95 md:px-10 md:py-11 md:shadow-[0_18px_64px_#0006] md:backdrop-blur-xl'>
+          <div className='mb-4 md:mb-8'>
+            <h1 className='text-[22px] md:text-[32px] font-bold leading-tight tracking-tight'>
+              欢迎回来
+            </h1>
+            <p className='hidden md:block mt-2 text-sm leading-6 text-[#afbeb6]'>
+              登录账户，继续观看。
+            </p>
+          </div>
+          <form onSubmit={handleSubmit} className='space-y-2.5 md:space-y-5'>
+            <div className='group'>
+              <label
+                htmlFor='username'
+                className='sr-only md:not-sr-only md:mb-2 md:block text-sm font-medium text-[#d5d9e0]'
+              >
+                用户名
+              </label>
+              <div className='relative'>
+                <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
+                  <User className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
+                </div>
+                <input
+                  id='username'
+                  type='text'
+                  autoComplete='username'
+                  className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                  placeholder='请输入用户名'
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </div>
+            </div>
 
+            <div className='group'>
+              <label
+                htmlFor='password'
+                className='sr-only md:not-sr-only md:mb-2 md:block text-sm font-medium text-[#d5d9e0]'
+              >
+                密码
+              </label>
+              <div className='relative'>
+                <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
+                  <Lock className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
+                </div>
+                <input
+                  id='password'
+                  type='password'
+                  autoComplete='current-password'
+                  className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                  placeholder='请输入密码'
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {error && (
+              <div className='flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 animate-slide-down'>
+                <AlertCircle className='h-4 w-4 text-red-400 flex-shrink-0' />
+                <p className='text-sm text-red-400'>{error}</p>
+              </div>
+            )}
+
+            {/* 登录按钮：仅 loading 时禁用，空值提交给出明确提示而非无响应 */}
+            <button
+              type='submit'
+              disabled={loading}
+              className='flex w-full items-center justify-center gap-2 rounded-full bg-[#90ef38] min-h-11 py-2 md:py-3.5 text-base font-bold text-[#102006] transition-colors hover:bg-[#abff58] active:bg-[#7bdf2e] disabled:cursor-wait disabled:opacity-60'
+            >
+              {loading ? '登录中...' : '立即登录'}{' '}
+              <ArrowRight size={18} aria-hidden />
+            </button>
+
+            <div className='flex items-center justify-center gap-6 text-center text-xs text-[#ced8d1] md:block md:border-t md:border-white/10 md:pt-5 md:text-sm md:text-[#adbcb3]'>
+              <span className='hidden md:inline'>还没有账户？ </span>
+              <Link
+                href='/register'
+                className='inline-flex min-h-11 items-center font-semibold text-[#a4f76a] hover:underline md:inline'
+              >
+                立即注册
+              </Link>
+              {/* 游客访问入口：仅管理页开启访客访问时显示 */}
+              {guestEnabled && (
+                <Link
+                  href='/'
+                  className='group flex min-h-11 items-center justify-center gap-1 rounded-lg text-[#ced8d1] font-medium md:mt-3 md:w-full md:gap-2 md:px-6 md:py-2.5 md:text-sm md:text-[#9aa0ab] hover:text-[#00b84d] transition-colors'
+                >
+                  <Compass className='w-4 h-4' />
+                  <span>
+                    游客访问<span className='hidden md:inline'>，随便逛逛</span>
+                  </span>
+                </Link>
+              )}
+            </div>
+          </form>
+        </section>
+      </div>
       {/* 留言弹窗 */}
       {showFeedbackModal && (
         <div className='fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in'>
           <div className='relative w-full max-w-md rounded-2xl border border-[#2e3138] bg-[#1c1d1f] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.5)] animate-scaleIn'>
             <button
+              aria-label='关闭留言反馈'
               onClick={() => setShowFeedbackModal(false)}
               className='absolute top-4 right-4 p-1 rounded-md hover:bg-[#292c33] transition-colors'
             >
@@ -330,13 +355,13 @@ function LoginPageClient() {
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={<div className='min-h-[100svh] bg-[#091410]' />}>
       <LoginPageClient />
     </Suspense>
   );

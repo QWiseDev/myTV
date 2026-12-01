@@ -1,0 +1,14 @@
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  .cinemaScene {
+    animation: cinemaDrift 12s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes cinemaDrift {
+  from {
+    transform: scale(1.04) translateX(1%);
+  }
+  to {
+    transform: scale(1.12) translate(-2%, -1%);
+  }
+}

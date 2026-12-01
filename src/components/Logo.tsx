@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -7,10 +8,6 @@ import { saveProgressAndNavigate } from '@/lib/play-navigation';
 
 import { useSite } from './SiteProvider';
 
-/**
- * 站点 Logo：裸绿字标（无底壳胶囊，绿色加粗 KLM 影视），播放页点击时先保存进度再跳回首页。
- * compact 模式（窄侧栏）用 15px 字号避免溢出换行。
- */
 const Logo = ({ compact = false }: { compact?: boolean }) => {
   const { siteName } = useSite();
   const pathname = usePathname();
@@ -31,18 +28,19 @@ const Logo = ({ compact = false }: { compact?: boolean }) => {
       className='flex h-16 select-none items-center group'
       onClick={handleLogoClick}
     >
-      <div className='flex h-9 items-center px-1'>
-        <span className='whitespace-nowrap text-[16px] font-extrabold leading-none tracking-tight text-[#0dc35a] transition-all duration-200 group-hover:brightness-110'>
-          KLM
+      <Image
+        src='/icons/icon-192x192.png'
+        unoptimized
+        width={compact ? 38 : 32}
+        height={compact ? 38 : 32}
+        alt=''
+        className='shrink-0 rounded-[24%] transition-transform group-hover:scale-105'
+      />
+      {!compact && (
+        <span className='ml-2 max-w-[7em] truncate text-[17px] font-extrabold tracking-tight text-[#07863c] dark:text-[#8dfa32]'>
+          {siteName}
         </span>
-        <span
-          className={`ml-1.5 whitespace-nowrap text-[15px] font-extrabold leading-none text-[#0dc35a] transition-all duration-200 group-hover:brightness-110 ${
-            compact ? 'text-[14px]' : ''
-          }`}
-        >
-          影视
-        </span>
-      </div>
+      )}
     </Link>
   );
 };
