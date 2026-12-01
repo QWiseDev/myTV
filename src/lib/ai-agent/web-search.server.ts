@@ -264,6 +264,64 @@ async function searchViaSearXNG(
   );
 }
 
+async function searchViaSo360(
+  query: string,
+  limit: number,
+  signal: AbortSignal,
+): Promise<WebSearchResultItem[]> {
+  const url = `https://www.so.com/s?q=${encodeURIComponent(query)}`;
+  const response = await safeFetch(url, {
+    signal,
+    headers: { 'User-Agent': BROWSER_USER_AGENT },
+  });
+  if (!response.ok) return [];
+  const $ = cheerio.load(await response.text());
+  const results: WebSearchResultItem[] = [];
+  $('#main li.res-list').each((_, element) => {
+    const row = $(element);
+    const link = row.find('h3 a').first();
+    const title = link.text().trim();
+    const url = link.attr('data-mdurl') || link.attr('href');
+    const snippet =
+      row.find('.res-list-summary').first().text().trim() ||
+      row.find('.res-desc').first().text().trim();
+    // 图片、视频等聚合入口也使用 h3，只保留有摘要的网页结果。
+    if (title && url && snippet) {
+      results.push({ title, url, snippet, source: 'so360' });
+    }
+  });
+  return deduplicateResults(results, limit);
+}
+
+async function searchViaGoogleNews(
+  query: string,
+  limit: number,
+  signal: AbortSignal,
+): Promise<WebSearchResultItem[]> {
+  const url = `https://news.google.com/rss/search?hl=zh-CN&gl=CN&ceid=CN:zh-Hans&q=${encodeURIComponent(query)}`;
+  const response = await safeFetch(url, { signal });
+  if (!response.ok) return [];
+  const $ = cheerio.load(await response.text(), { xml: true });
+  const results: WebSearchResultItem[] = [];
+  $('rss > channel > item').each((_, element) => {
+    const item = $(element);
+    const title = item.children('title').text().trim();
+    if (!title) return;
+    const publisher = item.children('source').text().trim();
+    const published = Date.parse(item.children('pubDate').text());
+    const date = Number.isFinite(published)
+      ? new Date(published).toISOString().slice(0, 10)
+      : '';
+    results.push({
+      title,
+      url: item.children('link').text(),
+      snippet: [date, publisher].filter(Boolean).join(' · '),
+      source: 'google-news',
+    });
+  });
+  return deduplicateResults(results, limit);
+}
+
 async function searchViaBing(
   query: string,
   limit: number,
@@ -402,10 +460,8 @@ async function searchViaWikipedia(
 }
 
 /**
- * 执行服务端联网搜索：
- * 1. 若配置了 TAVILY_API_KEY / SERPER_API_KEY / SEARXNG_URL 则优先使用；
- * 2. 否则按 Bing -> DuckDuckGo -> 中文维基百科 依次降级，保障开箱可用；
- * 3. 结果短时缓存（10 分钟），降低重复外呼延迟与风控概率。
+ * 优先使用已配置的搜索服务，随后按查询内容选择免密钥来源。
+ * 每次采用首个非空结果，并缓存 10 分钟。
  */
 export async function performWebSearch(
   rawQuery: string,
@@ -479,6 +535,20 @@ export async function performWebSearch(
     });
   }
 
+  if (/新闻|最新|近况|定档|上映时间|官宣|票房|预售|开播时间/.test(query)) {
+    providers.push({
+      name: 'google-news',
+      timeoutMs: 3000,
+      run: (signal) => searchViaGoogleNews(query, limit, signal),
+    });
+  }
+  if (/[\u3400-\u9fff]/.test(query)) {
+    providers.push({
+      name: 'so360',
+      timeoutMs: 2000,
+      run: (signal) => searchViaSo360(query, limit, signal),
+    });
+  }
   providers.push(
     { name: 'bing', run: (signal) => searchViaBing(query, limit, signal) },
     {

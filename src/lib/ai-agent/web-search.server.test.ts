@@ -144,8 +144,61 @@ describe('ai-agent web-search.server', () => {
     ]);
   });
 
-  it('falls back to Wikipedia when Bing and DuckDuckGo return empty results', async () => {
+  it('uses news RSS for release updates and preserves citation metadata', async () => {
+    const query = '流浪地球3 & 定档';
+    mockedSafeFetch.mockResolvedValueOnce(
+      new Response(`<rss><channel>
+      <item><title>无效链接</title><link>javascript:void(0)</link></item>
+      <item><title>电影定档 - 电影频道</title>
+        <link>https://news.google.com/rss/articles/123</link>
+        <pubDate>Wed, 25 Nov 2026 15:59:00 GMT</pubDate>
+        <source>电影频道</source></item>
+    </channel></rss>`),
+    );
+    const result = await performWebSearch(query, 1);
+    const endpoint = new URL(mockedSafeFetch.mock.calls[0][0]);
+    expect(endpoint.host).toBe('news.google.com');
+    expect(endpoint.searchParams.get('q')).toBe(query);
+    expect(result).toMatchObject({
+      engine: 'google-news',
+      results: [
+        {
+          title: '电影定档 - 电影频道',
+          url: 'https://news.google.com/rss/articles/123',
+          snippet: '2026-11-25 · 电影频道',
+          source: 'google-news',
+        },
+      ],
+    });
+    expect(mockedSafeFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back from unavailable news to Chinese web results with direct links', async () => {
+    mockedSafeFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const row = `<li class="res-list"><h3><a href="https://www.so.com/link?m=123"
+      data-mdurl="https://example.com/film">影片报道</a></h3>
+      <p class="res-list-summary">影片已宣布上映日期。</p></li>`;
+    mockedSafeFetch.mockResolvedValueOnce(
+      new Response(`<ol id="main">
+      <li class="res-list"><h3><a href="https://image.so.com/">相关图片</a></h3></li>
+      ${row}${row}</ol>`),
+    );
+    const result = await performWebSearch('新片上映时间');
+    expect(new URL(mockedSafeFetch.mock.calls[1][0]).host).toBe('www.so.com');
+    expect(result.results).toEqual([
+      {
+        title: '影片报道',
+        url: 'https://example.com/film',
+        snippet: '影片已宣布上映日期。',
+        source: 'so360',
+      },
+    ]);
+    expect(result.engine).toBe('so360');
+  });
+
+  it('falls back to Wikipedia when general web providers return empty results', async () => {
     mockedSafeFetch
+      .mockResolvedValueOnce(new Response(''))
       .mockResolvedValueOnce({
         ok: true,
         text: async () => '<html><body></body></html>',
