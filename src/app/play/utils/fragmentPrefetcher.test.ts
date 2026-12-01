@@ -465,6 +465,55 @@ describe('createFragmentPrefetcher', () => {
     prefetcher.dispose();
   });
 
+  it('skips a failed unclaimed fragment, leaves it to the loader, and continues prefetching', async () => {
+    const failed = createDeferredResponse(0, false);
+    const healthy = createDeferredResponse();
+    healthy.resolve();
+    const fetchImpl = jest
+      .fn(() => healthy.promise)
+      .mockReturnValueOnce(failed.promise);
+    const prefetcher = createFragmentPrefetcher({
+      isMobile: false,
+      getSignals: () => ({ speedTier: 'fast', memoryPressure: 'low' }),
+      fetchImpl,
+    });
+    const { hls, fragments } = createFakeHls({ fragCount: 4 });
+    const loadFirstPair = () => {
+      hls.emit('hlsFragLoaded', { frag: fragments[0] });
+      hls.emit('hlsFragLoading', { frag: fragments[1] });
+    };
+    try {
+      prefetcher.attach(hls);
+      loadFirstPair();
+      failed.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(fetchImpl.mock.calls).toHaveLength(2);
+      expect(fetchImpl).toHaveBeenNthCalledWith(
+        2,
+        fragments[3].url,
+        expect.anything(),
+      );
+      expect(prefetcher.claim(fragments[2].url)).toBeNull();
+      hls.emit('hlsFragLoading', { frag: fragments[2] });
+      await expect(
+        prefetcher.claim(fragments[3].url)?.promise,
+      ).resolves.toMatchObject({
+        data: healthy.payload,
+      });
+
+      prefetcher.attach(hls);
+      loadFirstPair();
+      await expect(
+        prefetcher.claim(fragments[2].url)?.promise,
+      ).resolves.toMatchObject({
+        data: healthy.payload,
+      });
+    } finally {
+      prefetcher.dispose();
+    }
+  });
+
   it('un-yields on first-byte progress for historically slow sources while fast sources keep yielding', () => {
     const slowUrls: string[] = [];
     const slowPrefetcher = createFragmentPrefetcher({

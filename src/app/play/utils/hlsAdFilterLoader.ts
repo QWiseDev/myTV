@@ -153,7 +153,21 @@ export function createAdFilterHlsLoader(
 
   return class CustomHlsJsLoader extends Hls.DefaultConfig.loader {
     constructor(config: HlsConfig) {
-      super(config);
+      let progressXhr: XMLHttpRequest | null = null;
+      let onXhrProgress: ((event: ProgressEvent) => void) | null = null;
+      const xhrSetup: NonNullable<HlsConfig['xhrSetup']> = function (
+        this: unknown,
+        xhr,
+        ...args
+      ) {
+        if (onXhrProgress) {
+          progressXhr?.removeEventListener('progress', onXhrProgress);
+          progressXhr = xhr;
+          xhr.addEventListener('progress', onXhrProgress);
+        }
+        return config.xhrSetup?.call(this, xhr, ...args);
+      };
+      super({ ...config, xhrSetup });
       let cancelled = false;
       let servingClaim: PrefetchClaim | null = null;
       let servingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -169,6 +183,11 @@ export function createAdFilterHlsLoader(
       };
 
       const clearAuxiliaryWatchers = () => {
+        if (onXhrProgress) {
+          progressXhr?.removeEventListener('progress', onXhrProgress);
+          progressXhr = null;
+          onXhrProgress = null;
+        }
         if (servingTimer) {
           clearTimeout(servingTimer);
           servingTimer = null;
@@ -501,6 +520,20 @@ export function createAdFilterHlsLoader(
           unrefTimerIfPossible(hedgeTimer);
         };
 
+        const recordNativeProgress = (loaded: number) => {
+          if (loaded > lastLoadedBytes) {
+            lastLoadedBytes = loaded;
+            lastProgressAt = perfNow();
+            armNoProgressWatchdog();
+            if (!notifiedUrgentProgress) {
+              notifiedUrgentProgress = true;
+              fragmentPrefetcher?.notifyUrgentProgress?.(fragSn);
+            }
+          }
+        };
+        // XhrLoader 在收到整片后才调用 loader.onProgress，传输期间的增量由 XHR 事件提供。
+        onXhrProgress = (event) => recordNativeProgress(event.loaded);
+
         const wrappedCallbacks: HlsLoaderCallbacks = {
           ...callbacks,
           onProgress: (stats, ctx, data, networkDetails) => {
@@ -509,15 +542,7 @@ export function createAdFilterHlsLoader(
               stats && typeof stats === 'object'
                 ? Number((stats as { loaded?: unknown }).loaded ?? 0)
                 : 0;
-            if (loaded > lastLoadedBytes) {
-              lastLoadedBytes = loaded;
-              lastProgressAt = perfNow();
-              armNoProgressWatchdog();
-              if (!notifiedUrgentProgress) {
-                notifiedUrgentProgress = true;
-                fragmentPrefetcher?.notifyUrgentProgress?.(fragSn);
-              }
-            }
+            recordNativeProgress(loaded);
             origOnProgress?.(stats, ctx, data, networkDetails);
           },
           onSuccess: (response, stats, ctx, networkDetails) => {

@@ -270,6 +270,7 @@ export function createFragmentPrefetcher(
 
   const discardEntry = (entry: PrefetchEntry) => {
     entries.delete(entry.url);
+    if (entry.status === 'error') return;
     if (entry.status === 'loading') {
       entry.controller.abort();
       releaseDownloadSlot(entry);
@@ -452,7 +453,7 @@ export function createFragmentPrefetcher(
           }
         }
         if (entries.get(entry.url) === entry) {
-          entries.delete(entry.url);
+          // 失败条目随预取窗口淘汰，避免空出的下载槽立即重试同一分片。
           stats.failed += 1;
         }
       })
@@ -678,7 +679,7 @@ export function createFragmentPrefetcher(
   const claim = (url: string | undefined | null): PrefetchClaim | null => {
     if (disposed || !url) return null;
     const entry = entries.get(url);
-    if (!entry) return null;
+    if (!entry || entry.status === 'error') return null;
     entries.delete(url);
     stats.hits += 1;
 

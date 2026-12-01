@@ -1,3 +1,4 @@
+import Hls from 'hls.js';
 import type { MutableRefObject } from 'react';
 
 import {
@@ -331,6 +332,122 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
     expect(notifyUrgentProgress).toHaveBeenCalledWith(0);
 
     loader.destroy();
+  });
+
+  describe('hls.js XHR 分片进度', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => {
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+    });
+
+    async function startDownload() {
+      const request = new Promise<XMLHttpRequest>((resolve) => {
+        jest
+          .spyOn(XMLHttpRequest.prototype, 'send')
+          .mockImplementation(function (this: XMLHttpRequest) {
+            resolve(this);
+          });
+      });
+      const fetchImpl = jest.fn().mockRejectedValue(new Error('对冲失败'));
+      const notifyUrgentProgress = jest.fn();
+      const Loader = createAdFilterHlsLoader(Hls, {
+        blockAdEnabledRef,
+        customAdFilterCodeRef,
+        source: 'test_source',
+        fetchImpl,
+        fragmentPrefetcher: { claim: () => null, notifyUrgentProgress },
+      });
+      const loader = new Loader({});
+      const onTimeout = jest.fn();
+      const onSuccess = jest.fn();
+      const onAbort = jest.fn();
+      loader.load(
+        {
+          type: 'media-fragment',
+          url: 'https://cdn.example.com/slow.ts',
+          responseType: 'arraybuffer',
+          frag: { sn: 3 },
+        },
+        { timeout: 60_000, loadPolicy: { maxLoadTimeMs: 60_000 } },
+        { onSuccess, onTimeout, onAbort },
+      );
+      const xhr = await request;
+      const progress = (loaded: number) =>
+        xhr.dispatchEvent(new ProgressEvent('progress', { loaded }));
+      return {
+        loader,
+        xhr,
+        progress,
+        fetchImpl,
+        notifyUrgentProgress,
+        onSuccess,
+        onTimeout,
+        onAbort,
+      };
+    }
+
+    it('持续接收数据超过 8 秒时，使用原请求完成分片', async () => {
+      const {
+        loader,
+        xhr,
+        progress,
+        fetchImpl,
+        notifyUrgentProgress,
+        onSuccess,
+        onTimeout,
+      } = await startDownload();
+      for (let loaded = 1; loaded <= 10; loaded += 1) {
+        jest.advanceTimersByTime(1_000);
+        progress(loaded);
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(onTimeout).not.toHaveBeenCalled();
+      expect(notifyUrgentProgress.mock.calls).toEqual([[3]]);
+      Object.defineProperties(xhr, {
+        readyState: { value: XMLHttpRequest.DONE },
+        status: { value: 200 },
+        response: { value: new ArrayBuffer(10) },
+      });
+      xhr.dispatchEvent(new Event('readystatechange'));
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      loader.destroy();
+    });
+
+    it('最后一次新增字节后仍会按时对冲和超时', async () => {
+      const { loader, progress, fetchImpl, onTimeout } = await startDownload();
+      jest.advanceTimersByTime(3_000);
+      progress(100);
+      jest.advanceTimersByTime(4_499);
+      progress(100);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(3_499);
+      expect(onTimeout).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+      loader.destroy();
+    });
+
+    it('中止后忽略旧请求的进度', async () => {
+      const {
+        loader,
+        progress,
+        fetchImpl,
+        notifyUrgentProgress,
+        onTimeout,
+        onAbort,
+      } = await startDownload();
+      loader.abort();
+      progress(100);
+      jest.advanceTimersByTime(10_000);
+      expect(notifyUrgentProgress).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(onTimeout).not.toHaveBeenCalled();
+      expect(onAbort).toHaveBeenCalledTimes(1);
+      loader.destroy();
+    });
   });
 
   it('serves prefetched next-episode manifest and segment directly from memory cache', async () => {
