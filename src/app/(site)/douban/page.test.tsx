@@ -8,7 +8,6 @@ let mockChannel = 'short-drama';
 jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams({ type: mockChannel }),
 }));
-jest.mock('@/lib/access-log', () => ({ logAccess: jest.fn() }));
 jest.mock('@/lib/douban.client', () => ({ getDoubanCategories: jest.fn() }));
 jest.mock('@/components/VirtualDoubanGrid', () => ({
   __esModule: true,

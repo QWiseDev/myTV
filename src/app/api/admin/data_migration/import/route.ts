@@ -8,8 +8,7 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { configSelfCheck, setCachedConfig } from '@/lib/config';
 import { SimpleCrypto } from '@/lib/crypto';
 import { db } from '@/lib/db';
-import { parseStorageKey } from '@/lib/storage-key';
-import { Favorite, PlayRecord } from '@/lib/types';
+import { prepareStorageRestore } from '@/lib/storage-backup';
 
 export const runtime = 'nodejs';
 
@@ -47,7 +46,7 @@ export async function POST(req: NextRequest) {
     // 读取文件内容
     const encryptedData = await file.text();
 
-    // 解密与解压数据（所有解析校验必须在 clearAllData 之前完成）
+    // 解密与解压数据
     let decryptedData: string;
     try {
       decryptedData = SimpleCrypto.decrypt(encryptedData, password);
@@ -80,77 +79,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '备份文件格式错误' }, { status: 400 });
     }
 
-    // 严格校验结构，避免误删现有库后中断
-    if (
-      !importData ||
-      typeof importData !== 'object' ||
-      !importData.data ||
-      typeof importData.data.adminConfig !== 'object' ||
-      importData.data.adminConfig === null ||
-      !importData.data.userData ||
-      typeof importData.data.userData !== 'object' ||
-      Array.isArray(importData.data.userData)
-    ) {
+    let restore;
+    try {
+      restore = await prepareStorageRestore(importData?.data, configSelfCheck);
+    } catch {
       return NextResponse.json({ error: '备份文件格式无效' }, { status: 400 });
     }
-
-    // 所有校验通过后，先清空现有数据
-    await db.clearAllData();
-
-    // 先导入用户与用户业务数据（确保后续 configSelfCheck 能读取到完整的 db.getAllUsers）
-    const userData = importData.data.userData as Record<string, any>;
-    for (const [username, user] of Object.entries(userData)) {
-      if (!username || !user || typeof user !== 'object') {
-        continue;
-      }
-
-      if (typeof user.password === 'string' && user.password) {
-        await db.setUserPasswordRaw(username, user.password);
-      }
-
-      if (user.playRecords && typeof user.playRecords === 'object') {
-        for (const [key, record] of Object.entries(user.playRecords)) {
-          await db.setPlayRecordByKey(username, key, record as PlayRecord);
-        }
-      }
-
-      if (user.favorites && typeof user.favorites === 'object') {
-        for (const [key, favorite] of Object.entries(user.favorites)) {
-          await db.setFavoriteByKey(username, key, favorite as Favorite);
-        }
-      }
-
-      if (user.searchHistory && Array.isArray(user.searchHistory)) {
-        for (const keyword of [...user.searchHistory].reverse()) {
-          if (typeof keyword === 'string' && keyword) {
-            await db.addSearchHistory(username, keyword);
-          }
-        }
-      }
-
-      if (user.skipConfigs && typeof user.skipConfigs === 'object') {
-        for (const [key, skipConfig] of Object.entries(user.skipConfigs)) {
-          const parsedKey = parseStorageKey(key);
-          if (parsedKey) {
-            await db.setSkipConfig(
-              username,
-              parsedKey.source,
-              parsedKey.id,
-              skipConfig as any,
-            );
-          }
-        }
-      }
-    }
-
-    // 再校准并保存管理员配置（必须 await configSelfCheck）
-    const checkedConfig = await configSelfCheck(importData.data.adminConfig);
-    await db.saveAdminConfig(checkedConfig);
-    await setCachedConfig(checkedConfig);
+    await db.restoreBackup(restore);
+    await setCachedConfig(restore.config);
 
     return NextResponse.json({
       message: '数据导入成功',
-      importedUsers: Object.keys(userData).length,
+      importedUsers: restore.userCount,
       timestamp: importData.timestamp,
       serverVersion:
         typeof importData.serverVersion === 'string'

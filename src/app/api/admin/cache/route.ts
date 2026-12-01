@@ -90,8 +90,7 @@ export async function DELETE(request: NextRequest) {
         break;
 
       case 'expired':
-        clearedCount = await clearExpiredCache();
-        message = `已清理 ${clearedCount} 个过期缓存项`;
+        message = '过期缓存由数据库自动清理';
         break;
 
       case 'all':
@@ -224,23 +223,12 @@ async function clearSearchCache(): Promise<number> {
 
   try {
     // 直接清理数据库中的search-和cache-前缀缓存
-    await db.clearExpiredCache('search-');
-    await db.clearExpiredCache('cache-');
+    await db.clearCacheByPrefix('search-');
+    await db.clearCacheByPrefix('cache-');
     clearedCount = Math.max(clearedCount, 1); // 标记操作已执行
   } catch (error) {
     console.error('清理搜索缓存失败:', error);
   }
-
-  return clearedCount;
-}
-
-// 清理过期缓存
-async function clearExpiredCache(): Promise<number> {
-  let clearedCount = 0;
-
-  // 清理数据库中的过期缓存
-  const dbCleared = await DatabaseCacheManager.clearExpiredCache();
-  clearedCount += dbCleared;
 
   return clearedCount;
 }

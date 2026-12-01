@@ -2,7 +2,7 @@ import { db } from './db';
 import { findCrossKeySameShowRecords } from './play-record-merge';
 import { serializePlayRecordMutation } from './play-record-serialization';
 import { hasFutureSaveTime } from './play-stats-shared';
-import { generateStorageKey, parseStorageKey } from './storage-key';
+import { generateStorageKey } from './storage-key';
 import type { PlayRecord } from './types';
 import { invalidateWatchingUpdatesForUser } from './watching-updates-cache';
 import { shouldInvalidateWatchingUpdates } from './watching-updates-invalidation';
@@ -78,13 +78,7 @@ export async function savePlayRecordMutation(
     ) {
       return { ignored: true };
     }
-    let mergedAny = false;
-    for (const target of mergeTargets) {
-      const parsed = parseStorageKey(target.key);
-      if (!parsed) continue;
-      await db.deletePlayRecord(username, parsed.source, parsed.id);
-      mergedAny = true;
-    }
+    const replacedKeys = mergeTargets.map((target) => target.key);
 
     const originalEpisodes =
       record.original_episodes !== undefined &&
@@ -100,9 +94,9 @@ export async function savePlayRecordMutation(
       save_time: incomingSaveTime,
     } as PlayRecord;
 
-    await db.savePlayRecord(username, source, id, finalRecord);
+    await db.savePlayRecord(username, source, id, finalRecord, replacedKeys);
     if (
-      mergedAny ||
+      replacedKeys.length > 0 ||
       shouldInvalidateWatchingUpdates(existingRecord, finalRecord)
     ) {
       await invalidateWatchingUpdates(username);

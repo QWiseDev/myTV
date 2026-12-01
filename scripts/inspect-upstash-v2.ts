@@ -43,30 +43,9 @@ async function main() {
     console.log(JSON.stringify(list, null, 2));
   }
 
-  const alKeys = keys.filter(
-    (k) =>
-      k.startsWith('al:') &&
-      !k.startsWith('al:action:') &&
-      !k.startsWith('al:index:'),
-  );
-  console.log('\n=== 访问日志数据结构 ===');
-  for (const key of alKeys.slice(0, 3)) {
-    const value = await redis.get(key);
-    console.log(`\n${key}:`);
-    console.log(JSON.stringify(value, null, 2));
-  }
-
   const loginStatsKeys = keys.filter((k) => k.startsWith('user_login_stats:'));
   console.log('\n=== 用户登录统计数据结构 ===');
   for (const key of loginStatsKeys.slice(0, 3)) {
-    const value = await redis.get(key);
-    console.log(`\n${key}:`);
-    console.log(JSON.stringify(value, null, 2));
-  }
-
-  const actionKeys = keys.filter((k) => k.startsWith('al:action:'));
-  console.log('\n=== 活动统计数据结构 ===');
-  for (const key of actionKeys) {
     const value = await redis.get(key);
     console.log(`\n${key}:`);
     console.log(JSON.stringify(value, null, 2));

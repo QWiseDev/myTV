@@ -24,7 +24,7 @@ jest.mock('@/lib/db', () => ({
     getCache: mockGetCache,
     setCache: mockSetCache,
     deleteCache: mockDeleteCache,
-    clearExpiredCache: mockClearExpiredCache,
+    clearCacheByPrefix: mockClearExpiredCache,
   },
 }));
 

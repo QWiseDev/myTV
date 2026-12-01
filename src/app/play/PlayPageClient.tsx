@@ -10,7 +10,6 @@ import {
   useState,
 } from 'react';
 
-import { logAccess } from '@/lib/access-log';
 import { danmakuMediaKey } from '@/lib/danmaku';
 import { computeVariantOrdinal } from '@/lib/danmu/episode-match';
 import { generateStorageKey } from '@/lib/db.client';
@@ -396,21 +395,6 @@ function PlayPageClient() {
       analytics.trackUnfavorite();
     }
   }, [handleToggleFavorite, analytics]);
-
-  const initialAccessLogRef = useRef({
-    source: state.video.source,
-    id: state.video.id,
-    title: videoTitle,
-    year: videoYear,
-    episode_index: currentEpisodeIndex,
-    url: typeof window !== 'undefined' ? window.location.href : '',
-    loadTime: Date.now(),
-  });
-
-  // 📊 记录播放页访问
-  useEffect(() => {
-    logAccess('playpage', initialAccessLogRef.current);
-  }, []);
 
   // 🚀 性能优化：使用 useMemo 缓存总集数计算
   const totalEpisodes = useMemo(

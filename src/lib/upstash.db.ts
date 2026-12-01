@@ -10,6 +10,11 @@ import {
   PlayStatsUserInput,
 } from './play-stats-shared';
 import {
+  exportStorageBackup,
+  publishStorageRestore,
+  type StorageRestore,
+} from './storage-backup';
+import {
   decodeHashObject,
   encodeHashObject,
   ensureString,
@@ -26,7 +31,6 @@ import {
   slotUsersKey,
 } from './storage-shared';
 import {
-  AccessLog,
   ContentStat,
   EpisodeSkipConfig,
   Favorite,
@@ -151,10 +155,19 @@ export class UpstashRedisStorage implements IStorage {
     userName: string,
     key: string,
     record: PlayRecord,
+    replacedKeys?: string[],
   ): Promise<void> {
     const hashKey = this.prHashKey(userName);
 
-    await withRetry(() => this.client.hset(hashKey, { [key]: record }));
+    if (replacedKeys?.length) {
+      await this.client
+        .multi()
+        .hset(hashKey, { [key]: record })
+        .hdel(hashKey, ...replacedKeys)
+        .exec();
+    } else {
+      await withRetry(() => this.client.hset(hashKey, { [key]: record }));
+    }
     this.userStatsCache.delete(userName);
   }
 
@@ -270,27 +283,6 @@ export class UpstashRedisStorage implements IStorage {
     });
   }
 
-  async getUserPasswordHash(userName: string): Promise<string | null> {
-    const stored = await withRetry(() =>
-      this.client.get(this.userPwdKey(userName)),
-    );
-    return stored === null ? null : ensureString(stored);
-  }
-
-  async setUserPasswordHash(
-    userName: string,
-    passwordOrHash: string,
-  ): Promise<void> {
-    const storedValue = isPasswordHash(passwordOrHash)
-      ? passwordOrHash
-      : await hashPassword(passwordOrHash);
-    await this.withPipeline((pipeline) => {
-      pipeline
-        .set(this.userPwdKey(userName), storedValue)
-        .sadd(this.usersSetKey(), userName);
-    });
-  }
-
   // 用户名索引 SET：getAllUsers 的 O(1) 读取路径（见 getAllUsers 的惰性回填说明）
   private usersSetKey() {
     return 'users';
@@ -390,8 +382,7 @@ export class UpstashRedisStorage implements IStorage {
 
   async getAdminConfig(): Promise<AdminConfig | null> {
     const val = await withRetry(() => this.client.get(this.adminConfigKey()));
-    if (!val) return null;
-    return JSON.parse(String(val)) as AdminConfig;
+    return this.parseStoredObject<AdminConfig>(val);
   }
 
   async setAdminConfig(config: AdminConfig): Promise<void> {
@@ -523,29 +514,18 @@ export class UpstashRedisStorage implements IStorage {
   }
 
   // 清空所有数据
-  async clearAllData(): Promise<void> {
-    try {
-      // SCAN 汇总全部用户相关键（u:* / user_login_stats:* / slot:*），
-      // 再补上用户索引与管理员配置，分批 DEL（语义与原逐用户 deleteUser 等价）
-      const doomedKeys = [
-        ...(await this.scanKeys('u:*')),
-        ...(await this.scanKeys('user_login_stats:*')),
-        ...(await this.scanKeys('slot:*')),
-        this.usersSetKey(),
-        this.adminConfigKey(),
-      ];
+  exportBackup() {
+    return exportStorageBackup((script, args) =>
+      this.client.eval(script, [], args),
+    );
+  }
 
-      const BATCH_SIZE = 500;
-      for (let i = 0; i < doomedKeys.length; i += BATCH_SIZE) {
-        await withRetry(() =>
-          this.client.del(...doomedKeys.slice(i, i + BATCH_SIZE)),
-        );
-      }
-      this.userStatsCache.clear();
-    } catch (error) {
-      console.error('清空数据失败:', error);
-      throw new Error('清空数据失败', { cause: error });
-    }
+  async restoreBackup(restore: StorageRestore) {
+    await publishStorageRestore(
+      (script, args) => this.client.eval(script, [], args),
+      restore,
+    );
+    this.userStatsCache.clear();
   }
 
   // ---------- 通用缓存方法 ----------
@@ -610,15 +590,16 @@ export class UpstashRedisStorage implements IStorage {
     }
   }
 
-  async clearExpiredCache(prefix?: string): Promise<void> {
-    // Upstash的TTL机制会自动清理过期数据，这里主要用于手动清理
-    // 可以根据需要实现特定前缀的缓存清理
-    const pattern = prefix ? `cache:${prefix}*` : 'cache:*';
-    const keys = await this.scanKeys(pattern);
-
-    if (keys.length > 0) {
-      await withRetry(() => this.client.del(...keys));
+  async clearCacheByPrefix(prefix: string): Promise<number> {
+    if (!prefix) return 0;
+    const keys = await this.scanKeys(`cache:${prefix}*`);
+    const batchSize = 500;
+    let removed = 0;
+    for (let offset = 0; offset < keys.length; offset += batchSize) {
+      const batch = keys.slice(offset, offset + batchSize);
+      removed += await withRetry(() => this.client.del(...batch));
     }
+    return removed;
   }
 
   // ---------- 通用缓存 hash 聚合（一个 key 承载多个 field，收敛 key 数量） ----------
@@ -1060,31 +1041,7 @@ export class UpstashRedisStorage implements IStorage {
       throw error;
     }
   }
-
-  // ---------- 访问日志相关 ----------
-  // 已禁用：访问日志会产生大量 Redis 调用，导致 Upstash 费用过高
-  async saveAccessLog(_accessLog: AccessLog): Promise<void> {
-    // no-op（已禁用，见上方说明）
-  }
-
-  async getAccessLogs(
-    _filters: {
-      username?: string;
-      startTime?: number;
-      endTime?: number;
-      action?: string;
-    },
-    _limit = 50,
-    _offset = 0,
-  ): Promise<AccessLog[]> {
-    return [];
-  }
-
-  async deleteAccessLogs(_username?: string): Promise<number> {
-    return 0;
-  }
 }
-
 // 单例 Upstash Redis 客户端
 function getUpstashRedisClient(): Redis {
   const globalKey = Symbol.for('__KLMTV_UPSTASH_REDIS_CLIENT__');

@@ -7,11 +7,7 @@ const mockSetSkipConfig = jest.fn();
 const mockGetAllSkipConfigs = jest.fn();
 const mockGetCache = jest.fn();
 const mockSetCache = jest.fn();
-const mockClearAllData = jest.fn();
-const mockSaveAdminConfig = jest.fn();
-const mockSetUserPasswordRaw = jest.fn();
-const mockSetPlayRecordByKey = jest.fn();
-const mockSetFavoriteByKey = jest.fn();
+const mockRestoreBackup = jest.fn();
 const mockConfigSelfCheck = jest.fn(async (cfg: unknown) => ({
   ...(cfg as Record<string, unknown>),
   selfChecked: true,
@@ -34,13 +30,9 @@ jest.mock('@/lib/db', () => ({
     getAllSkipConfigs: mockGetAllSkipConfigs,
     getCache: mockGetCache,
     setCache: mockSetCache,
-    clearExpiredCache: jest.fn(),
+    clearCacheByPrefix: jest.fn(),
     deleteCache: jest.fn(),
-    clearAllData: mockClearAllData,
-    saveAdminConfig: mockSaveAdminConfig,
-    setUserPasswordRaw: mockSetUserPasswordRaw,
-    setPlayRecordByKey: mockSetPlayRecordByKey,
-    setFavoriteByKey: mockSetFavoriteByKey,
+    restoreBackup: mockRestoreBackup,
     addSearchHistory: jest.fn(),
   },
 }));
@@ -245,7 +237,7 @@ describe('API security and bug regression suite', () => {
     );
   });
 
-  test('POST /api/admin/data_migration/import does not clearAllData on invalid payload', async () => {
+  test('POST /api/admin/data_migration/import only publishes a validated backup', async () => {
     const ownerCookie = await generateAuthCookie('owner-user', 'owner');
     const badFile = {
       size: 16,
@@ -264,7 +256,7 @@ describe('API security and bug regression suite', () => {
 
     const res = await importPOST(fakeReq);
     expect(res?.status).toBe(400);
-    expect(mockClearAllData).not.toHaveBeenCalled();
+    expect(mockRestoreBackup).not.toHaveBeenCalled();
 
     const { gzipSync } = await import('zlib');
     const { SimpleCrypto } = await import('@/lib/crypto');
@@ -308,15 +300,33 @@ describe('API security and bug regression suite', () => {
 
     const okRes = await importPOST(validReq);
     expect(okRes?.status).toBe(200);
-    expect(mockClearAllData).toHaveBeenCalledTimes(1);
-    expect(mockSetUserPasswordRaw).toHaveBeenCalledWith(
-      'alice',
-      'scrypt$00112233445566778899aabbccddeeff$0123456789abcdef',
-    );
-    expect(mockSetPlayRecordByKey).toHaveBeenCalledTimes(1);
-    expect(mockSetFavoriteByKey).toHaveBeenCalledTimes(1);
-    expect(mockSaveAdminConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ selfChecked: true }),
+    expect(mockRestoreBackup).toHaveBeenCalledTimes(1);
+    expect(mockRestoreBackup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extended: false,
+        config: expect.objectContaining({ selfChecked: true }),
+        entries: expect.arrayContaining([
+          ['u:alice:pwd', 'string', [payload.data.userData.alice.password], -1],
+          [
+            'u:alice:prh',
+            'hash',
+            [
+              'src+1',
+              JSON.stringify(payload.data.userData.alice.playRecords['src+1']),
+            ],
+            -1,
+          ],
+          [
+            'u:alice:favh',
+            'hash',
+            [
+              'src+1',
+              JSON.stringify(payload.data.userData.alice.favorites['src+1']),
+            ],
+            -1,
+          ],
+        ]),
+      }),
     );
   });
 

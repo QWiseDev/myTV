@@ -181,11 +181,8 @@ describe('play record mutations', () => {
       );
 
       expect(result).toEqual({ ignored: false });
-      expect(mockDeletePlayRecord).toHaveBeenCalledWith(
-        'merge-user',
-        'dyttky',
-        'id-old',
-      );
+      expect(mockDeletePlayRecord).not.toHaveBeenCalled();
+      expect(mockSavePlayRecord.mock.calls[0][4]).toEqual([otherKey]);
       expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
       // 合并删除了旧源记录，追更缓存需要失效
       expect(mockDeleteCache).toHaveBeenCalledWith('merge-user');
@@ -226,11 +223,8 @@ describe('play record mutations', () => {
       );
 
       expect(result).toEqual({ ignored: false });
-      expect(mockDeletePlayRecord).toHaveBeenCalledWith(
-        'merge-garbage-user',
-        'dyttky',
-        'id-old',
-      );
+      expect(mockDeletePlayRecord).not.toHaveBeenCalled();
+      expect(mockSavePlayRecord.mock.calls[0][4]).toEqual([otherKey]);
       expect(mockSavePlayRecord).toHaveBeenCalledTimes(1);
     });
 

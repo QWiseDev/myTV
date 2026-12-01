@@ -400,6 +400,8 @@ const DataMigration = ({ onRefreshConfig }: DataMigrationProps) => {
                     <div>• 用户数据</div>
                     <div>• 播放记录</div>
                     <div>• 收藏夹</div>
+                    <div>• 跳过配置和搜索历史</div>
+                    <div>• 登录统计和老虎机数据</div>
                   </div>
                 </div>
               </div>
@@ -440,7 +442,7 @@ const DataMigration = ({ onRefreshConfig }: DataMigrationProps) => {
                   数据导入
                 </h3>
                 <p className='text-sm text-red-600 dark:text-red-400'>
-                  ⚠️ 将清空现有数据
+                  将替换备份格式覆盖的业务数据
                 </p>
               </div>
             </div>

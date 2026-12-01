@@ -154,7 +154,7 @@ export async function DELETE(request: NextRequest) {
           { status: 400 },
         );
       }
-      await db.clearExpiredCache(prefix);
+      await db.clearCacheByPrefix(prefix);
     } else if (key) {
       if (!isAllowedCacheKeyOrPrefix(key)) {
         return NextResponse.json(

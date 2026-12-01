@@ -4,7 +4,6 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { logAccess } from '@/lib/access-log';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { toDateKey } from '@/lib/date-utils';
 import { openLoginModal } from '@/lib/login-modal';
@@ -42,12 +41,6 @@ const PlayStatsPage = () => {
   const router = useRouter();
   const [statsData, setStatsData] = useState<PlayStatsResult | null>(null);
 
-  // 📊 记录播放统计页面访问 (必须在组件顶层调用)
-  useEffect(() => {
-    logAccess('play_stats_page', {
-      loadTime: Date.now(),
-    });
-  }, []); // 只在组件挂载时记录一次
   const [userStats, setUserStats] = useState<
     (UserPlayStat & { registrationDays: number }) | null
   >(null);

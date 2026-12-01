@@ -1,8 +1,5 @@
-import { AccessLog } from './access-log'; // 从访问日志服务导入
 import { AdminConfig } from './admin.types';
-
-// 重新导出访问日志类型以方便使用
-export type { AccessLog, GeolocationAccessLog } from './access-log';
+import type { StorageBackup, StorageRestore } from './storage-backup';
 
 // 播放记录数据结构
 export interface PlayRecord {
@@ -72,6 +69,7 @@ export interface IStorage {
     userName: string,
     key: string,
     record: PlayRecord,
+    replacedKeys?: string[],
   ): Promise<void>;
   getAllPlayRecords(userName: string): Promise<{ [key: string]: PlayRecord }>;
   getPlayRecordsPage?(
@@ -97,9 +95,6 @@ export interface IStorage {
   changePassword(userName: string, newPassword: string): Promise<void>;
   // 删除用户（包括密码、搜索历史、播放记录、收藏夹）
   deleteUser(userName: string): Promise<void>;
-  // 数据迁移辅助：读写原始密码哈希
-  getUserPasswordHash?(userName: string): Promise<string | null>;
-  setUserPasswordHash?(userName: string, passwordOrHash: string): Promise<void>;
 
   // 搜索历史相关
   getSearchHistory(userName: string): Promise<string[]>;
@@ -150,8 +145,9 @@ export interface IStorage {
     userName: string,
   ): Promise<{ [key: string]: EpisodeSkipConfig }>;
 
-  // 数据清理相关
-  clearAllData(): Promise<void>;
+  // 数据备份与恢复
+  exportBackup(): Promise<StorageBackup>;
+  restoreBackup(restore: StorageRestore): Promise<void>;
 
   // 通用缓存相关（新增）
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 通用缓存接口由多后端（含禁区内 db.client）实现，调用方直接对结果做对象展开，改 unknown 将波及禁区实现
@@ -159,7 +155,7 @@ export interface IStorage {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 载荷类型因后端而异，保持 any 以免改动禁区内实现
   setCache(key: string, data: any, expireSeconds?: number): Promise<void>;
   deleteCache(key: string): Promise<void>;
-  clearExpiredCache(prefix?: string): Promise<void>;
+  clearCacheByPrefix(prefix: string): Promise<number>;
   keys(pattern: string): Promise<string[]>;
 
   // 通用缓存 hash 聚合（可选）：大批量小条目场景收敛 Redis key 数量，
@@ -215,20 +211,6 @@ export interface IStorage {
     loginTime: number,
     isFirstLogin?: boolean,
   ): Promise<void>;
-
-  // 访问日志相关
-  saveAccessLog(accessLog: AccessLog): Promise<void>;
-  getAccessLogs(
-    filters: {
-      username?: string;
-      startTime?: number;
-      endTime?: number;
-      action?: string;
-    },
-    limit?: number,
-    offset?: number,
-  ): Promise<AccessLog[]>;
-  deleteAccessLogs(username?: string): Promise<number>;
 }
 
 // 搜索结果数据结构

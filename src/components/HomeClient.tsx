@@ -1,10 +1,8 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useMemo, useRef } from 'react';
 
-import { logAccess } from '@/lib/access-log';
-import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import type { HomeData, HomeInitialPlaybackData } from '@/lib/home-data-types';
 import { useAnnouncementVisibility } from '@/hooks/useAnnouncementVisibility';
 import { useFavoriteItems } from '@/hooks/useFavoriteItems';
@@ -105,14 +103,6 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
       retryPlayRecords,
     ],
   );
-
-  useEffect(() => {
-    const authInfo = getAuthInfoFromBrowserCookie();
-    logAccess('homepage', {
-      tab: activeTab,
-      username: authInfo?.username || 'anonymous',
-    });
-  }, [activeTab]);
 
   return (
     <>

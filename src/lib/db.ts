@@ -4,9 +4,9 @@ import { AdminConfig } from './admin.types';
 import { KvrocksStorage } from './kvrocks.db';
 import { paginatePlayRecords } from './play-records-pagination';
 import { RedisStorage } from './redis.db';
+import type { StorageBackup, StorageRestore } from './storage-backup';
 import { generateStorageKey } from './storage-key';
 import {
-  AccessLog,
   ContentStat,
   EpisodeSkipConfig,
   Favorite,
@@ -76,19 +76,11 @@ export class DbManager {
     source: string,
     id: string,
     record: PlayRecord,
+    replacedKeys?: string[],
   ): Promise<void> {
     const storage = await this.getStorage();
     const key = generateStorageKey(source, id);
-    await storage.setPlayRecord(userName, key, record);
-  }
-
-  async setPlayRecordByKey(
-    userName: string,
-    key: string,
-    record: PlayRecord,
-  ): Promise<void> {
-    const storage = await this.getStorage();
-    await storage.setPlayRecord(userName, key, record);
+    await storage.setPlayRecord(userName, key, record, replacedKeys);
   }
 
   async getAllPlayRecords(userName: string): Promise<{
@@ -152,15 +144,6 @@ export class DbManager {
     await storage.setFavorite(userName, key, favorite);
   }
 
-  async setFavoriteByKey(
-    userName: string,
-    key: string,
-    favorite: Favorite,
-  ): Promise<void> {
-    const storage = await this.getStorage();
-    await storage.setFavorite(userName, key, favorite);
-  }
-
   async getAllFavorites(
     userName: string,
   ): Promise<{ [key: string]: Favorite }> {
@@ -210,26 +193,6 @@ export class DbManager {
   async deleteUser(userName: string): Promise<void> {
     const storage = await this.getStorage();
     await storage.deleteUser(userName);
-  }
-
-  async getUserPasswordRaw(userName: string): Promise<string | null> {
-    const storage = await this.getStorage();
-    if (typeof storage.getUserPasswordHash === 'function') {
-      return storage.getUserPasswordHash(userName);
-    }
-    return null;
-  }
-
-  async setUserPasswordRaw(
-    userName: string,
-    passwordOrHash: string,
-  ): Promise<void> {
-    const storage = await this.getStorage();
-    if (typeof storage.setUserPasswordHash === 'function') {
-      await storage.setUserPasswordHash(userName, passwordOrHash);
-      return;
-    }
-    await storage.registerUser(userName, passwordOrHash);
   }
 
   async getSearchHistory(userName: string): Promise<string[]> {
@@ -332,9 +295,12 @@ export class DbManager {
     return storage.getAllEpisodeSkipConfigs(userName);
   }
 
-  async clearAllData(): Promise<void> {
-    const storage = await this.getStorage();
-    await storage.clearAllData();
+  async exportBackup(): Promise<StorageBackup> {
+    return (await this.getStorage()).exportBackup();
+  }
+
+  async restoreBackup(restore: StorageRestore): Promise<void> {
+    return (await this.getStorage()).restoreBackup(restore);
   }
 
   async getCache(key: string): Promise<any | null> {
@@ -361,9 +327,9 @@ export class DbManager {
     await storage.deleteCache(key);
   }
 
-  async clearExpiredCache(prefix?: string): Promise<void> {
+  async clearCacheByPrefix(prefix: string): Promise<number> {
     const storage = await this.getStorage();
-    await storage.clearExpiredCache(prefix);
+    return storage.clearCacheByPrefix(prefix);
   }
 
   // ---------- 通用缓存 hash 聚合（存储后端不支持时安全降级为空操作） ----------
@@ -467,25 +433,6 @@ export class DbManager {
   ): Promise<void> {
     const storage = await this.getStorage();
     await storage.updateUserLoginStats(userName, loginTime, isFirstLogin);
-  }
-
-  async saveAccessLog(accessLog: AccessLog): Promise<void> {
-    const storage = await this.getStorage();
-    await storage.saveAccessLog(accessLog);
-  }
-
-  async getAccessLogs(
-    filters: any,
-    limit = 50,
-    offset = 0,
-  ): Promise<AccessLog[]> {
-    const storage = await this.getStorage();
-    return storage.getAccessLogs(filters, limit, offset);
-  }
-
-  async deleteAccessLogs(username?: string): Promise<number> {
-    const storage = await this.getStorage();
-    return storage.deleteAccessLogs(username);
   }
 }
 

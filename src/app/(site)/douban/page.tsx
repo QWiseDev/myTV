@@ -7,7 +7,6 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { logAccess } from '@/lib/access-log';
 import { GetBangumiCalendarData } from '@/lib/bangumi.client';
 import {
   getDoubanCategories,
@@ -109,13 +108,6 @@ function DoubanPageClient({ channel }: { channel: string }) {
 
   // 初始化时标记选择器为准备好状态
   useEffect(() => {
-    // 📊 记录豆瓣页面访问
-    logAccess('douban_page', {
-      type,
-      primarySelection,
-      secondarySelection,
-    });
-
     // 短暂延迟确保初始状态设置完成
     const timer = setTimeout(() => {
       setSelectorsReady(true);

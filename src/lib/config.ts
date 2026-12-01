@@ -356,13 +356,15 @@ export async function getConfig(): Promise<AdminConfig> {
   }
 
   const loadPromise = (async (): Promise<AdminConfig> => {
-    let adminConfig: AdminConfig | null = null;
+    let adminConfig: AdminConfig | null;
     let isNewConfig = false;
 
     try {
       adminConfig = await db.getAdminConfig();
     } catch (e) {
       console.error('[CONFIG] 获取管理员配置失败:', e);
+      if (cachedConfig) return cachedConfig;
+      throw e;
     }
 
     // 保存原始配置快照，用于后续比较
@@ -411,6 +413,7 @@ export function clearConfigCache(): void {
 
 export async function configSelfCheck(
   adminConfig: AdminConfig,
+  restoredUsers?: string[],
 ): Promise<AdminConfig> {
   // 确保必要的属性存在和初始化
   if (!adminConfig.UserConfig) {
@@ -425,7 +428,7 @@ export async function configSelfCheck(
 
   // 🔥 关键修复：每次都从数据库获取最新的用户列表
   try {
-    const dbUsers = await db.getAllUsers();
+    const dbUsers = restoredUsers ?? (await db.getAllUsers());
     const ownerUser = process.env.USERNAME;
 
     // 创建用户列表：保留数据库中存在的用户的配置信息

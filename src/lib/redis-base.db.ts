@@ -3,13 +3,17 @@
 import { createClient, RedisClientType } from 'redis';
 
 import { AdminConfig } from './admin.types';
-import { toDateKey } from './date-utils';
 import { hashPassword, isPasswordHash, verifyPassword } from './password';
 import {
   aggregatePlayStats,
   hasFutureSaveTime,
   PlayStatsUserInput,
 } from './play-stats-shared';
+import {
+  exportStorageBackup,
+  publishStorageRestore,
+  type StorageRestore,
+} from './storage-backup';
 import { parseStorageKey } from './storage-key';
 import {
   decodeHashObject,
@@ -19,7 +23,6 @@ import {
   getSlotRankScore,
   LoginStats,
   normalizeLoginStats,
-  parseLogKeyUsername,
   parseRankMembers,
   SEARCH_HISTORY_LIMIT,
   SLOT_RANK_TYPES,
@@ -29,7 +32,6 @@ import {
   slotUsersKey,
 } from './storage-shared';
 import {
-  AccessLog,
   ContentStat,
   EpisodeSkipConfig,
   Favorite,
@@ -226,10 +228,18 @@ export abstract class BaseRedisStorage implements IStorage {
     userName: string,
     key: string,
     record: PlayRecord,
+    replacedKeys?: string[],
   ): Promise<void> {
-    await this.withRetry(() =>
-      this.client.hSet(this.prHashKey(userName), key, JSON.stringify(record)),
-    );
+    const hash = this.prHashKey(userName);
+    if (replacedKeys?.length) {
+      await this.withPipeline((multi) => {
+        multi.hSet(hash, key, JSON.stringify(record)).hDel(hash, replacedKeys);
+      });
+    } else {
+      await this.withRetry(() =>
+        this.client.hSet(hash, key, JSON.stringify(record)),
+      );
+    }
     this.invalidateUserStatsCache(userName);
   }
 
@@ -368,27 +378,6 @@ export abstract class BaseRedisStorage implements IStorage {
     });
   }
 
-  async getUserPasswordHash(userName: string): Promise<string | null> {
-    const stored = await this.withRetry(() =>
-      this.client.get(this.userPwdKey(userName)),
-    );
-    return stored === null ? null : ensureString(stored);
-  }
-
-  async setUserPasswordHash(
-    userName: string,
-    passwordOrHash: string,
-  ): Promise<void> {
-    const storedValue = isPasswordHash(passwordOrHash)
-      ? passwordOrHash
-      : await hashPassword(passwordOrHash);
-    await this.withPipeline((multi) => {
-      multi
-        .set(this.userPwdKey(userName), storedValue)
-        .sAdd(this.usersSetKey(), userName);
-    });
-  }
-
   // 删除用户及其所有数据
   async deleteUser(userName: string): Promise<void> {
     // episodeskip 为一剧一 key，需要 SCAN 后一并删除；其余均为整键删除
@@ -396,7 +385,7 @@ export abstract class BaseRedisStorage implements IStorage {
 
     await this.withPipeline((multi) => {
       multi
-        .del(
+        .del([
           this.userPwdKey(userName),
           this.shKey(userName),
           this.prHashKey(userName),
@@ -405,7 +394,7 @@ export abstract class BaseRedisStorage implements IStorage {
           this.loginStatsKey(userName),
           // 老虎机数据（此前 deleteUser 不会清理，排行榜与用户集合会残留）
           slotUserKey(userName),
-        )
+        ])
         .sRem(slotUsersKey(), userName)
         .sRem(this.usersSetKey(), userName);
       for (const rankType of SLOT_RANK_TYPES) {
@@ -631,29 +620,18 @@ export abstract class BaseRedisStorage implements IStorage {
   }
 
   // 清空所有数据
-  async clearAllData(): Promise<void> {
-    try {
-      // SCAN 汇总全部用户相关键（u:* / user_login_stats:* / slot:*），
-      // 再补上用户索引与管理员配置，分批 DEL（语义与原逐用户 deleteUser 等价）
-      const doomedKeys = [
-        ...(await this.scanKeys('u:*')),
-        ...(await this.scanKeys('user_login_stats:*')),
-        ...(await this.scanKeys('slot:*')),
-        this.usersSetKey(),
-        this.adminConfigKey(),
-      ];
+  exportBackup() {
+    return exportStorageBackup((script, args) =>
+      this.client.eval(script, { arguments: args }),
+    );
+  }
 
-      const BATCH_SIZE = 500;
-      for (let i = 0; i < doomedKeys.length; i += BATCH_SIZE) {
-        await this.withRetry(() =>
-          this.client.del(doomedKeys.slice(i, i + BATCH_SIZE)),
-        );
-      }
-      this.userStatsCache.clear();
-    } catch (error) {
-      console.error('清空数据失败:', error);
-      throw new Error('清空数据失败', { cause: error });
-    }
+  async restoreBackup(restore: StorageRestore) {
+    await publishStorageRestore(
+      (script, args) => this.client.eval(script, { arguments: args }),
+      restore,
+    );
+    this.userStatsCache.clear();
   }
 
   // ---------- 通用缓存方法 ----------
@@ -867,15 +845,16 @@ export abstract class BaseRedisStorage implements IStorage {
     }
   }
 
-  async clearExpiredCache(prefix?: string): Promise<void> {
-    // Redis的TTL机制会自动清理过期数据，这里主要用于手动清理
-    // 可以根据需要实现特定前缀的缓存清理
-    const pattern = prefix ? `cache:${prefix}*` : 'cache:*';
-    const keys = await this.scanKeys(pattern);
-
-    if (keys.length > 0) {
-      await this.withRetry(() => this.client.del(keys));
+  async clearCacheByPrefix(prefix: string): Promise<number> {
+    if (!prefix) return 0;
+    const keys = await this.scanKeys(`cache:${prefix}*`);
+    const batchSize = 500;
+    let removed = 0;
+    for (let offset = 0; offset < keys.length; offset += batchSize) {
+      const batch = keys.slice(offset, offset + batchSize);
+      removed += await this.withRetry(() => this.client.del(batch));
     }
+    return removed;
   }
 
   // ---------- Redis 业务结构化能力 ----------
@@ -1315,224 +1294,6 @@ export abstract class BaseRedisStorage implements IStorage {
     } catch (error) {
       console.error(`更新用户 ${userName} 登入统计失败:`, error);
       throw error;
-    }
-  }
-
-  // ---------- 访问日志相关 ----------
-  private accessLogKey(timestamp: number, username?: string) {
-    const date = toDateKey(timestamp); // YYYY-MM-DD
-    if (username) {
-      return `al:${date}:${username}:${timestamp}`;
-    }
-    return `al:${date}:${timestamp}`;
-  }
-
-  private accessLogIndexKey(date: string, username?: string) {
-    if (username) {
-      return `al:index:${date}:${username}`;
-    }
-    return `al:index:${date}`;
-  }
-
-  async saveAccessLog(accessLog: AccessLog): Promise<void> {
-    try {
-      const timestamp = accessLog.timestamp || Date.now();
-      const logKey = this.accessLogKey(timestamp, accessLog.username);
-      const date = toDateKey(timestamp);
-      const indexKey = this.accessLogIndexKey(date, accessLog.username);
-      const ttl = 30 * 24 * 60 * 60;
-
-      // 写日志 + 推索引 + 双 TTL 合并为一次 pipeline 往返
-      await this.withPipeline((multi) => {
-        multi
-          .set(logKey, JSON.stringify(accessLog), { EX: ttl })
-          .lPush(indexKey, logKey)
-          .expire(indexKey, ttl)
-          .expire(logKey, ttl);
-      });
-    } catch (error) {
-      console.error(`[${this.config.clientName}] 保存访问日志失败:`, error);
-      throw error;
-    }
-  }
-
-  async getAccessLogs(
-    filters: {
-      username?: string;
-      startTime?: number;
-      endTime?: number;
-      action?: string;
-    },
-    limit = 50,
-    offset = 0,
-  ): Promise<AccessLog[]> {
-    try {
-      const MAX_ACCESS_LOG_DAYS = 90;
-      const now = Date.now();
-      const rawEnd =
-        filters.endTime !== undefined && Number.isFinite(filters.endTime)
-          ? filters.endTime
-          : now;
-      const endTime = Math.min(rawEnd, now + 86400_000);
-      const minAllowedStart =
-        endTime - MAX_ACCESS_LOG_DAYS * 24 * 60 * 60 * 1000;
-      const rawStart =
-        filters.startTime !== undefined && Number.isFinite(filters.startTime)
-          ? filters.startTime
-          : endTime - 7 * 24 * 60 * 60 * 1000;
-      const startTime = Math.max(rawStart, minAllowedStart);
-
-      if (startTime > endTime) {
-        return [];
-      }
-
-      const safeLimit = Math.min(
-        Math.max(Number.isFinite(limit) ? Math.floor(limit) : 50, 1),
-        500,
-      );
-      const safeOffset = Math.max(
-        Number.isFinite(offset) ? Math.floor(offset) : 0,
-        0,
-      );
-
-      // 生成日期范围（限制最多遍历 90 天，防止异常时间戳触发死循环）
-      const startDate = toDateKey(startTime);
-      const endDate = toDateKey(endTime);
-      const dates: string[] = [];
-      const currentDate = new Date(startDate);
-      if (Number.isNaN(currentDate.getTime())) {
-        return [];
-      }
-      while (
-        toDateKey(currentDate) <= endDate &&
-        dates.length < MAX_ACCESS_LOG_DAYS
-      ) {
-        dates.push(toDateKey(currentDate));
-        currentDate.setDate(currentDate.getDate() + 1);
-      }
-
-      if (dates.length === 0) {
-        return [];
-      }
-
-      // 一次 pipeline 拉取全部日期的索引（原逐天 2×N RTT → 1 RTT）
-      const indexLists = await this.withPipeline<string[]>((multi) => {
-        for (const date of dates) {
-          multi.lRange(this.accessLogIndexKey(date, filters.username), 0, -1);
-        }
-      });
-
-      const logKeys = indexLists.flat();
-      if (logKeys.length === 0) {
-        return [];
-      }
-
-      // 批量获取日志内容
-      const values = await this.withRetry(() => this.client.mGet(logKeys));
-
-      const logs: AccessLog[] = [];
-      for (const value of values) {
-        if (!value) {
-          continue;
-        }
-
-        try {
-          const log = JSON.parse(value) as AccessLog;
-
-          // 应用过滤条件
-          if (filters.action && log.action !== filters.action) {
-            continue;
-          }
-
-          if (filters.username && log.username !== filters.username) {
-            continue;
-          }
-
-          if (log.timestamp < startTime || log.timestamp > endTime) {
-            continue;
-          }
-
-          logs.push(log);
-        } catch (parseError) {
-          console.warn(`解析访问日志失败:`, parseError);
-        }
-      }
-
-      // 按时间戳排序（最新的在前）
-      logs.sort((a, b) => b.timestamp - a.timestamp);
-
-      // 应用分页
-      return logs.slice(safeOffset, safeOffset + safeLimit);
-    } catch (error) {
-      console.error(`[${this.config.clientName}] 获取访问日志失败:`, error);
-      return [];
-    }
-  }
-
-  async deleteAccessLogs(username?: string): Promise<number> {
-    try {
-      // 获取所有可能的索引键；指定用户名时只处理相关索引
-      const indexKeys = (await this.scanKeys('al:index:*')).filter(
-        (indexKey) => !username || indexKey.includes(`:${username}`),
-      );
-      if (indexKeys.length === 0) {
-        return 0;
-      }
-
-      // 一次 pipeline 拉取全部索引内容；日志键自带用户名（al:{date}:{username}:{ts}），
-      // 无需逐条 GET 校验
-      const indexLists = await this.withPipeline<string[]>((multi) => {
-        for (const indexKey of indexKeys) {
-          multi.lRange(indexKey, 0, -1);
-        }
-      });
-
-      const doomedLogs = new Set<string>();
-      const lremPairs: Array<[indexKey: string, logKey: string]> = [];
-      let deletedCount = 0;
-
-      indexLists.forEach((logKeys, index) => {
-        const indexKey = indexKeys[index];
-        for (const logKey of logKeys) {
-          if (username && parseLogKeyUsername(logKey) !== username) {
-            continue;
-          }
-          if (doomedLogs.has(logKey)) {
-            continue;
-          }
-          doomedLogs.add(logKey);
-          lremPairs.push([indexKey, logKey]);
-          deletedCount += 1;
-        }
-      });
-
-      if (doomedLogs.size === 0) {
-        return 0;
-      }
-
-      // 批量删除日志键（原生多键 DEL，一次往返一批）
-      const BATCH_SIZE = 500;
-      const doomed = Array.from(doomedLogs);
-      for (let i = 0; i < doomed.length; i += BATCH_SIZE) {
-        await this.withRetry(() =>
-          this.client.del(doomed.slice(i, i + BATCH_SIZE)),
-        );
-      }
-
-      // 批量从索引移除（LREM 每次移除一个成员，pipeline 合批）
-      for (let i = 0; i < lremPairs.length; i += BATCH_SIZE) {
-        const batch = lremPairs.slice(i, i + BATCH_SIZE);
-        await this.withPipeline((multi) => {
-          for (const [indexKey, logKey] of batch) {
-            multi.lRem(indexKey, 0, logKey);
-          }
-        });
-      }
-
-      return deletedCount;
-    } catch (error) {
-      console.error(`[${this.config.clientName}] 删除访问日志失败:`, error);
-      return 0;
     }
   }
 }

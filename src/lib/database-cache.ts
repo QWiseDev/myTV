@@ -223,16 +223,10 @@ export class DatabaseCacheManager {
         youtube: 'youtube-search',
       };
       const prefix = prefixByType[type];
-      const matchingKeys = await db.keys(`cache:${prefix}*`);
-      await db.clearExpiredCache(prefix);
-      clearedCount += matchingKeys.length;
+      clearedCount += await db.clearCacheByPrefix(prefix);
 
       if (type === 'danmu') {
-        const sharedKeys = await db.keys('cache:danmaku-shared-sel:*');
-        if (sharedKeys.length > 0) {
-          await db.clearExpiredCache('danmaku-shared-sel:');
-          clearedCount += sharedKeys.length;
-        }
+        clearedCount += await db.clearCacheByPrefix('danmaku-shared-sel:');
         if (typeof localStorage !== 'undefined') {
           if (localStorage.getItem('klmtv_danmu_cache') !== null) {
             localStorage.removeItem('klmtv_danmu_cache');
@@ -258,17 +252,5 @@ export class DatabaseCacheManager {
     }
 
     return clearedCount;
-  }
-
-  // 清理所有过期缓存
-  static async clearExpiredCache(): Promise<number> {
-    try {
-      const existingKeys = await db.keys('cache:*');
-      await db.clearExpiredCache();
-      return existingKeys.length;
-    } catch (error) {
-      console.error('清理过期缓存失败:', error);
-      return 0;
-    }
   }
 }

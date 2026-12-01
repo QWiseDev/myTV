@@ -158,11 +158,6 @@ export default function CacheManager() {
     }
   };
 
-  // 清理过期缓存
-  const clearExpiredCache = async () => {
-    await clearCache('expired');
-  };
-
   // 清理所有缓存
   const clearAllCache = async () => {
     if (
@@ -372,24 +367,6 @@ export default function CacheManager() {
           </h3>
 
           <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
-            <button
-              onClick={clearExpiredCache}
-              disabled={clearing === 'expired'}
-              className='inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-orange-700 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-md hover:bg-orange-100 dark:hover:bg-orange-900/30 disabled:opacity-50'
-            >
-              {clearing === 'expired' ? (
-                <>
-                  <ArrowPathIcon className='h-4 w-4 mr-2 animate-spin' />
-                  清理中...
-                </>
-              ) : (
-                <>
-                  <ClockIcon className='h-4 w-4 mr-2' />
-                  清理过期缓存
-                </>
-              )}
-            </button>
-
             <button
               onClick={clearAllCache}
               disabled={clearing === 'all'}

@@ -3,7 +3,6 @@
 'use client';
 
 import {
-  Activity,
   Brain,
   ChevronDown,
   ChevronUp,
@@ -166,11 +165,6 @@ const DanmuConfigPanel = dynamic(() => import('@/components/DanmuConfig'), {
   ssr: false,
 });
 
-const AccessLogViewer = dynamic(() => import('@/components/AccessLogViewer'), {
-  loading: () => <SectionSkeleton />,
-  ssr: false,
-});
-
 const FeedbackPanel = dynamic(() => import('./_components/FeedbackPanel'), {
   loading: () => <SectionSkeleton />,
   ssr: false,
@@ -202,7 +196,6 @@ function AdminPageClient() {
     configFile: false,
     cacheManager: false,
     dataMigration: false,
-    accessLogs: false,
     feedbackPanel: false,
   });
 
@@ -566,23 +559,6 @@ function AdminPageClient() {
                 onToggle={() => toggleTab('dataMigration')}
               >
                 <DataMigrationPanel onRefreshConfig={fetchConfig} />
-              </CollapsibleTab>
-            )}
-
-            {/* 访问日志面板 */}
-            {role === 'owner' && (
-              <CollapsibleTab
-                title='访问日志'
-                icon={
-                  <Activity
-                    size={20}
-                    className='text-gray-600 dark:text-gray-400'
-                  />
-                }
-                isExpanded={expandedTabs.accessLogs}
-                onToggle={() => toggleTab('accessLogs')}
-              >
-                <AccessLogViewer />
               </CollapsibleTab>
             )}
 

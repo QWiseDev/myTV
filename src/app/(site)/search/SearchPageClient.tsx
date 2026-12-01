@@ -5,7 +5,6 @@ import { ChevronUp, Search, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useEffect, useState } from 'react';
 
-import { logAccess } from '@/lib/access-log';
 import {
   clearSearchHistory,
   deleteSearchHistory,
@@ -175,13 +174,6 @@ function SearchPageClient() {
     });
 
   useEffect(() => {
-    // 📊 记录搜索页面访问
-    logAccess('search_page', {
-      initialQuery: searchParams.get('q') || '',
-      searchType,
-      hasResults: showResults,
-    });
-
     // 无搜索参数时聚焦搜索框
     if (!searchParams.get('q')) {
       document.getElementById('searchInput')?.focus();

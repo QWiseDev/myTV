@@ -145,6 +145,7 @@ describe('POST /api/playrecords', () => {
         play_time: 250,
         save_time: 2000,
       }),
+      [],
     );
     dateSpy.mockRestore();
   });
@@ -186,6 +187,7 @@ describe('POST /api/playrecords', () => {
         play_time: 250,
         save_time: 2000,
       }),
+      [],
     );
     expect(mockInvalidateWatchingUpdatesForUser).not.toHaveBeenCalled();
     dateSpy.mockRestore();

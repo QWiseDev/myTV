@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { NextRequest, NextResponse } from 'next/server';
 import { promisify } from 'util';
 import { gzip } from 'zlib';
@@ -22,11 +20,6 @@ export async function POST(req: NextRequest) {
     });
     if ('response' in admin) return admin.response;
 
-    const config = await db.getAdminConfig();
-    if (!config) {
-      return NextResponse.json({ error: '无法获取配置' }, { status: 500 });
-    }
-
     // 解析请求体获取密码
     const { password } = await req.json();
     if (!password || typeof password !== 'string') {
@@ -37,42 +30,8 @@ export async function POST(req: NextRequest) {
     const exportData = {
       timestamp: new Date().toISOString(),
       serverVersion: CURRENT_VERSION,
-      data: {
-        // 管理员配置
-        adminConfig: config,
-        // 所有用户数据
-        userData: {} as { [username: string]: any },
-      },
+      data: await db.exportBackup(),
     };
-
-    // 获取所有用户
-    let allUsers = await db.getAllUsers();
-    const ownerUsername = process.env.USERNAME;
-    if (ownerUsername) {
-      allUsers.push(ownerUsername);
-    }
-    allUsers = Array.from(new Set(allUsers));
-
-    // 为每个用户收集数据
-    for (const username of allUsers) {
-      const userData = {
-        // 播放记录
-        playRecords: await db.getAllPlayRecords(username),
-        // 收藏夹
-        favorites: await db.getAllFavorites(username),
-        // 搜索历史
-        searchHistory: await db.getSearchHistory(username),
-        // 跳过片头片尾配置
-        skipConfigs: await db.getAllSkipConfigs(username),
-        // 站长凭据来自环境变量 PASSWORD，不随备份文件明文导出
-        password:
-          username === ownerUsername
-            ? undefined
-            : await db.getUserPasswordRaw(username),
-      };
-
-      exportData.data.userData[username] = userData;
-    }
 
     // 将数据转换为JSON字符串
     const jsonData = JSON.stringify(exportData);

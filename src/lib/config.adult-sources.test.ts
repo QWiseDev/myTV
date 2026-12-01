@@ -18,7 +18,9 @@ import {
   clearConfigCache,
   getAdultApiSites,
   getAvailableApiSites,
+  getConfig,
   refineConfig,
+  setCachedConfig,
 } from './config';
 
 const buildConfig = (overrides?: Partial<AdminConfig>): AdminConfig => ({
@@ -168,3 +170,26 @@ describe('adult source filtering (黄果模块)', () => {
 });
 
 export {};
+
+it('冷启动配置读失败时向上抛错，不写默认配置', async () => {
+  clearConfigCache();
+  const { db } = await import('./db');
+  jest.mocked(db.saveAdminConfig).mockClear();
+  mockGetAdminConfig.mockRejectedValueOnce(new Error('连接中断'));
+  await expect(getConfig()).rejects.toThrow('连接中断');
+  expect(db.saveAdminConfig).not.toHaveBeenCalled();
+});
+
+it('配置刷新失败时沿用最后一次成功结果', async () => {
+  const config = buildConfig();
+  jest.useFakeTimers();
+  try {
+    await setCachedConfig(config);
+    jest.advanceTimersByTime(31000);
+    mockGetAdminConfig.mockRejectedValueOnce(new Error('连接中断'));
+    expect(await getConfig()).toBe(config);
+  } finally {
+    jest.useRealTimers();
+    clearConfigCache();
+  }
+});
