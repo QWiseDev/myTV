@@ -206,10 +206,10 @@ export function aggregatePlayStats(
   const thirtyDaysAgo = now - 30 * DAY_MS;
 
   const activeUsers = {
-    daily: userStats.filter((user) => user.lastLoginTime >= oneDayAgo).length,
-    weekly: userStats.filter((user) => user.lastLoginTime >= sevenDaysAgo)
+    daily: userStats.filter((user) => user.lastPlayTime >= oneDayAgo).length,
+    weekly: userStats.filter((user) => user.lastPlayTime >= sevenDaysAgo)
       .length,
-    monthly: userStats.filter((user) => user.lastLoginTime >= thirtyDaysAgo)
+    monthly: userStats.filter((user) => user.lastPlayTime >= thirtyDaysAgo)
       .length,
   };
 

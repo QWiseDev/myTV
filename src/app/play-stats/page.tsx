@@ -12,7 +12,6 @@ import { PlayRecord, ReleaseCalendarItem, UserPlayStat } from '@/lib/types';
 import {
   checkWatchingUpdates,
   forceClearWatchingUpdatesCache,
-  getCachedWatchingUpdates,
   getDetailedWatchingUpdates,
   type WatchingUpdate,
 } from '@/lib/watching-updates';
@@ -74,104 +73,54 @@ const PlayStatsPage = () => {
   const [upcomingLoading, setUpcomingLoading] = useState(false);
   const [upcomingInitialized, setUpcomingInitialized] = useState(false);
 
-  // 🔧 防抖机制：防止 watch-update 检查重复调用
-  const checkTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const isCheckingRef = useRef(false);
+  const personalView = !isAdmin || activeTab === 'personal';
+  const [revision, setRevision] = useState(0);
+  const forceWatchingRefresh = useRef(false);
+  const handleRefreshClick = () => {
+    forceWatchingRefresh.current = personalView;
+    setRevision((value) => value + 1);
+  };
 
-  const safeCheckWatchingUpdates = useCallback((force = false) => {
-    // 如果正在检查中，等待检查完成
-    if (isCheckingRef.current) {
-      return;
-    }
-
-    // 清除之前的定时器
-    if (checkTimeoutRef.current) {
-      clearTimeout(checkTimeoutRef.current);
-    }
-
-    // 设置防抖延迟
-    const debounceDelay = force ? 0 : 300; // 强制刷新不延迟，普通检查延迟300ms
-
-    checkTimeoutRef.current = setTimeout(async () => {
-      if (isCheckingRef.current) {
-        return;
-      }
-
+  useEffect(() => {
+    if (!authInfo) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const load = async () => {
+      setLoading(true);
+      setError(null);
       try {
-        isCheckingRef.current = true;
-        await checkWatchingUpdates(force);
-        const details = getDetailedWatchingUpdates();
-        setWatchingUpdates(details);
-      } catch (error) {
-        console.error('watching-update 检查失败:', error);
+        const response = await fetch(
+          personalView ? '/api/user/my-stats' : '/api/admin/play-stats',
+          { signal, cache: 'no-store' },
+        );
+        if (signal.aborted) return;
+        if (response.status === 401 || response.status === 403) {
+          if (personalView) setUserStats(null);
+          else setStatsData(null);
+        }
+        if (response.status === 401) {
+          openLoginModal();
+          throw new Error('请重新登录后刷新统计');
+        }
+        const data = await response.json();
+        if (!response.ok)
+          throw new Error(data.error || `HTTP ${response.status}`);
+        if (!signal.aborted) {
+          if (personalView) setUserStats(data);
+          else setStatsData(data);
+        }
+      } catch (err) {
+        if (!signal.aborted)
+          setError(err instanceof Error ? err.message : '获取统计失败');
       } finally {
-        isCheckingRef.current = false;
+        if (!signal.aborted) setLoading(false);
       }
-    }, debounceDelay);
-  }, []);
+    };
+    void load();
+    return () => controller.abort();
+  }, [authInfo, personalView, revision]);
 
-  const fetchAdminStats = useCallback(async () => {
-    try {
-      const response = await fetch('/api/admin/play-stats');
-
-      if (response.status === 401) {
-        openLoginModal();
-        return;
-      }
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
-      setStatsData(data);
-    } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : '获取播放统计失败';
-      setError(errorMessage);
-    }
-  }, []);
-
-  const fetchUserStats = useCallback(async () => {
-    try {
-      const response = await fetch('/api/user/my-stats');
-
-      if (response.status === 401) {
-        openLoginModal();
-        return;
-      }
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || `HTTP ${response.status}`);
-      }
-
-      const data = await response.json();
-      setUserStats(data);
-    } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : '获取个人统计失败';
-      setError(errorMessage);
-    }
-  }, []);
-
-  const fetchStats = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      if (isAdmin) {
-        await Promise.all([fetchAdminStats(), fetchUserStats()]);
-      } else {
-        await fetchUserStats();
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [isAdmin, fetchAdminStats, fetchUserStats]);
-
-  const fetchUpcomingReleases = useCallback(async () => {
+  const fetchUpcomingReleases = useCallback(async (signal: AbortSignal) => {
     try {
       setUpcomingLoading(true);
 
@@ -181,36 +130,24 @@ const PlayStatsPage = () => {
 
       const response = await fetch(
         `/api/release-calendar?dateFrom=${toDateKey(today)}&dateTo=${toDateKey(twoWeeks)}`,
+        { signal },
       );
 
       if (response.ok) {
         const data = await response.json();
-        setUpcomingReleases(data.items || []);
+        if (!signal.aborted) setUpcomingReleases(data.items || []);
       } else {
         setUpcomingReleases([]);
       }
-    } catch (error) {
-      setUpcomingReleases([]);
+    } catch {
+      if (!signal.aborted) setUpcomingReleases([]);
     } finally {
-      setUpcomingLoading(false);
-      setUpcomingInitialized(true);
+      if (!signal.aborted) {
+        setUpcomingLoading(false);
+        setUpcomingInitialized(true);
+      }
     }
   }, []);
-
-  const handleRefreshClick = useCallback(async () => {
-    setLoading(true);
-    try {
-      safeCheckWatchingUpdates(true);
-      await fetchStats();
-      const details = getDetailedWatchingUpdates();
-      setWatchingUpdates(details);
-      await fetchUpcomingReleases();
-    } catch (error) {
-      console.error('刷新数据失败:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [fetchStats, fetchUpcomingReleases, safeCheckWatchingUpdates]);
 
   const toggleUserExpanded = useCallback((username: string) => {
     setExpandedUsers((prev) => {
@@ -256,46 +193,33 @@ const PlayStatsPage = () => {
   }, []);
 
   useEffect(() => {
-    if (authInfo) {
-      fetchStats();
-    }
-  }, [authInfo, fetchStats]);
-
-  useEffect(() => {
-    if (authInfo) {
-      fetchUpcomingReleases();
-    }
-  }, [authInfo, fetchUpcomingReleases]);
-
-  useEffect(() => {
-    if (authInfo) {
-      const cached = getCachedWatchingUpdates();
-      if (cached) {
-        const details = getDetailedWatchingUpdates();
-        setWatchingUpdates(details);
-      } else {
-        safeCheckWatchingUpdates();
+    if (!authInfo || !personalView) return;
+    const controller = new AbortController();
+    void fetchUpcomingReleases(controller.signal);
+    const update = async (force: boolean) => {
+      try {
+        await checkWatchingUpdates(force);
+        if (!controller.signal.aborted)
+          setWatchingUpdates(getDetailedWatchingUpdates());
+      } catch (error) {
+        console.error('获取追更提醒失败', error);
       }
-
-      const handlePlayRecordsUpdate = () => {
-        forceClearWatchingUpdatesCache();
-        safeCheckWatchingUpdates(true);
-      };
-
-      window.addEventListener('playRecordsUpdated', handlePlayRecordsUpdate);
-      return () => {
-        window.removeEventListener(
-          'playRecordsUpdated',
-          handlePlayRecordsUpdate,
-        );
-        // 清理防抖定时器
-        if (checkTimeoutRef.current) {
-          clearTimeout(checkTimeoutRef.current);
-        }
-      };
-    }
-    return undefined;
-  }, [authInfo, safeCheckWatchingUpdates]);
+    };
+    const cached = getDetailedWatchingUpdates();
+    if (cached) setWatchingUpdates(cached);
+    const force = forceWatchingRefresh.current;
+    forceWatchingRefresh.current = false;
+    if (!cached || force) void update(force);
+    const onRecordsChange = () => {
+      forceClearWatchingUpdatesCache();
+      void update(true);
+    };
+    window.addEventListener('playRecordsUpdated', onRecordsChange);
+    return () => {
+      controller.abort();
+      window.removeEventListener('playRecordsUpdated', onRecordsChange);
+    };
+  }, [authInfo, personalView, revision, fetchUpcomingReleases]);
 
   if (!authInfo) {
     return (
@@ -322,7 +246,7 @@ const PlayStatsPage = () => {
     );
   }
 
-  if (loading) {
+  if (!isAdmin && loading && !userStats) {
     return (
       <PageLayout activePath='/play-stats'>
         <div className='text-center py-12'>
@@ -347,7 +271,7 @@ const PlayStatsPage = () => {
     );
   }
 
-  if (isAdmin && statsData && userStats) {
+  if (isAdmin) {
     return (
       <PageLayout activePath='/play-stats'>
         <AdminStatsPanel
@@ -396,8 +320,17 @@ const PlayStatsPage = () => {
 
   return (
     <PageLayout activePath='/play-stats'>
-      <div className='text-center py-12 text-gray-600 dark:text-gray-400'>
-        暂无可显示的数据
+      <div className='mx-auto max-w-xl space-y-4 px-4 py-12 text-center'>
+        <h1 className='text-xl font-bold'>个人统计</h1>
+        <p role='alert' className='text-sm text-gray-400'>
+          {error || '暂无可显示的数据'}
+        </p>
+        <button
+          onClick={handleRefreshClick}
+          className='rounded-full bg-[#90ef38] px-5 py-2 text-sm font-semibold text-[#13200e]'
+        >
+          重新加载
+        </button>
       </div>
     </PageLayout>
   );
