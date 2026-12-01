@@ -398,7 +398,7 @@ export default function ReleaseCalendarPage() {
               )}
               {data.items.length > 0 && (
                 <p className='mt-5 text-xs text-gray-500 dark:text-gray-400'>
-                  排期来源 · 漫漫看
+                  排期来自漫漫看，海报与简介由猫眼补充。
                 </p>
               )}
             </>

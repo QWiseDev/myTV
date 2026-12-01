@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
 import { CalendarCacheManager } from '@/lib/calendar-cache';
+import { enrichReleaseMetadata } from '@/lib/release-calendar-metadata';
 import {
   buildReleaseCalendar,
   isCalendarDate,
@@ -136,7 +137,7 @@ export async function GET(request: NextRequest) {
       limit === undefined ? undefined : offset + limit,
     );
     return NextResponse.json({
-      items,
+      items: await enrichReleaseMetadata(items, request.signal),
       total: filtered.length,
       hasMore: offset + items.length < filtered.length,
       filters: result.filters,

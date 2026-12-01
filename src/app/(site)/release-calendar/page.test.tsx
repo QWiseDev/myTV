@@ -38,6 +38,27 @@ beforeEach(() => {
 
 afterEach(() => jest.restoreAllMocks());
 
+test('网格、月历当日片单与时间线都能看到海报和剧情', async () => {
+  const item = {
+    ...items[0],
+    cover: 'https://p0.pipi.cn/poster.jpg',
+    description: '两个人在小城重逢。',
+  };
+  jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValue(Response.json({ ...calendar, items: [item], total: 1 }));
+  render(<ReleaseCalendarPage />);
+  for (const view of ['网格视图', '日历视图', '时间线视图']) {
+    fireEvent.click(screen.getByRole('button', { name: view }));
+    expect(await screen.findByText(item.description)).toBeVisible();
+    expect(
+      screen
+        .getAllByAltText('')
+        .some((image) => image.getAttribute('src') === item.cover),
+    ).toBe(true);
+  }
+});
+
 test('坏海报回退到上映日期，保留影片的站内搜索入口', async () => {
   const item = { ...items[0], cover: 'https://images.example/poster.jpg' };
   jest

@@ -37,6 +37,7 @@ function request(query = '') {
 }
 
 const fetchSource = jest.fn<Promise<Response>, [string]>();
+const fetchMetadata = jest.fn<Promise<Response>, [string]>();
 const originalFetch = global.fetch;
 
 beforeEach(() => {
@@ -55,12 +56,148 @@ beforeEach(() => {
             : entry('明日新剧', '2031/01/02'),
         ),
     );
-  global.fetch = fetchSource as typeof fetch;
+  fetchMetadata.mockReset().mockImplementation(async () => Response.json({}));
+  global.fetch = (url) =>
+    String(url).startsWith('https://m.maoyan.com/')
+      ? fetchMetadata(String(url))
+      : fetchSource(String(url));
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
   global.fetch = originalFetch;
+});
+
+test('旧日程缓存也会补上海报和剧情，排除同名旧片并保留本站档期', async () => {
+  const item = {
+    id: 'upcoming',
+    type: 'movie',
+    title: '蔓延',
+    director: '胡馨允',
+    actors: '未知',
+    region: '大陆',
+    genre: '科幻',
+    releaseDate: '2031-01-02',
+    cover: 'https://moviepic.manmankan.com/old.jpg',
+  };
+  mockRead.mockImplementation(async (key) =>
+    key.endsWith('_data') ? { items: [item] } : String(Date.now()),
+  );
+  const poster = 'https://p0.pipi.cn/poster.jpg';
+  fetchMetadata.mockImplementation(async (url) => {
+    if (url.includes('/ajax/search?'))
+      return Response.json({
+        movies: {
+          list: [
+            {
+              id: 1,
+              nm: '蔓延',
+              rt: '2009-01-17',
+              dir: '另一位导演',
+              movieTypeDesc: '电影',
+            },
+            {
+              id: 2,
+              nm: '蔓延',
+              rt: '2030-12-01',
+              dir: '胡馨允',
+              movieTypeDesc: '电影',
+              img: `${poster}?imageMogr2/quality/80`,
+            },
+          ],
+        },
+      });
+    expect(new URL(url).searchParams.get('movieId')).toBe('2');
+    return Response.json({
+      detailMovie: { id: 2, dra: '<p>一段 &amp; 剧情。</p>' },
+    });
+  });
+  const response = await GET(request());
+  expect((await response.json()).items).toEqual([
+    {
+      ...item,
+      cover: `${poster}?imageMogr2/thumbnail/320x480%3E/quality/80`,
+      description: '一段 & 剧情。',
+    },
+  ]);
+  expect(fetchSource).not.toHaveBeenCalled();
+});
+
+test('译名不同的剧集由片种、档期、导演和演员交叉确认，详情不可用时仍返回海报', async () => {
+  const item = {
+    id: 'tv',
+    title: '信号第二季',
+    type: 'tv',
+    releaseDate: '2031-02-01',
+    director: '安泰镇',
+    actors: '金惠秀/李帝勋',
+    genre: '悬疑',
+    region: '韩国',
+  };
+  mockRead.mockImplementation(async (key) =>
+    key.endsWith('_data') ? { items: [item] } : String(Date.now()),
+  );
+  const match = {
+    id: 3,
+    nm: '第二个信号',
+    rt: item.releaseDate,
+    dir: item.director,
+    star: '李帝勋,金惠秀',
+    movieTypeDesc: '电视剧',
+    img: 'https://p0.pipi.cn/series.jpg',
+  };
+  fetchMetadata
+    .mockResolvedValueOnce(
+      Response.json({
+        movies: {
+          list: [
+            { ...match, id: 4, nm: item.title, movieTypeDesc: '综艺' },
+            { ...match, id: 5, star: '其他演员' },
+            match,
+          ],
+        },
+      }),
+    )
+    .mockRejectedValueOnce(new Error('timeout'));
+  expect((await (await GET(request())).json()).items).toEqual([
+    { ...item, cover: match.img },
+  ]);
+  expect(fetchMetadata.mock.calls[1][0]).toContain('movieId=3');
+});
+
+test('搜索超时、无匹配或多条可信匹配时保留来源字段，不请求猜测的详情', async () => {
+  const item = {
+    id: 'ambiguous',
+    title: '同名',
+    type: 'movie',
+    releaseDate: '2031-02-01',
+    director: '未知',
+    actors: '未知',
+    genre: '剧情',
+    region: '大陆',
+    cover: 'https://moviepic.manmankan.com/original.jpg',
+  };
+  const match = {
+    id: 1,
+    nm: item.title,
+    rt: item.releaseDate,
+    movieTypeDesc: '电影',
+    img: 'https://p0.pipi.cn/one.jpg',
+  };
+  mockRead.mockImplementation(async (key) =>
+    key.endsWith('_data') ? { items: [item] } : String(Date.now()),
+  );
+  fetchMetadata
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValueOnce(
+      Response.json({ movies: { list: [{ ...match, rt: '1999' }] } }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ movies: { list: [match, { ...match, id: 2 }] } }),
+    );
+  for (let i = 0; i < 3; i++)
+    expect((await (await GET(request())).json()).items).toEqual([item]);
+  expect(fetchMetadata).toHaveBeenCalledTimes(3);
 });
 
 test('并发的全量和分页查询共用一轮抓取，并用两部有效作品生成计数与缓存', async () => {

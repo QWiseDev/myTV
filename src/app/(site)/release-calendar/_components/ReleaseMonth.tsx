@@ -1,11 +1,12 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Film, Search, Tv } from 'lucide-react';
-import Link from 'next/link';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { toDateKey } from '@/lib/date-utils';
 import type { ReleaseCalendarItem } from '@/lib/types';
+
+import { ReleaseCard } from './ReleaseCards';
 
 const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
 const navButton =
@@ -160,43 +161,11 @@ export default function ReleaseMonth({
         </div>
         {selectedItems.length > 0 ? (
           <ul className='mt-3 divide-y divide-gray-200 dark:divide-[#303030]'>
-            {selectedItems.map((item, index) => {
-              const Icon = item.type === 'movie' ? Film : Tv;
-              return (
-                <li key={`${item.id}-${index}`}>
-                  <Link
-                    href={`/search?q=${encodeURIComponent(item.title)}`}
-                    prefetch={false}
-                    aria-label={item.title}
-                    title={`在站内搜索《${item.title}》`}
-                    className='group flex min-w-0 items-center gap-3 rounded-md py-3 focus-visible:outline-green-600'
-                  >
-                    <Icon
-                      className='h-5 w-5 shrink-0 text-gray-500 dark:text-gray-400'
-                      aria-hidden
-                    />
-                    <div className='min-w-0 flex-1'>
-                      <p className='break-words text-sm font-semibold group-hover:text-green-700 dark:group-hover:text-green-300'>
-                        {item.title}
-                      </p>
-                      <p className='mt-1 truncate text-xs text-gray-500 dark:text-gray-400'>
-                        {[
-                          item.type === 'movie' ? '电影' : '电视剧',
-                          item.region,
-                          item.genre,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    </div>
-                    <Search
-                      className='h-4 w-4 shrink-0 text-gray-400 group-hover:text-green-600'
-                      aria-hidden
-                    />
-                  </Link>
-                </li>
-              );
-            })}
+            {selectedItems.map((item, index) => (
+              <li key={`${item.id}-${index}`}>
+                <ReleaseCard item={item} today={today} view='month' />
+              </li>
+            ))}
           </ul>
         ) : (
           <p className='mt-4 border-t border-gray-200 pt-4 text-sm text-gray-500 dark:border-[#303030] dark:text-gray-400'>
