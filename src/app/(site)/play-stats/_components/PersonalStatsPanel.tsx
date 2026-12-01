@@ -3,7 +3,7 @@
 import { ChevronUp } from 'lucide-react';
 import Image from 'next/image';
 
-import { PlayRecord, ReleaseCalendarItem, UserPlayStat } from '@/lib/types';
+import { PlayRecord, UserPlayStat } from '@/lib/types';
 import { WatchingUpdate } from '@/lib/watching-updates';
 
 import VideoCard from '@/components/VideoCard';
@@ -14,6 +14,7 @@ import {
   getProgressPercentage,
 } from './playStatsShared';
 import { PersonalOverview } from './StatsOverview';
+import UpcomingReleasesCard from './UpcomingReleasesCard';
 
 interface PersonalStatsPanelProps {
   userStats: UserPlayStat & { registrationDays: number };
@@ -21,10 +22,7 @@ interface PersonalStatsPanelProps {
   error: string | null;
   onRefresh: () => void;
   watchingUpdates: WatchingUpdate | null;
-  upcomingReleases: ReleaseCalendarItem[];
-  upcomingLoading: boolean;
-  upcomingInitialized: boolean;
-  onNavigateReleaseCalendar: () => void;
+  revision: number;
   handlePlayRecord: (record: PlayRecord) => void;
   showBackToTop: boolean;
   scrollToTop: () => void;
@@ -36,10 +34,7 @@ const PersonalStatsPanel = ({
   error,
   onRefresh,
   watchingUpdates,
-  upcomingReleases,
-  upcomingLoading,
-  upcomingInitialized,
-  onNavigateReleaseCalendar,
+  revision,
   handlePlayRecord,
   showBackToTop,
   scrollToTop,
@@ -114,156 +109,7 @@ const PersonalStatsPanel = ({
 
         <PersonalOverview stats={userStats} updates={watchingUpdates} />
 
-        {/* 即将上映卡片 */}
-        {(upcomingInitialized || upcomingLoading) && (
-          <div className='mb-8'>
-            <div className='rounded-2xl border border-[#303632] bg-[#191d1b] p-4 text-white sm:p-6'>
-              <div className='flex items-center justify-between mb-4'>
-                <div>
-                  <h3 className='text-lg font-bold flex items-center gap-2'>
-                    即将上映
-                  </h3>
-                  <p className='text-[#c3cec6] text-sm mt-1'>
-                    {upcomingLoading
-                      ? '正在获取最新内容...'
-                      : `未来两周将有 ${upcomingReleases.length} 部新内容上线`}
-                  </p>
-                </div>
-                <button
-                  onClick={() => onNavigateReleaseCalendar()}
-                  className='bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg text-sm transition-colors flex items-center gap-2'
-                >
-                  <span>查看全部</span>
-                  <svg
-                    className='w-4 h-4'
-                    fill='none'
-                    stroke='currentColor'
-                    viewBox='0 0 24 24'
-                  >
-                    <path
-                      strokeLinecap='round'
-                      strokeLinejoin='round'
-                      strokeWidth='2'
-                      d='M9 5l7 7-7 7'
-                    />
-                  </svg>
-                </button>
-              </div>
-
-              {/* 垂直分组显示：电影一行，电视剧一行 */}
-              <div>
-                {upcomingLoading ? (
-                  // Loading skeleton
-                  Array.from({ length: 3 }).map((_, index) => (
-                    <div
-                      key={`loading-${index}`}
-                      className='min-w-[140px] bg-white/10 backdrop-blur-sm rounded-lg p-3 border border-white/20 animate-pulse'
-                    >
-                      <div className='h-4 bg-white/20 rounded mb-2'></div>
-                      <div className='h-3 bg-white/20 rounded mb-2 w-1/2'></div>
-                      <div className='h-3 bg-white/20 rounded w-2/3'></div>
-                    </div>
-                  ))
-                ) : (
-                  <div className='flex flex-col gap-6'>
-                    {/* 电影部分 */}
-                    {upcomingReleases.filter((item) => item.type === 'movie')
-                      .length > 0 && (
-                      <div className='w-full'>
-                        <div className='text-sm font-medium text-[#c3cec6] mb-3 flex items-center gap-2 border-b border-white/20 pb-2'>
-                          电影
-                        </div>
-                        <div className='flex space-x-3 overflow-x-auto pb-1 w-full'>
-                          {upcomingReleases
-                            .filter((item) => item.type === 'movie')
-                            .slice(0, 7)
-                            .map((item) => (
-                              <div
-                                key={item.id}
-                                className='min-w-[140px] bg-white/10 backdrop-blur-sm rounded-lg p-3 border border-white/20 flex-shrink-0'
-                              >
-                                <div
-                                  className='text-sm font-medium mb-1 line-clamp-2'
-                                  title={item.title}
-                                >
-                                  {item.title}
-                                </div>
-                                <div className='text-xs text-[#a0aaa4] mb-1'>
-                                  {new Date(
-                                    item.releaseDate,
-                                  ).toLocaleDateString('zh-CN', {
-                                    month: 'short',
-                                    day: 'numeric',
-                                  })}
-                                </div>
-                                <div className='text-xs text-[#a0aaa4] truncate'>
-                                  {item.region}
-                                </div>
-                              </div>
-                            ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 电视剧部分 */}
-                    {upcomingReleases.filter((item) => item.type === 'tv')
-                      .length > 0 && (
-                      <div className='w-full'>
-                        <div className='text-sm font-medium text-[#c3cec6] mb-3 flex items-center gap-2 border-b border-white/20 pb-2'>
-                          电视剧
-                        </div>
-                        <div className='flex space-x-3 overflow-x-auto pb-1 w-full'>
-                          {upcomingReleases
-                            .filter((item) => item.type === 'tv')
-                            .slice(0, 7)
-                            .map((item) => (
-                              <div
-                                key={item.id}
-                                className='min-w-[140px] bg-white/10 backdrop-blur-sm rounded-lg p-3 border border-white/20 flex-shrink-0'
-                              >
-                                <div
-                                  className='text-sm font-medium mb-1 line-clamp-2'
-                                  title={item.title}
-                                >
-                                  {item.title}
-                                </div>
-                                <div className='text-xs text-[#a0aaa4] mb-1'>
-                                  {new Date(
-                                    item.releaseDate,
-                                  ).toLocaleDateString('zh-CN', {
-                                    month: 'short',
-                                    day: 'numeric',
-                                  })}
-                                </div>
-                                <div className='text-xs text-[#a0aaa4] truncate'>
-                                  {item.region}
-                                </div>
-                              </div>
-                            ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 空状态提示 */}
-                    {upcomingReleases.length === 0 &&
-                      !upcomingLoading &&
-                      upcomingInitialized && (
-                        <div className='text-center py-6'>
-                          <div className='text-[#c3cec6] text-sm mb-2'>📅</div>
-                          <div className='text-[#c3cec6] text-sm'>
-                            暂无即将上映的内容
-                          </div>
-                          <div className='text-[#a0aaa4] text-xs mt-1'>
-                            数据获取可能失败，请尝试刷新
-                          </div>
-                        </div>
-                      )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        <UpcomingReleasesCard revision={revision} />
 
         {/* 有新集数的剧集 */}
         {watchingUpdates &&

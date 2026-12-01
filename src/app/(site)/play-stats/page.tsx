@@ -5,9 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
-import { toDateKey } from '@/lib/date-utils';
 import { openLoginModal } from '@/lib/login-modal';
-import { PlayRecord, ReleaseCalendarItem, UserPlayStat } from '@/lib/types';
+import { PlayRecord, UserPlayStat } from '@/lib/types';
 import {
   checkWatchingUpdates,
   forceClearWatchingUpdatesCache,
@@ -58,12 +57,6 @@ const PlayStatsPage = () => {
     null,
   );
   const [activeTab, setActiveTab] = useState<'admin' | 'personal'>('admin');
-  const [upcomingReleases, setUpcomingReleases] = useState<
-    ReleaseCalendarItem[]
-  >([]);
-  const [upcomingLoading, setUpcomingLoading] = useState(false);
-  const [upcomingInitialized, setUpcomingInitialized] = useState(false);
-
   const personalView = !isAdmin || activeTab === 'personal';
   const [revision, setRevision] = useState(0);
   const forceWatchingRefresh = useRef(false);
@@ -111,35 +104,6 @@ const PlayStatsPage = () => {
     return () => controller.abort();
   }, [authInfo, personalView, revision]);
 
-  const fetchUpcomingReleases = useCallback(async (signal: AbortSignal) => {
-    try {
-      setUpcomingLoading(true);
-
-      const today = new Date();
-      const twoWeeks = new Date(today);
-      twoWeeks.setDate(today.getDate() + 14);
-
-      const response = await fetch(
-        `/api/release-calendar?dateFrom=${toDateKey(today)}&dateTo=${toDateKey(twoWeeks)}`,
-        { signal },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        if (!signal.aborted) setUpcomingReleases(data.items || []);
-      } else {
-        setUpcomingReleases([]);
-      }
-    } catch {
-      if (!signal.aborted) setUpcomingReleases([]);
-    } finally {
-      if (!signal.aborted) {
-        setUpcomingLoading(false);
-        setUpcomingInitialized(true);
-      }
-    }
-  }, []);
-
   const toggleUserExpanded = useCallback((username: string) => {
     setExpandedUsers((prev) => {
       const next = new Set(prev);
@@ -167,10 +131,6 @@ const PlayStatsPage = () => {
     [router],
   );
 
-  const navigateToReleaseCalendar = useCallback(() => {
-    router.push('/release-calendar');
-  }, [router]);
-
   useEffect(() => {
     const auth = getAuthInfoFromBrowserCookie();
     if (!auth || !auth.username) {
@@ -186,7 +146,6 @@ const PlayStatsPage = () => {
   useEffect(() => {
     if (!authInfo || !personalView) return;
     const controller = new AbortController();
-    void fetchUpcomingReleases(controller.signal);
     const update = async (force: boolean) => {
       try {
         await checkWatchingUpdates(force);
@@ -210,7 +169,7 @@ const PlayStatsPage = () => {
       controller.abort();
       window.removeEventListener('playRecordsUpdated', onRecordsChange);
     };
-  }, [authInfo, personalView, revision, fetchUpcomingReleases]);
+  }, [authInfo, personalView, revision]);
 
   if (!authInfo) {
     return (
@@ -272,10 +231,7 @@ const PlayStatsPage = () => {
         expandedUsers={expandedUsers}
         toggleUserExpanded={toggleUserExpanded}
         handlePlayRecord={handlePlayRecord}
-        upcomingReleases={upcomingReleases}
-        upcomingLoading={upcomingLoading}
-        upcomingInitialized={upcomingInitialized}
-        onNavigateReleaseCalendar={navigateToReleaseCalendar}
+        revision={revision}
         showBackToTop={showBackToTop}
         scrollToTop={scrollToTop}
       />
@@ -290,10 +246,7 @@ const PlayStatsPage = () => {
         error={error}
         onRefresh={handleRefreshClick}
         watchingUpdates={watchingUpdates}
-        upcomingReleases={upcomingReleases}
-        upcomingLoading={upcomingLoading}
-        upcomingInitialized={upcomingInitialized}
-        onNavigateReleaseCalendar={navigateToReleaseCalendar}
+        revision={revision}
         handlePlayRecord={handlePlayRecord}
         showBackToTop={showBackToTop}
         scrollToTop={scrollToTop}

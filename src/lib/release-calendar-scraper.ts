@@ -1,395 +1,165 @@
-'use server';
+import { load } from 'cheerio/slim';
 
-import { toDateKey } from './date-utils';
-import { ReleaseCalendarItem } from './types';
+import { statsDateKey } from './date-utils';
+import type { ReleaseCalendarItem, ReleaseCalendarResult } from './types';
 
-const baseUrl = 'https://g.manmankan.com/dy2013';
+type ReleaseType = ReleaseCalendarItem['type'];
 
-/**
- * 生成唯一ID
- */
-function generateId(title: string): string {
-  return title.replace(/[^\w\u4e00-\u9fa5]/g, '').substring(0, 20);
+const sourcePages = {
+  movie: 'https://g.manmankan.com/dy2013/dianying/shijianbiao/',
+  tv: 'https://g.manmankan.com/dy2013/dianshiju/shijianbiao/',
+};
+const sourceIntervalMs = 1000;
+
+export function isCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return (
+    Number.isFinite(date.getTime()) && date.toISOString().startsWith(value)
+  );
 }
 
-/**
- * 解析电影HTML页面
- */
-function parseMovieHTML(html: string): ReleaseCalendarItem[] {
-  const items: ReleaseCalendarItem[] = [];
+function posterUrl(src: string | undefined, base: string) {
+  if (!src) return undefined;
+  const url = URL.parse(src, base);
+  return url && ['http:', 'https:'].includes(url.protocol)
+    ? url.href
+    : undefined;
+}
+
+function parseReleasePage(html: string, type: ReleaseType) {
+  const $ = load(html);
   const now = Date.now();
+  const today = statsDateKey(now);
+  const items: ReleaseCalendarItem[] = [];
+  let recognized = false;
 
-  try {
-    // 包含所有电影条目，包括隐藏的（dis_none）条目
-    const itemBlocks = html.split(/<dl class="(?:twlist-block|dis_none)">/);
-
-    for (let i = 1; i < itemBlocks.length; i++) {
-      const block = itemBlocks[i];
-
-      // 提取标题 - 从dd-d1 div中
-      const titleMatch =
-        /<div class="dd-d1"><a[^>]*title="[^"]*">([^<]+)<\/a><\/div>/.exec(
-          block,
-        );
-
-      // 提取导演
-      const directorMatch = /<div>导演：([^<]*)<\/div>/.exec(block);
-
-      // 提取地区 - 需要处理链接
-      const regionMatch = /<div>地区：<a[^>]*>([^<]*)<\/a><\/div>/.exec(block);
-
-      // 提取类型 - 需要处理多个链接
-      const genreMatch = /<div>类型：(.*?)<\/div>/.exec(block);
-
-      // 提取上映时间
-      const dateMatch = /<div>上映时间：(\d{4}\/\d{2}\/\d{2})<\/div>/.exec(
-        block,
+  $('dl.twlist-block, dl.dis_none').each((_, element) => {
+    const block = $(element);
+    const link = block.find('.dd-d1 a').first();
+    const title = link.text().trim();
+    const fields = new Map<string, string>();
+    block.find('dd > div').each((_, field) => {
+      const match = /^([^：:]+)[：:]\s*(.*)$/.exec(
+        $(field).text().replace(/\s+/g, ' ').trim(),
       );
+      if (match) fields.set(match[1].trim(), match[2].trim());
+    });
+    const date = fields.get('上映时间');
+    if (!title || date === undefined) return;
+    recognized = true;
+    const releaseDate = date.replaceAll('/', '-');
+    if (releaseDate < today || !isCalendarDate(releaseDate) || title === '暂无')
+      return;
 
-      // 提取主演 - 需要处理多个链接
-      const actorsMatch = /<div class="dd-d2">主演：(.*?)<\/div>/.exec(block);
+    const director = fields.get('导演') || '未知';
+    const sourceId = link.attr('href') || `${title}_${director}`;
+    const id = `${type}_${releaseDate}_${sourceId}`;
+    const image = block.find('dt img').first();
+    items.push({
+      id,
+      title,
+      type,
+      director,
+      releaseDate,
+      region: fields.get('地区') || '未知',
+      genre: fields.get('类型') || '未知',
+      actors: fields.get('主演') || '未知',
+      cover: posterUrl(
+        image.attr('data-original') || image.attr('src'),
+        sourcePages[type],
+      ),
+      source: 'manmankan',
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
 
-      if (titleMatch && dateMatch) {
-        const title = titleMatch[1].trim();
-        const dateStr = dateMatch[1].replace(/\//g, '-'); // 转换日期格式
-
-        // 只保留今天及以后的数据
-        const today = toDateKey();
-        if (dateStr < today) {
-          continue;
-        }
-
-        const director = directorMatch ? directorMatch[1].trim() : '未知';
-        const region = regionMatch ? regionMatch[1].trim() : '未知';
-
-        // 清理类型字段，移除HTML标签并保留斜杠分隔
-        let genre = genreMatch ? genreMatch[1].trim() : '未知';
-        genre = genre
-          .replace(/<a[^>]*>([^<]*)<\/a>/g, '$1')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        // 清理主演字段，移除HTML标签并保留斜杠分隔
-        let actors = actorsMatch ? actorsMatch[1].trim() : '未知';
-        actors = actors
-          .replace(/<a[^>]*>([^<]*)<\/a>/g, '$1')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        if (title && !title.includes('暂无')) {
-          const item: ReleaseCalendarItem = {
-            id: `movie_${dateStr}_${generateId(title)}`,
-            title: title,
-            type: 'movie',
-            director: director,
-            actors: actors,
-            region: region,
-            genre: genre,
-            releaseDate: dateStr,
-            source: 'manmankan',
-            createdAt: now,
-            updatedAt: now,
-          };
-
-          items.push(item);
-        }
-      }
-    }
-  } catch (error) {
-    console.error('解析电影HTML失败:', error);
-  }
-
+  if (!recognized) throw new Error('页面中未找到可识别的上映日程');
   return items;
 }
 
-/**
- * 解析电视剧HTML页面
- */
-function parseTVHTML(html: string): ReleaseCalendarItem[] {
-  const items: ReleaseCalendarItem[] = [];
-  const now = Date.now();
-
+async function readSource(type: ReleaseType) {
   try {
-    // 包含所有电视剧条目，包括隐藏的（dis_none）条目
-    const itemBlocks = html.split(/<dl class="(?:twlist-block|dis_none)">/);
-
-    for (let i = 1; i < itemBlocks.length; i++) {
-      const block = itemBlocks[i];
-
-      // 提取标题 - 从dd-d1 div中
-      const titleMatch =
-        /<div class="dd-d1"><a[^>]*title="[^"]*">([^<]+)<\/a><\/div>/.exec(
-          block,
-        );
-
-      // 提取导演
-      const directorMatch = /<div>导演：([^<]*)<\/div>/.exec(block);
-
-      // 提取地区 - 需要处理链接
-      const regionMatch = /<div>地区：<a[^>]*>([^<]*)<\/a><\/div>/.exec(block);
-
-      // 提取类型 - 需要处理多个链接
-      const genreMatch = /<div>类型：(.*?)<\/div>/.exec(block);
-
-      // 提取上映时间
-      const dateMatch = /<div>上映时间：(\d{4}\/\d{2}\/\d{2})<\/div>/.exec(
-        block,
-      );
-
-      // 提取主演 - 需要处理多个链接
-      const actorsMatch = /<div class="dd-d2">主演：(.*?)<\/div>/.exec(block);
-
-      if (titleMatch && dateMatch) {
-        const title = titleMatch[1].trim();
-        const dateStr = dateMatch[1].replace(/\//g, '-'); // 转换日期格式
-
-        // 只保留今天及以后的数据
-        const today = toDateKey();
-        if (dateStr < today) {
-          continue;
-        }
-
-        const director = directorMatch ? directorMatch[1].trim() : '未知';
-        const region = regionMatch ? regionMatch[1].trim() : '未知';
-
-        // 清理类型字段，移除HTML标签并保留斜杠分隔
-        let genre = genreMatch ? genreMatch[1].trim() : '未知';
-        genre = genre
-          .replace(/<a[^>]*>([^<]*)<\/a>/g, '$1')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        // 清理主演字段，移除HTML标签并保留斜杠分隔
-        let actors = actorsMatch ? actorsMatch[1].trim() : '未知';
-        actors = actors
-          .replace(/<a[^>]*>([^<]*)<\/a>/g, '$1')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-        if (title && !title.includes('暂无')) {
-          const item: ReleaseCalendarItem = {
-            id: `tv_${dateStr}_${generateId(title)}`,
-            title: title,
-            type: 'tv',
-            director: director,
-            actors: actors,
-            region: region,
-            genre: genre,
-            releaseDate: dateStr,
-            source: 'manmankan',
-            createdAt: now,
-            updatedAt: now,
-          };
-
-          items.push(item);
-        }
-      }
-    }
-  } catch (error) {
-    console.error('解析电视剧HTML失败:', error);
-  }
-
-  return items;
-}
-
-/**
- * 抓取电影发布时间表
- */
-export async function scrapeMovieReleases(): Promise<ReleaseCalendarItem[]> {
-  try {
-    const url = `${baseUrl}/dianying/shijianbiao/`;
-    const response = await fetch(url, {
+    const response = await fetch(sourcePages[type], {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
-      signal: AbortSignal.timeout(15000), // 15秒超时
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
     });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    const html = await response.text();
-    return parseMovieHTML(html);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return parseReleasePage(await response.text(), type);
   } catch (error) {
-    console.error('抓取电影数据失败:', error);
-    return [];
+    console.error(`获取上映日程来源 ${type} 失败`, error);
+    return null;
   }
 }
 
-/**
- * 抓取电视剧发布时间表
- */
-export async function scrapeTVReleases(): Promise<ReleaseCalendarItem[]> {
-  try {
-    const url = `${baseUrl}/dianshiju/shijianbiao/`;
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      },
-      signal: AbortSignal.timeout(15000), // 15秒超时
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    const html = await response.text();
-    return parseTVHTML(html);
-  } catch (error) {
-    console.error('抓取电视剧数据失败:', error);
-    return [];
-  }
+export async function scrapeReleaseSources() {
+  // 两个列表来自同一站点，沿用顺序请求和间隔。
+  const movie = await readSource('movie');
+  await new Promise((resolve) => setTimeout(resolve, sourceIntervalMs));
+  const tv = await readSource('tv');
+  return { movie, tv };
 }
 
-/**
- * 抓取所有数据
- */
-export async function scrapeAllReleases(): Promise<ReleaseCalendarItem[]> {
-  try {
-    // 避免并发请求导致的失败，改为顺序执行
-    const movies = await scrapeMovieReleases();
-
-    // 添加延迟避免请求过于频繁
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-
-    const tvShows = await scrapeTVReleases();
-
-    const allItems = [...movies, ...tvShows];
-
-    return allItems;
-  } catch (error) {
-    console.error('抓取发布日历数据失败:', error);
-    return [];
+function countOptions(
+  items: ReleaseCalendarItem[],
+  field: 'region' | 'genre',
+  limit: number,
+) {
+  const values = new Set<string>();
+  for (const item of items) {
+    for (const token of item[field].split('/')) {
+      const value = token.trim();
+      if (value && value !== '全部') values.add(value);
+    }
   }
+  // API 与页面均支持子串筛选，例如“喜剧”也能匹配“黑色喜剧”。
+  return Array.from(values, (value) => ({
+    value,
+    label: value,
+    count: items.filter((item) => item[field].includes(value)).length,
+  }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit);
 }
 
-/**
- * 获取发布日历数据（带缓存）
- */
-export async function getReleaseCalendar(
-  options: {
-    type?: 'movie' | 'tv';
-    region?: string;
-    genre?: string;
-    dateFrom?: string;
-    dateTo?: string;
-    limit?: number;
-    offset?: number;
-  } = {},
-): Promise<{
-  items: ReleaseCalendarItem[];
-  total: number;
-  hasMore: boolean;
-}> {
-  try {
-    // 获取所有数据
-    const allItems = await scrapeAllReleases();
-
-    // 应用过滤条件
-    let filteredItems = allItems;
-
-    if (options.type) {
-      filteredItems = filteredItems.filter(
-        (item) => item.type === options.type,
-      );
-    }
-
-    if (options.region && options.region !== '全部') {
-      const region = options.region;
-      filteredItems = filteredItems.filter((item) =>
-        item.region.includes(region),
-      );
-    }
-
-    if (options.genre && options.genre !== '全部') {
-      const genre = options.genre;
-      filteredItems = filteredItems.filter((item) =>
-        item.genre.includes(genre),
-      );
-    }
-
-    if (options.dateFrom) {
-      const dateFrom = options.dateFrom;
-      filteredItems = filteredItems.filter(
-        (item) => item.releaseDate >= dateFrom,
-      );
-    }
-
-    if (options.dateTo) {
-      const dateTo = options.dateTo;
-      filteredItems = filteredItems.filter(
-        (item) => item.releaseDate <= dateTo,
-      );
-    }
-
-    // 按发布日期排序
-    filteredItems.sort((a, b) => a.releaseDate.localeCompare(b.releaseDate));
-
-    const total = filteredItems.length;
-    const limit = options.limit;
-    const offset = options.offset || 0;
-
-    // 如果没有指定limit，返回所有数据
-    const items = limit
-      ? filteredItems.slice(offset, offset + limit)
-      : filteredItems.slice(offset);
-    const hasMore = limit ? offset + limit < total : false;
-
-    return { items, total, hasMore };
-  } catch (error) {
-    console.error('获取发布日历失败:', error);
-    return { items: [], total: 0, hasMore: false };
-  }
-}
-
-/**
- * 获取过滤器选项
- */
-export async function getFilters(): Promise<{
-  types: Array<{ value: 'movie' | 'tv'; label: string; count: number }>;
-  regions: Array<{ value: string; label: string; count: number }>;
-  genres: Array<{ value: string; label: string; count: number }>;
-}> {
-  try {
-    const allItems = await scrapeAllReleases();
-
-    // 统计类型
-    const typeCount = { movie: 0, tv: 0 };
-    allItems.forEach((item) => typeCount[item.type]++);
-
-    // 统计地区
-    const regionCount: Record<string, number> = {};
-    allItems.forEach((item) => {
-      const region = item.region || '未知';
-      regionCount[region] = (regionCount[region] || 0) + 1;
-    });
-
-    // 统计类型/标签
-    const genreCount: Record<string, number> = {};
-    allItems.forEach((item) => {
-      const genre = item.genre || '未知';
-      genreCount[genre] = (genreCount[genre] || 0) + 1;
-    });
-
-    return {
+export function buildReleaseCalendar(
+  allItems: ReleaseCalendarItem[],
+): ReleaseCalendarResult {
+  const today = statsDateKey(Date.now());
+  const seen = new Set<string>();
+  const items = allItems
+    .filter((item) => {
+      if (item.releaseDate < today) return false;
+      // 历史缓存的 id 由截短、去标点的片名生成，可能指向不同作品。
+      const key = JSON.stringify([
+        item.id,
+        item.type,
+        item.releaseDate,
+        item.title,
+        item.director,
+      ]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.releaseDate.localeCompare(b.releaseDate));
+  const movieCount = items.filter((item) => item.type === 'movie').length;
+  return {
+    items,
+    total: items.length,
+    hasMore: false,
+    filters: {
       types: [
-        { value: 'movie', label: '电影', count: typeCount.movie },
-        { value: 'tv', label: '电视剧', count: typeCount.tv },
+        { value: 'movie', label: '电影', count: movieCount },
+        { value: 'tv', label: '电视剧', count: items.length - movieCount },
       ],
-      regions: Object.entries(regionCount)
-        .sort(([, a], [, b]) => b - a)
-        .slice(0, 10)
-        .map(([region, count]) => ({ value: region, label: region, count })),
-      genres: Object.entries(genreCount)
-        .sort(([, a], [, b]) => b - a)
-        .slice(0, 15)
-        .map(([genre, count]) => ({ value: genre, label: genre, count })),
-    };
-  } catch (error) {
-    console.error('获取过滤器失败:', error);
-    return { types: [], regions: [], genres: [] };
-  }
+      regions: countOptions(items, 'region', 10),
+      genres: countOptions(items, 'genre', 15),
+    },
+  };
 }

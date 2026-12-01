@@ -1,1273 +1,420 @@
 'use client';
 
 import {
-  Calendar,
+  CalendarDays,
+  CalendarSearch,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
-  Clock,
-  Film,
-  Filter,
-  MapPin,
+  LayoutGrid,
+  List,
+  RefreshCw,
   Search,
-  Tag,
-  Tv,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import { toDateKey } from '@/lib/date-utils';
-import { ReleaseCalendarItem, ReleaseCalendarResult } from '@/lib/types';
+import { statsDateKey } from '@/lib/date-utils';
+import { openLoginModal } from '@/lib/login-modal';
+import type { ReleaseCalendarResult } from '@/lib/types';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
+
+import { ReleaseGrid, ReleaseTimeline } from './_components/ReleaseCards';
+import ReleaseHeader from './_components/ReleaseHeader';
+import ReleaseMonth from './_components/ReleaseMonth';
+
+const PAGE_SIZE = 20;
+const EMPTY_FILTERS = {
+  type: '',
+  region: '',
+  genre: '',
+  dateFrom: '',
+  dateTo: '',
+  search: '',
+};
+const TYPES = [
+  { value: '', label: '全部' },
+  { value: 'movie', label: '电影' },
+  { value: 'tv', label: '电视剧' },
+];
+const VIEWS = [
+  { value: 'grid', label: '网格', name: '网格视图', Icon: LayoutGrid },
+  { value: 'calendar', label: '日历', name: '日历视图', Icon: CalendarDays },
+  { value: 'timeline', label: '时间线', name: '时间线视图', Icon: List },
+] as const;
+const fieldClass =
+  'h-9 min-w-0 rounded-lg border-gray-200 bg-white text-sm text-gray-950 focus:border-green-600 focus:ring-green-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-50 dark:[color-scheme:dark]';
+const actionClass =
+  'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-sm text-gray-600 transition-colors hover:bg-gray-100 hover:text-green-700 focus-visible:outline-green-600 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-green-300';
 
 export default function ReleaseCalendarPage() {
   const [data, setData] = useState<ReleaseCalendarResult | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    status?: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  // 过滤状态
-  const [filters, setFilters] = useState({
-    type: '' as 'movie' | 'tv' | '',
-    region: '',
-    genre: '',
-    dateFrom: '',
-    dateTo: '',
-    search: '',
-  });
-
-  // 分页状态
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 20;
-
-  // 视图模式
-  const [viewMode, setViewMode] = useState<'grid' | 'timeline' | 'calendar'>(
-    'grid',
-  );
-
-  // 返回顶部按钮状态
+  const [revision, setRevision] = useState(0);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [view, setView] = useState<(typeof VIEWS)[number]['value']>('grid');
+  const [page, setPage] = useState(1);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const { scrollToTop } = useBackToTopController({ setShowBackToTop });
+  const today = statsDateKey(Date.now());
 
-  // 日历视图的当前月份
-  const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date());
-
-  // 日历视图展开的日期
-  const [expandedDates, setExpandedDates] = useState<Set<string>>(new Set());
-
-  // 切换日期的展开状态
-  const toggleDateExpanded = (dateStr: string) => {
-    setExpandedDates((prev) => {
-      const newSet = new Set(prev);
-      if (newSet.has(dateStr)) {
-        newSet.delete(dateStr);
-      } else {
-        newSet.add(dateStr);
-      }
-      return newSet;
-    });
-  };
-
-  // 获取数据（简化版，移除localStorage缓存，依赖API数据库缓存）
-  const fetchData = async (reset = false) => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // 🌐 直接从API获取数据（API有数据库缓存，全局共享，24小时有效）
-      const apiUrl = reset
-        ? '/api/release-calendar?refresh=true'
-        : '/api/release-calendar';
-      const response = await fetch(apiUrl);
-
-      if (!response.ok) {
-        throw new Error('获取数据失败');
-      }
-
-      const result: ReleaseCalendarResult = await response.json();
-
-      // 前端过滤（无需缓存，API数据库缓存已处理）
-      const filteredData = applyClientSideFilters(result);
-      setData(filteredData);
-      setCurrentPage(1);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '未知错误');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // 前端过滤逻辑
-  const applyClientSideFilters = (
-    data: ReleaseCalendarResult,
-  ): ReleaseCalendarResult => {
-    return applyClientSideFiltersWithParams(data, filters);
-  };
-
-  // 前端过滤逻辑（可以指定过滤参数）
-  const applyClientSideFiltersWithParams = (
-    data: ReleaseCalendarResult,
-    filterParams: typeof filters,
-  ): ReleaseCalendarResult => {
-    let filteredItems = [...data.items];
-
-    if (filterParams.type) {
-      filteredItems = filteredItems.filter(
-        (item) => item.type === filterParams.type,
-      );
-    }
-
-    if (filterParams.region && filterParams.region !== '全部') {
-      const region = filterParams.region;
-      filteredItems = filteredItems.filter((item) =>
-        item.region.includes(region),
-      );
-    }
-
-    if (filterParams.genre && filterParams.genre !== '全部') {
-      const genre = filterParams.genre;
-      filteredItems = filteredItems.filter((item) =>
-        item.genre.includes(genre),
-      );
-    }
-
-    if (filterParams.dateFrom) {
-      const dateFrom = filterParams.dateFrom;
-      filteredItems = filteredItems.filter(
-        (item) => item.releaseDate >= dateFrom,
-      );
-    }
-
-    if (filterParams.dateTo) {
-      const dateTo = filterParams.dateTo;
-      filteredItems = filteredItems.filter(
-        (item) => item.releaseDate <= dateTo,
-      );
-    }
-
-    if (filterParams.search) {
-      filteredItems = filteredItems.filter(
-        (item) =>
-          item.title
-            .toLowerCase()
-            .includes(filterParams.search.toLowerCase()) ||
-          item.director
-            .toLowerCase()
-            .includes(filterParams.search.toLowerCase()) ||
-          item.actors.toLowerCase().includes(filterParams.search.toLowerCase()),
-      );
-    }
-
-    return {
-      ...data,
-      items: filteredItems,
-      total: filteredItems.length,
-      hasMore: false, // 前端分页，所以没有更多数据
-    };
-  };
-
-  // 应用过滤器（简化版，直接重新获取数据）
-  const applyFilters = () => {
-    setCurrentPage(1);
-    // 🔄 直接重新获取数据（API有数据库缓存，速度很快）
-    fetchData(false);
-  };
-
-  // 处理刷新按钮点击（简化版，清除数据库缓存并刷新）
-  const handleRefreshClick = async () => {
-    try {
-      // 🔄 强制刷新（API会清除数据库缓存并重新获取）
-      await fetchData(true);
-    } catch (error) {
-      console.error('❌ 刷新上映日程数据失败:', error);
-    }
-  };
-
-  // 重置过滤器
-  const resetFilters = () => {
-    const resetFiltersState = {
-      type: '' as 'movie' | 'tv' | '',
-      region: '',
-      genre: '',
-      dateFrom: '',
-      dateTo: '',
-      search: '',
-    };
-
-    setFilters(resetFiltersState);
-    setCurrentPage(1);
-    fetchData(false);
-  };
-
-  // 前端分页逻辑
-  const totalItems = data?.items.length || 0;
-  const totalPages = Math.ceil(totalItems / itemsPerPage);
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const endIndex = startIndex + itemsPerPage;
-  const currentItems = data?.items.slice(startIndex, endIndex) || [];
-
-  // 客户端搜索过滤
-  const filteredItems =
-    data?.items.filter((item) => {
-      if (!filters.search) return true;
-      const searchLower = filters.search.toLowerCase();
-      return (
-        item.title.toLowerCase().includes(searchLower) ||
-        item.director.toLowerCase().includes(searchLower) ||
-        item.actors.toLowerCase().includes(searchLower)
-      );
-    }) || [];
+  const upcoming = useMemo(
+    () => data?.items.filter((item) => item.releaseDate >= today) ?? [],
+    [data, today],
+  );
 
   useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 刻意 mount-only：仅在页面挂载时拉取一次数据；fetchData 为普通函数每次渲染重建，加入依赖会导致每次渲染重复请求
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const url = revision
+          ? '/api/release-calendar?refresh=true'
+          : '/api/release-calendar';
+        const response = await fetch(url, { signal, cache: 'no-store' });
+        if (!response.ok) {
+          const info = await response.json().catch(() => null);
+          if (signal.aborted) return;
+          const { status } = response;
+          if (status === 401 || status === 403) setData(null);
+          const message =
+            status === 401
+              ? '登录已过期，重新登录后可查看上映日程。'
+              : info?.error || '暂时无法获取上映日程';
+          setError({ message, status });
+          return;
+        }
+        const result: ReleaseCalendarResult = await response.json();
+        if (!signal.aborted) setData(result);
+      } catch {
+        if (!signal.aborted)
+          setError({ message: '上映日程加载失败，请检查网络后重试。' });
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [revision]);
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('zh-CN', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
+  function updateFilter(key: keyof typeof filters, value: string) {
+    setFilters((prev) => ({ ...prev, [key]: value }));
+    setPage(1);
+  }
+  function resetFilters() {
+    setFilters(EMPTY_FILTERS);
+    setPage(1);
+  }
 
-  const getTypeIcon = (type: 'movie' | 'tv') => {
-    return type === 'movie' ? (
-      <Film className='w-4 h-4' />
-    ) : (
-      <Tv className='w-4 h-4' />
+  const filteredItems = useMemo(() => {
+    const search = filters.search.trim().toLowerCase();
+    return upcoming.filter(
+      (item) =>
+        (!filters.type || item.type === filters.type) &&
+        (!filters.region || item.region.includes(filters.region)) &&
+        (!filters.genre || item.genre.includes(filters.genre)) &&
+        (!filters.dateFrom || item.releaseDate >= filters.dateFrom) &&
+        (!filters.dateTo || item.releaseDate <= filters.dateTo) &&
+        (!search ||
+          [item.title, item.director, item.actors].some((text) =>
+            text.toLowerCase().includes(search),
+          )),
     );
-  };
-
-  const getTypeLabel = (type: 'movie' | 'tv') => {
-    return type === 'movie' ? '电影' : '电视剧';
-  };
+  }, [upcoming, filters]);
+  const invalidDates = Boolean(
+    filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo,
+  );
+  const hasFilters = Object.values(filters).some(Boolean);
+  const advancedFilterCount = [
+    filters.region,
+    filters.genre,
+    filters.dateFrom || filters.dateTo,
+  ].filter(Boolean).length;
+  const totalPages = Math.ceil(filteredItems.length / PAGE_SIZE);
+  const currentPage = Math.min(page, Math.max(1, totalPages));
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const refresh = () => setRevision((value) => value + 1);
 
   return (
-    <div className='min-h-screen bg-gray-50 dark:bg-gray-900 p-6'>
-      <div className='max-w-7xl mx-auto'>
-        {/* 页面标题 */}
-        <div className='mb-8'>
-          <div className='flex items-center gap-3 mb-4'>
-            <Calendar className='w-8 h-8 text-blue-600' />
-            <h1 className='text-3xl font-bold text-gray-900 dark:text-white'>
-              影视上映日程
-            </h1>
-          </div>
-          <p className='text-gray-600 dark:text-gray-400'>
-            探索即将上映的电影和电视剧，不错过任何精彩内容
-          </p>
-        </div>
+    <div className='mx-auto max-w-[1440px] space-y-5 px-2 py-3 text-gray-950 dark:text-gray-50 sm:space-y-6 sm:px-5 lg:px-7'>
+      <ReleaseHeader today={today} nextRelease={upcoming[0]} />
 
-        {/* 过滤器区域 */}
-        <div className='bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 mb-6'>
-          <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4'>
-            {/* 类型过滤 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                类型
-              </label>
-              <select
-                value={filters.type}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    type: e.target.value as 'movie' | 'tv' | '',
-                  }))
-                }
-                className='w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-              >
-                <option value=''>全部</option>
-                {data?.filters.types.map((type) => (
-                  <option key={type.value} value={type.value}>
-                    {type.label} ({type.count})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 地区过滤 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                地区
-              </label>
-              <select
-                value={filters.region}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, region: e.target.value }))
-                }
-                className='w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-              >
-                <option value=''>全部</option>
-                {data?.filters.regions.map((region) => (
-                  <option key={region.value} value={region.value}>
-                    {region.label} ({region.count})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 类型标签过滤 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                类型标签
-              </label>
-              <select
-                value={filters.genre}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, genre: e.target.value }))
-                }
-                className='w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-              >
-                <option value=''>全部</option>
-                {data?.filters.genres.map((genre) => (
-                  <option key={genre.value} value={genre.value}>
-                    {genre.label} ({genre.count})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* 搜索框 */}
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                搜索
-              </label>
-              <div className='relative'>
-                <Search className='absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 dark:text-gray-500 w-4 h-4' />
-                <input
-                  type='text'
-                  placeholder='搜索标题、导演、演员...'
-                  value={filters.search}
-                  onChange={(e) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      search: e.target.value,
-                    }))
-                  }
-                  className='w-full pl-10 p-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400'
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 日期范围过滤 */}
-          <div className='grid grid-cols-1 md:grid-cols-2 gap-4 mb-4'>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                开始日期
-              </label>
-              <input
-                type='date'
-                value={filters.dateFrom}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    dateFrom: e.target.value,
-                  }))
-                }
-                className='w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-              />
-            </div>
-            <div>
-              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                结束日期
-              </label>
-              <input
-                type='date'
-                value={filters.dateTo}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, dateTo: e.target.value }))
-                }
-                className='w-full p-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white'
-              />
-            </div>
-          </div>
-
-          {/* 操作按钮 */}
-          <div className='flex flex-wrap gap-3'>
-            <button
-              onClick={applyFilters}
-              disabled={loading}
-              className='flex items-center gap-2 px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-            >
-              <Filter className='w-4 h-4' />
-              应用过滤器
-            </button>
-            <button
-              onClick={resetFilters}
-              className='px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition-colors'
-            >
-              重置
-            </button>
-            <button
-              onClick={handleRefreshClick}
-              disabled={loading}
-              className='flex items-center gap-2 px-4 py-2 bg-green-600 dark:bg-green-700 text-white rounded-lg hover:bg-green-700 dark:hover:bg-green-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-            >
-              <svg
-                className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
-                fill='none'
-                stroke='currentColor'
-                viewBox='0 0 24 24'
-              >
-                <path
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  strokeWidth='2'
-                  d='M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15'
-                />
-              </svg>
-              <span>{loading ? '刷新中...' : '刷新数据'}</span>
-            </button>
-            <div className='flex items-center gap-2 ml-auto'>
+      <section aria-label='筛选上映日程' className='space-y-3.5'>
+        <div className='flex flex-wrap items-center justify-between gap-x-6 gap-y-3'>
+          <div role='group' aria-label='作品类型' className='flex gap-1.5'>
+            {TYPES.map(({ value, label }) => (
               <button
-                onClick={() => setViewMode('grid')}
-                className={`px-3 py-2 rounded-lg transition-colors ${
-                  viewMode === 'grid'
-                    ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
-                    : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600'
-                }`}
+                type='button'
+                key={value}
+                aria-pressed={filters.type === value}
+                onClick={() => updateFilter('type', value)}
+                className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-green-600 ${filters.type === value ? 'bg-green-600/10 text-green-700 dark:bg-green-400/10 dark:text-green-400' : 'text-gray-600 hover:text-green-700 dark:text-gray-300 dark:hover:text-green-300'}`}
               >
-                📱 网格视图
+                {label}
               </button>
-              <button
-                onClick={() => setViewMode('calendar')}
-                className={`px-3 py-2 rounded-lg transition-colors ${
-                  viewMode === 'calendar'
-                    ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300'
-                    : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600'
-                }`}
-              >
-                📅 日历视图
-              </button>
-              <button
-                onClick={() => setViewMode('timeline')}
-                className={`px-3 py-2 rounded-lg transition-colors ${
-                  viewMode === 'timeline'
-                    ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300'
-                    : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600'
-                }`}
-              >
-                ⏰ 时间线视图
-              </button>
-            </div>
+            ))}
           </div>
-        </div>
-
-        {/* 加载状态 */}
-        {loading && !data && (
-          <div className='flex justify-center items-center py-12'>
-            <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600'></div>
-          </div>
-        )}
-
-        {/* 错误状态 */}
-        {error && (
-          <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6'>
-            <p className='text-red-700 dark:text-red-400'>错误: {error}</p>
-          </div>
-        )}
-
-        {/* 数据展示 */}
-        {data && (
-          <>
-            {/* 统计信息 */}
-            <div className='bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4 mb-6'>
-              <div className='flex items-center justify-between'>
-                <div className='text-sm text-gray-600 dark:text-gray-400'>
-                  共找到{' '}
-                  <span className='font-semibold text-gray-900 dark:text-white'>
-                    {data.total}
-                  </span>{' '}
-                  条记录
-                  {filteredItems.length !== data.items.length && (
-                    <span>
-                      ，当前显示{' '}
-                      <span className='font-semibold text-gray-900 dark:text-white'>
-                        {filteredItems.length}
-                      </span>{' '}
-                      条
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* 网格视图 */}
-            {viewMode === 'grid' && (
-              <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6'>
-                {(() => {
-                  // 去重：按title和director去重
-                  const uniqueCurrentItems = currentItems.filter(
-                    (item, index, self) =>
-                      index ===
-                      self.findIndex(
-                        (t) =>
-                          t.title === item.title &&
-                          t.director === item.director,
-                      ),
-                  );
-                  return uniqueCurrentItems;
-                })().map((item) => {
-                  const isToday = item.releaseDate === toDateKey();
-                  const isUpcoming = new Date(item.releaseDate) > new Date();
-                  const isPast = new Date(item.releaseDate) < new Date();
-
-                  return (
-                    <div
-                      key={item.id}
-                      className='group relative bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden hover:shadow-xl hover:shadow-blue-500/10 hover:-translate-y-1 transition-all duration-300 cursor-pointer'
-                    >
-                      {/* 状态指示器 */}
-                      <div className='absolute top-3 right-3 z-10'>
-                        {isToday && (
-                          <span className='inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 animate-pulse'>
-                            🔥 今日上映
-                          </span>
-                        )}
-                        {isUpcoming && !isToday && (
-                          <span className='inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300'>
-                            ⏰ 即将上映
-                          </span>
-                        )}
-                        {isPast && (
-                          <span className='inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'>
-                            ✅ 已上映
-                          </span>
-                        )}
-                      </div>
-
-                      {/* 内容区域 */}
-                      <div className='p-6'>
-                        {/* 头部信息 */}
-                        <div className='flex items-start justify-between mb-4'>
-                          <div className='flex items-center gap-2'>
-                            <div
-                              className={`p-2 rounded-lg ${
-                                item.type === 'movie'
-                                  ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
-                                  : 'bg-purple-100 text-purple-600 dark:bg-purple-900/30 dark:text-purple-400'
-                              }`}
-                            >
-                              {getTypeIcon(item.type)}
-                            </div>
-                            <div>
-                              <span className='text-sm font-medium text-gray-900 dark:text-white'>
-                                {getTypeLabel(item.type)}
-                              </span>
-                              <div className='flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                                <Clock className='w-3 h-3' />
-                                {formatDate(item.releaseDate)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 标题 */}
-                        <h3 className='font-bold text-lg text-gray-900 dark:text-white mb-3 line-clamp-2 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors'>
-                          {item.title}
-                        </h3>
-
-                        {/* 详细信息 */}
-                        <div className='space-y-3 text-sm'>
-                          <div className='flex items-start gap-2'>
-                            <span className='font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0'>
-                              导演:
-                            </span>
-                            <span className='text-gray-600 dark:text-gray-400 line-clamp-1'>
-                              {item.director}
-                            </span>
-                          </div>
-                          <div className='flex items-start gap-2'>
-                            <span className='font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0'>
-                              主演:
-                            </span>
-                            <span className='text-gray-600 dark:text-gray-400 line-clamp-2'>
-                              {item.actors}
-                            </span>
-                          </div>
-
-                          {/* 标签区域 */}
-                          <div className='flex flex-wrap gap-2 pt-2'>
-                            <div className='flex items-center gap-1 px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded-md text-xs'>
-                              <MapPin className='w-3 h-3' />
-                              <span className='text-gray-600 dark:text-gray-400'>
-                                {item.region}
-                              </span>
-                            </div>
-                            <div className='flex items-center gap-1 px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded-md text-xs'>
-                              <Tag className='w-3 h-3' />
-                              <span className='text-gray-600 dark:text-gray-400'>
-                                {item.genre}
-                              </span>
-                            </div>
-                            {item.episodes && (
-                              <div className='flex items-center gap-1 px-2 py-1 bg-green-100 dark:bg-green-900/30 rounded-md text-xs'>
-                                <Tv className='w-3 h-3 text-green-600 dark:text-green-400' />
-                                <span className='text-green-600 dark:text-green-400 font-medium'>
-                                  {item.episodes}集
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* 底部渐变效果 */}
-                        <div className='absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 via-purple-500 to-pink-500 opacity-0 group-hover:opacity-100 transition-opacity duration-300'></div>
-                      </div>
-
-                      {/* 悬停效果遮罩 */}
-                      <div className='absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none'></div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* 日历视图 */}
-            {viewMode === 'calendar' && (
-              <div className='space-y-6'>
-                {/* 日历月份导航 */}
-                <div className='bg-white dark:bg-gray-800 rounded-lg shadow-sm p-4'>
-                  <div className='flex items-center justify-between mb-4'>
-                    <button
-                      onClick={() => {
-                        const prevMonth = new Date(currentCalendarDate);
-                        prevMonth.setMonth(prevMonth.getMonth() - 1);
-                        setCurrentCalendarDate(prevMonth);
-                      }}
-                      className='p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors'
-                    >
-                      ← 上个月
-                    </button>
-                    <h3 className='text-lg font-semibold text-gray-900 dark:text-white'>
-                      {currentCalendarDate.toLocaleDateString('zh-CN', {
-                        year: 'numeric',
-                        month: 'long',
-                      })}
-                    </h3>
-                    <button
-                      onClick={() => {
-                        const nextMonth = new Date(currentCalendarDate);
-                        nextMonth.setMonth(nextMonth.getMonth() + 1);
-                        setCurrentCalendarDate(nextMonth);
-                      }}
-                      className='p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors'
-                    >
-                      下个月 →
-                    </button>
-                  </div>
-
-                  {/* 桌面端日历视图 */}
-                  <div className='hidden md:block'>
-                    {/* 星期标题 */}
-                    <div className='grid grid-cols-7 gap-2 mb-2'>
-                      {['日', '一', '二', '三', '四', '五', '六'].map((day) => (
-                        <div
-                          key={day}
-                          className='text-center text-sm font-medium text-gray-500 dark:text-gray-400 py-2'
-                        >
-                          {day}
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* 日历网格 */}
-                    <div className='grid grid-cols-7 gap-2'>
-                      {(() => {
-                        const today = new Date();
-                        const currentMonth = currentCalendarDate.getMonth();
-                        const currentYear = currentCalendarDate.getFullYear();
-                        const firstDay = new Date(currentYear, currentMonth, 1);
-                        const startDate = new Date(firstDay);
-                        startDate.setDate(
-                          startDate.getDate() - firstDay.getDay(),
-                        );
-
-                        const days = [];
-                        const current = new Date(startDate);
-
-                        // 使用全部数据而不是分页数据
-                        const allItems = data?.items || [];
-
-                        // 生成6周的日期
-                        for (let week = 0; week < 6; week++) {
-                          for (let day = 0; day < 7; day++) {
-                            // 避免时区问题，使用本地日期格式
-                            const dateStr = `${current.getFullYear()}-${String(
-                              current.getMonth() + 1,
-                            ).padStart(2, '0')}-${String(
-                              current.getDate(),
-                            ).padStart(2, '0')}`;
-                            const isCurrentMonth =
-                              current.getMonth() === currentMonth;
-                            const isToday =
-                              current.toDateString() === today.toDateString();
-                            const dayItems = allItems.filter(
-                              (item) => item.releaseDate === dateStr,
-                            );
-                            // 去重：按title和director去重
-                            const uniqueDayItems = dayItems.filter(
-                              (item, index, self) =>
-                                index ===
-                                self.findIndex(
-                                  (t) =>
-                                    t.title === item.title &&
-                                    t.director === item.director,
-                                ),
-                            );
-
-                            days.push(
-                              <div
-                                key={dateStr}
-                                className={`${
-                                  expandedDates.has(dateStr)
-                                    ? 'min-h-[150px]'
-                                    : 'min-h-[100px]'
-                                } p-2 border border-gray-200 dark:border-gray-700 rounded-lg transition-all duration-300 hover:bg-gray-50 dark:hover:bg-gray-700/50 ${
-                                  !isCurrentMonth
-                                    ? 'bg-gray-50 dark:bg-gray-800/50 text-gray-400'
-                                    : 'bg-white dark:bg-gray-800'
-                                } ${
-                                  isToday
-                                    ? 'ring-2 ring-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                                    : ''
-                                }`}
-                              >
-                                {/* 日期数字 */}
-                                <div
-                                  className={`text-sm font-medium mb-1 ${
-                                    isToday
-                                      ? 'text-blue-600 dark:text-blue-400'
-                                      : !isCurrentMonth
-                                        ? 'text-gray-400'
-                                        : 'text-gray-900 dark:text-white'
-                                  }`}
-                                >
-                                  {current.getDate()}
-                                </div>
-
-                                {/* 该日的影片 */}
-                                <div className='space-y-1'>
-                                  {(expandedDates.has(dateStr)
-                                    ? uniqueDayItems
-                                    : uniqueDayItems.slice(0, 2)
-                                  ).map((item, index) => (
-                                    <div
-                                      key={`${item.id}-${index}`}
-                                      className={`text-xs p-1 rounded truncate cursor-pointer transition-colors ${
-                                        item.type === 'movie'
-                                          ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300'
-                                          : 'bg-purple-100 text-purple-800 hover:bg-purple-200 dark:bg-purple-900/30 dark:text-purple-300'
-                                      }`}
-                                      title={`${item.title} - ${item.director}`}
-                                    >
-                                      {item.title} ({item.region})
-                                    </div>
-                                  ))}
-                                  {uniqueDayItems.length > 2 && (
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleDateExpanded(dateStr);
-                                      }}
-                                      className='w-full text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium transition-colors py-1 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20'
-                                    >
-                                      {expandedDates.has(dateStr)
-                                        ? '收起'
-                                        : `+${uniqueDayItems.length - 2} 更多`}
-                                    </button>
-                                  )}
-                                </div>
-                              </div>,
-                            );
-
-                            current.setDate(current.getDate() + 1);
-                          }
-                        }
-
-                        return days;
-                      })()}
-                    </div>
-                  </div>
-
-                  {/* 移动端列表视图 */}
-                  <div className='md:hidden space-y-3'>
-                    {(() => {
-                      const today = new Date();
-                      const currentMonth = currentCalendarDate.getMonth();
-                      const currentYear = currentCalendarDate.getFullYear();
-                      const firstDay = new Date(currentYear, currentMonth, 1);
-                      const lastDay = new Date(
-                        currentYear,
-                        currentMonth + 1,
-                        0,
-                      );
-
-                      // 使用全部数据而不是分页数据
-                      const allItems = data?.items || [];
-
-                      // 获取当前月份的所有日期及其影片
-                      const daysWithMovies = [];
-                      const current = new Date(firstDay);
-
-                      while (current <= lastDay) {
-                        const dateStr = `${current.getFullYear()}-${String(
-                          current.getMonth() + 1,
-                        ).padStart(2, '0')}-${String(
-                          current.getDate(),
-                        ).padStart(2, '0')}`;
-                        const isToday =
-                          current.toDateString() === today.toDateString();
-                        const dayItems = allItems.filter(
-                          (item) => item.releaseDate === dateStr,
-                        );
-                        // 去重：按title和director去重
-                        const uniqueDayItems = dayItems.filter(
-                          (item, index, self) =>
-                            index ===
-                            self.findIndex(
-                              (t) =>
-                                t.title === item.title &&
-                                t.director === item.director,
-                            ),
-                        );
-
-                        if (uniqueDayItems.length > 0) {
-                          daysWithMovies.push({
-                            date: new Date(current),
-                            dateStr,
-                            isToday,
-                            items: uniqueDayItems,
-                          });
-                        }
-
-                        current.setDate(current.getDate() + 1);
-                      }
-
-                      return daysWithMovies.map(
-                        ({ date, dateStr, isToday, items }) => (
-                          <div
-                            key={dateStr}
-                            className={`bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 ${
-                              isToday
-                                ? 'ring-2 ring-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                                : ''
-                            }`}
-                          >
-                            {/* 日期标题 */}
-                            <div className='flex items-center justify-between mb-3 pb-2 border-b border-gray-200 dark:border-gray-700'>
-                              <h4
-                                className={`text-lg font-semibold ${
-                                  isToday
-                                    ? 'text-blue-600 dark:text-blue-400'
-                                    : 'text-gray-900 dark:text-white'
-                                }`}
-                              >
-                                {date.toLocaleDateString('zh-CN', {
-                                  month: 'long',
-                                  day: 'numeric',
-                                  weekday: 'short',
-                                })}
-                              </h4>
-                              <span className='text-sm text-gray-500 dark:text-gray-400'>
-                                {items.length} 部影片
-                              </span>
-                            </div>
-
-                            {/* 影片列表 */}
-                            <div className='space-y-2'>
-                              {items.map((item, index) => (
-                                <div
-                                  key={`${item.id}-${index}`}
-                                  className={`flex items-center justify-between p-3 rounded-lg transition-colors ${
-                                    item.type === 'movie'
-                                      ? 'bg-amber-50 border border-amber-200 hover:bg-amber-100 dark:bg-amber-900/20 dark:border-amber-800'
-                                      : 'bg-purple-50 border border-purple-200 hover:bg-purple-100 dark:bg-purple-900/20 dark:border-purple-800'
-                                  }`}
-                                >
-                                  <div className='flex-1 min-w-0'>
-                                    <h5
-                                      className={`font-medium truncate ${
-                                        item.type === 'movie'
-                                          ? 'text-amber-900 dark:text-amber-100'
-                                          : 'text-purple-900 dark:text-purple-100'
-                                      }`}
-                                    >
-                                      {item.title}
-                                    </h5>
-                                    <p
-                                      className={`text-sm truncate ${
-                                        item.type === 'movie'
-                                          ? 'text-amber-700 dark:text-amber-300'
-                                          : 'text-purple-700 dark:text-purple-300'
-                                      }`}
-                                    >
-                                      {item.director} • {item.region}
-                                    </p>
-                                  </div>
-                                  <div
-                                    className={`text-xs px-2 py-1 rounded-full ${
-                                      item.type === 'movie'
-                                        ? 'bg-amber-200 text-amber-800 dark:bg-amber-800 dark:text-amber-200'
-                                        : 'bg-purple-200 text-purple-800 dark:bg-purple-800 dark:text-purple-200'
-                                    }`}
-                                  >
-                                    {item.type === 'movie' ? '电影' : '电视剧'}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ),
-                      );
-                    })()}
-                  </div>
-                </div>
-
-                {/* 今日上映详情 */}
-                {(() => {
-                  const today = new Date();
-                  const todayStr = `${today.getFullYear()}-${String(
-                    today.getMonth() + 1,
-                  ).padStart(2, '0')}-${String(today.getDate()).padStart(
-                    2,
-                    '0',
-                  )}`;
-                  const allItems = data?.items || [];
-                  const todayItems = allItems.filter(
-                    (item) => item.releaseDate === todayStr,
-                  );
-
-                  // 去重：按title和director去重
-                  const uniqueTodayItems = todayItems.filter(
-                    (item, index, self) =>
-                      index ===
-                      self.findIndex(
-                        (t) =>
-                          t.title === item.title &&
-                          t.director === item.director,
-                      ),
-                  );
-
-                  if (uniqueTodayItems.length > 0) {
-                    return (
-                      <div className='bg-gradient-to-r from-red-50 to-orange-50 dark:from-red-900/20 dark:to-orange-900/20 rounded-lg p-6 border border-red-200 dark:border-red-800'>
-                        <div className='flex items-center gap-2 mb-4'>
-                          <span className='text-2xl'>🔥</span>
-                          <h3 className='text-lg font-bold text-red-800 dark:text-red-300'>
-                            今日上映 ({uniqueTodayItems.length} 部)
-                          </h3>
-                        </div>
-                        <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'>
-                          {uniqueTodayItems.map((item) => (
-                            <div
-                              key={item.id}
-                              className='bg-white dark:bg-gray-800 rounded-lg p-4 shadow-sm border border-red-100 dark:border-red-800/50'
-                            >
-                              <div className='flex items-center gap-2 mb-2'>
-                                {item.type === 'movie' ? (
-                                  <Film className='w-4 h-4 text-amber-600' />
-                                ) : (
-                                  <Tv className='w-4 h-4 text-purple-600' />
-                                )}
-                                <span className='text-sm font-medium text-gray-900 dark:text-white'>
-                                  {item.title}
-                                </span>
-                              </div>
-                              <div className='text-xs text-gray-600 dark:text-gray-400 space-y-1'>
-                                <div>导演: {item.director}</div>
-                                <div>主演: {item.actors}</div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  }
-                  return null;
-                })()}
-              </div>
-            )}
-
-            {/* 时间线视图 */}
-            {viewMode === 'timeline' && (
-              <div className='relative'>
-                {/* 时间线主线 */}
-                <div className='absolute left-8 top-0 bottom-0 w-0.5 bg-gradient-to-b from-blue-500 via-purple-500 to-pink-500'></div>
-
-                <div className='space-y-8'>
-                  {Object.entries(
-                    (data?.items || []).reduce(
-                      (acc, item) => {
-                        const date = item.releaseDate;
-                        if (!acc[date]) acc[date] = [];
-                        acc[date].push(item);
-                        return acc;
-                      },
-                      {} as Record<string, ReleaseCalendarItem[]>,
-                    ),
-                  )
-                    .sort(([a], [b]) => a.localeCompare(b))
-                    .map(([date, items], _index) => {
-                      const today = new Date();
-                      const currentDate = new Date(date);
-                      const todayStr = `${today.getFullYear()}-${String(
-                        today.getMonth() + 1,
-                      ).padStart(2, '0')}-${String(today.getDate()).padStart(
-                        2,
-                        '0',
-                      )}`;
-                      const isToday = date === todayStr;
-                      const isPast = currentDate < today && !isToday;
-                      const isUpcoming = currentDate > today;
-
-                      // 去重：按title和director去重
-                      const uniqueItems = items.filter(
-                        (item, index, self) =>
-                          index ===
-                          self.findIndex(
-                            (t) =>
-                              t.title === item.title &&
-                              t.director === item.director,
-                          ),
-                      );
-
-                      return (
-                        <div key={date} className='relative pl-20'>
-                          {/* 时间线节点 */}
-                          <div
-                            className={`absolute left-6 w-6 h-6 rounded-full border-4 border-white dark:border-gray-900 flex items-center justify-center ${
-                              isToday
-                                ? 'bg-red-500 animate-pulse shadow-lg shadow-red-500/50'
-                                : isPast
-                                  ? 'bg-gray-400'
-                                  : 'bg-blue-500 shadow-lg shadow-blue-500/30'
-                            }`}
-                          >
-                            {isToday && (
-                              <span className='text-white text-xs font-bold'>
-                                !
-                              </span>
-                            )}
-                          </div>
-
-                          {/* 内容卡片 */}
-                          <div
-                            className={`bg-white dark:bg-gray-800 rounded-xl shadow-lg border overflow-hidden transition-all duration-300 hover:shadow-xl hover:-translate-y-1 ${
-                              isToday
-                                ? 'border-red-500 ring-2 ring-red-500/20'
-                                : isPast
-                                  ? 'border-gray-300 dark:border-gray-600 opacity-75'
-                                  : 'border-blue-200 dark:border-blue-800'
-                            }`}
-                          >
-                            {/* 日期头部 */}
-                            <div
-                              className={`px-6 py-4 border-b ${
-                                isToday
-                                  ? 'bg-gradient-to-r from-red-50 to-orange-50 dark:from-red-900/20 dark:to-orange-900/20 border-red-200 dark:border-red-800'
-                                  : isPast
-                                    ? 'bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600'
-                                    : 'bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-900/20 dark:to-purple-900/20 border-blue-200 dark:border-blue-800'
-                              }`}
-                            >
-                              <div className='flex items-center justify-between'>
-                                <div className='flex items-center gap-3'>
-                                  <div
-                                    className={`p-2 rounded-lg ${
-                                      isToday
-                                        ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
-                                        : isPast
-                                          ? 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'
-                                          : 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
-                                    }`}
-                                  >
-                                    <Calendar className='w-5 h-5' />
-                                  </div>
-                                  <div>
-                                    <h3
-                                      className={`text-lg font-bold ${
-                                        isToday
-                                          ? 'text-red-800 dark:text-red-300'
-                                          : isPast
-                                            ? 'text-gray-700 dark:text-gray-300'
-                                            : 'text-blue-800 dark:text-blue-300'
-                                      }`}
-                                    >
-                                      {formatDate(date)}
-                                    </h3>
-                                    <p className='text-sm text-gray-600 dark:text-gray-400'>
-                                      {uniqueItems.length} 部作品上映
-                                    </p>
-                                  </div>
-                                </div>
-
-                                {/* 状态标签 */}
-                                <div className='flex items-center gap-2'>
-                                  {isToday && (
-                                    <span className='inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 animate-pulse'>
-                                      🔥 今日上映
-                                    </span>
-                                  )}
-                                  {isUpcoming && !isToday && (
-                                    <span className='inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300'>
-                                      ⏰ 即将上映
-                                    </span>
-                                  )}
-                                  {isPast && (
-                                    <span className='inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400'>
-                                      ✅ 已上映
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* 影片列表 */}
-                            <div className='p-6'>
-                              <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'>
-                                {uniqueItems.map((item, itemIndex) => (
-                                  <div
-                                    key={`${item.id}-${itemIndex}`}
-                                    className={`group relative bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 transition-all duration-200 hover:shadow-md cursor-pointer ${
-                                      isToday
-                                        ? 'hover:bg-red-50 dark:hover:bg-red-900/10'
-                                        : 'hover:bg-blue-50 dark:hover:bg-blue-900/10'
-                                    }`}
-                                  >
-                                    {/* 类型图标 */}
-                                    <div className='flex items-start justify-between mb-3'>
-                                      <div
-                                        className={`p-2 rounded-lg ${
-                                          item.type === 'movie'
-                                            ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
-                                            : 'bg-purple-100 text-purple-600 dark:bg-purple-900/30 dark:text-purple-400'
-                                        }`}
-                                      >
-                                        {getTypeIcon(item.type)}
-                                      </div>
-                                      <span
-                                        className={`text-xs px-2 py-1 rounded-full ${
-                                          item.type === 'movie'
-                                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
-                                            : 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300'
-                                        }`}
-                                      >
-                                        {getTypeLabel(item.type)}
-                                      </span>
-                                    </div>
-
-                                    {/* 标题 */}
-                                    <h4 className='font-semibold text-gray-900 dark:text-white mb-3 line-clamp-2 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors'>
-                                      {item.title}
-                                    </h4>
-
-                                    {/* 详细信息 */}
-                                    <div className='space-y-2 text-sm text-gray-600 dark:text-gray-400'>
-                                      <div className='flex items-start gap-2'>
-                                        <span className='font-medium min-w-0 flex-shrink-0'>
-                                          导演:
-                                        </span>
-                                        <span className='line-clamp-1'>
-                                          {item.director}
-                                        </span>
-                                      </div>
-                                      <div className='flex items-start gap-2'>
-                                        <span className='font-medium min-w-0 flex-shrink-0'>
-                                          主演:
-                                        </span>
-                                        <span className='line-clamp-2'>
-                                          {item.actors}
-                                        </span>
-                                      </div>
-
-                                      {/* 标签 */}
-                                      <div className='flex flex-wrap gap-2 pt-2'>
-                                        <span className='inline-flex items-center gap-1 px-2 py-1 bg-gray-200 dark:bg-gray-600 rounded text-xs'>
-                                          <MapPin className='w-3 h-3' />
-                                          {item.region}
-                                        </span>
-                                        <span className='inline-flex items-center gap-1 px-2 py-1 bg-gray-200 dark:bg-gray-600 rounded text-xs'>
-                                          <Tag className='w-3 h-3' />
-                                          {item.genre}
-                                        </span>
-                                        {item.episodes && (
-                                          <span className='inline-flex items-center gap-1 px-2 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 rounded text-xs'>
-                                            <Tv className='w-3 h-3' />
-                                            {item.episodes}集
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    {/* 悬停效果 */}
-                                    <div className='absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 rounded-lg pointer-events-none'></div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-
-            {/* 分页导航 */}
-            {totalPages > 1 && (
-              <div className='flex justify-center mt-8 space-x-2'>
-                <button
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.max(prev - 1, 1))
-                  }
-                  disabled={currentPage === 1}
-                  className='px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50 transition-colors'
-                >
-                  上一页
-                </button>
-                <span className='px-4 py-2 text-gray-600 dark:text-gray-400'>
-                  第 {currentPage} 页，共 {totalPages} 页
-                </span>
-                <button
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.min(prev + 1, totalPages))
-                  }
-                  disabled={currentPage === totalPages}
-                  className='px-4 py-2 bg-blue-600 dark:bg-blue-700 text-white rounded-lg hover:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-50 transition-colors'
-                >
-                  下一页
-                </button>
-              </div>
-            )}
-
-            {/* 无数据 */}
-            {currentItems.length === 0 && !loading && (
-              <div className='text-center py-12'>
-                <div className='text-gray-400 dark:text-gray-600 mb-4'>
-                  <Calendar className='w-16 h-16 mx-auto' />
-                </div>
-                <h3 className='text-lg font-medium text-gray-900 dark:text-white mb-2'>
-                  暂无数据
-                </h3>
-                <p className='text-gray-500 dark:text-gray-400'>
-                  没有找到符合条件的影视作品，请尝试调整过滤条件
-                </p>
-              </div>
-            )}
-          </>
-        )}
-
-        {/* 返回顶部悬浮按钮 */}
-        {showBackToTop && (
           <button
-            onClick={scrollToTop}
-            className='fixed bottom-6 right-6 z-50 group bg-blue-600 dark:bg-blue-700 text-white p-3 rounded-full shadow-lg hover:bg-blue-700 dark:hover:bg-blue-600 transition-all duration-300 hover:scale-110'
-            aria-label='返回顶部'
+            type='button'
+            aria-controls='release-advanced-filters'
+            aria-expanded={showFilters}
+            onClick={() => setShowFilters((open) => !open)}
+            className={`${actionClass} sm:hidden`}
           >
-            <ChevronUp className='w-6 h-6 transition-transform group-hover:scale-110' />
+            <SlidersHorizontal aria-hidden className='h-4 w-4' />
+            筛选{advancedFilterCount > 0 && ` (${advancedFilterCount})`}
           </button>
+          <div className='flex w-full items-center gap-1.5 sm:w-auto'>
+            <label className='relative min-w-0 flex-1 sm:w-64'>
+              <span className='sr-only'>搜索片名、导演或演员</span>
+              <Search
+                aria-hidden
+                className='pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500 dark:text-gray-400'
+              />
+              <input
+                type='search'
+                value={filters.search}
+                onChange={(event) => updateFilter('search', event.target.value)}
+                placeholder='搜索片名、导演或演员'
+                className='h-9 w-full rounded-full border-transparent bg-gray-100 pl-10 pr-4 text-sm placeholder:text-gray-500 focus:border-green-600 focus:ring-green-600 dark:bg-gray-800 dark:placeholder:text-gray-400'
+              />
+            </label>
+            <button
+              type='button'
+              disabled={loading}
+              aria-label='刷新日程'
+              onClick={refresh}
+              className={actionClass}
+            >
+              <RefreshCw
+                aria-hidden
+                className={`h-4 w-4 ${loading ? 'motion-safe:animate-spin' : ''}`}
+              />
+              刷新
+            </button>
+          </div>
+        </div>
+        <div
+          id='release-advanced-filters'
+          className={`${showFilters ? 'flex' : 'hidden'} flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-gray-50 px-3 py-3 text-sm text-gray-600 dark:bg-gray-900 dark:text-gray-300 sm:flex sm:px-4`}
+        >
+          {(
+            [
+              { key: 'region', label: '地区', options: data?.filters.regions },
+              { key: 'genre', label: '题材', options: data?.filters.genres },
+            ] as const
+          ).map(({ key, label, options }) => (
+            <label key={key} className='flex min-w-0 items-center gap-2'>
+              <span className='shrink-0'>{label}</span>
+              <select
+                aria-label={label}
+                value={filters[key]}
+                onChange={(event) => updateFilter(key, event.target.value)}
+                className={`${fieldClass} w-24 py-0 pl-2.5 pr-7 sm:w-28`}
+              >
+                <option value=''>全部</option>
+                {options?.map(({ value, label, count }) => (
+                  <option key={value} value={value}>
+                    {label} ({count})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <div
+            role='group'
+            aria-label='上映日期'
+            className='flex min-w-0 max-w-full flex-wrap items-center gap-2'
+          >
+            <span className='hidden lg:inline'>上映日期</span>
+            <input
+              aria-label='开始日期'
+              type='date'
+              value={filters.dateFrom}
+              max={filters.dateTo || undefined}
+              onChange={(event) => updateFilter('dateFrom', event.target.value)}
+              className={`${fieldClass} w-[8.4rem] px-2 py-0`}
+            />
+            <span>至</span>
+            <input
+              aria-label='结束日期'
+              type='date'
+              value={filters.dateTo}
+              min={filters.dateFrom || undefined}
+              onChange={(event) => updateFilter('dateTo', event.target.value)}
+              className={`${fieldClass} w-[8.4rem] px-2 py-0`}
+            />
+          </div>
+          {hasFilters && (
+            <button
+              type='button'
+              onClick={resetFilters}
+              className='rounded px-1 py-1.5 text-green-700 hover:underline focus-visible:outline-green-600 dark:text-green-400'
+            >
+              重置筛选
+            </button>
+          )}
+        </div>
+      </section>
+
+      {error && (
+        <div
+          role='alert'
+          className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 px-4 py-3 text-sm dark:border-gray-700'
+        >
+          <p>
+            {error.message}
+            {data && ' 当前显示上次加载的日程。'}
+          </p>
+          <button
+            type='button'
+            onClick={error.status === 401 ? openLoginModal : refresh}
+            className='font-semibold text-green-700 dark:text-green-400'
+          >
+            {error.status === 401 ? '重新登录' : '重试'}
+          </button>
+        </div>
+      )}
+      <section aria-label='上映片单' aria-busy={loading}>
+        <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+          <div className='flex items-baseline gap-2.5'>
+            <h2 className='text-xl font-semibold'>上映片单</h2>
+            {data && !invalidDates && (
+              <span
+                role='status'
+                className='text-sm tabular-nums text-gray-500 dark:text-gray-400'
+              >
+                共 {filteredItems.length} 部
+              </span>
+            )}
+          </div>
+          <div
+            role='group'
+            aria-label='展示方式'
+            className='flex rounded-full bg-gray-100 p-1 dark:bg-gray-800'
+          >
+            {VIEWS.map(({ value, label, name, Icon }) => (
+              <button
+                key={value}
+                type='button'
+                aria-label={name}
+                aria-pressed={view === value}
+                onClick={() => setView(value)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs focus-visible:outline-green-600 sm:px-3 sm:text-sm ${view === value ? 'bg-white font-medium text-green-700 shadow-sm dark:bg-gray-700 dark:text-green-400' : 'text-gray-600 hover:text-green-700 dark:text-gray-300 dark:hover:text-green-300'}`}
+              >
+                <Icon aria-hidden className='h-3.5 w-3.5' />
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading && !data && (
+          <div role='status'>
+            <span className='sr-only'>正在加载上映日程</span>
+            <div
+              aria-hidden
+              className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'
+            >
+              {Array.from({ length: 6 }, (_, index) => (
+                <div
+                  key={index}
+                  className='h-36 rounded-lg bg-gray-100 motion-safe:animate-pulse dark:bg-gray-800'
+                />
+              ))}
+            </div>
+          </div>
         )}
-      </div>
+        {invalidDates ? (
+          <p
+            role='alert'
+            className='rounded-xl bg-gray-50 p-6 text-center text-sm dark:bg-gray-900'
+          >
+            开始日期不能晚于结束日期，请调整上映日期。
+          </p>
+        ) : (
+          data && (
+            <>
+              {view === 'calendar' ? (
+                <ReleaseMonth
+                  key={JSON.stringify(filters)}
+                  items={filteredItems}
+                  today={today}
+                />
+              ) : filteredItems.length === 0 ? (
+                <div className='flex flex-col items-center gap-3 py-16 text-center'>
+                  <CalendarSearch
+                    aria-hidden
+                    className='h-9 w-9 text-gray-400'
+                  />
+                  <p className='text-sm text-gray-600 dark:text-gray-300'>
+                    {hasFilters
+                      ? '没有符合筛选条件的作品'
+                      : '暂无已定档的影视作品'}
+                  </p>
+                </div>
+              ) : view === 'timeline' ? (
+                <ReleaseTimeline items={filteredItems} today={today} />
+              ) : (
+                <ReleaseGrid
+                  items={filteredItems.slice(start, start + PAGE_SIZE)}
+                  today={today}
+                />
+              )}
+              {view === 'grid' && totalPages > 1 && (
+                <nav
+                  aria-label='片单分页'
+                  className='mt-6 flex items-center justify-center gap-4 text-sm'
+                >
+                  <button
+                    type='button'
+                    onClick={() => setPage(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className={actionClass}
+                  >
+                    <ChevronLeft aria-hidden className='h-4 w-4' />
+                    上一页
+                  </button>
+                  <span className='tabular-nums'>
+                    {currentPage} / {totalPages}
+                  </span>
+                  <button
+                    type='button'
+                    onClick={() => setPage(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className={actionClass}
+                  >
+                    下一页
+                    <ChevronRight aria-hidden className='h-4 w-4' />
+                  </button>
+                </nav>
+              )}
+              {data.items.length > 0 && (
+                <p className='mt-5 text-xs text-gray-500 dark:text-gray-400'>
+                  排期来源 · 漫漫看
+                </p>
+              )}
+            </>
+          )
+        )}
+      </section>
+      {showBackToTop && (
+        <button
+          type='button'
+          onClick={scrollToTop}
+          aria-label='返回顶部'
+          className='fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-5 z-50 rounded-full border border-gray-200 bg-white p-3 shadow-md hover:text-green-700 dark:border-gray-700 dark:bg-gray-800 dark:hover:text-green-300 md:bottom-6'
+        >
+          <ChevronUp aria-hidden className='h-5 w-5' />
+        </button>
+      )}
     </div>
   );
 }

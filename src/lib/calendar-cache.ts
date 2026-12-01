@@ -35,9 +35,9 @@ export class CalendarCacheManager {
       }
 
       // 检查缓存是否过期
-      const age = Date.now() - parseInt(timeStr);
-      if (age >= CACHE_DURATION) {
-        await this.clearCalendarData(); // 清理过期数据
+      const age = Date.now() - Number(timeStr);
+      if (!Number.isFinite(age) || age >= CACHE_DURATION) {
+        // 依靠原有 TTL 回收，避免和并发刷新争用同一对缓存键。
         return null;
       }
 
@@ -51,7 +51,7 @@ export class CalendarCacheManager {
         return null;
       }
 
-      return data;
+      return Array.isArray(data?.items) ? data : null;
     } catch (error) {
       console.error('❌ 从数据库读取日历缓存失败:', error);
       return null;
