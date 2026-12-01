@@ -1,24 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { requireUser } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
+import { requireAiUser } from '@/lib/ai-agent/access.server';
 
 export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
-  const auth = await requireUser(request);
-  if (!auth.authInfo) {
-    return NextResponse.json({ enabled: false }, { status: 401 });
+  const access = await requireAiUser(request);
+  if (access instanceof Response) {
+    return NextResponse.json(
+      { enabled: false },
+      {
+        status: access.status,
+        headers: { 'Cache-Control': 'private, no-store' },
+      },
+    );
   }
-  const guardResult = await ensureUserAccessOrResponse(
-    auth.authInfo.username,
-    auth.authInfo.timestamp,
-  );
-  if ('response' in guardResult) {
-    return NextResponse.json({ enabled: false }, { status: 401 });
-  }
-
-  const config = await getConfig();
+  const { config } = access;
   const aiConfig = config.AIRecommendConfig;
 
   return NextResponse.json(

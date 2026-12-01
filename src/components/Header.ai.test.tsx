@@ -69,7 +69,7 @@ describe('Header AI assistant entry', () => {
   it('shows AI assistant button next to search for logged-in users and opens modal on click', async () => {
     setLoggedInCookie();
     localStorage.setItem(
-      'home_ai_status_cache_v1',
+      'home_ai_status_cache_v2',
       JSON.stringify({
         enabled: true,
         timestamp: Date.now(),
@@ -99,7 +99,7 @@ describe('Header AI assistant entry', () => {
     mockPathname = '/play';
     setLoggedInCookie();
     localStorage.setItem(
-      'home_ai_status_cache_v1',
+      'home_ai_status_cache_v2',
       JSON.stringify({
         enabled: true,
         timestamp: Date.now(),
@@ -120,7 +120,7 @@ describe('Header AI assistant entry', () => {
 
   it('hides header AI assistant button in guest mode', () => {
     localStorage.setItem(
-      'home_ai_status_cache_v1',
+      'home_ai_status_cache_v2',
       JSON.stringify({
         enabled: true,
         timestamp: Date.now(),

@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { NextRequest } from 'next/server';
 
+import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 
 import { POST } from './route';
@@ -9,9 +10,12 @@ jest.mock('@/lib/auth', () => ({
   requireUser: async () => ({ authInfo: { username: 'viewer' } }),
 }));
 jest.mock('@/lib/user-access', () => ({
-  ensureUserAccessOrResponse: async () => ({}),
+  ensureUserAccessOrResponse: async () => ({
+    resolved: { config: await getConfig() },
+  }),
 }));
 jest.mock('@/lib/config', () => ({
+  hasSpecialFeaturePermission: async () => true,
   getConfig: async () => ({
     AIRecommendConfig: {
       enabled: true,

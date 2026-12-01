@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { requireAiUser } from '@/lib/ai-agent/access.server';
 import {
   type MediaSearchParams,
   performMediaSearch,
 } from '@/lib/ai-agent/media-search.server';
-import { requireUser } from '@/lib/auth';
-import { getConfig } from '@/lib/config';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -18,18 +16,10 @@ const VALID_MEDIA_TYPES = new Set(['auto', 'movie', 'tv', 'person']);
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
+    const access = await requireAiUser(request);
+    if (access instanceof Response) return access;
 
-    const guardResult = await ensureUserAccessOrResponse(
-      auth.authInfo.username,
-      auth.authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    const adminConfig = await getConfig();
+    const adminConfig = access.config;
     if (!adminConfig.AIRecommendConfig?.enabled) {
       return NextResponse.json(
         { error: 'AI 功能未启用' },

@@ -9,7 +9,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const STATUS_INVALIDATED_EVENT = 'ai-recommend-status-invalidated';
-const AI_STATUS_CACHE_KEY = 'home_ai_status_cache_v1';
+const AI_STATUS_CACHE_KEY = 'home_ai_status_cache_v2';
 const AI_STATUS_ENABLED_CACHE_TTL = 5 * 60 * 1000;
 const AI_STATUS_DISABLED_CACHE_TTL = 2 * 60 * 1000;
 
@@ -36,11 +36,7 @@ function readCachedAiStatus(currentAuthKey: string) {
       return null;
     }
 
-    // 历史未绑定账号的 false 缓存视为失效，避免未登录/旧配置污染已登录态长达 12 小时
-    if (!parsed.authKey && !parsed.enabled) {
-      return null;
-    }
-    if (parsed.authKey && parsed.authKey !== currentAuthKey) {
+    if (parsed.authKey !== currentAuthKey) {
       return null;
     }
 

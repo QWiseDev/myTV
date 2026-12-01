@@ -37,6 +37,43 @@ describe('ai-agent web-search.server', () => {
     delete process.env.SEARXNG_URL;
   });
 
+  it('cancels the active provider and skips fallback after the caller stops', async () => {
+    const controller = new AbortController();
+    mockedSafeFetch.mockImplementation(async (_url, init) => {
+      controller.abort();
+      init?.signal?.throwIfAborted();
+      return new Response('');
+    });
+    await expect(
+      performWebSearch('三体', 3, controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockedSafeFetch).toHaveBeenCalledTimes(1);
+    expect(mockedSetCache).not.toHaveBeenCalled();
+  });
+
+  it('stops fallback when the overall search deadline expires', async () => {
+    const deadline = new AbortController();
+    const timers = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValueOnce(deadline.signal);
+    try {
+      mockedSafeFetch.mockResolvedValueOnce(new Response(''));
+      mockedSafeFetch.mockImplementationOnce(async (_url, init) => {
+        deadline.abort(new DOMException('搜索超时', 'TimeoutError'));
+        init?.signal?.throwIfAborted();
+        return new Response('');
+      });
+      await expect(performWebSearch('三体')).rejects.toMatchObject({
+        name: 'TimeoutError',
+      });
+      expect(timers).toHaveBeenNthCalledWith(1, 12000);
+      expect(mockedSafeFetch).toHaveBeenCalledTimes(2);
+      expect(mockedSetCache).not.toHaveBeenCalled();
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
   it('preserves the SearXNG subpath and distinguishes long queries and limits', async () => {
     process.env.SEARXNG_URL = 'https://example.test/searxng/';
     mockedSafeFetch.mockImplementation(async () =>

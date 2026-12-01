@@ -35,15 +35,16 @@ describe('useAiRecommendStatus', () => {
     expect(result.current).toBe(false);
     expect(global.fetch).toHaveBeenCalledWith('/api/ai-recommend/status');
     expect(
-      JSON.parse(localStorage.getItem('home_ai_status_cache_v1') || '{}'),
+      JSON.parse(localStorage.getItem('home_ai_status_cache_v2') || '{}'),
     ).toEqual(expect.objectContaining({ enabled: false }));
   });
 
   it('uses cached status without calling the status endpoint', () => {
     localStorage.setItem(
-      'home_ai_status_cache_v1',
+      'home_ai_status_cache_v2',
       JSON.stringify({
         enabled: true,
+        authKey: 'anonymous',
         timestamp: Date.now(),
       }),
     );
@@ -55,11 +56,11 @@ describe('useAiRecommendStatus', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('ignores legacy false cache without authKey and fetches immediately when immediate=true', async () => {
+  it('refreshes cached access without an account binding', async () => {
     localStorage.setItem(
-      'home_ai_status_cache_v1',
+      'home_ai_status_cache_v2',
       JSON.stringify({
-        enabled: false,
+        enabled: true,
         timestamp: Date.now(),
       }),
     );
@@ -84,8 +85,12 @@ describe('useAiRecommendStatus', () => {
 
   it('rechecks cached enabled status at expiry while the page stays mounted', async () => {
     localStorage.setItem(
-      'home_ai_status_cache_v1',
-      JSON.stringify({ enabled: true, timestamp: Date.now() - 4 * 60000 }),
+      'home_ai_status_cache_v2',
+      JSON.stringify({
+        enabled: true,
+        authKey: 'anonymous',
+        timestamp: Date.now() - 4 * 60000,
+      }),
     );
     global.fetch = jest
       .fn()
@@ -101,9 +106,10 @@ describe('useAiRecommendStatus', () => {
 
   it('skips status check and returns false when enabled=false', async () => {
     localStorage.setItem(
-      'home_ai_status_cache_v1',
+      'home_ai_status_cache_v2',
       JSON.stringify({
         enabled: true,
+        authKey: 'anonymous',
         timestamp: Date.now(),
       }),
     );
