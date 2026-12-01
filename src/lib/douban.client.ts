@@ -315,9 +315,9 @@ export async function getDoubanCategories(
     result = await fetchServerDoubanCategories(params, signal);
   }
 
-  // 保存到缓存
+  // 本地缓存同步写入，远端回写不占用首页片单的加载时限。
   if (result.code === 200 && !signal?.aborted) {
-    await setCache(cacheKey, result, DOUBAN_CACHE_EXPIRE.categories);
+    void setCache(cacheKey, result, DOUBAN_CACHE_EXPIRE.categories);
   }
 
   return result;

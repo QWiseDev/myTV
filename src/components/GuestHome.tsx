@@ -112,7 +112,7 @@ function PosterCard({
   );
 }
 
-/** 分区标题行：爱奇艺绿竖条 + 分类名 + 「更多」跳片源库（带 type_id 预选） */
+/** 分区标题行：分类名 + 「更多」跳片源库 */
 function CategoryRowHeader({
   typeName,
   moreHref,
@@ -153,11 +153,18 @@ function CategoryRowItems({
   onBrokenPoster: (id: string) => void;
   onPlay: (item: SourceVideoItem) => void;
 }) {
+  // 聚合行的 typeId 可能属于另一个源，按同一条目的来源和分类名定位。
+  const itemWithSource = row.items.find((item) => item.sourceKey);
+  const targetSource = itemWithSource?.sourceKey || sourceKey;
+  const params = new URLSearchParams();
+  if (targetSource) params.set('source', targetSource);
+  params.set('type_name', itemWithSource?.type_name?.trim() || row.typeName);
+  params.set('home_category', row.typeName);
   return (
     <section className='mt-10'>
       <CategoryRowHeader
         typeName={row.typeName}
-        moreHref={`/source-browser?source=${encodeURIComponent(sourceKey)}&type_id=${encodeURIComponent(row.typeId)}`}
+        moreHref={`/source-browser?${params.toString()}`}
       />
       <div className='flex gap-3 overflow-x-auto scrollbar-hide px-1 pb-1'>
         {row.items.map((item) => {
@@ -199,6 +206,17 @@ function RowSkeleton() {
   );
 }
 
+async function fetchGuestHomeRows(): Promise<GuestHomeCategoryRow[]> {
+  try {
+    const res = await fetch('/api/guest-home/rows', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.categoryRows) ? data.categoryRows : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * 访客版首页（爱奇艺式多源聚合分区）：未登录用户可见，展示访客源集合
  * 聚合去重后的各分类最新内容；搜索走顶部搜索框进 /search（服务端已限访客源）。
@@ -212,16 +230,16 @@ export default function GuestHome({
 }) {
   const router = useRouter();
   usePrefetchPlayRoute();
-  const [rows, setRows] = useState<GuestHomeCategoryRow[]>(
-    initialData?.categoryRows ?? [],
-  );
-  /** SSR 未直出聚合行时补拉一次 /api/guest-home/rows（ref 防重入，避免缓存空时无限循环） */
-  const [fetchingRows, setFetchingRows] = useState(false);
-  const [rowsFetchFailed, setRowsFetchFailed] = useState(false);
-  const rowsFetchStartedRef = useRef(false);
+  const [fetchedRows, setFetchedRows] = useState<GuestHomeCategoryRow[]>();
+  const rowsRequestRef = useRef<Promise<GuestHomeCategoryRow[]> | null>(null);
+  const hasInitialRows = Boolean(initialData?.categoryRows?.length);
+  const rows = hasInitialRows ? initialData?.categoryRows : fetchedRows;
   /** 点击跳转中的条目（跨源搜索可用源期间显示转圈） */
   const [pendingPlayKey, setPendingPlayKey] = useState<string | null>(null);
-  const pendingPlayKeyRef = useRef<string | null>(null);
+  const playRequestRef = useRef<{
+    key: string;
+    controller: AbortController;
+  } | null>(null);
   const [brokenPosterIds, setBrokenPosterIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -261,12 +279,18 @@ export default function GuestHome({
     });
   }, []);
 
+  useEffect(() => () => playRequestRef.current?.controller.abort(), []);
+
   const goPlay = useCallback(
     async (item: SourceVideoItem) => {
       const itemKey = `${item.sourceKey || ''}:${item.id}`;
-      if (pendingPlayKeyRef.current === itemKey) return;
-      pendingPlayKeyRef.current = itemKey;
+      if (playRequestRef.current?.key === itemKey) return;
+      playRequestRef.current?.controller.abort();
+      const controller = new AbortController();
+      playRequestRef.current = { key: itemKey, controller };
       setPendingPlayKey(itemKey);
+      let source = item.sourceKey;
+      let id = item.id;
       try {
         // 聚合行条目不固定来源：点击时跨访客源精确搜索，取服务端
         // 优先级/健康度排序后的首个可用源，防止标注源已失效
@@ -276,7 +300,9 @@ export default function GuestHome({
           title: item.title,
         });
         if (item.year) searchParams.set('year', item.year);
-        const res = await fetch(`/api/search?${searchParams.toString()}`);
+        const res = await fetch(`/api/search?${searchParams.toString()}`, {
+          signal: controller.signal,
+        });
         if (res.ok) {
           const data = (await res.json()) as {
             results?: Array<{ source?: string; id?: string }>;
@@ -286,66 +312,45 @@ export default function GuestHome({
               Boolean(r.source) && Boolean(r.id),
           );
           if (first) {
-            const params = new URLSearchParams({
-              source: first.source,
-              id: first.id,
-              title: item.title,
-            });
-            if (item.year) params.set('year', item.year);
-            router.push(`/play?${params.toString()}`);
-            return;
+            source = first.source;
+            id = first.id;
           }
         }
       } catch {
-        // 搜索失败走下方兜底
-      } finally {
-        pendingPlayKeyRef.current = null;
+        // 搜索失败按聚合条目标注的源直跳（播放页内仍可换源）
       }
-      // 兜底：按聚合条目标注的源直跳（播放页内仍可换源）
+      if (controller.signal.aborted) return;
+      playRequestRef.current = null;
+      setPendingPlayKey(null);
       const params = new URLSearchParams();
-      if (item.sourceKey) params.set('source', item.sourceKey);
-      params.set('id', item.id);
+      if (source) params.set('source', source);
+      params.set('id', id);
       if (item.title) params.set('title', item.title);
       if (item.year) params.set('year', item.year);
       router.push(`/play?${params.toString()}`);
-      setPendingPlayKey(null);
     },
     [router],
   );
 
   // SSR 未直出聚合行（缓存未就绪/软超时）时补拉一次聚合接口
   useEffect(() => {
-    if (initialData?.categoryRows && initialData.categoryRows.length > 0)
+    if (hasInitialRows) {
+      rowsRequestRef.current = null;
+      setFetchedRows(undefined);
       return;
-    if (rowsFetchStartedRef.current) return;
-    rowsFetchStartedRef.current = true;
-    let cancelled = false;
-    setFetchingRows(true);
-    (async () => {
-      try {
-        const res = await fetch('/api/guest-home/rows', { cache: 'no-store' });
-        if (!res.ok) throw new Error('获取内容失败');
-        const data = (await res.json()) as {
-          categoryRows?: GuestHomeCategoryRow[];
-        };
-        if (cancelled) return;
-        if (Array.isArray(data.categoryRows) && data.categoryRows.length > 0) {
-          setRows(data.categoryRows);
-        } else {
-          setRowsFetchFailed(true);
-        }
-      } catch {
-        if (!cancelled) setRowsFetchFailed(true);
-      } finally {
-        if (!cancelled) setFetchingRows(false);
-      }
-    })();
+    }
+    // StrictMode 会重新订阅，两个 effect 共用同一次补拉。
+    let active = true;
+    rowsRequestRef.current ??= fetchGuestHomeRows();
+    void rowsRequestRef.current.then((result) => {
+      if (active) setFetchedRows(result);
+    });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [initialData]);
+  }, [hasInitialRows]);
 
-  const primarySourceKey = initialData?.sources?.[0]?.key || 'iqiyizyapi.com';
+  const primarySourceKey = initialData?.sources?.[0]?.key || '';
 
   // 首屏 Banner「继续播放」帧：直接取浏览器本地缓存，与登录首页复用同一构建逻辑
   const heroContinueItems = useMemo<HeroContinueItem[]>(
@@ -363,7 +368,7 @@ export default function GuestHome({
     const excludeTitles = new Set(
       heroContinueItems.map((item) => item.title.trim()).filter(Boolean),
     );
-    const candidates = selectGuestHeroCandidates(rows, {
+    const candidates = selectGuestHeroCandidates(rows ?? [], {
       limit: 12,
       prioritizeBackdrop: true,
       excludeTitles,
@@ -405,13 +410,13 @@ export default function GuestHome({
       <HeroCarousel
         continueItems={heroContinueItems}
         recommendedItems={heroRecommendedItems}
-        loading={fetchingRows && rows.length === 0 && !rowsFetchFailed}
+        loading={!rows}
         deferEnrich={!guestRecordsHydrated}
         enableTrailer={false}
       />
 
-      {rows.length === 0 ? (
-        fetchingRows && !rowsFetchFailed ? (
+      {!rows?.length ? (
+        !rows ? (
           /* 聚合行补拉中：骨架占位 */
           <div className='space-y-6 pt-4'>
             <RowSkeleton />

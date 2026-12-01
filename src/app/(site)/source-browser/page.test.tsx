@@ -1,255 +1,69 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import React from 'react';
+/** @jest-environment node */
 
-const mockPush = jest.fn();
-let mockGroupParam: string | null = 'adult';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 
+import { resolveAuthenticatedUserFromCookieHeader } from '@/lib/guest-access.server';
+import { isGuestModeEnabled } from '@/lib/guest-source';
+
+import SourceBrowserPage from './page';
+import SourceBrowserPageClient from './SourceBrowserPageClient';
+
+jest.mock('next/headers', () => ({ headers: jest.fn() }));
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mockPush }),
-  useSearchParams: () => ({
-    get: (key: string) => (key === 'group' ? mockGroupParam : null),
-    toString: () => (mockGroupParam ? `group=${mockGroupParam}` : ''),
-  }),
-  usePathname: () => '/source-browser',
-}));
-
-jest.mock('@/hooks/useSourceBrowserAnalytics', () => ({
-  useSourceBrowserAnalytics: () => ({
-    handleSourceListLoad: jest.fn(),
-    handleSourceError: jest.fn(),
-    handleSourceClick: jest.fn(),
-    handleFilterChange: jest.fn(),
-    handleSearch: jest.fn(),
+  redirect: jest.fn(() => {
+    throw new Error('redirect');
   }),
 }));
+jest.mock('@/lib/guest-source', () => ({ isGuestModeEnabled: jest.fn() }));
+jest.mock('@/lib/user-access', () => ({}));
+jest.mock('@/lib/guest-access.server', () => ({
+  ...jest.requireActual('@/lib/guest-access.server'),
+  resolveAuthenticatedUserFromCookieHeader: jest.fn(),
+}));
+jest.mock('./SourceBrowserPageClient', () => ({
+  __esModule: true,
+  default: () => null,
+}));
 
-describe('SourceBrowserPage initial bundle & cache', () => {
-  const originalFetch = global.fetch;
-  const originalIntersectionObserver = global.IntersectionObserver;
-
+describe('片源库页面访问', () => {
   beforeEach(() => {
-    mockGroupParam = 'adult';
-    mockPush.mockReset();
-    global.IntersectionObserver = jest.fn(() => ({
-      observe: jest.fn(),
-      disconnect: jest.fn(),
-      unobserve: jest.fn(),
-    })) as unknown as typeof IntersectionObserver;
+    jest.clearAllMocks();
+    jest.mocked(headers).mockResolvedValue(new Headers());
+    jest
+      .mocked(resolveAuthenticatedUserFromCookieHeader)
+      .mockResolvedValue(null);
+    jest.mocked(isGuestModeEnabled).mockResolvedValue(true);
   });
 
-  afterEach(() => {
-    global.fetch = originalFetch;
-    global.IntersectionObserver = originalIntersectionObserver;
-    jest.restoreAllMocks();
-  });
-
-  it('loads adult module in a single sites request when categories and list are bundled', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        sources: [
-          {
-            key: 'jp98.vip',
-            name: '黄果',
-            api: 'https://jp98.vip/api.php/provide/vod/',
-          },
-        ],
-        initialCategories: [
-          { type_id: 20, type_name: '国产' },
-          { type_id: 57, type_name: 'AI短剧' },
-        ],
-        initialCategory: 57,
-        initialList: {
-          items: [
-            {
-              id: 'v1',
-              title: '预加载短剧',
-              poster: '',
-              year: '2026',
-              type_name: 'AI短剧',
-              remarks: '更新至01集',
-            },
-          ],
-          meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-        },
-      }),
+  it('允许访客访问普通分类', async () => {
+    const page = await SourceBrowserPage({
+      searchParams: Promise.resolve({ source: 'guest', type_id: '2' }),
     });
-    global.fetch = fetchMock;
+    expect(page.type).toBe(SourceBrowserPageClient);
+  });
 
-    const SourceBrowserPage = (await import('./page')).default;
-    render(<SourceBrowserPage />);
-
-    expect(await screen.findByText('预加载短剧')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'AI短剧' })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toBe(
-      '/api/source-browser/sites?group=adult&includeCategories=1&includeList=1',
+  it.each<[boolean, Record<string, string | string[]>, string]>([
+    [false, { source: 'guest', type_id: '2' }, 'source=guest&type_id=2'],
+    [true, { group: ['adult', 'other'] }, 'group=adult&group=other'],
+  ])('访客访问受限时保留原地址回跳 %#', async (enabled, params, query) => {
+    jest.mocked(isGuestModeEnabled).mockResolvedValue(enabled);
+    await expect(
+      SourceBrowserPage({ searchParams: Promise.resolve(params) }),
+    ).rejects.toThrow('redirect');
+    expect(redirect).toHaveBeenCalledWith(
+      `/login?redirect=${encodeURIComponent(`/source-browser?${query}`)}`,
     );
   });
 
-  it('falls back to /list when initialList is omitted and caches category page 1 in session', async () => {
-    const fetchMock = jest.fn(async (url: string) => {
-      if (url.startsWith('/api/source-browser/sites')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            sources: [
-              {
-                key: 'jp98.vip',
-                name: '黄果',
-                api: 'https://jp98.vip/api.php/provide/vod/',
-              },
-            ],
-            initialCategories: [
-              { type_id: 20, type_name: '国产' },
-              { type_id: 57, type_name: 'AI短剧' },
-            ],
-            initialCategory: 57,
-          }),
-        };
-      }
-      if (
-        url.includes('/api/source-browser/list') &&
-        url.includes('type_id=57')
-      ) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            items: [
-              {
-                id: 'v57',
-                title: 'AI短剧回退条目',
-                poster: '',
-                year: '2026',
-                type_name: 'AI短剧',
-                remarks: 'HD',
-              },
-            ],
-            meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-          }),
-        };
-      }
-      if (
-        url.includes('/api/source-browser/list') &&
-        url.includes('type_id=20')
-      ) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            items: [
-              {
-                id: 'v20',
-                title: '国产列表条目',
-                poster: '',
-                year: '2026',
-                type_name: '国产',
-                remarks: 'HD',
-              },
-            ],
-            meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-          }),
-        };
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
+  it('访客关闭时仍允许有效登录用户进入成人片源库', async () => {
+    jest.mocked(resolveAuthenticatedUserFromCookieHeader).mockResolvedValue({
+      username: 'viewer',
     });
-    global.fetch = fetchMock as unknown as typeof fetch;
-
-    const SourceBrowserPage = (await import('./page')).default;
-    render(<SourceBrowserPage />);
-
-    expect(await screen.findByText('AI短剧回退条目')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-
-    // 切换到「国产」触发一次 /list?type_id=20
-    fireEvent.click(screen.getByRole('button', { name: '国产' }));
-    expect(await screen.findByText('国产列表条目')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-
-    // 切回「AI短剧」应命中页内缓存，不再发网络请求
-    fireEvent.click(screen.getByRole('button', { name: 'AI短剧' }));
-    await waitFor(() => {
-      expect(screen.getByText('AI短剧回退条目')).toBeInTheDocument();
+    jest.mocked(isGuestModeEnabled).mockResolvedValue(false);
+    const page = await SourceBrowserPage({
+      searchParams: Promise.resolve({ group: 'adult' }),
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-  });
-
-  it('navigates directly to the selected adult source without prefer=true when clicking play', async () => {
-    const fetchMock = jest.fn(async (url: string) => {
-      if (url.startsWith('/api/source-browser/sites')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            sources: [
-              {
-                key: 'jp98.vip',
-                name: '黄果',
-                api: 'https://jp98.vip/api.php/provide/vod/',
-              },
-            ],
-            initialCategories: [{ type_id: 57, type_name: 'AI短剧' }],
-            initialCategory: 57,
-            initialList: {
-              items: [
-                {
-                  id: '39394',
-                  title: '《裙下之臣：逃出魔窟》',
-                  poster: '',
-                  year: '2026',
-                  type_name: 'AI短剧',
-                  remarks: '完结',
-                },
-              ],
-              meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
-            },
-          }),
-        };
-      }
-      if (url.startsWith('/api/detail')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: '39394',
-            source: 'jp98.vip',
-            source_name: '黄果',
-            title: '《裙下之臣：逃出魔窟》',
-            year: '2026',
-            episodes: ['https://jp98.vip/1.m3u8'],
-            episodes_titles: ['第1集'],
-            adult: true,
-          }),
-        };
-      }
-      return {
-        ok: false,
-        status: 404,
-        json: async () => ({}),
-      };
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
-
-    const SourceBrowserPage = (await import('./page')).default;
-    render(<SourceBrowserPage />);
-
-    const cardTitle = await screen.findByText('《裙下之臣：逃出魔窟》');
-    fireEvent.click(cardTitle);
-
-    const playButton = await screen.findByRole('button', { name: '立即播放' });
-    fireEvent.click(playButton);
-
-    expect(mockPush).toHaveBeenCalledTimes(1);
-    const pushedUrl = String(mockPush.mock.calls[0][0]);
-    const parsed = new URL(pushedUrl, 'https://example.com');
-    expect(parsed.pathname).toBe('/play');
-    expect(parsed.searchParams.get('source')).toBe('jp98.vip');
-    expect(parsed.searchParams.get('id')).toBe('39394');
-    expect(parsed.searchParams.get('title')).toBe('《裙下之臣：逃出魔窟》');
-    expect(parsed.searchParams.get('year')).toBe('2026');
-    expect(parsed.searchParams.has('prefer')).toBe(false);
+    expect(page.type).toBe(SourceBrowserPageClient);
   });
 });

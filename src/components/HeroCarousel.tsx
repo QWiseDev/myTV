@@ -185,7 +185,9 @@ export default function HeroCarousel({
     [continueItems, movies, recommendedItems],
   );
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focusWithin, setFocusWithin] = useState(false);
+  const paused = hovered || focusWithin;
   const [infoByTitle, setInfoByTitle] = useState<Record<string, TMDBHeroInfo>>(
     {},
   );
@@ -480,13 +482,13 @@ export default function HeroCarousel({
     <section
       aria-label='推荐'
       className='group relative -mx-2 -mt-1 mb-3 md:-mt-[68px] lg:-mx-3 lg:-mt-[70px]'
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       // 键盘聚焦到轮播内（播放按钮/指示条）时暂停自动切换；焦点在容器内部切换时不误重置计时器
-      onFocus={() => setPaused(true)}
+      onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setPaused(false);
+          setFocusWithin(false);
         }
       }}
     >
@@ -580,6 +582,14 @@ export default function HeroCarousel({
                   }}
                   // 播完即切下一帧（不 loop）：帧停留时长 = 视频实际时长
                   onEnded={() => {
+                    if (paused) {
+                      // 保留当前链接和焦点；离开轮播后由静态帧计时器恢复切换。
+                      setIsVideoReady((prev) => ({
+                        ...prev,
+                        [slide.key]: false,
+                      }));
+                      return;
+                    }
                     activateSlide(
                       orderedSlides[
                         (safeActiveIndex + 1) % orderedSlides.length

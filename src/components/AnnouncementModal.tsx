@@ -1,6 +1,7 @@
 'use client';
 
 import { X } from 'lucide-react';
+import { useEffect, useId, useRef } from 'react';
 
 interface AnnouncementModalProps {
   announcement: string;
@@ -16,7 +17,25 @@ export default function AnnouncementModal({
   isOpen,
   onClose,
 }: AnnouncementModalProps) {
-  if (!announcement || !isOpen) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const visible = Boolean(announcement) && isOpen;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!visible || !dialog) return;
+
+    const previousFocus = document.activeElement;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [visible]);
+
+  if (!visible) {
     return null;
   }
 
@@ -25,27 +44,26 @@ export default function AnnouncementModal({
   };
 
   return (
-    <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm dark:bg-black/70 p-4 transition-opacity duration-300 ${
-        isOpen ? '' : 'opacity-0 pointer-events-none'
-      }`}
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      className='fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-transparent p-4 open:flex backdrop:bg-black/50 backdrop:backdrop-blur-sm dark:backdrop:bg-black/70'
+      onCancel={(e) => {
+        e.preventDefault();
+        handleClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           handleClose();
         }
       }}
-      style={{
-        touchAction: 'none',
-      }}
     >
-      <div
-        className='w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-gray-900 transform transition-all duration-300 hover:shadow-2xl'
-        style={{
-          touchAction: 'auto',
-        }}
-      >
+      <div className='m-auto w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-gray-900 transform transition-all duration-300 hover:shadow-2xl'>
         <div className='flex justify-between items-start mb-4'>
-          <h3 className='text-2xl font-bold tracking-tight text-gray-800 dark:text-white border-b border-green-500 pb-1'>
+          <h3
+            id={titleId}
+            className='text-2xl font-bold tracking-tight text-gray-800 dark:text-white border-b border-green-500 pb-1'
+          >
             提示
           </h3>
           <button
@@ -71,6 +89,6 @@ export default function AnnouncementModal({
           我知道了
         </button>
       </div>
-    </div>
+    </dialog>
   );
 }

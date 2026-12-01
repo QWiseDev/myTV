@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import React, { StrictMode } from 'react';
 
+import { paginatePlayRecords } from '@/lib/play-records-pagination';
 import type { PlayRecord } from '@/lib/types';
 
 import {
@@ -604,6 +605,107 @@ describe('useContinueWatchingData', () => {
         pageSize: 12,
       });
       expect(result.current.playRecordsLoadError).toBe(null);
+    });
+  });
+
+  describe('外部同步', () => {
+    const records: Record<string, PlayRecord> = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [
+        `source+${index}`,
+        createRecord({ save_time: index + 1 }),
+      ]),
+    );
+
+    it.each([0, 13])(
+      '翻页后切回标签页，用服务端已返回完整的 %i 条记录替换旧分页',
+      async (remainingCount) => {
+        // includeKey 在常规分页之外返回：常规 12 条加追更 1 条仍可能是完整快照。
+        const includeKeys = ['source+0'];
+        const options = { pageSize: 12, includeKeys };
+        const initialPage = paginatePlayRecords(records, options);
+        dbClient.getPlayRecordsPage.mockResolvedValueOnce(
+          paginatePlayRecords(records, {
+            ...options,
+            cursor: initialPage.nextCursor,
+          }),
+        );
+        const { result } = renderHook(() =>
+          useContinueWatchingData(includeKeys, { initialPage }),
+        );
+        await act(async () => result.current.loadMorePlayRecords());
+        expect(Object.keys(result.current.playRecords ?? {})).toHaveLength(25);
+        expect(result.current.hasMorePlayRecords).toBe(true);
+
+        const remaining = Object.fromEntries(
+          Object.entries(records).slice(0, remainingCount),
+        );
+        const refreshed = paginatePlayRecords(remaining, options);
+        expect(refreshed.hasMore).toBe(false);
+        dbClient.getPlayRecordsPage.mockResolvedValueOnce(refreshed);
+        const hidden = jest.spyOn(document, 'hidden', 'get');
+        try {
+          await act(async () => {
+            hidden.mockReturnValue(true);
+            document.dispatchEvent(new Event('visibilitychange'));
+            jest.advanceTimersByTime(3000);
+            hidden.mockReturnValue(false);
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        } finally {
+          hidden.mockRestore();
+        }
+
+        expect(result.current.playRecords).toEqual(remaining);
+        expect(result.current.hasMorePlayRecords).toBe(false);
+      },
+    );
+
+    it('分页期间收到全量广播可立即加载新游标，旧响应不能覆盖新请求', async () => {
+      const initialPage = paginatePlayRecords(records, { pageSize: 12 });
+      const staleRead = createDeferred<ReturnType<typeof createPage>>();
+      const freshRead = createDeferred<ReturnType<typeof createPage>>();
+      dbClient.getPlayRecordsPage
+        .mockReturnValueOnce(staleRead.promise)
+        .mockReturnValueOnce(freshRead.promise);
+      const { result } = renderHook(() =>
+        useContinueWatchingData([], { initialPage }),
+      );
+      await act(async () => {
+        void result.current.loadMorePlayRecords();
+      });
+      expect(result.current.loadingMorePlayRecords).toBe(true);
+
+      const updated = Object.fromEntries(Object.entries(records).slice(0, 18));
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent('playRecordsUpdated', { detail: updated }),
+        );
+      });
+      expect(result.current.loadingMorePlayRecords).toBe(false);
+      expect(result.current.hasMorePlayRecords).toBe(true);
+      await act(async () => {
+        void result.current.loadMorePlayRecords();
+      });
+      const cursor = paginatePlayRecords(updated, { pageSize: 12 }).nextCursor;
+      expect(dbClient.getPlayRecordsPage).toHaveBeenLastCalledWith({
+        cursor,
+        includeKeys: [],
+        pageSize: 12,
+      });
+      await act(async () => {
+        staleRead.resolve(createPage({ 'source+stale': createRecord() }));
+      });
+      expect(result.current.playRecords).not.toHaveProperty('source+stale');
+      expect(result.current.loadingMorePlayRecords).toBe(true);
+
+      await act(async () => {
+        freshRead.resolve(
+          paginatePlayRecords(updated, { pageSize: 12, cursor }),
+        );
+      });
+      expect(result.current.playRecords).toEqual(updated);
+      expect(result.current.loadingMorePlayRecords).toBe(false);
+      expect(result.current.hasMorePlayRecords).toBe(false);
     });
   });
 

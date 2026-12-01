@@ -59,6 +59,28 @@ describe('getDoubanCategories abort propagation', () => {
     );
   });
 
+  it('returns the home movie list before a slow cache write finishes', async () => {
+    const { loadCriticalData } = await import('./home-data-loader');
+    const movies = [
+      { id: '1', title: '测试片', poster: '', rate: '', year: '' },
+    ];
+    (global.fetch as jest.Mock).mockResolvedValue({
+      json: async () => ({ code: 200, list: movies }),
+    });
+    jest.useFakeTimers();
+    try {
+      mockCacheSet.mockImplementationOnce(
+        () => new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+      );
+      const result = loadCriticalData();
+      await jest.runAllTimersAsync();
+      await expect(result).resolves.toEqual({ ok: true, data: movies });
+      expect(mockCacheSet).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('aborts a proxy request and skips its cache write', async () => {
     mockGetBestDataProxySync.mockReturnValue('cors-proxy-zwei');
     const controller = new AbortController();

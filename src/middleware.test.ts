@@ -75,9 +75,13 @@ describe('middleware', () => {
 
   // ---- 访客模式放行清单 ----
 
-  it('allows unauthenticated access to guest pages (/, /play)', async () => {
+  it('allows unauthenticated access to guest pages', async () => {
     await withPassword(async () => {
-      for (const path of ['/', '/play']) {
+      for (const path of [
+        '/',
+        '/play',
+        '/source-browser?source=guest&type_id=2',
+      ]) {
         const request = new NextRequest(`http://localhost${path}`);
         const response = await middleware(request);
         expect(response.status).toBe(200);
@@ -179,7 +183,7 @@ describe('middleware', () => {
         }),
       );
 
-      for (const path of ['/', '/play']) {
+      for (const path of ['/', '/play', '/source-browser']) {
         const request = new NextRequest(`http://localhost${path}`, {
           headers: { cookie: `user_auth=${legacyCookie}` },
         });
@@ -203,7 +207,7 @@ describe('middleware', () => {
       expect(validRes.status).toBe(200);
       expect(validRes.cookies.get('user_auth')).toBeUndefined();
 
-      const invalidReq = new NextRequest('http://localhost/source-browser', {
+      const invalidReq = new NextRequest('http://localhost/live', {
         headers: { cookie: 'user_auth=broken-cookie' },
       });
       const redirectRes = await middleware(invalidReq);

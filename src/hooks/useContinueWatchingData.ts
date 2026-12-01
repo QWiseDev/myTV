@@ -404,18 +404,13 @@ export function useContinueWatchingData(
 
         const freshFirstPage = filterShieldedRecords(pageResult.records);
         setPage((current) => {
-          if (!current) {
-            return {
-              records: freshFirstPage,
-              cursor: pageResult.nextCursor,
-              baseIncludeKeys: includeKeys,
-              hasMore: pageResult.hasMore,
-            };
-          }
-          // 若当前只加载了首屏，直接用最新首屏替换（同步跨标签页删除/合并）；
-          // 若已翻页加载过更多记录，则用最新首屏覆盖同名 key 并保留已追加的后续页记录。
-          const loadedCount = Object.keys(current.records).length;
-          if (loadedCount <= HOME_RENDER_LIMITS.CONTINUE_WATCHING_PAGE) {
+          // 无下一页即为完整快照，追更项可使完整快照超过一页的常规条数。
+          if (
+            !pageResult.hasMore ||
+            !current ||
+            Object.keys(current.records).length <=
+              HOME_RENDER_LIMITS.CONTINUE_WATCHING_PAGE
+          ) {
             return {
               records: freshFirstPage,
               cursor: pageResult.nextCursor,
@@ -920,6 +915,8 @@ export function useContinueWatchingData(
       // 外部全量快照到达（如保存进度、导入数据、强制刷新缓存）：作废旧在飞读并同步分页视图
       readSeqRef.current += 1;
       activeReadRef.current = null;
+      appendPromiseRef.current = null;
+      setLoadingMorePlayRecords(false);
       const desired = desiredKeysRef.current;
       const currentLoadedCount = Object.keys(
         pageRef.current?.records ?? {},

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import React from 'react';
 
 jest.mock('next/image', () => ({
@@ -304,6 +310,58 @@ describe('HeroCarousel', () => {
       screen.getByRole('heading', { name: '热门电影二' }),
     ).toBeInTheDocument();
   });
+
+  it.each(['focus', 'hover'])(
+    'keeps the ended trailer selected while %s remains inside, then resumes',
+    async (remainingInteraction) => {
+      jest.useFakeTimers();
+      try {
+        const { container } = render(
+          <>
+            <HeroCarousel movies={[{ ...MOVIES[0], id: '100' }, MOVIES[1]]} />
+            <button>离开轮播</button>
+          </>,
+        );
+        await act(async () => {});
+
+        const region = screen.getByRole('region', { name: '推荐' });
+        const playLink = screen.getAllByRole('link', {
+          name: '播放 热门电影一',
+        })[0];
+        const outside = screen.getByRole('button', { name: '离开轮播' });
+        const video = container.querySelector('video')!;
+        fireEvent.canPlay(video);
+        fireEvent.mouseEnter(region);
+        act(() => playLink.focus());
+
+        if (remainingInteraction === 'focus') {
+          fireEvent.mouseLeave(region);
+        } else {
+          act(() => outside.focus());
+        }
+        fireEvent.ended(video);
+        expect(
+          screen.getByRole('heading', { name: '热门电影一' }),
+        ).toBeVisible();
+        act(() => jest.advanceTimersByTime(5_000));
+        expect(
+          screen.getByRole('heading', { name: '热门电影一' }),
+        ).toBeVisible();
+        if (remainingInteraction === 'focus') {
+          expect(playLink).toHaveFocus();
+          act(() => outside.focus());
+        } else {
+          fireEvent.mouseLeave(region);
+        }
+        act(() => jest.advanceTimersByTime(5_000));
+        expect(
+          screen.getByRole('heading', { name: '热门电影二' }),
+        ).toBeVisible();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('promotes slides with trailer video to the front once info arrives', async () => {
     const trailerClient = jest.requireMock('@/lib/douban-trailer.client') as {
