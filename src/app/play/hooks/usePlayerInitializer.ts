@@ -4,6 +4,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
 import artplayerPluginChromecast from '@/lib/artplayer-plugin-chromecast';
+import { getHlsPlaybackMode } from '@/lib/hls-playback';
 import { SearchResult } from '@/lib/types';
 
 import { useCustomAdFilterCode } from './useCustomAdFilterCode';
@@ -32,6 +33,7 @@ import {
   installDynamicBuffer,
 } from '../utils/dynamicBuffer';
 import { prefetchNextEpisodeMedia } from '../utils/episodePrefetch';
+import { isLikelyHlsUrl } from '../utils/episodeSourceCheck';
 import {
   createFragmentPrefetcher,
   type FragmentPrefetcher,
@@ -495,6 +497,19 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
         });
 
       const existingArt = artPlayerRef.current;
+      const hlsMode = getHlsPlaybackMode(Hls, existingArt?.video);
+      const isHlsUrl = isLikelyHlsUrl(videoUrl);
+      const supportsHlsJs = hlsMode === 'hls.js';
+      if (isHlsUrl && hlsMode === 'unsupported') {
+        if (existingArt) cleanupPlayer();
+        clearMediaLoadingTimeout();
+        finishSourceSwitch('浏览器不支持 HLS');
+        isEpisodeChangingRef.current = false;
+        setLoading(false);
+        setIsVideoLoading(false);
+        setError('当前浏览器不支持 HLS 播放，请更换浏览器后重试');
+        return;
+      }
       if (existingArt && !loading) {
         if (!isCurrentInitialization()) return;
         const isEpisodeChange = isEpisodeChangingRef.current;
@@ -505,7 +520,8 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
             isEpisodeChange,
             isSourceChange,
           }) ||
-          switchPromiseRef.current
+          switchPromiseRef.current ||
+          (existingArt.video?.hls && (!isHlsUrl || !supportsHlsJs))
         ) {
           switchPromiseRef.current = null;
           cleanupPlayer();
@@ -715,7 +731,8 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           onNextEpisode: handleNextEpisode,
           artPlayerRef,
           resumeTimeRef,
-          customType,
+          // 原生路径由 Artplayer 直接设置 video.src，浏览器负责加载分片。
+          customType: supportsHlsJs ? customType : {},
           danmakuConfig: artplayerPluginDanmuku(
             getOptimizedDanmakuConfig(isMobile),
           ),
@@ -742,13 +759,15 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           },
         });
         dynamicBufferRef.current?.dispose();
-        const dynamicBuffer = installDynamicBuffer(artPlayer, {
-          deviceInfo: { isMobile, isIOS, isIOS13 },
-          getMemoryPressure: () => latestParamsRef.current.memoryPressure,
-          getSourceKey: () => latestParamsRef.current.currentSource,
-          getStreamUrl: () => latestParamsRef.current.videoUrl,
-          hasAlternativeSource: hasUnfailedAlternativeSource,
-        });
+        const dynamicBuffer = supportsHlsJs
+          ? installDynamicBuffer(artPlayer, {
+              deviceInfo: { isMobile, isIOS, isIOS13 },
+              getMemoryPressure: () => latestParamsRef.current.memoryPressure,
+              getSourceKey: () => latestParamsRef.current.currentSource,
+              getStreamUrl: () => latestParamsRef.current.videoUrl,
+              hasAlternativeSource: hasUnfailedAlternativeSource,
+            })
+          : null;
         dynamicBufferRef.current = dynamicBuffer;
         playbackQualityMonitorRef.current?.dispose();
         const playbackQualityMonitor = installPlaybackQualityMonitor(
@@ -773,7 +792,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           }
           nextEpisodePrefetchControllerRef.current?.abort();
           nextEpisodePrefetchControllerRef.current = null;
-          dynamicBuffer.dispose();
+          dynamicBuffer?.dispose();
           if (dynamicBufferRef.current === dynamicBuffer) {
             dynamicBufferRef.current = null;
           }

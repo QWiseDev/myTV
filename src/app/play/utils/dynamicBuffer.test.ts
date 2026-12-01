@@ -320,6 +320,35 @@ describe('computeDynamicBufferTarget', () => {
   const android = { isMobile: true, isIOS: false, isIOS13: false };
   const ios = { isMobile: true, isIOS: true, isIOS13: true };
 
+  test.each([
+    ['desktop', desktop, 180, 240],
+    ['low-memory desktop', { ...desktop, deviceMemoryGB: 4 }, 120, 150],
+    ['Android', android, 90, 105],
+    ['iOS', ios, 60, 75],
+  ] as const)(
+    'uses the normal and slow targets on %s',
+    (_, deviceInfo, normal, slow) => {
+      const input = {
+        strategy: 'auto',
+        deviceInfo,
+        playbackRate: 1,
+        isPaused: false,
+        isLive: false,
+        stallBoostSeconds: 0,
+        estimatedBitrateBps: null,
+        memoryPressure: 'low',
+      } as const;
+      expect(
+        computeDynamicBufferTarget({ ...input, speedTier: 'normal' })
+          .maxBufferLength,
+      ).toBe(normal);
+      expect(
+        computeDynamicBufferTarget({ ...input, speedTier: 'slow' })
+          .maxBufferLength,
+      ).toBe(slow);
+    },
+  );
+
   test('expands forward buffer when source is slow or very_slow', () => {
     const fastPlan = computeDynamicBufferTarget({
       strategy: 'auto',
@@ -357,7 +386,7 @@ describe('computeDynamicBufferTarget', () => {
 
     expect(fastPlan.maxBufferLength).toBe(60);
     expect(fastPlan.maxBufferSize).toBe(120 * 1000 * 1000);
-    expect(slowPlan.maxBufferLength).toBe(180);
+    expect(slowPlan.maxBufferLength).toBe(240);
     expect(slowPlan.maxBufferSize).toBe(300 * 1000 * 1000);
     expect(verySlowPlan.maxBufferLength).toBe(300);
     expect(verySlowPlan.maxBufferSize).toBe(450 * 1000 * 1000);
@@ -379,7 +408,7 @@ describe('computeDynamicBufferTarget', () => {
       memoryPressure: 'low',
     });
 
-    expect(slowPlan.maxBufferLength).toBe(120);
+    expect(slowPlan.maxBufferLength).toBe(150);
     expect(slowPlan.maxBufferSize).toBe(180 * 1000 * 1000);
   });
 
@@ -408,7 +437,7 @@ describe('computeDynamicBufferTarget', () => {
     });
 
     expect(fastPaused.maxBufferLength).toBe(60);
-    expect(slowPaused.maxBufferLength).toBe(270);
+    expect(slowPaused.maxBufferLength).toBe(330);
     expect(slowPaused.tooltip).toContain('暂停预缓');
   });
 
@@ -424,7 +453,7 @@ describe('computeDynamicBufferTarget', () => {
       estimatedBitrateBps: null,
       memoryPressure: 'low',
     });
-    expect(iosSlow.maxBufferLength).toBe(60);
+    expect(iosSlow.maxBufferLength).toBe(75);
 
     const androidQuotaCapped = computeDynamicBufferTarget({
       strategy: 'auto',
@@ -483,7 +512,7 @@ describe('installDynamicBuffer runtime controller', () => {
     });
 
     expect(art.settingAdd).toHaveBeenCalledTimes(1);
-    expect(hls.config?.maxBufferLength).toBe(90);
+    expect(hls.config?.maxBufferLength).toBe(180);
 
     // 模拟 5s 分片耗时 4.2s（1.19x），触发慢源/极慢强缓（遵循 hls.js FragLoadedData：stats 位于 frag.stats）
     clock = 14_200;
@@ -548,7 +577,7 @@ describe('installDynamicBuffer runtime controller', () => {
     });
 
     expect(controller.getSnapshot().sampleCount).toBe(0);
-    expect(hls.config?.maxBufferLength).toBe(90);
+    expect(hls.config?.maxBufferLength).toBe(180);
 
     controller.dispose();
   });
@@ -608,7 +637,7 @@ describe('installDynamicBuffer runtime controller', () => {
       now: () => clock,
     });
 
-    // 慢源 1.8x -> 180s
+    // 慢源 1.8x -> 240s
     clock = 3_800;
     hls.emit('hlsFragLoaded', {
       frag: {
@@ -621,12 +650,12 @@ describe('installDynamicBuffer runtime controller', () => {
         },
       },
     });
-    expect(hls.config?.maxBufferLength).toBe(180);
+    expect(hls.config?.maxBufferLength).toBe(240);
 
     // 暂停 -> 额外 +90s 预缓
     video.paused = true;
     video.emit('pause');
-    expect(hls.config?.maxBufferLength).toBe(270);
+    expect(hls.config?.maxBufferLength).toBe(330);
 
     // 内存压力上升 -> 立刻收紧保护，无需重建播放器
     pressure = 'critical';
@@ -637,7 +666,7 @@ describe('installDynamicBuffer runtime controller', () => {
     // 恢复低内存压力后恢复动态上限
     pressure = 'low';
     controller.setMemoryPressure('low');
-    expect(hls.config?.maxBufferLength).toBe(270);
+    expect(hls.config?.maxBufferLength).toBe(330);
 
     // 发生 MSE BUFFER_FULL_ERROR 时锁死会话缓冲硬顶
     hls.emit('hlsError', { details: 'bufferFullError' });
@@ -660,7 +689,9 @@ describe('installDynamicBuffer runtime controller', () => {
     });
 
     const setting = art.getSetting('dynamic-buffer');
+    expect(setting?.tooltip).toContain('目标 180s');
     setting?.onSelect?.({ value: 'aggressive' });
+    expect(art.notice?.show).toContain('目标 300s，上限 480s');
     expect(localStorage.getItem('player_buffer_strategy_v1')).toBe(
       'aggressive',
     );

@@ -20,8 +20,10 @@ jest.mock('hls.js', () => ({
   },
 }));
 
+import { computeDynamicBufferTarget } from './dynamicBuffer';
 import {
   extractHlsHttpStatus,
+  getAdaptiveHlsConfig,
   getOptimizedHlsConfig,
   handleHlsError,
   isRecoverableFragmentParsingError,
@@ -326,6 +328,57 @@ describe('hlsConfig error guards', () => {
 });
 
 describe('hlsConfig performance defaults', () => {
+  test.each([
+    ['medium', 5, 60, 2, 20],
+    ['high', 3, 30, 1, 12],
+    ['critical', 2, 10, 0.5, 8],
+  ] as const)(
+    'applies the same %s memory limits at startup and during playback',
+    (memoryPressure, target, ceiling, back, megabytes) => {
+      const deviceInfo = { isMobile: false, isIOS: false, isIOS13: false };
+      const expectedLimits = {
+        maxBufferLength: target,
+        maxMaxBufferLength: ceiling,
+        backBufferLength: back,
+        maxBufferSize: megabytes * 1_000_000,
+      };
+      expect(
+        getAdaptiveHlsConfig(
+          { deviceInfo, blockAdEnabled: true },
+          memoryPressure,
+        ),
+      ).toMatchObject(expectedLimits);
+      expect(
+        computeDynamicBufferTarget({
+          strategy: 'aggressive',
+          deviceInfo,
+          speedTier: 'very_slow',
+          playbackRate: 2,
+          isPaused: true,
+          isLive: false,
+          stallBoostSeconds: 30,
+          estimatedBitrateBps: 4_000_000,
+          memoryPressure,
+        }),
+      ).toMatchObject(expectedLimits);
+    },
+  );
+
+  test.each([
+    ['Android', false, false, 60],
+    ['iOS', true, false, 45],
+    ['older iOS', true, true, 30],
+  ] as const)(
+    'sets the initial forward buffer on %s',
+    (_, isIOS, isIOS13, seconds) => {
+      const config = getOptimizedHlsConfig({
+        deviceInfo: { isMobile: true, isIOS, isIOS13 },
+        blockAdEnabled: true,
+      });
+      expect(config.maxBufferLength).toBe(seconds);
+    },
+  );
+
   test('keeps desktop playback smooth while capping sustained buffering work', () => {
     const config = getOptimizedHlsConfig({
       deviceInfo: {
@@ -338,7 +391,7 @@ describe('hlsConfig performance defaults', () => {
 
     expect(config.enableWorker).toBe(true);
     expect(config.testBandwidth).toBe(true);
-    expect(config.maxBufferLength).toBe(60);
+    expect(config.maxBufferLength).toBe(90);
     expect(config.backBufferLength).toBe(30);
     expect(config.maxMaxBufferLength).toBe(180);
     expect(config.startFragPrefetch).toBe(true);

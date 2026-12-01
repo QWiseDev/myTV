@@ -1,3 +1,4 @@
+import { getHlsPlaybackMode, supportsNativeHls } from '@/lib/hls-playback';
 import type { SearchResult } from '@/lib/types';
 
 import { appendSourceFragmentParam } from './fragmentUrlParams';
@@ -628,17 +629,23 @@ function getHlsErrorReason(data: unknown): string {
   return reason || details || '未知 HLS 错误';
 }
 
-function shouldUseNativeHls(video: HTMLVideoElement, url: string): boolean {
-  // ✅ iPad 上尽量避免使用 hls.js（项目中已有 iPad 特殊处理避免崩溃）
+async function getProbeHls(video: HTMLVideoElement, url: string) {
+  if (!isLikelyHlsUrl(url)) return null;
+  // iPad 的离屏探测优先使用原生 HLS，避免在主播放器之外再创建 HLS 实例。
   const ua = navigator.userAgent;
   const isIPad =
     /iPad/i.test(ua) ||
     (ua.includes('Macintosh') &&
       typeof navigator.maxTouchPoints === 'number' &&
       navigator.maxTouchPoints > 2);
-  if (!isIPad) return false;
-  if (!isLikelyHlsUrl(url)) return false;
-  return video.canPlayType('application/vnd.apple.mpegurl') !== '';
+  if (isIPad && supportsNativeHls(video)) return null;
+
+  const { default: Hls } = await import('hls.js');
+  const mode = getHlsPlaybackMode(Hls, video);
+  if (mode === 'unsupported') {
+    throw new EpisodeSourceProbeError('当前浏览器不支持 HLS 播放');
+  }
+  return mode === 'hls.js' ? Hls : null;
 }
 
 export async function probePlayableMediaUrl(
@@ -955,20 +962,9 @@ export async function probePlayableMediaUrl(
       options.signal.addEventListener('abort', onAbort, { once: true });
 
       try {
-        if (shouldUseNativeHls(video, url)) {
-          pingTimeMs = await measurePingTimeMs(url, {
-            signal: options.signal,
-          });
-          if (options.signal.aborted) {
-            void safeReject('已取消');
-            return;
-          }
-          video.src = url;
-          video.load();
-        } else if (isLikelyHlsUrl(url)) {
-          const mod = await import('hls.js');
-          const HlsCtor = mod.default;
-
+        const HlsCtor = await getProbeHls(video, url);
+        if (done) return;
+        if (HlsCtor) {
           const BaseLoader = HlsCtor.DefaultConfig
             .loader as HlsLoaderConstructor;
 
@@ -1182,10 +1178,7 @@ export async function probePlayableMediaUrl(
           pingTimeMs = await measurePingTimeMs(url, {
             signal: options.signal,
           });
-          if (options.signal.aborted) {
-            void safeReject('已取消');
-            return;
-          }
+          if (done) return;
           video.src = url;
           video.load();
         }

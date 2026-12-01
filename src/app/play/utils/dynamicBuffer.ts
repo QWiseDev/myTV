@@ -9,6 +9,7 @@
  * - 会话测速与卡顿数据按源持久化（sourceSpeedHistory），供选源排序与热启动使用。
  */
 
+import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
 import {
   getSourceSpeedHistory,
   isSourceHistoricallySlow,
@@ -276,13 +277,13 @@ const DESKTOP_PROFILE: DeviceBufferProfile = {
       backBufferLength: 45,
     },
     normal: {
-      maxBufferLength: 90,
+      maxBufferLength: 180,
       maxBufferSize: 180 * 1000 * 1000,
       maxMaxBufferLength: 240,
       backBufferLength: 60,
     },
     slow: {
-      maxBufferLength: 180,
+      maxBufferLength: 240,
       maxBufferSize: 300 * 1000 * 1000,
       maxMaxBufferLength: 360,
       backBufferLength: 60,
@@ -312,13 +313,13 @@ const LOW_MEM_DESKTOP_PROFILE: DeviceBufferProfile = {
       backBufferLength: 30,
     },
     normal: {
-      maxBufferLength: 60,
+      maxBufferLength: 120,
       maxBufferSize: 120 * 1000 * 1000,
       maxMaxBufferLength: 180,
       backBufferLength: 30,
     },
     slow: {
-      maxBufferLength: 120,
+      maxBufferLength: 150,
       maxBufferSize: 180 * 1000 * 1000,
       maxMaxBufferLength: 240,
       backBufferLength: 45,
@@ -347,13 +348,13 @@ const ANDROID_PROFILE: DeviceBufferProfile = {
       backBufferLength: 20,
     },
     normal: {
-      maxBufferLength: 45,
+      maxBufferLength: 90,
       maxBufferSize: 70 * 1000 * 1000,
       maxMaxBufferLength: 180,
       backBufferLength: 20,
     },
     slow: {
-      maxBufferLength: 90,
+      maxBufferLength: 105,
       maxBufferSize: 100 * 1000 * 1000,
       maxMaxBufferLength: 180,
       backBufferLength: 25,
@@ -382,13 +383,13 @@ const IOS_PROFILE: DeviceBufferProfile = {
       backBufferLength: 15,
     },
     normal: {
-      maxBufferLength: 30,
+      maxBufferLength: 60,
       maxBufferSize: 60 * 1000 * 1000,
       maxMaxBufferLength: 120,
       backBufferLength: 15,
     },
     slow: {
-      maxBufferLength: 60,
+      maxBufferLength: 75,
       maxBufferSize: 80 * 1000 * 1000,
       maxMaxBufferLength: 120,
       backBufferLength: 15,
@@ -406,43 +407,6 @@ const IOS_PROFILE: DeviceBufferProfile = {
   aggressiveTargetSeconds: 90,
   balancedTargetSeconds: 25,
   balancedMaxBytes: 45 * 1000 * 1000,
-};
-
-const MEMORY_PRESSURE_CAPS: Record<
-  Exclude<BufferMemoryPressure, 'low'>,
-  {
-    maxBufferLength: number;
-    backBufferLength: number;
-    maxBufferSize: number;
-    maxMaxBufferLength: number;
-    maxTimeToFirstByteMs: number;
-    maxLoadTimeMs: number;
-  }
-> = {
-  medium: {
-    maxBufferLength: 5,
-    backBufferLength: 2,
-    maxBufferSize: 20 * 1000 * 1000,
-    maxMaxBufferLength: 60,
-    maxTimeToFirstByteMs: 8000,
-    maxLoadTimeMs: 30000,
-  },
-  high: {
-    maxBufferLength: 3,
-    backBufferLength: 1,
-    maxBufferSize: 12 * 1000 * 1000,
-    maxMaxBufferLength: 30,
-    maxTimeToFirstByteMs: 8000,
-    maxLoadTimeMs: 30000,
-  },
-  critical: {
-    maxBufferLength: 2,
-    backBufferLength: 0.5,
-    maxBufferSize: 8 * 1000 * 1000,
-    maxMaxBufferLength: 10,
-    maxTimeToFirstByteMs: 3000,
-    maxLoadTimeMs: 30000,
-  },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -684,36 +648,37 @@ function formatTooltip(
     stallBoostSeconds: number;
   },
 ): string {
+  const target = `目标 ${maxBufferLength}s`;
   if (options.memoryPressure !== 'low') {
-    return `内存保护 · ${maxBufferLength}s`;
+    return `内存保护 · ${target}`;
   }
   if (strategy === 'aggressive') {
     return options.pauseBonusApplied
-      ? `强力 · 暂停预缓 ${maxBufferLength}s`
-      : `强力 · ${maxBufferLength}s`;
+      ? `强力 · 暂停预缓 ${target}`
+      : `强力 · ${target}`;
   }
   if (strategy === 'balanced') {
-    return `省流 · ${maxBufferLength}s`;
+    return `省流 · ${target}`;
   }
   if (options.isLive) {
-    return `智能 · 直播 ${maxBufferLength}s`;
+    return `智能 · 直播 ${target}`;
   }
   if (options.pauseBonusApplied) {
-    return `智能 · 暂停预缓 ${maxBufferLength}s`;
+    return `智能 · 暂停预缓 ${target}`;
   }
   if (options.stallBoostSeconds > 0 && speedTier !== 'fast') {
-    return `智能 · 抗卡顿 ${maxBufferLength}s`;
+    return `智能 · 抗卡顿 ${target}`;
   }
 
   switch (speedTier) {
     case 'fast':
-      return `智能 · 流畅 ${maxBufferLength}s`;
+      return `智能 · 流畅 ${target}`;
     case 'slow':
-      return `智能 · 慢源增缓 ${maxBufferLength}s`;
+      return `智能 · 慢源增缓 ${target}`;
     case 'very_slow':
-      return `智能 · 极慢强缓 ${maxBufferLength}s`;
+      return `智能 · 极慢强缓 ${target}`;
     default:
-      return `智能 · 标准 ${maxBufferLength}s`;
+      return `智能 · 标准 ${target}`;
   }
 }
 
@@ -724,24 +689,20 @@ export function computeDynamicBufferTarget(
   const { isMobile } = input.deviceInfo;
 
   if (input.memoryPressure !== 'low') {
-    const cap = MEMORY_PRESSURE_CAPS[input.memoryPressure];
-    const maxBufferLength =
+    const cap = MEMORY_PRESSURE_BUFFER_LIMITS[input.memoryPressure];
+    const quota =
       typeof input.quotaCapSeconds === 'number' && input.quotaCapSeconds > 0
-        ? Math.min(cap.maxBufferLength, input.quotaCapSeconds)
-        : cap.maxBufferLength;
-    const maxMaxBufferLength =
-      typeof input.quotaCapSeconds === 'number' && input.quotaCapSeconds > 0
-        ? Math.min(cap.maxMaxBufferLength, input.quotaCapSeconds)
-        : cap.maxMaxBufferLength;
+        ? input.quotaCapSeconds
+        : Infinity;
+    const maxBufferLength = Math.min(cap.maxBufferLength, quota);
 
     return {
+      ...cap,
       speedTier: input.speedTier,
       maxBufferLength,
-      maxMaxBufferLength,
-      maxBufferSize: cap.maxBufferSize,
-      backBufferLength: cap.backBufferLength,
-      maxTimeToFirstByteMs: cap.maxTimeToFirstByteMs,
-      maxLoadTimeMs: cap.maxLoadTimeMs,
+      maxMaxBufferLength: Math.min(cap.maxMaxBufferLength, quota),
+      maxTimeToFirstByteMs: input.memoryPressure === 'critical' ? 3000 : 8000,
+      maxLoadTimeMs: 30000,
       tooltip: formatTooltip(input.strategy, input.speedTier, maxBufferLength, {
         memoryPressure: input.memoryPressure,
         pauseBonusApplied: false,
@@ -1770,7 +1731,7 @@ export function installDynamicBuffer(
       saveBufferStrategyPreference(next);
       const updated = recomputeAndApply();
       if (art.notice) {
-        art.notice.show = `缓冲模式已切换为${getStrategyLabel(next)}（上限 ${updated.maxBufferLength}s）`;
+        art.notice.show = `缓冲模式已切换为${getStrategyLabel(next)}（目标 ${updated.maxBufferLength}s，上限 ${updated.maxMaxBufferLength}s）`;
       }
       return updated.tooltip;
     },
@@ -1873,9 +1834,8 @@ export function installDynamicBuffer(
         const plan = buildPlan(now());
         const bufferedSec = getForwardBufferedSeconds(currentVideo).toFixed(1);
         const speedText = formatThroughput(ewmaThroughputBps);
-        const msg = speedText
-          ? `正在缓冲（已缓 ${bufferedSec}s，约 ${speedText}），预缓冲上限 ${plan.maxBufferLength}s`
-          : `正在缓冲（已缓 ${bufferedSec}s），已提高预缓冲上限至 ${plan.maxBufferLength}s`;
+        const speedSuffix = speedText ? `，约 ${speedText}` : '';
+        const msg = `正在缓冲（已缓 ${bufferedSec}s${speedSuffix}），预缓冲目标 ${plan.maxBufferLength}s`;
         if (
           art.notice &&
           (!art.notice.show || art.notice.show === lastBufferingNoticeText)

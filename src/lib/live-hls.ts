@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- hls.js loader 与错误事件回调的类型宽松写法，与原直播页实现逐字一致 */
 
+import { getHlsPlaybackMode } from '@/lib/hls-playback';
 import { devicePerformance, isMobile, isSafari } from '@/lib/utils';
 
 type HlsConstructor = typeof import('hls.js').default;
@@ -83,17 +84,28 @@ export function m3u8Loader(
 
   if (!Hls) {
     console.error('HLS.js 未加载');
-    return;
+    return false;
   }
 
   // 清理之前的 HLS 实例
   if (video.hls) {
     try {
       video.hls.destroy();
-      video.hls = null;
     } catch (err) {
       console.warn('清理 HLS 实例时出错:', err);
     }
+    video.hls = null;
+  }
+
+  const mode = getHlsPlaybackMode(Hls, video);
+  if (mode === 'native') {
+    video.src = url;
+    return true;
+  }
+  if (mode === 'unsupported') {
+    onUnsupportedType('hls-unsupported');
+    onVideoLoadingChange(false);
+    return false;
   }
 
   // 基于最新 hls.js 源码和设备性能的智能配置
@@ -329,4 +341,5 @@ export function m3u8Loader(
       }
     }
   });
+  return true;
 }

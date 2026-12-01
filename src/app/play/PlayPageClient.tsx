@@ -13,6 +13,7 @@ import {
 import { danmakuMediaKey } from '@/lib/danmaku';
 import { computeVariantOrdinal } from '@/lib/danmu/episode-match';
 import { generateStorageKey } from '@/lib/db.client';
+import { ensureVideoSource } from '@/lib/hls-playback';
 import { isInternalPlayUrlSync } from '@/lib/play-navigation';
 import type { SearchResult } from '@/lib/types';
 import { isUsableImageUrl, selectUsableImageUrl } from '@/lib/utils';
@@ -527,26 +528,6 @@ function PlayPageClient() {
     // videoUrlRef 为稳定 ref 引用（useSyncedRef 内部为 useRef）
     [setVideoUrl, videoUrlRef],
   );
-
-  const ensureVideoSource = (video: HTMLVideoElement | null, url: string) => {
-    if (!video || !url) return;
-    const sources = Array.from(video.getElementsByTagName('source'));
-    const existed = sources.some((s) => s.src === url);
-    if (!existed) {
-      // 移除旧的 source，保持唯一
-      sources.forEach((s) => s.remove());
-      const sourceEl = document.createElement('source');
-      sourceEl.src = url;
-      video.appendChild(sourceEl);
-    }
-
-    // 始终允许远程播放（AirPlay / Cast）
-    video.disableRemotePlayback = false;
-    // 如果曾经有禁用属性，移除之
-    if (video.hasAttribute('disableRemotePlayback')) {
-      video.removeAttribute('disableRemotePlayback');
-    }
-  };
 
   // 🚀 性能优化：使用 useMemo 缓存设备检测结果（静态值，无需重新计算）
   const deviceInfo = useMemo(() => detectDevice(), []);

@@ -6,6 +6,8 @@
 import type { HlsConfig } from 'hls.js';
 import Hls from 'hls.js';
 
+import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
+
 interface DeviceInfo {
   isMobile: boolean;
   isIOS: boolean;
@@ -158,43 +160,7 @@ export function getAdaptiveHlsConfig(
   // 根据内存压力调整配置
   return {
     ...baseConfig,
-
-    // 🚀 激进的内存优化配置
-    maxBufferLength:
-      memoryPressure === 'critical'
-        ? 2
-        : memoryPressure === 'high'
-          ? 3
-          : memoryPressure === 'medium'
-            ? 5
-            : baseConfig.maxBufferLength,
-
-    backBufferLength:
-      memoryPressure === 'critical'
-        ? 0.5
-        : memoryPressure === 'high'
-          ? 1
-          : memoryPressure === 'medium'
-            ? 2
-            : baseConfig.backBufferLength,
-
-    maxBufferSize:
-      memoryPressure === 'critical'
-        ? 8 * 1000 * 1000
-        : memoryPressure === 'high'
-          ? 12 * 1000 * 1000
-          : memoryPressure === 'medium'
-            ? 20 * 1000 * 1000
-            : baseConfig.maxBufferSize,
-
-    maxMaxBufferLength:
-      memoryPressure === 'critical'
-        ? 10
-        : memoryPressure === 'high'
-          ? 30
-          : memoryPressure === 'medium'
-            ? 60
-            : baseConfig.maxMaxBufferLength,
+    ...MEMORY_PRESSURE_BUFFER_LIMITS[memoryPressure],
 
     // 进一步减少网络超时和重试
     maxLoadingDelay:
@@ -263,18 +229,17 @@ export function getOptimizedHlsConfig(
     autoStartLoad: true,
     startLevel: -1, // 自动选择起始码率级别
 
-    // 🎯 前向/后向缓冲（秒）- 现代设备放宽上限：更靠前的缓冲换取弱源抗卡顿；
-    // 内存压力兜底仍由 getAdaptiveHlsConfig 按设备分级下调
+    // 起播时的前向缓冲基础目标（秒），播放中由动态缓冲策略接管。
     maxBufferLength: isMobile
       ? isIOS13
-        ? 20 // iOS13- 老设备保持保守
+        ? 30 // 旧版 iOS 起播时保留较小窗口
         : isIOS
-          ? 30
-          : 45
-      : 60,
+          ? 45
+          : 60
+      : 90,
     backBufferLength: isMobile ? (isIOS13 ? 10 : isIOS ? 15 : 20) : 30,
 
-    /* 缓冲大小（字节）上限 - 与秒数上限先到为准，现代桌面放宽至 150MB（运行时由 dynamicBuffer 按源速与配额动态伸缩） */
+    // hls.js 会按码率将字节预算折算为秒，与基础目标取较大值，再受 maxMaxBufferLength 限制。
     maxBufferSize: isMobile
       ? isIOS13
         ? 40 * 1000 * 1000

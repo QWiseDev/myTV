@@ -13,6 +13,7 @@ import {
   saveFavorite,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { ensureVideoSource } from '@/lib/hls-playback';
 import { cleanEpgData } from '@/lib/live-epg';
 import { m3u8Loader } from '@/lib/live-hls';
 
@@ -334,27 +335,6 @@ function LivePageClient() {
     }
   };
 
-  // 确保视频源正确设置
-  const ensureVideoSource = (video: HTMLVideoElement | null, url: string) => {
-    if (!video || !url) return;
-    const sources = Array.from(video.getElementsByTagName('source'));
-    const existed = sources.some((s) => s.src === url);
-    if (!existed) {
-      // 移除旧的 source，保持唯一
-      sources.forEach((s) => s.remove());
-      const sourceEl = document.createElement('source');
-      sourceEl.src = url;
-      video.appendChild(sourceEl);
-    }
-
-    // 始终允许远程播放（AirPlay / Cast）
-    video.disableRemotePlayback = false;
-    // 如果曾经有禁用属性，移除之
-    if (video.hasAttribute('disableRemotePlayback')) {
-      video.removeAttribute('disableRemotePlayback');
-    }
-  };
-
   // 切换分组
   const handleGroupChange = (group: string) => {
     // 如果正在切换直播源，则禁用分组切换
@@ -581,6 +561,7 @@ function LivePageClient() {
 
   // 播放器初始化
   useEffect(() => {
+    let active = true;
     // 异步初始化播放器，避免SSR问题
     const initPlayer = async () => {
       if (!videoUrl || !artRef.current || !currentChannel) {
@@ -591,9 +572,6 @@ function LivePageClient() {
       if (artPlayerRef.current) {
         cleanupPlayer();
       }
-
-      // 根据hls.js源码设计，直接让hls.js处理各种媒体类型和错误
-      // 不需要预检查，hls.js会在加载时自动检测和处理
 
       // 重置不支持的类型
       setUnsupportedType(null);
@@ -610,15 +588,14 @@ function LivePageClient() {
             import('hls.js'),
             import('@/app/play/utils/hlsConfig'),
           ]);
+        if (!active) return;
 
         setupArtplayerGlobals(Artplayer);
 
         artPlayerRef.current = new Artplayer({
           container: artRef.current,
           url: targetUrl,
-          // 代理 URL 检测不到 .m3u8 扩展名（Artplayer 取 ? 前路径的扩展名），
-          // 必须显式指定 type 才会走 customType.m3u8 分支启动 hls.js；
-          // 运行时支持该字段但官方 d.ts 漏声明，故用 spread 绕过类型检查
+          // 代理 URL 没有扩展名。显式指定 type，使无后缀频道也按 HLS 能力选择播放方式。
           ...({ type: 'm3u8' } as Record<string, string>),
           poster: currentChannel.logo,
           volume: 0.7,
@@ -636,7 +613,9 @@ function LivePageClient() {
           lang: 'zh-cn',
           customType: {
             m3u8: (video: HTMLVideoElement, url: string) => {
-              m3u8Loader(video, url, Hls, hlsRuntime, {
+              // Artplayer 会延后调用 customType，频道切换后跳过旧实例。
+              if (!active || artPlayerRef.current?.video !== video) return;
+              const supported = m3u8Loader(video, url, Hls, hlsRuntime, {
                 // 与原实现一致：每次 load 时实时读取当前直播源 key
                 getSourceKey: () => currentSourceRef.current?.key || '',
                 errorCounters: hlsErrorCounters,
@@ -645,6 +624,7 @@ function LivePageClient() {
                   onVideoLoadingChange: setIsVideoLoading,
                 },
               });
+              if (supported) ensureVideoSource(video, url);
             },
           },
         });
@@ -674,13 +654,6 @@ function LivePageClient() {
         artPlayerRef.current.on('error', (err: any) => {
           console.error('播放器错误:', err);
         });
-
-        if (artPlayerRef.current?.video) {
-          ensureVideoSource(
-            artPlayerRef.current.video as HTMLVideoElement,
-            targetUrl,
-          );
-        }
       } catch (err) {
         console.error('创建播放器失败:', err);
         // 不设置错误，只记录日志
@@ -689,6 +662,9 @@ function LivePageClient() {
 
     // 直接调用 initPlayer（现在内部使用动态导入）
     initPlayer();
+    return () => {
+      active = false;
+    };
   }, [videoUrl, currentChannel, loading]);
 
   // 清理播放器资源
@@ -984,12 +960,16 @@ function LivePageClient() {
                       <p className='text-orange-300 font-medium'>
                         {unsupportedType === 'channel-unavailable'
                           ? '频道可能需要特殊访问权限或链接已过期'
-                          : `当前频道直播流类型：${unsupportedType.toUpperCase()}`}
+                          : unsupportedType === 'hls-unsupported'
+                            ? '当前浏览器不支持 HLS 播放'
+                            : `当前频道直播流类型：${unsupportedType.toUpperCase()}`}
                       </p>
                       <p className='text-sm text-orange-200 mt-2'>
                         {unsupportedType === 'channel-unavailable'
                           ? '请联系IPTV提供商或尝试其他频道'
-                          : '目前仅支持 M3U8 格式的直播流'}
+                          : unsupportedType === 'hls-unsupported'
+                            ? '请更换支持 HLS 的浏览器后重试'
+                            : '目前仅支持 M3U8 格式的直播流'}
                       </p>
                     </div>
                     <p className='text-sm text-gray-300'>请尝试其他频道</p>

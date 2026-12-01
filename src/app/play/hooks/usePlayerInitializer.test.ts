@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
+import Hls from 'hls.js';
 
 import { usePlayerInitializer } from './usePlayerInitializer';
 import { createArtplayerConfig } from '../utils/artplayerConfig';
@@ -6,6 +7,7 @@ import { loadArtplayerModules } from '../utils/artplayerLoader';
 import { clearDynamicBufferSpeedHints } from '../utils/dynamicBuffer';
 import { prefetchNextEpisodeMedia } from '../utils/episodePrefetch';
 import { handleHlsError, initAdaptiveHls } from '../utils/hlsConfig';
+import type { PlayArtplayer } from '../utils/playerTypes';
 
 const mockArtplayerConstructor = jest.fn();
 const mockSwitchPlayerMedia = jest.fn();
@@ -61,6 +63,7 @@ jest.mock('hls.js', () => {
   }
 
   class MockHls {
+    static isSupported = () => true;
     static DefaultConfig: { loader: typeof MockLoader } = {
       loader: MockLoader,
     };
@@ -270,6 +273,71 @@ describe('usePlayerInitializer', () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  test.each([true, false])(
+    'selects the HLS playback path when hls.js support is %s',
+    async (supported) => {
+      jest.spyOn(Hls, 'isSupported').mockReturnValue(supported);
+      const canPlayType = jest
+        .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+        .mockReturnValue('probably');
+      const params = createParams('https://example.com/video.m3u8?episode=1');
+      await renderPlayerAndGetEventHandlers(params, 'ready');
+
+      const [options] = jest.mocked(createArtplayerConfig).mock.calls[0];
+      expect(options.url).toBe(params.videoUrl);
+      if (supported) {
+        expect(options.customType.m3u8).toEqual(expect.any(Function));
+        expect(canPlayType).not.toHaveBeenCalledWith(
+          'application/vnd.apple.mpegurl',
+        );
+      } else {
+        expect(canPlayType).toHaveBeenCalledWith(
+          'application/vnd.apple.mpegurl',
+        );
+        expect(options.customType.m3u8).toBeUndefined();
+      }
+    },
+  );
+
+  test('reports unsupported HLS before starting playback', async () => {
+    jest.spyOn(Hls, 'isSupported').mockReturnValue(false);
+    jest.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('');
+    const params = createParams('https://example.com/video.m3u8');
+    (loadArtplayerModules as jest.Mock).mockResolvedValue({
+      Artplayer: mockArtplayerConstructor,
+    });
+    renderHook(() => usePlayerInitializer(params));
+    await waitFor(() =>
+      expect(params.setError).toHaveBeenCalledWith(
+        expect.stringContaining('不支持 HLS'),
+      ),
+    );
+    expect(mockArtplayerConstructor).not.toHaveBeenCalled();
+    expect(params.setIsVideoLoading).toHaveBeenCalledWith(false);
+  });
+
+  test('releases HLS before switching to a direct video episode', async () => {
+    const params = createParams('https://example.com/episode.mp4');
+    const previous = createMockPlayer(new Map());
+    previous.video.hls = { destroy: jest.fn() };
+    params.artPlayerRef.current = previous as unknown as PlayArtplayer;
+    params.cleanupPlayer = jest.fn(() => {
+      previous.video.hls.destroy();
+      params.artPlayerRef.current = null;
+    });
+    mockArtplayerConstructor.mockImplementation(() =>
+      createMockPlayer(new Map()),
+    );
+    (loadArtplayerModules as jest.Mock).mockResolvedValue({
+      Artplayer: mockArtplayerConstructor,
+      artplayerPluginDanmuku: jest.fn(() => ({})),
+    });
+    renderHook(() => usePlayerInitializer(params));
+
+    await waitFor(() => expect(previous.video.hls.destroy).toHaveBeenCalled());
+    expect(mockArtplayerConstructor).toHaveBeenCalledTimes(1);
   });
 
   test('invalidates an older module load after the media changes', async () => {
@@ -1497,7 +1565,7 @@ describe('usePlayerInitializer', () => {
       );
     });
 
-    expect(hlsConfig.maxBufferLength).toBe(90);
+    expect(hlsConfig.maxBufferLength).toBe(180);
     expect(hlsConfig.maxBufferSize).toBe(180 * 1000 * 1000);
 
     rerender({ memoryPressure: 'critical' as const });

@@ -1,3 +1,5 @@
+import Hls from 'hls.js';
+
 import type { SearchResult } from '@/lib/types';
 
 import {
@@ -656,13 +658,17 @@ describe('episodeSourceCheck', () => {
       localStorage.removeItem('custom_ad_filter_code_cache');
     });
 
-    test('probePlayableMediaUrl 在原生 HLS 路径清单挂起时仍受总超时预算约束不会永久阻塞', async () => {
+    test.each(['iPad', 'iPhone'])('%s 原生探测遵守超时预算', async (device) => {
       const originalUserAgent = navigator.userAgent;
       Object.defineProperty(navigator, 'userAgent', {
         configurable: true,
-        value:
-          'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+        value: `Mozilla/5.0 (${device}; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15`,
       });
+      jest.spyOn(Hls, 'isSupported').mockReturnValue(device === 'iPad');
+      const attach = jest
+        .spyOn(Hls.prototype, 'attachMedia')
+        .mockImplementation();
+      jest.spyOn(Hls.prototype, 'loadSource').mockImplementation();
       const originalCreateElement = document.createElement.bind(document);
       let createdVideo: HTMLVideoElement | null = null;
       jest
@@ -722,12 +728,66 @@ describe('episodeSourceCheck', () => {
 
         expect(result.quality).toBe('1080p');
         expect(result.loadSpeed).toBe('未知');
+        expect(attach).not.toHaveBeenCalled();
         expect(elapsed).toBeLessThan(1500);
       } finally {
         Object.defineProperty(navigator, 'userAgent', {
           configurable: true,
           value: originalUserAgent,
         });
+        jest.restoreAllMocks();
+      }
+    });
+
+    test('普通设备探测优先使用 hls.js，取消时释放实例', async () => {
+      jest.spyOn(Hls, 'isSupported').mockReturnValue(true);
+      jest
+        .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+        .mockReturnValue('probably');
+      jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation();
+      jest.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation();
+      jest
+        .spyOn(HTMLMediaElement.prototype, 'play')
+        .mockResolvedValue(undefined);
+      const controller = new AbortController();
+      const load = jest.spyOn(Hls.prototype, 'loadSource').mockImplementation();
+      jest
+        .spyOn(Hls.prototype, 'attachMedia')
+        .mockImplementation(() => queueMicrotask(() => controller.abort()));
+      const destroy = jest.spyOn(Hls.prototype, 'destroy');
+      const url = 'https://cdn.test/index.m3u8';
+      try {
+        await expect(
+          probePlayableMediaUrl(url, {
+            timeoutMs: 1000,
+            signal: controller.signal,
+          }),
+        ).rejects.toThrow('已取消');
+        expect(load).toHaveBeenCalledWith(url);
+        expect(destroy).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    test('HLS 探测在浏览器均不支持时报告能力错误并清理临时视频', async () => {
+      jest.spyOn(Hls, 'isSupported').mockReturnValue(false);
+      jest.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('');
+      jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation();
+      jest.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation();
+      const loadSource = jest
+        .spyOn(Hls.prototype, 'loadSource')
+        .mockImplementation();
+      try {
+        await expect(
+          probePlayableMediaUrl('https://cdn.test/index.m3u8', {
+            timeoutMs: 100,
+            signal: new AbortController().signal,
+          }),
+        ).rejects.toThrow('不支持 HLS');
+        expect(loadSource).not.toHaveBeenCalled();
+        expect(document.querySelector('video')).toBeNull();
+      } finally {
         jest.restoreAllMocks();
       }
     });
