@@ -6,7 +6,6 @@ import {
   aggregatePlayStats,
   PlayStatsUserInput,
 } from '@/lib/play-stats-shared';
-import { PlayRecord, UserPlayStat } from '@/lib/types';
 
 // 导出类型供页面组件使用
 export type { PlayStatsResult } from '@/lib/types';
@@ -31,20 +30,14 @@ export async function GET(request: NextRequest) {
       const batch = allUsers.slice(i, i + USER_DATA_BATCH_SIZE);
       const batchResults = await Promise.all(
         batch.map(async (user) => {
-          let userPlayStat: UserPlayStat | null = null;
-          let records: PlayRecord[] = [];
-          try {
-            const combined = await db.getUserPlayStatWithRecords(user.username);
-            userPlayStat = combined.stat;
-            records = combined.records;
-          } catch {
-            // 读取失败时按空统计兜底
-          }
+          const { stat, records } = await db.getUserPlayStatWithRecords(
+            user.username,
+          );
           return {
             username: user.username,
             createdAt: user.createdAt || PROJECT_START_DATE,
             records,
-            loginStats: userPlayStat,
+            loginStats: stat,
           };
         }),
       );

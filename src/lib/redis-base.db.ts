@@ -13,8 +13,6 @@ import {
 import { parseStorageKey } from './storage-key';
 import {
   decodeHashObject,
-  EMPTY_PLAY_STATS,
-  emptyUserPlayStat,
   encodeHashObject,
   ensureString,
   ensureStringArray,
@@ -1077,7 +1075,7 @@ export abstract class BaseRedisStorage implements IStorage {
       return result;
     } catch (error) {
       console.error('获取播放统计失败:', error);
-      return EMPTY_PLAY_STATS;
+      throw error;
     }
   }
 
@@ -1118,7 +1116,7 @@ export abstract class BaseRedisStorage implements IStorage {
       return { stat, records };
     } catch (error) {
       console.error(`获取用户 ${userName} 统计失败:`, error);
-      return { stat: emptyUserPlayStat(userName), records: [] };
+      throw error;
     }
   }
 

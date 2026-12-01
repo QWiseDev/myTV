@@ -1,34 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
+import { calculateRegistrationDays } from '@/lib/date-utils';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
-
-// 计算注册天数
-function calculateRegistrationDays(startDate: number): number {
-  if (!startDate || startDate <= 0) return 0;
-
-  const firstDate = new Date(startDate);
-  const currentDate = new Date();
-
-  // 获取自然日（忽略时分秒）
-  const firstDay = new Date(
-    firstDate.getFullYear(),
-    firstDate.getMonth(),
-    firstDate.getDate(),
-  );
-  const currentDay = new Date(
-    currentDate.getFullYear(),
-    currentDate.getMonth(),
-    currentDate.getDate(),
-  );
-
-  // 计算自然日差值并加1
-  const daysDiff = Math.floor(
-    (currentDay.getTime() - firstDay.getTime()) / (1000 * 60 * 60 * 24),
-  );
-  return daysDiff + 1;
-}
 
 export const runtime = 'nodejs';
 
@@ -100,70 +75,6 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST 方法：更新用户统计数据（用于智能观看时间统计）
-export async function POST(request: NextRequest) {
-  try {
-    // 从 cookie 获取用户信息
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
-    const authInfo = auth.authInfo;
-
-    const guardResult = await ensureUserAccessOrResponse(
-      authInfo.username,
-      authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    const body = await request.json();
-    const { watchTime, movieKey, timestamp, isRecalculation } = body;
-
-    if (typeof watchTime !== 'number' || !movieKey || !timestamp) {
-      return NextResponse.json(
-        { error: '参数错误：需要 watchTime, movieKey, timestamp' },
-        { status: 400 },
-      );
-    }
-
-    // 获取当前用户统计数据
-    const currentStats = await db.getUserPlayStat(authInfo.username);
-
-    // 构建更新后的统计数据
-    const updatedStats = {
-      ...currentStats,
-      totalWatchTime: isRecalculation
-        ? watchTime
-        : currentStats.totalWatchTime + watchTime,
-      lastUpdateTime: timestamp,
-      // 更新首次观看时间（如果还没有设置）
-      firstWatchDate: currentStats.firstWatchDate || timestamp,
-      // 简单的影片数量统计（这里可以进一步优化为精确去重）
-      totalMovies: currentStats.totalMovies || currentStats.totalPlays || 1,
-    };
-
-    // 更新统计数据（这里需要扩展存储层支持）
-    // TODO: 需要在存储层添加 updateUserStats 方法
-
-    return NextResponse.json({
-      success: true,
-      userStats: updatedStats,
-    });
-  } catch (error) {
-    console.error('POST /api/user/my-stats - 详细错误信息:', error);
-    return NextResponse.json(
-      {
-        error: '更新用户统计数据失败',
-        details:
-          process.env.NODE_ENV === 'development'
-            ? (error as Error)?.message
-            : undefined,
-      },
-      { status: 500 },
-    );
-  }
-}
-
 // PUT 方法：记录用户登入时间
 export async function PUT(request: NextRequest) {
   try {
@@ -193,36 +104,18 @@ export async function PUT(request: NextRequest) {
     // 获取当前用户统计数据
     const currentStats = await db.getUserPlayStat(authInfo.username);
 
-    // 更新登入时间相关统计
-    const updatedStats = {
-      ...currentStats,
-      lastLoginTime: loginTime, // 最后登入时间
-      lastLoginDate: loginTime, // 保持兼容性
-      // 如果是首次登入，记录首次登入时间
-      firstLoginTime:
-        currentStats.firstLoginTime || currentStats.lastLoginDate || loginTime,
-      // 更新登入次数
-      loginCount: (currentStats.loginCount || 0) + 1,
-      lastUpdateTime: loginTime,
-    };
-
-    // 保存登入统计到数据库
-    try {
-      await db.updateUserLoginStats(
-        authInfo.username,
-        loginTime,
-        updatedStats.loginCount === 1,
-      );
-    } catch (saveError) {
-      console.error('保存登入统计失败:', saveError);
-      // 即使保存失败也返回成功，因为登录本身是成功的
-    }
+    const loginCount = (currentStats.loginCount ?? 0) + 1;
+    await db.updateUserLoginStats(
+      authInfo.username,
+      loginTime,
+      loginCount === 1,
+    );
 
     return NextResponse.json({
       success: true,
       message: '登入时间记录成功',
       loginTime,
-      loginCount: updatedStats.loginCount,
+      loginCount,
     });
   } catch (error) {
     console.error('PUT /api/user/my-stats - 记录登入时间失败:', error);
@@ -239,30 +132,19 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// DELETE 方法：清除用户统计数据
-export async function DELETE(request: NextRequest) {
-  try {
-    // 从 cookie 获取用户信息
-    const auth = await requireUser(request);
-    if (!auth.authInfo) return auth.response;
-    const authInfo = auth.authInfo;
-
-    const guardResult = await ensureUserAccessOrResponse(
-      authInfo.username,
-      authInfo.timestamp,
-    );
-    if ('response' in guardResult) {
-      return guardResult.response;
-    }
-
-    // TODO: 需要在存储层添加清除用户统计数据的方法
-
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error('清除用户统计数据失败:', error);
-    return NextResponse.json(
-      { error: '清除用户统计数据失败' },
-      { status: 500 },
-    );
-  }
+// 个人统计从续播记录派生。旧客户端直接修改统计时给出明确响应。
+async function rejectStatsMutation(request: NextRequest) {
+  const auth = await requireUser(request);
+  if (!auth.authInfo) return auth.response;
+  const guard = await ensureUserAccessOrResponse(
+    auth.authInfo.username,
+    auth.authInfo.timestamp,
+  );
+  if ('response' in guard) return guard.response;
+  return NextResponse.json(
+    { error: '统计由播放记录生成，不支持单独写入或清零' },
+    { status: 405, headers: { Allow: 'GET, HEAD, PUT, OPTIONS' } },
+  );
 }
+
+export { rejectStatsMutation as DELETE, rejectStatsMutation as POST };

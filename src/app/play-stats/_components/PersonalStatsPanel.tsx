@@ -10,10 +10,10 @@ import VideoCard from '@/components/VideoCard';
 
 import {
   formatDateTime,
-  formatLoginDisplay,
   formatTime,
   getProgressPercentage,
 } from './playStatsShared';
+import { PersonalOverview } from './StatsOverview';
 
 interface PersonalStatsPanelProps {
   userStats: UserPlayStat & { registrationDays: number };
@@ -46,22 +46,22 @@ const PersonalStatsPanel = ({
 }: PersonalStatsPanelProps) => {
   return (
     <>
-      <div className='max-w-6xl mx-auto px-4 py-8'>
+      <div className='max-w-7xl mx-auto px-2 py-5 sm:px-5 sm:py-8'>
         {/* 页面标题和刷新按钮 */}
-        <div className='flex justify-between items-start mb-8'>
+        <div className='flex flex-wrap gap-3 justify-between items-center mb-6'>
           <div>
             <h1 className='text-3xl font-bold text-gray-900 dark:text-white'>
               个人统计
             </h1>
             <p className='text-gray-600 dark:text-gray-400 mt-2'>
-              查看您的个人播放记录和统计数据
+              时长按保留记录中的播放进度累计。
             </p>
           </div>
-          <div className='mt-10'>
+          <div className='shrink-0'>
             <button
               onClick={onRefresh}
               disabled={loading}
-              className='px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-sm rounded-lg transition-colors flex items-center space-x-2'
+              className='px-4 py-2 bg-[#90ef38] hover:bg-[#a4f76a] disabled:opacity-60 text-[#13200e] font-semibold text-sm rounded-full transition-colors flex items-center space-x-2'
             >
               <svg
                 className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
@@ -112,170 +112,18 @@ const PersonalStatsPanel = ({
           </div>
         )}
 
-        {/* 个人统计概览 */}
-        <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 mb-8'>
-          <div className='p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800'>
-            <div className='text-2xl font-bold text-blue-800 dark:text-blue-300'>
-              {formatTime(userStats.totalWatchTime)}
-            </div>
-            <div className='text-sm text-blue-600 dark:text-blue-400'>
-              总观看时长
-            </div>
-          </div>
-          <div className='p-4 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800'>
-            <div className='text-2xl font-bold text-green-800 dark:text-green-300'>
-              {userStats.registrationDays || 0}
-            </div>
-            <div className='text-sm text-green-600 dark:text-green-400'>
-              注册天数
-            </div>
-          </div>
-          <div className='p-4 bg-orange-50 dark:bg-orange-900/20 rounded-lg border border-orange-200 dark:border-orange-800'>
-            <div className='text-2xl font-bold text-orange-800 dark:text-orange-300'>
-              {userStats.loginDays || 0}
-            </div>
-            <div className='text-sm text-orange-600 dark:text-orange-400'>
-              登录天数
-            </div>
-          </div>
-          <div className='p-4 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-200 dark:border-purple-800'>
-            <div className='text-2xl font-bold text-purple-800 dark:text-purple-300'>
-              {userStats.totalMovies || userStats.totalPlays || 0}
-            </div>
-            <div className='text-sm text-purple-600 dark:text-purple-400'>
-              观看影片
-            </div>
-          </div>
-          <div className='p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg border border-indigo-200 dark:border-indigo-800'>
-            <div className='text-2xl font-bold text-indigo-800 dark:text-indigo-300'>
-              {userStats.totalPlays}
-            </div>
-            <div className='text-sm text-indigo-600 dark:text-indigo-400'>
-              总播放次数
-            </div>
-          </div>
-          <div className='p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg border border-yellow-200 dark:border-yellow-800'>
-            <div className='text-2xl font-bold text-yellow-800 dark:text-yellow-300'>
-              {formatTime(userStats.avgWatchTime)}
-            </div>
-            <div className='text-sm text-yellow-600 dark:text-yellow-400'>
-              平均观看时长
-            </div>
-          </div>
-          <div className='p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800'>
-            {(() => {
-              const loginCount = userStats.loginCount || 0;
-              const loginDisplay = formatLoginDisplay(loginCount);
-
-              return (
-                <div className='space-y-2'>
-                  <div className='flex items-center gap-2'>
-                    <span className='text-2xl flex-shrink-0'>
-                      {loginDisplay.level.icon}
-                    </span>
-                    <div className='flex-1 min-w-0'>
-                      <div className='text-base font-bold text-red-800 dark:text-red-300 leading-tight'>
-                        {loginDisplay.level.name}
-                      </div>
-                    </div>
-                  </div>
-                  <div className='text-sm text-red-600 dark:text-red-400 leading-relaxed'>
-                    {loginDisplay.level.description}
-                  </div>
-                  <div className='text-xs text-red-500/70 dark:text-red-400/70'>
-                    {loginCount === 0
-                      ? '尚未登录'
-                      : `已登录 ${loginDisplay.displayCount} 次`}
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-          <div className='p-4 bg-orange-50 dark:bg-orange-900/20 rounded-lg border border-orange-200 dark:border-orange-800'>
-            <div className='text-2xl font-bold text-orange-800 dark:text-orange-300'>
-              {userStats.mostWatchedSource || '暂无'}
-            </div>
-            <div className='text-sm text-orange-600 dark:text-orange-400'>
-              常用来源
-            </div>
-          </div>
-          {/* 新集数更新 */}
-          <div
-            className={`p-4 rounded-lg border transition-all ${
-              (watchingUpdates?.updatedCount || 0) > 0
-                ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
-                : 'bg-gray-50 dark:bg-gray-900/20 border-gray-200 dark:border-gray-800'
-            }`}
-          >
-            <div
-              className={`text-2xl font-bold ${
-                (watchingUpdates?.updatedCount || 0) > 0
-                  ? 'text-red-800 dark:text-red-300'
-                  : 'text-gray-800 dark:text-gray-300'
-              }`}
-            >
-              {watchingUpdates?.updatedCount || 0}
-            </div>
-            <div
-              className={`text-sm ${
-                (watchingUpdates?.updatedCount || 0) > 0
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-gray-600 dark:text-gray-400'
-              }`}
-            >
-              新集数更新
-            </div>
-            {(watchingUpdates?.updatedCount || 0) > 0 && (
-              <div className='text-xs text-red-500 dark:text-red-400 mt-1'>
-                有新集数发布！
-              </div>
-            )}
-          </div>
-
-          {/* 继续观看提醒 */}
-          <div
-            className={`p-4 rounded-lg border transition-all ${
-              (watchingUpdates?.continueWatchingCount || 0) > 0
-                ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800'
-                : 'bg-gray-50 dark:bg-gray-900/20 border-gray-200 dark:border-gray-800'
-            }`}
-          >
-            <div
-              className={`text-2xl font-bold ${
-                (watchingUpdates?.continueWatchingCount || 0) > 0
-                  ? 'text-blue-800 dark:text-blue-300'
-                  : 'text-gray-800 dark:text-gray-300'
-              }`}
-            >
-              {watchingUpdates?.continueWatchingCount || 0}
-            </div>
-            <div
-              className={`text-sm ${
-                (watchingUpdates?.continueWatchingCount || 0) > 0
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-gray-600 dark:text-gray-400'
-              }`}
-            >
-              继续观看
-            </div>
-            {(watchingUpdates?.continueWatchingCount || 0) > 0 && (
-              <div className='text-xs text-blue-500 dark:text-blue-400 mt-1'>
-                有剧集待续看！
-              </div>
-            )}
-          </div>
-        </div>
+        <PersonalOverview stats={userStats} updates={watchingUpdates} />
 
         {/* 即将上映卡片 */}
         {(upcomingInitialized || upcomingLoading) && (
           <div className='mb-8'>
-            <div className='bg-gradient-to-r from-purple-500 to-pink-500 rounded-lg p-6 text-white shadow-lg'>
+            <div className='rounded-2xl border border-[#303632] bg-[#191d1b] p-4 text-white sm:p-6'>
               <div className='flex items-center justify-between mb-4'>
                 <div>
                   <h3 className='text-lg font-bold flex items-center gap-2'>
-                    📅 即将上映
+                    即将上映
                   </h3>
-                  <p className='text-purple-100 text-sm mt-1'>
+                  <p className='text-[#c3cec6] text-sm mt-1'>
                     {upcomingLoading
                       ? '正在获取最新内容...'
                       : `未来两周将有 ${upcomingReleases.length} 部新内容上线`}
@@ -322,8 +170,8 @@ const PersonalStatsPanel = ({
                     {upcomingReleases.filter((item) => item.type === 'movie')
                       .length > 0 && (
                       <div className='w-full'>
-                        <div className='text-sm font-medium text-purple-100 mb-3 flex items-center gap-2 border-b border-white/20 pb-2'>
-                          🎬 电影
+                        <div className='text-sm font-medium text-[#c3cec6] mb-3 flex items-center gap-2 border-b border-white/20 pb-2'>
+                          电影
                         </div>
                         <div className='flex space-x-3 overflow-x-auto pb-1 w-full'>
                           {upcomingReleases
@@ -340,7 +188,7 @@ const PersonalStatsPanel = ({
                                 >
                                   {item.title}
                                 </div>
-                                <div className='text-xs text-purple-200 mb-1'>
+                                <div className='text-xs text-[#a0aaa4] mb-1'>
                                   {new Date(
                                     item.releaseDate,
                                   ).toLocaleDateString('zh-CN', {
@@ -348,7 +196,7 @@ const PersonalStatsPanel = ({
                                     day: 'numeric',
                                   })}
                                 </div>
-                                <div className='text-xs text-purple-200 truncate'>
+                                <div className='text-xs text-[#a0aaa4] truncate'>
                                   {item.region}
                                 </div>
                               </div>
@@ -361,8 +209,8 @@ const PersonalStatsPanel = ({
                     {upcomingReleases.filter((item) => item.type === 'tv')
                       .length > 0 && (
                       <div className='w-full'>
-                        <div className='text-sm font-medium text-purple-100 mb-3 flex items-center gap-2 border-b border-white/20 pb-2'>
-                          📺 电视剧
+                        <div className='text-sm font-medium text-[#c3cec6] mb-3 flex items-center gap-2 border-b border-white/20 pb-2'>
+                          电视剧
                         </div>
                         <div className='flex space-x-3 overflow-x-auto pb-1 w-full'>
                           {upcomingReleases
@@ -379,7 +227,7 @@ const PersonalStatsPanel = ({
                                 >
                                   {item.title}
                                 </div>
-                                <div className='text-xs text-purple-200 mb-1'>
+                                <div className='text-xs text-[#a0aaa4] mb-1'>
                                   {new Date(
                                     item.releaseDate,
                                   ).toLocaleDateString('zh-CN', {
@@ -387,7 +235,7 @@ const PersonalStatsPanel = ({
                                     day: 'numeric',
                                   })}
                                 </div>
-                                <div className='text-xs text-purple-200 truncate'>
+                                <div className='text-xs text-[#a0aaa4] truncate'>
                                   {item.region}
                                 </div>
                               </div>
@@ -401,11 +249,11 @@ const PersonalStatsPanel = ({
                       !upcomingLoading &&
                       upcomingInitialized && (
                         <div className='text-center py-6'>
-                          <div className='text-purple-100 text-sm mb-2'>📅</div>
-                          <div className='text-purple-100 text-sm'>
+                          <div className='text-[#c3cec6] text-sm mb-2'>📅</div>
+                          <div className='text-[#c3cec6] text-sm'>
                             暂无即将上映的内容
                           </div>
-                          <div className='text-purple-200 text-xs mt-1'>
+                          <div className='text-[#a0aaa4] text-xs mt-1'>
                             数据获取可能失败，请尝试刷新
                           </div>
                         </div>
@@ -427,8 +275,8 @@ const PersonalStatsPanel = ({
                   有新集数
                 </h2>
                 <div className='flex items-center gap-1'>
-                  <div className='w-2 h-2 bg-red-500 rounded-full animate-pulse'></div>
-                  <span className='text-sm text-red-500 font-medium'>
+                  <div className='w-2 h-2 bg-[#90ef38] rounded-full'></div>
+                  <span className='text-sm text-[#90ef38] font-medium'>
                     {
                       watchingUpdates.updatedSeries.filter(
                         (series) => series.hasNewEpisode,
@@ -466,10 +314,10 @@ const PersonalStatsPanel = ({
                             remarks={series.remarks}
                           />
                           {/* 新集数提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-red-400 ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
+                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69] ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
                         </div>
                         {/* 新集数徽章 */}
-                        <div className='absolute -top-2 -right-2 bg-gradient-to-r from-red-500 to-pink-500 text-white text-xs px-2 py-1 rounded-full shadow-lg animate-bounce z-[502]'>
+                        <div className='absolute -top-2 -right-2 bg-[#a4ef69] text-[#152212] text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
                           +{series.newEpisodes}集
                         </div>
                       </div>
@@ -504,10 +352,10 @@ const PersonalStatsPanel = ({
                             remarks={series.remarks}
                           />
                           {/* 新集数提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-red-400 ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
+                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69] ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
                         </div>
                         {/* 新集数徽章 */}
-                        <div className='absolute -top-2 -right-2 bg-gradient-to-r from-red-500 to-pink-500 text-white text-xs px-2 py-1 rounded-full shadow-lg animate-bounce z-[502]'>
+                        <div className='absolute -top-2 -right-2 bg-[#a4ef69] text-[#152212] text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
                           +{series.newEpisodes}集
                         </div>
                       </div>
@@ -528,8 +376,8 @@ const PersonalStatsPanel = ({
                   继续观看
                 </h2>
                 <div className='flex items-center gap-1'>
-                  <div className='w-2 h-2 bg-blue-500 rounded-full animate-pulse'></div>
-                  <span className='text-sm text-blue-500 font-medium'>
+                  <div className='w-2 h-2 bg-[#00b84d] rounded-full animate-pulse'></div>
+                  <span className='text-sm text-[#57e07a] font-medium'>
                     {
                       watchingUpdates.updatedSeries.filter(
                         (series) =>
@@ -571,10 +419,10 @@ const PersonalStatsPanel = ({
                             remarks={series.remarks}
                           />
                           {/* 继续观看提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-blue-400 ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
+                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a] ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
                         </div>
                         {/* 继续观看标识 */}
-                        <div className='absolute -top-2 -right-2 bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
+                        <div className='absolute -top-2 -right-2 bg-[#24432c] text-white text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
                           继续观看
                         </div>
                       </div>
@@ -612,10 +460,10 @@ const PersonalStatsPanel = ({
                             remarks={series.remarks}
                           />
                           {/* 继续观看提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-blue-400 ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
+                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a] ring-opacity-50 animate-pulse pointer-events-none z-[501]'></div>
                         </div>
                         {/* 继续观看标识 */}
-                        <div className='absolute -top-2 -right-2 bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
+                        <div className='absolute -top-2 -right-2 bg-[#24432c] text-white text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
                           继续观看
                         </div>
                       </div>
@@ -639,7 +487,7 @@ const PersonalStatsPanel = ({
               {userStats.recentRecords.map((record: PlayRecord) => (
                 <div
                   key={record.title + record.save_time}
-                  className='flex items-center space-x-4 p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors'
+                  className='flex items-center space-x-4 p-4 bg-white dark:bg-[#191b1e] rounded-lg border border-gray-200 dark:border-[#303337] cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors'
                   onClick={() => handlePlayRecord(record)}
                 >
                   <div className='flex-shrink-0 w-16 h-20 bg-gray-200 dark:bg-gray-700 rounded overflow-hidden'>
@@ -697,7 +545,7 @@ const PersonalStatsPanel = ({
                       </div>
                       <div className='w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5'>
                         <div
-                          className='bg-blue-500 h-1.5 rounded-full transition-all duration-300'
+                          className='bg-[#00b84d] h-1.5 rounded-full transition-all duration-300'
                           style={{
                             width: `${getProgressPercentage(
                               record.play_time,

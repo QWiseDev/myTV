@@ -125,11 +125,11 @@ export const formatLoginDisplay = (loginCount: number) => {
 };
 
 export const formatTime = (seconds: number): string => {
-  if (seconds === 0) return '00:00';
+  seconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
 
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  const remainingSeconds = Math.round(seconds % 60);
+  const remainingSeconds = seconds % 60;
 
   if (hours === 0) {
     return `${minutes.toString().padStart(2, '0')}:${remainingSeconds
@@ -149,6 +149,7 @@ export const formatDateTime = (timestamp: number): string => {
   if (Number.isNaN(date.getTime())) return '时间格式错误';
 
   return date.toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -162,6 +163,7 @@ export const formatDateTime = (timestamp: number): string => {
 export const formatDate = (dateStr: string): string => {
   const date = new Date(dateStr);
   return date.toLocaleDateString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     month: '2-digit',
     day: '2-digit',
   });
