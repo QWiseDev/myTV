@@ -20,9 +20,10 @@ const PageLayout = ({ children, initialLoggedIn }: PageLayoutProps) => {
   const params = useSearchParams();
   const isLoggedIn = useIsLoggedIn(initialLoggedIn) && initialLoggedIn;
   const menuItems = useNavMenuItems(isLoggedIn);
-  const hideMobileHeader = pathname === '/shortvideo';
-  const theater =
-    hideMobileHeader || pathname === '/live' || pathname === '/play';
+  const isShortVideo = pathname === '/shortvideo';
+  const theater = pathname === '/live' || pathname === '/play';
+  const isPlayerPage = isShortVideo || theater;
+  const showSideNav = isLoggedIn && !theater;
   let activePath = pathname;
   if (pathname === '/douban') {
     activePath += `?type=${params.get('type') || 'movie'}`;
@@ -35,16 +36,10 @@ const PageLayout = ({ children, initialLoggedIn }: PageLayoutProps) => {
 
   return (
     <div className='w-full min-h-screen'>
-      {/*
-        爱奇艺式布局：左侧导航栏仅用于首页/浏览页（md+ 展示）；
-        剧场模式（播放页/直播页）沿用爱奇艺播放页式顶部导航，内容全宽
-      */}
-      {isLoggedIn && !theater && (
-        <SideNav activePath={activePath} menuItems={menuItems} />
-      )}
+      {showSideNav && <SideNav activePath={activePath} menuItems={menuItems} />}
 
-      {/* 顶栏：hideMobileHeader 时移动端隐藏（底部导航承担导航），md 及以上正常展示 */}
-      <div className={hideMobileHeader ? 'hidden md:block' : ''}>
+      {/* 短视频在移动端使用底部导航，桌面端和其他频道共用侧栏与顶栏。 */}
+      <div className={isShortVideo ? 'hidden md:block' : ''}>
         <Header
           activePath={activePath}
           theater={theater}
@@ -55,21 +50,23 @@ const PageLayout = ({ children, initialLoggedIn }: PageLayoutProps) => {
 
       <main
         className={`flex-1 transition-all duration-300 ${
-          hideMobileHeader
+          isShortVideo
             ? 'pt-[env(safe-area-inset-top)] md:pt-[calc(4rem+env(safe-area-inset-top))]'
             : 'pt-[calc(4rem+env(safe-area-inset-top))]'
-        } ${theater || !isLoggedIn ? '' : SIDEBAR_PADDING_CLASS} ${
+        } ${showSideNav ? SIDEBAR_PADDING_CLASS : ''} ${
           !isLoggedIn
             ? 'mb-0 pb-0'
-            : theater
+            : isPlayerPage
               ? 'mb-0 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0'
               : 'mb-14 pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:mb-0'
-        } ${theater ? 'md:h-screen md:overflow-hidden' : ''}`}
+        } ${isPlayerPage ? 'md:h-screen md:overflow-hidden' : ''}`}
       >
         <div
-          className={`transition-all duration-300 ${
-            theater ? 'py-0 md:h-full' : 'pt-1 pb-4 lg:pt-1.5 lg:pb-6'
-          } ${theater ? 'w-full px-0' : 'w-full px-2 lg:px-3'}`}
+          className={`w-full transition-all duration-300 ${
+            isPlayerPage
+              ? 'p-0 md:h-full'
+              : 'px-2 pb-4 pt-1 lg:px-3 lg:pb-6 lg:pt-1.5'
+          }`}
         >
           {children}
         </div>

@@ -131,8 +131,8 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     expect(screen.getByRole('button', { name: '登录' })).toBeInTheDocument();
   });
 
-  it('keeps mobile bottom nav padding in theater mode for logged-in users and clears it at md+', () => {
-    mockPathname = '/play';
+  it.each(['/play', '/live', '/shortvideo'])('fits the %s viewport', (path) => {
+    mockPathname = path;
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({
         username: 'qiuwei',
@@ -155,6 +155,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     );
     expect(main?.className).toContain('md:pb-0');
     expect(main?.className).toContain('md:h-screen');
+    expect(main?.firstElementChild).toHaveClass('md:h-full');
     expect(main?.style.paddingBottom).toBe('');
   });
   it('keeps the same navigation nodes while content and active channel change', () => {
@@ -170,6 +171,7 @@ describe('PageLayout guest mode & auth cookie sync', () => {
       ['/source-browser', 'source=test&type_id=3', '/source-browser'],
       ['/source-browser', 'group=adult', '/source-browser?group=adult'],
       ['/douban', 'type=tv', '/douban?type=tv'],
+      ['/shortvideo', '', '/shortvideo'],
       ['/douban', 'type=short-drama', '/douban?type=short-drama'],
       ['/douban', 'type=tv', '/douban?type=tv'],
     ]) {
