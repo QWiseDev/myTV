@@ -341,7 +341,12 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
       jest.useRealTimers();
     });
 
-    async function startDownload() {
+    async function startDownload(
+      fetchImpl: typeof fetch = jest
+        .fn()
+        .mockRejectedValue(new Error('对冲失败')),
+      loadPolicy = { maxLoadTimeMs: 60_000, maxTimeToFirstByteMs: 60_000 },
+    ) {
       const request = new Promise<XMLHttpRequest>((resolve) => {
         jest
           .spyOn(XMLHttpRequest.prototype, 'send')
@@ -349,7 +354,6 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
             resolve(this);
           });
       });
-      const fetchImpl = jest.fn().mockRejectedValue(new Error('对冲失败'));
       const notifyUrgentProgress = jest.fn();
       const Loader = createAdFilterHlsLoader(Hls, {
         blockAdEnabledRef,
@@ -362,6 +366,7 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
       const onTimeout = jest.fn();
       const onSuccess = jest.fn();
       const onAbort = jest.fn();
+      const onError = jest.fn();
       loader.load(
         {
           type: 'media-fragment',
@@ -369,8 +374,8 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
           responseType: 'arraybuffer',
           frag: { sn: 3 },
         },
-        { timeout: 60_000, loadPolicy: { maxLoadTimeMs: 60_000 } },
-        { onSuccess, onTimeout, onAbort },
+        { timeout: loadPolicy.maxLoadTimeMs, loadPolicy },
+        { onSuccess, onTimeout, onAbort, onError },
       );
       const xhr = await request;
       const progress = (loaded: number) =>
@@ -384,8 +389,231 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
         onSuccess,
         onTimeout,
         onAbort,
+        onError,
       };
     }
+
+    function createHedgeStream() {
+      let stream!: ReadableStreamDefaultController<Uint8Array>;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          stream = controller;
+        },
+      });
+      const fetchImpl = jest.fn(
+        async (_input: RequestInfo | URL, init?: RequestInit) => {
+          init?.signal?.addEventListener('abort', () =>
+            stream.error(new Error('已取消')),
+          );
+          return new Response(body);
+        },
+      );
+      return { stream, fetchImpl };
+    }
+
+    function finishXhr(xhr: XMLHttpRequest, status: number, bytes = 0) {
+      Object.defineProperties(xhr, {
+        readyState: { value: XMLHttpRequest.DONE },
+        status: { value: status },
+        response: { value: new ArrayBuffer(bytes) },
+      });
+      xhr.dispatchEvent(new Event('readystatechange'));
+    }
+
+    function startClaimDownload() {
+      const { stream, fetchImpl } = createHedgeStream();
+      const send = jest
+        .spyOn(XMLHttpRequest.prototype, 'send')
+        .mockImplementation(() => undefined);
+      let failClaim!: () => void;
+      const claim: PrefetchClaim = {
+        promise: new Promise((_, reject) => {
+          failClaim = () => reject(new Error('预取超时'));
+        }),
+        cancel: jest.fn(),
+      };
+      const Loader = createAdFilterHlsLoader(Hls, {
+        blockAdEnabledRef,
+        customAdFilterCodeRef,
+        source: 'test_source',
+        fetchImpl,
+        fragmentPrefetcher: { claim: () => claim },
+      });
+      const loader = new Loader({});
+      const onSuccess = jest.fn();
+      const onTimeout = jest.fn();
+      loader.load(
+        {
+          type: 'media-fragment',
+          url: 'https://cdn.example.com/claim.ts',
+          responseType: 'arraybuffer',
+        },
+        { timeout: 10_000, loadPolicy: { maxLoadTimeMs: 10_000 } },
+        { onSuccess, onTimeout },
+      );
+      return { stream, send, failClaim, loader, onSuccess, onTimeout };
+    }
+
+    it('领取的在途预取超时后仍可交付正在接收的备用下载', async () => {
+      const { stream, send, failClaim, loader, onSuccess, onTimeout } =
+        startClaimDownload();
+      await jest.advanceTimersByTimeAsync(4_500);
+      stream.enqueue(Uint8Array.of(1));
+      await jest.advanceTimersByTimeAsync(1_500);
+      failClaim();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(send).not.toHaveBeenCalled();
+      stream.enqueue(Uint8Array.of(2));
+      stream.close();
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(
+        Array.from(new Uint8Array(onSuccess.mock.calls[0][0].data)),
+      ).toEqual([1, 2]);
+      expect(onTimeout).not.toHaveBeenCalled();
+      loader.destroy();
+    });
+
+    it.each(['先预取失败', '先备用失败'])(
+      '%s且两路均失败时，前台回退沿用领取时的总时限',
+      async (order) => {
+        const { stream, send, failClaim, loader, onTimeout, onSuccess } =
+          startClaimDownload();
+        const failHedge = () => stream.error(new Error('备用下载失败'));
+        const [firstFailure, lastFailure] =
+          order === '先预取失败'
+            ? [failClaim, failHedge]
+            : [failHedge, failClaim];
+        await jest.advanceTimersByTimeAsync(4_500);
+        stream.enqueue(Uint8Array.of(1));
+        await jest.advanceTimersByTimeAsync(1_500);
+        firstFailure();
+        await jest.advanceTimersByTimeAsync(1_000);
+        expect(send).not.toHaveBeenCalled();
+        lastFailure();
+        await jest.advanceTimersByTimeAsync(2_999);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(onTimeout).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(onTimeout).toHaveBeenCalledTimes(1);
+        expect(onSuccess).not.toHaveBeenCalled();
+        loader.destroy();
+      },
+    );
+
+    it.each(['停滞', '首字节超时', 'HTTP 错误'])(
+      '主请求%s时仍能交付跨过第 8 秒的备用分片',
+      async (failure) => {
+        const { stream, fetchImpl } = createHedgeStream();
+        const {
+          loader,
+          xhr,
+          onSuccess,
+          onTimeout,
+          onError,
+          notifyUrgentProgress,
+        } = await startDownload(fetchImpl, {
+          maxLoadTimeMs: 60_000,
+          maxTimeToFirstByteMs: failure === '首字节超时' ? 6_000 : 60_000,
+        });
+        await jest.advanceTimersByTimeAsync(4_500);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(notifyUrgentProgress).not.toHaveBeenCalled();
+        if (failure === 'HTTP 错误') {
+          finishXhr(xhr, 503);
+        }
+        stream.enqueue(Uint8Array.of(1));
+        await jest.advanceTimersByTimeAsync(4_000);
+        expect(onTimeout).not.toHaveBeenCalled();
+        expect(onError).not.toHaveBeenCalled();
+        expect(notifyUrgentProgress.mock.calls).toEqual([[3]]);
+        stream.enqueue(Uint8Array.of(2));
+        stream.close();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(onSuccess).toHaveBeenCalledTimes(1);
+        expect(
+          Array.from(new Uint8Array(onSuccess.mock.calls[0][0].data)),
+        ).toEqual([1, 2]);
+        loader.destroy();
+      },
+    );
+
+    it('备用失败后，主请求的字节仍能延长等待并完成分片', async () => {
+      const { stream, fetchImpl } = createHedgeStream();
+      const { loader, xhr, progress, onSuccess, onTimeout, onError } =
+        await startDownload(fetchImpl);
+      await jest.advanceTimersByTimeAsync(4_500);
+      stream.error(new Error('备用下载失败'));
+      progress(3);
+      await jest.advanceTimersByTimeAsync(4_000);
+      finishXhr(xhr, 200, 4);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+      expect(onTimeout).not.toHaveBeenCalled();
+      loader.destroy();
+    });
+
+    it.each([
+      ['两路都停滞后', 60_000, 8_000],
+      ['达到总时限时', 8_500, 2_500],
+    ] as const)(
+      '%s只上报一次超时并取消备用下载',
+      async (_, maxLoadTimeMs, waitMs) => {
+        const { stream, fetchImpl } = createHedgeStream();
+        const { loader, onSuccess, onTimeout } = await startDownload(
+          fetchImpl,
+          {
+            maxLoadTimeMs,
+            maxTimeToFirstByteMs: 5_000,
+          },
+        );
+        await jest.advanceTimersByTimeAsync(4_500);
+        stream.enqueue(Uint8Array.of(1));
+        await jest.advanceTimersByTimeAsync(1_500);
+        stream.enqueue(Uint8Array.of(2));
+        await jest.advanceTimersByTimeAsync(waitMs - 1);
+        expect(onTimeout).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(onTimeout).toHaveBeenCalledTimes(1);
+        expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true);
+        expect(onSuccess).not.toHaveBeenCalled();
+        loader.destroy();
+      },
+    );
+
+    it('备用请求也失败时交还原请求错误', async () => {
+      const { stream, fetchImpl } = createHedgeStream();
+      const { loader, xhr, onError, onTimeout } =
+        await startDownload(fetchImpl);
+      await jest.advanceTimersByTimeAsync(4_500);
+      finishXhr(xhr, 503);
+      expect(onError).not.toHaveBeenCalled();
+      stream.error(new Error('备用下载失败'));
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0].code).toBe(503);
+      expect(onTimeout).not.toHaveBeenCalled();
+      loader.destroy();
+    });
+
+    it.each(['abort', 'destroy'] as const)(
+      '%s 时释放备用下载且忽略迟到的进度',
+      async (operation) => {
+        const { stream, fetchImpl } = createHedgeStream();
+        const { loader, progress, onAbort, onSuccess, onTimeout } =
+          await startDownload(fetchImpl);
+        await jest.advanceTimersByTimeAsync(4_500);
+        stream.enqueue(Uint8Array.of(1));
+        await jest.advanceTimersByTimeAsync(0);
+        loader[operation]();
+        expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true);
+        progress(100);
+        await jest.advanceTimersByTimeAsync(60_000);
+        expect(onAbort).toHaveBeenCalledTimes(operation === 'abort' ? 1 : 0);
+        expect(onTimeout).not.toHaveBeenCalled();
+        expect(onSuccess).not.toHaveBeenCalled();
+      },
+    );
 
     it('持续接收数据超过 8 秒时，使用原请求完成分片', async () => {
       const {
@@ -404,12 +632,7 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(onTimeout).not.toHaveBeenCalled();
       expect(notifyUrgentProgress.mock.calls).toEqual([[3]]);
-      Object.defineProperties(xhr, {
-        readyState: { value: XMLHttpRequest.DONE },
-        status: { value: 200 },
-        response: { value: new ArrayBuffer(10) },
-      });
-      xhr.dispatchEvent(new Event('readystatechange'));
+      finishXhr(xhr, 200, 10);
       expect(onSuccess).toHaveBeenCalledTimes(1);
       loader.destroy();
     });

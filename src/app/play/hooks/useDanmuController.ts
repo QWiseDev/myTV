@@ -63,7 +63,10 @@ export function useDanmuController({
 }: UseDanmuControllerParams) {
   const loadManagerRef = useRef(createDanmakuLoadManager());
 
+  const loadGenerationRef = useRef(0);
+
   const resetDanmuLoadState = useCallback(() => {
+    loadGenerationRef.current += 1;
     loadManagerRef.current.reset();
     danmuLoadingRef.current = false;
     lastDanmuLoadKeyRef.current = '';
@@ -73,125 +76,125 @@ export function useDanmuController({
   useEffect(() => {
     const manager = loadManagerRef.current;
     return () => {
+      loadGenerationRef.current += 1;
       manager.reset();
     };
   }, []);
 
-  const loadExternalDanmu = useCallback(async (): Promise<
-    DanmakuItemLike[]
-  > => {
-    const canUseSharedCache = canUseSharedCacheRef?.current !== false;
-    const episodeOffset = danmuEpisodeOffsetRef?.current ?? 0;
-    // 手动选择解析：本地选择优先；本地没有时采用其他用户的选择作为默认。
-    const mediaKey = danmakuMediaKey(
-      videoTitleRef.current,
-      videoYearRef.current,
-      videoDoubanIdRef.current,
-    );
-    const selectionEpisode = currentEpisodeIndexRef.current + episodeOffset;
-    const localSelection = readDanmakuSelection(mediaKey, selectionEpisode);
-    const manualSelection =
-      localSelection || !canUseSharedCache
-        ? null
-        : await fetchSharedDanmakuSelection(mediaKey, selectionEpisode);
-    const manualEpisodeId =
-      localSelection?.episodeId ?? manualSelection?.episodeId;
-
-    if (!localSelection && canUseSharedCache) {
-      // 共享选择的请求期间媒体可能已切换（换集/换源），此时丢弃结果，
-      // 由切换流程自身的重新加载接管，避免给新集数挂上旧集的选择。
-      const mediaNow = danmakuMediaKey(
-        videoTitleRef.current,
-        videoYearRef.current,
-        videoDoubanIdRef.current,
-      );
-      const episodeNow =
-        currentEpisodeIndexRef.current + (danmuEpisodeOffsetRef?.current ?? 0);
-      if (mediaNow !== mediaKey || episodeNow !== selectionEpisode) {
-        const error = new Error('弹幕请求媒体已变化');
-        error.name = 'AbortError';
-        throw error;
-      }
-    }
-
-    const getCurrentRequestInput = () => ({
-      manualEpisodeId,
-      enabled: externalDanmuEnabledRef.current,
-      videoTitle: videoTitleRef.current,
-      videoYear: videoYearRef.current,
-      videoDoubanId: videoDoubanIdRef.current,
-      videoUrl: videoUrlRef.current,
-      episodeIndex: currentEpisodeIndexRef.current,
-      episodeOffset: danmuEpisodeOffsetRef?.current ?? 0,
-      episodeTitle: episodeTitleRef.current,
-      variantEpisode: variantEpisodeRef.current,
-      source: currentSourceRef.current,
-      allowRemoteCache: canUseSharedCache,
-    });
-    const requestInput = getCurrentRequestInput();
-    const requestIdentity = createDanmakuRequest(requestInput);
-
-    danmuLoadingRef.current = true;
-
-    // 弹幕加载埋点：耗时 / 条数 / 失败（缓存命中与真实请求一并统计）
-    const danmuLoadStartedAt = Date.now();
-
-    const loadPromise = loadManagerRef.current.load(requestInput);
-    const requestKey = loadManagerRef.current.activeKey;
-    lastDanmuLoadKeyRef.current = requestKey;
-
-    try {
-      const danmaku = await loadPromise;
-      const currentIdentity = createDanmakuRequest(getCurrentRequestInput());
-
-      if (
-        currentIdentity?.key !== requestIdentity?.key ||
-        currentIdentity?.source !== requestIdentity?.source
-      ) {
-        const error = new Error('弹幕请求媒体已变化');
-        error.name = 'AbortError';
-        throw error;
-      }
-
-      analytics.trackFeatureUsage('danmu_loaded', true, {
-        count: danmaku.length,
-        duration_ms: Date.now() - danmuLoadStartedAt,
-        manual_selected: Boolean(manualEpisodeId),
+  const loadExternalDanmu = useCallback(
+    async function loadCurrentDanmu(): Promise<DanmakuItemLike[]> {
+      if (!externalDanmuEnabledRef.current) return [];
+      const generation = ++loadGenerationRef.current;
+      const getInput = () => ({
+        enabled: externalDanmuEnabledRef.current,
+        videoTitle: videoTitleRef.current,
+        videoYear: videoYearRef.current,
+        videoDoubanId: videoDoubanIdRef.current,
+        videoUrl: videoUrlRef.current,
+        episodeIndex: currentEpisodeIndexRef.current,
+        episodeOffset: danmuEpisodeOffsetRef?.current ?? 0,
+        episodeTitle: episodeTitleRef.current,
+        variantEpisode: variantEpisodeRef.current,
+        source: currentSourceRef.current,
+        allowRemoteCache: canUseSharedCacheRef?.current !== false,
       });
-
-      return danmaku;
-    } catch (error) {
-      if (isDanmakuAbortError(error)) {
-        throw error;
-      }
-      analytics.trackError(
-        'danmu_load_failed',
-        error instanceof Error ? error.message : '弹幕加载失败',
-        { duration_ms: Date.now() - danmuLoadStartedAt },
+      const input = getInput();
+      const mediaKey = danmakuMediaKey(
+        input.videoTitle,
+        input.videoYear,
+        input.videoDoubanId,
       );
-      console.error('加载外部弹幕失败:', error);
-      throw error;
-    } finally {
-      const activeKey = loadManagerRef.current.activeKey;
-      if (!activeKey || activeKey === requestKey) {
-        danmuLoadingRef.current = false;
+      const selectionEpisode = input.episodeIndex + input.episodeOffset;
+      const localId = readDanmakuSelection(
+        mediaKey,
+        selectionEpisode,
+      )?.episodeId;
+      const shared =
+        !localId && input.allowRemoteCache
+          ? await fetchSharedDanmakuSelection(mediaKey, selectionEpisode)
+          : null;
+      const manualEpisodeId = localId ?? shared?.episodeId;
+      const requestInput = { ...input, manualEpisodeId };
+      const requestKeyAtStart = createDanmakuRequest(requestInput)?.key;
+      const metadataChanged = () => {
+        const current = getInput();
+        if (
+          generation !== loadGenerationRef.current ||
+          !current.enabled ||
+          current.source !== input.source ||
+          current.videoUrl !== input.videoUrl ||
+          current.episodeIndex !== input.episodeIndex ||
+          current.episodeOffset !== input.episodeOffset ||
+          current.videoTitle !== input.videoTitle ||
+          (input.videoDoubanId &&
+            current.videoDoubanId !== input.videoDoubanId) ||
+          readDanmakuSelection(mediaKey, selectionEpisode)?.episodeId !==
+            localId
+        ) {
+          throw new DOMException('弹幕请求已取消', 'AbortError');
+        }
+        // 同一播放地址在详情补全后可能获得豆瓣 ID 或集名，用新匹配条件重新加载。
+        return (
+          createDanmakuRequest({ ...current, manualEpisodeId })?.key !==
+          requestKeyAtStart
+        );
+      };
+      if (metadataChanged()) return loadCurrentDanmu();
+
+      danmuLoadingRef.current = true;
+
+      // 弹幕加载埋点：耗时 / 条数 / 失败（缓存命中与真实请求一并统计）
+      const danmuLoadStartedAt = Date.now();
+
+      const loadPromise = loadManagerRef.current.load(requestInput);
+      const requestKey = loadManagerRef.current.activeKey;
+      lastDanmuLoadKeyRef.current = requestKey;
+
+      try {
+        const danmaku = await loadPromise;
+        if (metadataChanged()) return loadCurrentDanmu();
+
+        analytics.trackFeatureUsage('danmu_loaded', true, {
+          count: danmaku.length,
+          duration_ms: Date.now() - danmuLoadStartedAt,
+          manual_selected: Boolean(manualEpisodeId),
+        });
+
+        return danmaku;
+      } catch (error) {
+        if (isDanmakuAbortError(error)) {
+          throw error;
+        }
+        analytics.trackError(
+          'danmu_load_failed',
+          error instanceof Error ? error.message : '弹幕加载失败',
+          { duration_ms: Date.now() - danmuLoadStartedAt },
+        );
+        console.error('加载外部弹幕失败:', error);
+        throw error;
+      } finally {
+        const activeKey = loadManagerRef.current.activeKey;
+        if (!activeKey || activeKey === requestKey) {
+          danmuLoadingRef.current = false;
+        }
       }
-    }
-  }, [
-    currentSourceRef,
-    currentEpisodeIndexRef,
-    danmuEpisodeOffsetRef,
-    canUseSharedCacheRef,
-    episodeTitleRef,
-    variantEpisodeRef,
-    danmuLoadingRef,
-    externalDanmuEnabledRef,
-    videoDoubanIdRef,
-    videoTitleRef,
-    videoYearRef,
-    videoUrlRef,
-    lastDanmuLoadKeyRef,
-  ]);
+    },
+    [
+      currentSourceRef,
+      currentEpisodeIndexRef,
+      danmuEpisodeOffsetRef,
+      canUseSharedCacheRef,
+      episodeTitleRef,
+      variantEpisodeRef,
+      danmuLoadingRef,
+      externalDanmuEnabledRef,
+      videoDoubanIdRef,
+      videoTitleRef,
+      videoYearRef,
+      videoUrlRef,
+      lastDanmuLoadKeyRef,
+    ],
+  );
 
   const handleDanmuOperationOptimized = useCallback(
     (nextState: boolean) => {
@@ -199,6 +202,8 @@ export function useDanmuController({
         clearTimeout(danmuOperationTimeoutRef.current);
       }
 
+      const wasEnabled = externalDanmuEnabledRef.current;
+      loadGenerationRef.current += 1;
       externalDanmuEnabledRef.current = nextState;
       setExternalDanmuEnabled(nextState);
       try {
@@ -236,7 +241,7 @@ export function useDanmuController({
           }
 
           renderDanmakuList(art, danmaku, {
-            preserveHidden: false,
+            preserveHidden: wasEnabled,
             showNotice: true,
           });
         } catch (error) {

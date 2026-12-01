@@ -69,6 +69,10 @@ describe('artplayerConfig settings', () => {
   test('external danmu setting toggles through callback without rebuilding player', () => {
     localStorage.setItem('enable_external_danmu', 'true');
     const options = createOptions();
+    options.onDanmuToggle = jest.fn((next) => {
+      expect(options.externalDanmuEnabledRef.current).toBe(!next);
+      options.externalDanmuEnabledRef.current = next;
+    });
     const player = options.artPlayerRef.current as unknown as TestPlayer;
     const setting = getSettingsConfig(options)[1];
 

@@ -16,6 +16,8 @@ jest.mock('@/lib/config', () => ({
   getConfig: mockGetConfig,
 }));
 
+jest.mock('@/lib/db', () => ({ db: {} }));
+
 jest.mock('@/lib/douban-anti-crawler', () => ({
   fetchDoubanWithVerification: mockFetchDoubanWithVerification,
 }));
@@ -85,6 +87,166 @@ const XML_BODY =
   '<d p="5,1,16777215,16777215">你好世界</d><d p="8,1,16777215,16777215">晚安玛卡巴卡</d>';
 
 describe('GET /api/danmu-external', () => {
+  it.each(['第三集', '03', 'S01E03'])(
+    '片源缺集时用集名 %s 匹配实际集号',
+    async (episodeTitle) => {
+      fetchMock.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('/search/episodes'))
+          return jsonResponse({
+            success: true,
+            animes: [
+              {
+                animeTitle: '测试剧',
+                episodes: [
+                  { episodeId: 2, episodeTitle: '第2集' },
+                  { episodeId: 3, episodeTitle: '03' },
+                ],
+              },
+            ],
+          });
+        if (url.includes('/comment/'))
+          return jsonResponse({ comments: [{ m: '测试弹幕', t: 1 }] });
+        return jsonResponse({}, false);
+      });
+      const params = new URLSearchParams({
+        title: '测试剧',
+        episode: '2',
+        episode_title: episodeTitle,
+      });
+      const response = await GET(
+        new NextRequest(`http://localhost/api/danmu-external?${params}`),
+      );
+      expect((await response.json()).platforms[0]?.episodeId).toBe('3');
+    },
+  );
+
+  it('采集兜底也使用集名的明确集号', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('wd='))
+        return jsonResponse({ list: [{ vod_name: '测试剧', vod_id: 1 }] });
+      if (url.includes('ac=detail'))
+        return jsonResponse({
+          list: [
+            {
+              vod_play_url: '第2集$https://v.qq.com/2#第3集$https://v.qq.com/3',
+            },
+          ],
+        });
+      if (url.includes('/comment?url='))
+        return jsonResponse({ comments: [{ m: '结果', t: 1 }] });
+      return jsonResponse({}, false);
+    });
+    const params = new URLSearchParams({
+      title: '测试剧',
+      episode: '2',
+      episode_title: '第3集',
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    expect((await response.json()).platforms[0]?.url).toBe(
+      'https://v.qq.com/3',
+    );
+  });
+
+  it.each([
+    ['第20261029期下', '第20261022期下'],
+    ['第20261029期下', '10月22日 第4期下'],
+    ['第20261029期下', '第20261029期上'],
+    ['第20261029期加更', '第20261029期沉浸版'],
+    ['第20261029期加更', '第20261029期正片'],
+    ['第20261029期', '第20261029期加更'],
+  ])('匹配 %s 时放弃明示冲突的 %s，继续采集兜底', async (target, candidate) => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/search/episodes'))
+        return jsonResponse({
+          success: true,
+          animes: [
+            {
+              animeTitle: '测试综艺',
+              episodes: [{ episodeId: 11, episodeTitle: candidate }],
+            },
+          ],
+        });
+      if (url.includes('wd='))
+        return jsonResponse({ list: [{ vod_name: '测试综艺', vod_id: 1 }] });
+      if (url.includes('ac=detail'))
+        return jsonResponse({
+          list: [{ vod_play_url: '第4期$https://v.qq.com/4' }],
+        });
+      if (url.includes('/comment'))
+        return jsonResponse({ comments: [{ m: '结果', t: 1 }] });
+      return jsonResponse({}, false);
+    });
+    const params = new URLSearchParams({
+      title: '测试综艺',
+      episode: '4',
+      episode_title: target,
+      year: '2026',
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    expect((await response.json()).platforms[0]?.url).toBe(
+      'https://v.qq.com/4',
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/comment/11')),
+    ).toBe(false);
+  });
+
+  it('上游省略日期、上下和版式时仍能按期号兜底', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/search/episodes'))
+        return jsonResponse({
+          success: true,
+          animes: [
+            {
+              animeTitle: '测试综艺',
+              episodes: [{ episodeId: 11, episodeTitle: '第2期' }],
+            },
+          ],
+        });
+      if (url.includes('/comment/11'))
+        return jsonResponse({ comments: [{ m: '第2期弹幕', t: 1 }] });
+      return jsonResponse({}, false);
+    });
+    const params = new URLSearchParams({
+      title: '测试综艺',
+      episode: '4',
+      episode_title: '第20261029期沉浸版下',
+      variant_episode: '2',
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    expect((await response.json()).platforms[0]?.episodeId).toBe('11');
+  });
+
+  it('自动弹幕超过解析和展示上限时仍覆盖完整片长', async () => {
+    const comments = Array.from({ length: 52_000 }, (_, i) => ({
+      t: 51999 - i,
+      m: '弹幕',
+    }));
+    fetchMock.mockResolvedValue(jsonResponse({ comments }));
+    const params = new URLSearchParams({
+      title: '测试剧',
+      video_url: 'https://v.qq.com/x/cover/a/b.html',
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    const { danmu } = await response.json();
+    expect(danmu).toHaveLength(20_000);
+    expect(danmu[0].time).toBe(0);
+    expect(danmu[10_000].time).toBeCloseTo(26_000, -1);
+    expect(danmu[19_999].time).toBe(51_999);
+  });
+
   it('video_url 命中平台时优先返回 KLM 弹幕', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);

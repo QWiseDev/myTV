@@ -62,6 +62,19 @@ export function useEpisodeDanmuSync({
   // 若实际播放源与当前集地址未变化，则不清空弹幕或误判为切集。
   const lastSyncedMediaKeyRef = useRef<string | null>(null);
 
+  // detail 的简介等字段可以在播放中更新；只有卸载或媒体本身变化才取消当前集的同步。
+  useEffect(
+    () => () => {
+      syncGenerationRef.current += 1;
+      lastSyncedMediaKeyRef.current = null;
+      if (episodeSwitchTimeoutRef.current) {
+        clearTimeout(episodeSwitchTimeoutRef.current);
+        episodeSwitchTimeoutRef.current = null;
+      }
+    },
+    [episodeSwitchTimeoutRef],
+  );
+
   useEffect(() => {
     const episodeUrl = detail?.episodes?.[currentEpisodeIndex] || '';
     const mediaKey = detail
@@ -135,7 +148,7 @@ export function useEpisodeDanmuSync({
           }
 
           renderDanmakuList(art, danmaku, {
-            preserveHidden: Boolean(danmuPluginStateRef.current?.isHide),
+            preserveHidden: true,
             showNotice: true,
           });
         } catch (error) {
@@ -157,15 +170,6 @@ export function useEpisodeDanmuSync({
       }, 800);
       episodeSwitchTimeoutRef.current = timeoutId;
     }
-    return () => {
-      if (syncGenerationRef.current === generation) {
-        syncGenerationRef.current += 1;
-      }
-      if (episodeSwitchTimeoutRef.current) {
-        clearTimeout(episodeSwitchTimeoutRef.current);
-        episodeSwitchTimeoutRef.current = null;
-      }
-    };
   }, [
     artPlayerRef,
     currentEpisodeIndex,

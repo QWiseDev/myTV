@@ -16,7 +16,7 @@ function createParams(
   enabled = true,
 ) {
   const plugin = {
-    reset: jest.fn(),
+    config: jest.fn(),
     load: jest.fn(),
     show: jest.fn(),
   };
@@ -96,13 +96,17 @@ describe('useEpisodeDanmuSync', () => {
       oldRequest.resolve([{ text: 'old episode' }]);
       await oldRequest.promise;
     });
-    expect(plugin.load).not.toHaveBeenCalledWith([{ text: 'old episode' }]);
+    expect(plugin.config).not.toHaveBeenCalledWith({
+      danmuku: [{ text: 'old episode' }],
+    });
 
     await act(async () => {
       currentRequest.resolve([{ text: 'current episode' }]);
       await currentRequest.promise;
     });
-    expect(plugin.load).toHaveBeenCalledWith([{ text: 'current episode' }]);
+    expect(plugin.config).toHaveBeenCalledWith({
+      danmuku: [{ text: 'current episode' }],
+    });
   });
 
   test('does not schedule a danmaku reload when it is disabled', () => {
@@ -118,7 +122,7 @@ describe('useEpisodeDanmuSync', () => {
     });
 
     expect(loadExternalDanmu).not.toHaveBeenCalled();
-    expect(plugin.reset).not.toHaveBeenCalled();
+    expect(plugin.config).not.toHaveBeenCalled();
     expect(plugin.load).not.toHaveBeenCalled();
     expect(plugin.show).not.toHaveBeenCalled();
   });
@@ -134,7 +138,7 @@ describe('useEpisodeDanmuSync', () => {
     });
     expect(loadExternalDanmu).toHaveBeenCalledTimes(1);
 
-    plugin.reset.mockClear();
+    plugin.config.mockClear();
     plugin.load.mockClear();
     plugin.show.mockClear();
     params.externalDanmuEnabledRef.current = false;
@@ -144,10 +148,31 @@ describe('useEpisodeDanmuSync', () => {
       await pendingDanmaku.promise;
     });
 
-    expect(plugin.reset).not.toHaveBeenCalled();
+    expect(plugin.config).not.toHaveBeenCalled();
     expect(plugin.load).not.toHaveBeenCalled();
     expect(plugin.show).not.toHaveBeenCalled();
   });
+
+  test.each([100, 850])(
+    'keeps the pending episode render when metadata changes after %i ms',
+    async (delay) => {
+      const pending = createDeferred<DanmakuItemLike[]>();
+      const loadExternalDanmu = jest.fn(() => pending.promise);
+      const { params, plugin } = createParams(loadExternalDanmu);
+      const { rerender } = renderHook(
+        ({ detail }) => useEpisodeDanmuSync({ ...params, detail }),
+        { initialProps: { detail: params.detail! } },
+      );
+      act(() => jest.advanceTimersByTime(delay));
+      rerender({ detail: { ...params.detail!, desc: '后台补全简介' } });
+      act(() => jest.advanceTimersByTime(800));
+      await act(async () => pending.resolve([{ text: '本集' }]));
+      expect(loadExternalDanmu).toHaveBeenCalledTimes(1);
+      expect(plugin.config).toHaveBeenCalledWith({
+        danmuku: [{ text: '本集' }],
+      });
+    },
+  );
 
   test('skips danmaku reset and reload when detail metadata updates without changing playback media', () => {
     const loadExternalDanmu = jest.fn().mockResolvedValue([]);
@@ -166,7 +191,7 @@ describe('useEpisodeDanmuSync', () => {
       jest.advanceTimersByTime(800);
     });
     expect(loadExternalDanmu).toHaveBeenCalledTimes(1);
-    plugin.reset.mockClear();
+    plugin.config.mockClear();
     (params.updateVideoUrl as jest.Mock).mockClear();
 
     // 模拟后台补全 douban_id/desc 产生的新 detail 引用，当前集地址未变
@@ -185,7 +210,7 @@ describe('useEpisodeDanmuSync', () => {
       jest.advanceTimersByTime(800);
     });
 
-    expect(plugin.reset).not.toHaveBeenCalled();
+    expect(plugin.config).not.toHaveBeenCalled();
     expect(loadExternalDanmu).toHaveBeenCalledTimes(1);
     expect(params.updateVideoUrl).not.toHaveBeenCalled();
   });

@@ -38,12 +38,17 @@ it('显示阶段统一过滤自动和手动弹幕，不修改原始缓存', () =
     blockColor: false,
   });
   const load = jest.fn();
+  const config = jest.fn();
   const list = [
     { text: '广告', time: 1 },
     { text: '顶部', mode: 1, time: 2 },
     { text: '正常', time: 3 },
   ];
-  renderDanmakuList({ plugins: { artplayerPluginDanmuku: { load } } }, list);
-  expect(load).toHaveBeenCalledWith([{ text: '正常', time: 3 }]);
+  renderDanmakuList(
+    { plugins: { artplayerPluginDanmuku: { config, load } } },
+    list,
+  );
+  expect(config).toHaveBeenCalledWith({ danmuku: [{ text: '正常', time: 3 }] });
+  expect(load).toHaveBeenCalledWith();
   expect(list).toHaveLength(3);
 });

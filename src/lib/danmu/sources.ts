@@ -4,6 +4,7 @@ import he from 'he';
 
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 
+import { MAX_DANMU_INPUT_ITEMS, sampleDanmuItems } from './sampling';
 import type { DanmuItem } from './types';
 
 interface DanmuApiResponse {
@@ -153,28 +154,7 @@ async function fetchDanmuFromXMLAPI(videoUrl: string): Promise<DanmuItem[]> {
           !item.text.includes('官方弹幕库') && !item.text.includes('哔哩哔哩'),
       );
 
-      const maxAllowedDanmu = 20000;
-      let finalDanmu = filteredDanmu;
-
-      if (filteredDanmu.length > maxAllowedDanmu) {
-        console.warn(
-          `⚠️ 弹幕数量过多 (${filteredDanmu.length})，采用智能采样至 ${maxAllowedDanmu} 条`,
-        );
-
-        const sampleRate = maxAllowedDanmu / filteredDanmu.length;
-        finalDanmu = filteredDanmu
-          .filter((_, index) => {
-            return (
-              index === 0 ||
-              index === filteredDanmu.length - 1 ||
-              Math.random() < sampleRate ||
-              index % Math.ceil(1 / sampleRate) === 0
-            );
-          })
-          .slice(0, maxAllowedDanmu);
-      }
-
-      return finalDanmu;
+      return sampleDanmuItems(filteredDanmu);
     } catch (error) {
       if (
         error instanceof Error &&
@@ -235,8 +215,7 @@ async function fetchDanmuFromAPI(videoUrl: string): Promise<DanmuItem[]> {
 
     if (!data.danmuku || !Array.isArray(data.danmuku)) return [];
 
-    const danmuList = data.danmuku
-      .slice(0, 50000)
+    const danmuList = sampleDanmuItems(data.danmuku, MAX_DANMU_INPUT_ITEMS)
       .map((item: unknown): DanmuItem | null => {
         if (!Array.isArray(item)) return null;
         const time = Number.parseFloat(String(item[0]));
@@ -271,10 +250,9 @@ async function fetchDanmuFromAPI(videoUrl: string): Promise<DanmuItem[]> {
           item.time <= 86400
         );
       })
-      .sort((a, b) => a.time - b.time)
-      .slice(0, 20000);
+      .sort((a, b) => a.time - b.time);
 
-    return danmuList;
+    return sampleDanmuItems(danmuList);
   } catch (error) {
     if (
       error instanceof Error &&

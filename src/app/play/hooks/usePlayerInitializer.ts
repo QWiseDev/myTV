@@ -951,7 +951,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
                 }
 
                 renderDanmakuList(artPlayer, danmaku, {
-                  preserveHidden: false,
+                  preserveHidden: true,
                   showNotice: true,
                 });
               } catch (error) {
@@ -1012,6 +1012,12 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
 
           if (!isActivePlayer()) return;
           const idx = currentEpisodeIndexRef.current;
+          // 同源换集会复用播放器；片尾事件只能修改触发它的那次播放。
+          const endedSession = mediaSessionRef.current;
+          const isStillOnEndedEpisode = () =>
+            isActivePlayer() &&
+            mediaSessionRef.current === endedSession &&
+            currentEpisodeIndexRef.current === idx;
 
           if (videoEndedHandledRef.current) {
             return;
@@ -1020,7 +1026,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           if (isSkipControllerTriggeredRef.current) {
             videoEndedHandledRef.current = true;
             setTimeout(() => {
-              if (isActivePlayer()) {
+              if (isStillOnEndedEpisode()) {
                 isSkipControllerTriggeredRef.current = false;
               }
             }, 2000);
@@ -1031,7 +1037,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           if (d && d.episodes && idx < d.episodes.length - 1) {
             videoEndedHandledRef.current = true;
             setTimeout(() => {
-              if (isActivePlayer()) {
+              if (isStillOnEndedEpisode() && !isSourceChangingRef.current) {
                 setCurrentEpisodeIndex(idx + 1);
               }
             }, 1000);

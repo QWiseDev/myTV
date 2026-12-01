@@ -178,6 +178,7 @@ function createMockPlayer(
       artplayerPluginDanmuku: {
         reset: jest.fn(),
         load: jest.fn(),
+        config: jest.fn(),
       },
     },
     notice: { show: '' },
@@ -462,6 +463,29 @@ describe('usePlayerInitializer', () => {
     expect(params.isSkipControllerTriggeredRef.current).toBe(false);
   });
 
+  test('片尾等待自动切集时优先保留用户手动选中的集数', async () => {
+    jest.useFakeTimers();
+    const params = createParams('https://example.com/ep1.m3u8');
+    if (!params.detail) throw new Error('expected test detail');
+    params.detail.episodes.push(
+      'https://example.com/ep2.m3u8',
+      'https://example.com/ep3.m3u8',
+    );
+    params.totalEpisodes = params.detail.episodes.length;
+    const onEnded = await renderPlayerAndGetEventHandlers(
+      params,
+      'video:ended',
+    );
+
+    act(() => {
+      emitPlayerEvent(onEnded);
+      params.currentEpisodeIndexRef.current = 2;
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(params.setCurrentEpisodeIndex).not.toHaveBeenCalled();
+  });
+
   test('does not schedule auto-next when analytics replaces the active player', async () => {
     jest.useFakeTimers();
     const params = createParams('https://example.com/episode-1.m3u8');
@@ -620,6 +644,48 @@ describe('usePlayerInitializer', () => {
     expect(player.plugins.artplayerPluginDanmuku.load).not.toHaveBeenCalled();
     expect(player.notice.show).not.toBe('暂无弹幕数据');
   });
+
+  test.each([true, false])(
+    '首次加载完成时尊重隐藏状态（初始隐藏 %s）',
+    async (initiallyHidden) => {
+      jest.useFakeTimers();
+      const handlers = new Map<string, (...args: unknown[]) => void>();
+      const player = createMockPlayer(handlers);
+      const plugin = Object.assign(player.plugins.artplayerPluginDanmuku, {
+        option: { danmuku: [] },
+        isHide: initiallyHidden,
+        show: jest.fn(() => handlers.get('artplayerPluginDanmuku:show')?.()),
+      });
+      const pending = createDeferred<Array<{ text: string; time: number }>>();
+      localStorage.setItem('danmaku_visible', String(!initiallyHidden));
+      const params = createParams('https://example.com/ep1.m3u8');
+      params.externalDanmuEnabledRef.current = true;
+      params.loadExternalDanmuRef.current = jest.fn(() => pending.promise);
+      mockArtplayerConstructor.mockImplementation(() => player);
+      (loadArtplayerModules as jest.Mock).mockResolvedValue({
+        Artplayer: mockArtplayerConstructor,
+        artplayerPluginDanmuku: jest.fn(() => ({})),
+      });
+      renderHook(() => usePlayerInitializer(params));
+      await waitFor(() => expect(handlers.has('ready')).toBe(true));
+      act(() => {
+        handlers.get('ready')?.();
+        jest.advanceTimersByTime(1000);
+      });
+      expect(params.loadExternalDanmuRef.current).toHaveBeenCalledTimes(1);
+      if (!initiallyHidden) {
+        plugin.isHide = true;
+        handlers.get('artplayerPluginDanmuku:hide')?.();
+      }
+      await act(async () => {
+        pending.resolve([{ text: '本集弹幕', time: 3 }]);
+        await pending.promise;
+      });
+      expect(player.notice.show).toContain('1 条弹幕');
+      expect(plugin.show).not.toHaveBeenCalled();
+      expect(localStorage.getItem('danmaku_visible')).toBe('false');
+    },
+  );
 
   test('does not render an in-flight danmaku result after it is disabled', async () => {
     jest.useFakeTimers();

@@ -11,6 +11,7 @@ import {
   scoreEpisodeCandidate,
 } from './episode-match';
 import { isSupportedDanmuPlatformUrl } from './platform-url';
+import { MAX_DANMU_INPUT_ITEMS, sampleDanmuItems } from './sampling';
 import type {
   DanmuItem,
   KlmDanmuComment,
@@ -241,7 +242,7 @@ function normalizeKlmDanmuResponse(data: KlmDanmuResponse | null): DanmuItem[] {
   const seen = new Set<string>();
   const normalized: DanmuItem[] = [];
 
-  for (const comment of comments.slice(0, 50000)) {
+  for (const comment of sampleDanmuItems(comments, MAX_DANMU_INPUT_ITEMS)) {
     const item = parseKlmDanmuComment(comment);
     if (!item) continue;
     const timeKey = Math.round(item.time * 100) / 100;
@@ -251,7 +252,7 @@ function normalizeKlmDanmuResponse(data: KlmDanmuResponse | null): DanmuItem[] {
     normalized.push(item);
   }
 
-  return normalized.sort((a, b) => a.time - b.time).slice(0, 20000);
+  return sampleDanmuItems(normalized.sort((a, b) => a.time - b.time));
 }
 
 async function fetchKlmCommentDanmu(
@@ -395,20 +396,23 @@ function selectScoringPool(
   return candidates;
 }
 
-function isConfidentStage1Candidate(
+function matchesEpisodeMetadata(
   candidate: KlmEpisodeMatch,
   target: EpisodeMatchTarget,
+  allowMissing: boolean,
 ): boolean {
   const combined = `${candidate.animeTitle || ''} ${candidate.episodeTitle || ''}`;
-  if (extractEpisodeVariant(combined) !== target.variant) {
+  const variant = extractEpisodeVariant(combined);
+  const unspecifiedVariant = variant === '正片' && !combined.includes('正片');
+  if (variant !== target.variant && !(allowMissing && unspecifiedVariant)) {
     return false;
   }
 
   if (target.date) {
     const candidateDate =
-      extractEpisodeDate(candidate.episodeTitle || '') ??
-      extractEpisodeDate(candidate.animeTitle || '');
-    if (candidateDate !== target.date) {
+      extractEpisodeDate(candidate.episodeTitle || '', target.year) ??
+      extractEpisodeDate(candidate.animeTitle || '', target.year);
+    if (candidateDate !== target.date && !(allowMissing && !candidateDate)) {
       return false;
     }
   }
@@ -417,12 +421,15 @@ function isConfidentStage1Candidate(
     const candidateDirection = extractEpisodeSplitDirection(
       candidate.episodeTitle || '',
     );
-    if (candidateDirection !== target.splitDirection) {
+    if (
+      candidateDirection !== target.splitDirection &&
+      !(allowMissing && !candidateDirection)
+    ) {
       return false;
     }
   }
 
-  if (!target.date && target.episodeNum > 0) {
+  if (!allowMissing && !target.date && target.episodeNum > 0) {
     const num = extractEpisodeNumber(candidate.episodeTitle || '');
     if (num !== null && num !== target.episodeNum) {
       return false;
@@ -491,7 +498,7 @@ async function resolveEpisodeByScoring(
   pushAll(searchCandidates);
 
   const stage1Pool = selectScoringPool(candidates, target).filter((item) =>
-    isConfidentStage1Candidate(item, target),
+    matchesEpisodeMetadata(item, target, false),
   );
   if (stage1Pool.length > 0) {
     const rankedStage1 = [...stage1Pool].sort(
@@ -520,7 +527,9 @@ async function resolveEpisodeByScoring(
     return { danmu: [], resolvedEpisode: null };
   }
 
-  const pool = selectScoringPool(candidates, target);
+  const pool = selectScoringPool(candidates, target).filter((item) =>
+    matchesEpisodeMetadata(item, target, true),
+  );
   if (pool.length === 0) {
     return { danmu: [], resolvedEpisode: null };
   }

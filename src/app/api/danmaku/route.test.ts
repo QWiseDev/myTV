@@ -2,6 +2,7 @@
 
 const mockGetConfig = jest.fn();
 jest.mock('@/lib/config', () => ({ getConfig: mockGetConfig }));
+jest.mock('@/lib/db', () => ({ db: {} }));
 const primitives = jest.requireActual(
   'next/dist/compiled/@edge-runtime/primitives',
 );
@@ -54,6 +55,25 @@ it('只能向管理员配置的地址转发并拒绝重定向', async () => {
     expect.any(URL),
     expect.objectContaining({ redirect: 'error' }),
   );
+});
+
+it('手动选集超过 2 万条时保留整集的代表性弹幕', async () => {
+  const comments = Array.from({ length: 24_000 }, (_, i) => ({
+    t: i / 10,
+    m: '弹幕',
+  }));
+  (global.fetch as jest.Mock).mockResolvedValue({
+    ok: true,
+    json: async () => ({ comments }),
+  });
+  const response = await GET(
+    new Request('http://localhost/api/danmaku?action=comment&id=1'),
+  );
+  const { danmu } = await response.json();
+  expect(danmu).toHaveLength(20_000);
+  expect(danmu[0].time).toBe(0);
+  expect(danmu[10_000].time).toBeCloseTo(1200, 0);
+  expect(danmu[19_999].time).toBe(2399.9);
 });
 
 it('未配置服务时返回可操作提示', async () => {

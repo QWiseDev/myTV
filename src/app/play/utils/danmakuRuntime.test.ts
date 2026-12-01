@@ -39,7 +39,7 @@ describe('danmakuRuntime', () => {
       source: 'source-a',
     });
 
-    expect(request?.key).toBe('测试剧_2024_123_1');
+    expect(request?.key).toBe('v2:测试剧_2024_123_1');
     expect(request?.params.toString()).toBe(
       'douban_id=123&title=%E6%B5%8B%E8%AF%95%E5%89%A7&year=2024&episode=1',
     );
@@ -200,7 +200,7 @@ describe('danmakuRuntime', () => {
     expect(first).toEqual([{ text: 'fresh', time: 2 }]);
     expect(second).toEqual([{ text: 'fresh', time: 2 }]);
     expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(setDanmuCacheItem).toHaveBeenCalledWith('测试剧_2024_123_1', [
+    expect(setDanmuCacheItem).toHaveBeenCalledWith('v2:测试剧_2024_123_1', [
       { text: 'fresh', time: 2 },
     ]);
   });
@@ -278,6 +278,70 @@ describe('danmakuRuntime', () => {
     await expect(secondResult).resolves.toEqual([{ text: 'current' }]);
   });
 
+  test('reports a genuine load timeout separately from cancellation', async () => {
+    (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
+    (global.fetch as jest.Mock).mockImplementation(
+      (_url, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () =>
+            reject(new DOMException('', 'AbortError')),
+          );
+        }),
+    );
+    const manager = new DanmakuLoadManager(Date.now, 10);
+    await expect(
+      manager.load({
+        enabled: true,
+        videoTitle: '测试剧',
+        episodeIndex: 0,
+        episodeOffset: 0,
+      }),
+    ).rejects.toThrow('弹幕加载超时');
+  });
+
+  test('replaces the plugin queue across rapid episode changes, reloads and empty results', async () => {
+    let queue: string[] = [];
+    let configured: { text: string }[] = [];
+    let releaseFirst!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    const plugin = {
+      config: ({ danmuku }: { danmuku: { text: string }[] }) => {
+        configured = danmuku;
+      },
+      reset: () => {},
+      async load(items?: { text: string }[]) {
+        const incoming = items ?? configured;
+        if (items === undefined) queue = [];
+        if (++calls === 1) await delayed;
+        for (const item of incoming) {
+          await Promise.resolve();
+          queue.push(item.text);
+        }
+      },
+    };
+    const art = { plugins: { artplayerPluginDanmuku: plugin } } as Parameters<
+      typeof renderDanmakuList
+    >[0];
+    renderDanmakuList(art, [{ text: 'A' }]);
+    clearDanmakuDisplay(art);
+    renderDanmakuList(art, [{ text: 'B' }]);
+    renderDanmakuList(art, [{ text: 'C' }]);
+    releaseFirst();
+    await waitFor(() => expect(queue).toEqual(['C']));
+    renderDanmakuList(art, [{ text: 'C' }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(queue).toEqual(['C']);
+    renderDanmakuList(art, []);
+    await waitFor(() => expect(queue).toEqual([]));
+    renderDanmakuList(art, [{ text: 'D' }]);
+    await waitFor(() => expect(queue).toEqual(['D']));
+    clearDanmakuDisplay(art);
+    await waitFor(() => expect(queue).toEqual([]));
+  });
+
   test('reset aborts the active request', async () => {
     (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
     let resolveResponse: (response: Response) => void = () => undefined;
@@ -314,13 +378,13 @@ describe('danmakuRuntime', () => {
   });
 
   test('clears and hides the plugin through one runtime path', () => {
-    const reset = jest.fn();
+    const config = jest.fn();
     const load = jest.fn();
     const hide = jest.fn();
     const art = {
       plugins: {
         artplayerPluginDanmuku: {
-          reset,
+          config,
           load,
           hide,
         },
@@ -329,14 +393,13 @@ describe('danmakuRuntime', () => {
 
     clearDanmakuDisplay(art, { hide: true });
 
-    expect(reset).toHaveBeenCalledTimes(1);
-    // v5.3.0 的无参 load() 会按旧 option.danmuku 逐条重发旧弹幕，不能当清空用
-    expect(load).not.toHaveBeenCalled();
+    expect(config).toHaveBeenCalledWith({ danmuku: [] });
+    expect(load).toHaveBeenCalledWith();
     expect(hide).toHaveBeenCalledTimes(1);
   });
 
   test('renders danmaku and preserves an explicitly hidden plugin', () => {
-    const reset = jest.fn();
+    const config = jest.fn();
     const load = jest.fn();
     const show = jest.fn();
     const art = {
@@ -344,7 +407,7 @@ describe('danmakuRuntime', () => {
       plugins: {
         artplayerPluginDanmuku: {
           isHide: true,
-          reset,
+          config,
           load,
           show,
         },
@@ -356,10 +419,10 @@ describe('danmakuRuntime', () => {
       showNotice: true,
     });
 
-    expect(reset).toHaveBeenCalledTimes(1);
-    // 只允许一次带参 load：无参 load 在 v5.3.0 会重发旧数据并与带参 load 竞态
-    expect(load).toHaveBeenCalledTimes(1);
-    expect(load).toHaveBeenCalledWith([{ text: 'hello', time: 3 }]);
+    expect(config).toHaveBeenCalledWith({
+      danmuku: [{ text: 'hello', time: 3 }],
+    });
+    expect(load).toHaveBeenCalledWith();
     expect(show).not.toHaveBeenCalled();
     expect(art.notice.show).toBe('已加载 1 条弹幕');
   });

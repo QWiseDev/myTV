@@ -27,7 +27,7 @@ export type DanmakuPluginLike = {
   config?: (option: Record<string, unknown>) => unknown;
   mount?: (target: unknown) => void;
   reset?: () => void;
-  load?: (danmaku?: DanmakuItemLike[]) => void;
+  load?: (danmaku?: DanmakuItemLike[]) => unknown;
   show?: () => void;
   hide?: () => void;
   emit?: (danmaku: DanmakuItemLike) => Promise<void> | void;
@@ -176,7 +176,7 @@ export function createDanmakuRequest(
   }
 
   return {
-    key: keyParts.join('_'),
+    key: `v2:${keyParts.join('_')}`,
     episode,
     params,
     source: input.source,
@@ -284,8 +284,13 @@ export class DanmakuLoadManager {
       return cached.data;
     }
 
+    let timedOut = false;
     const timeoutId = controller
-      ? window.setTimeout(() => controller.abort(), this.timeoutMs)
+      ? window.setTimeout(() => {
+          if (controller.signal.aborted) return;
+          timedOut = true;
+          controller.abort();
+        }, this.timeoutMs)
       : null;
 
     try {
@@ -296,6 +301,9 @@ export class DanmakuLoadManager {
       await setDanmuCacheItem(request.key, danmaku);
       throwIfDanmakuLoadAborted(signal);
       return danmaku;
+    } catch (error) {
+      if (timedOut) throw new Error('弹幕加载超时，请重试', { cause: error });
+      throw error;
     } finally {
       if (timeoutId !== null) {
         window.clearTimeout(timeoutId);
@@ -308,6 +316,40 @@ export function createDanmakuLoadManager() {
   return new DanmakuLoadManager();
 }
 
+// v5 的 load(list) 追加，reset() 只重置时间线。先更新数据源再无参 load() 才会替换队列。
+// load() 会逐条异步写入；同一插件一次只执行一次替换，等待期间只保留最新列表。
+const queueReplacements = new WeakMap<
+  DanmakuPluginLike,
+  { next?: DanmakuItemLike[] }
+>();
+
+function replaceDanmakuQueue(
+  art: ArtPlayerLike | null | undefined,
+  plugin: DanmakuPluginLike,
+  list: DanmakuItemLike[],
+) {
+  const active = queueReplacements.get(plugin);
+  if (active) {
+    active.next = list;
+    return;
+  }
+  const job: { next?: DanmakuItemLike[] } = { next: list };
+  queueReplacements.set(plugin, job);
+  void (async () => {
+    while (job.next) {
+      const danmuku = job.next;
+      job.next = undefined;
+      try {
+        plugin.config?.({ danmuku });
+        await plugin.load?.();
+      } catch (error) {
+        if (!job.next) showDanmakuErrorNotice(art, error);
+      }
+    }
+    queueReplacements.delete(plugin);
+  })();
+}
+
 export function clearDanmakuDisplay(
   art: ArtPlayerLike | null | undefined,
   options: { hide?: boolean } = {},
@@ -315,9 +357,7 @@ export function clearDanmakuDisplay(
   const plugin = getDanmakuPlugin(art);
   if (!plugin) return false;
 
-  // 只 reset：v5.3.0 的 load() 是 async 且无参调用会按旧 option.danmuku
-  // 逐条 await emit 重发全部旧弹幕（见 renderDanmakuList 注释），不能当清空用。
-  plugin.reset?.();
+  replaceDanmakuQueue(art, plugin, []);
 
   if (options.hide) {
     plugin.hide?.();
@@ -339,14 +379,7 @@ export function renderDanmakuList(
   const visibleDanmaku = danmaku.filter((item) =>
     matchesDanmakuFilters(item, filters),
   );
-  plugin.reset?.();
-  // 不要无参调用 load() 当「清空」用：v5.3.0 的 load 是 async，无参时会取旧
-  // option.danmuku 逐条 await emit 重发，并与紧随其后的带参 load 并发交错，
-  // 破坏内部 queue/index 状态——线上表现为「提示已加载 N 条弹幕但画面无弹幕」。
-  // reset() 已把既有队列全部置回等待态，直接加载新数据即可。
-  if (visibleDanmaku.length > 0) {
-    plugin.load?.(visibleDanmaku);
-  }
+  replaceDanmakuQueue(art, plugin, visibleDanmaku);
 
   if (!options.preserveHidden || !wasHidden) {
     plugin.show?.();

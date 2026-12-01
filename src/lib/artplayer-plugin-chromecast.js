@@ -38,7 +38,6 @@ export default function artplayerPluginChromecast(option) {
     'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
 
   let isCastInitialized = false;
-  let castSession = null;
   let castState = null;
 
   const updateCastButton = (state) => {
@@ -84,7 +83,6 @@ export default function artplayerPluginChromecast(option) {
               (event) => {
                 const SessionState = window.cast.framework.SessionState;
                 castState = event.sessionState;
-                castSession = event.session;
 
                 switch (event.sessionState) {
                   case SessionState.NO_SESSION:
@@ -163,24 +161,22 @@ export default function artplayerPluginChromecast(option) {
     });
   };
 
-  const castVideo = (art, session) => {
+  const castVideo = async (art, session) => {
     const url = option.url || art.option.url;
     const mediaInfo = new window.chrome.cast.media.MediaInfo(
       url,
       option.mimeType || getMimeType(url),
     );
     const request = new window.chrome.cast.media.LoadRequest(mediaInfo);
-    session
-      .loadMedia(request)
-      .then(() => {
-        art.notice.show = 'Casting started';
-        option.onCastStart?.();
-      })
-      .catch((error) => {
-        art.notice.show = 'Error casting media';
-        option.onError?.(error);
-        throw error;
-      });
+    try {
+      await session.loadMedia(request);
+    } catch (error) {
+      art.notice.show = 'Error casting media';
+      option.onError?.(error);
+      return;
+    }
+    art.notice.show = 'Casting started';
+    option.onCastStart?.();
   };
 
   return async (art) => {
@@ -269,30 +265,35 @@ export default function artplayerPluginChromecast(option) {
           } catch (error) {
             art.notice.show = 'Failed to initialize Cast API';
             option.onError?.(error);
-            throw error;
+            return;
           }
         }
 
         const context = window.cast.framework.CastContext.getInstance();
-        if (castSession) {
-          castVideo(art, castSession);
-        } else {
+        let session = context.getCurrentSession();
+        if (!session) {
           try {
-            const session = await context.requestSession();
-            castVideo(art, session);
+            await context.requestSession();
           } catch (error) {
+            if ((error?.code ?? error) === window.chrome.cast.ErrorCode.CANCEL)
+              return;
             art.notice.show = 'Error connecting to cast session';
             option.onError?.(error);
-            throw error;
+            return;
           }
+          // requestSession 只通知设备选择完成，会话仍由 CastContext 持有。
+          session = context.getCurrentSession();
         }
+        if (session) await castVideo(art, session);
       },
     });
 
     return {
       name: 'artplayerPluginChromecast',
       getCastState: () => castState,
-      isCasting: () => castSession !== null,
+      isCasting: () =>
+        isCastInitialized &&
+        !!window.cast.framework.CastContext.getInstance().getCurrentSession(),
     };
   };
 }

@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { ClientCache } from '@/lib/client-cache';
+import { danmakuMediaKey, saveDanmakuSelection } from '@/lib/danmaku';
 
 import { useDanmuController } from './useDanmuController';
 import { getDanmuCacheItem, setDanmuCacheItem } from '../utils/danmuCache';
@@ -19,11 +20,31 @@ function createDeferred<T>() {
   return { promise, resolve };
 }
 
+function createControllerParams() {
+  return {
+    artPlayerRef: { current: null },
+    danmuOperationTimeoutRef: { current: null },
+    externalDanmuEnabledRef: { current: true },
+    setExternalDanmuEnabled: jest.fn(),
+    videoTitleRef: { current: '竞态测试' },
+    videoYearRef: { current: '2026' },
+    videoDoubanIdRef: { current: 123 },
+    videoUrlRef: { current: '' },
+    currentEpisodeIndexRef: { current: 0 },
+    episodeTitleRef: { current: '' },
+    variantEpisodeRef: { current: 0 },
+    danmuLoadingRef: { current: false },
+    lastDanmuLoadKeyRef: { current: '' },
+    currentSourceRef: { current: 'source-a' },
+  } satisfies Parameters<typeof useDanmuController>[0];
+}
+
 describe('useDanmuController', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     ClientCache.clearMemory();
     (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
     (setDanmuCacheItem as jest.Mock).mockResolvedValue(undefined);
@@ -170,7 +191,7 @@ describe('useDanmuController', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const plugin = {
-      reset: jest.fn(),
+      config: jest.fn(),
       load: jest.fn(),
       show: jest.fn(),
       hide: jest.fn(),
@@ -225,7 +246,7 @@ describe('useDanmuController', () => {
       await Promise.resolve();
     });
 
-    expect(plugin.reset).not.toHaveBeenCalled();
+    expect(plugin.config).not.toHaveBeenCalled();
     expect(plugin.load).not.toHaveBeenCalled();
     expect(plugin.show).not.toHaveBeenCalled();
     expect(art.notice.show).toBe('');
@@ -234,9 +255,8 @@ describe('useDanmuController', () => {
       jest.advanceTimersByTime(300);
     });
 
-    expect(plugin.reset).toHaveBeenCalledTimes(1);
-    // 清空只走 reset：无参 load() 会重发旧弹幕，禁止回归
-    expect(plugin.load).not.toHaveBeenCalled();
+    expect(plugin.config).toHaveBeenCalledWith({ danmuku: [] });
+    expect(plugin.load).toHaveBeenCalledWith();
     expect(plugin.hide).toHaveBeenCalledTimes(1);
     expect(art.notice.show).toBe('外部弹幕已关闭');
   });
@@ -287,6 +307,67 @@ describe('useDanmuController', () => {
       .find((url) => !url.includes('/api/cache'));
     // 命中手动选择时走 danmu_api 的 comment 接口
     expect(danmuUrl).toContain('action=comment&id=shared-1');
+  });
+
+  test('a late shared lookup cannot load over the newer local choice for the same episode', async () => {
+    const shared = createDeferred<Response>();
+    const media = danmakuMediaKey('竞态测试', '2026', 123);
+    const fetchMock = jest.fn(async (url: RequestInfo | URL) =>
+      String(url).includes('/api/cache')
+        ? shared.promise
+        : ({
+            ok: true,
+            json: async () => ({ danmu: [{ text: '弹幕' }] }),
+          } as Response),
+    );
+    global.fetch = fetchMock;
+    const { result } = renderHook(() =>
+      useDanmuController(createControllerParams()),
+    );
+    const first = result.current.loadExternalDanmu();
+    saveDanmakuSelection(media, 0, { episodeId: 'manual', title: '手动' });
+    await expect(result.current.loadExternalDanmu()).resolves.toEqual([
+      { text: '弹幕' },
+    ]);
+    shared.resolve({
+      ok: true,
+      json: async () => ({ data: { episodeId: 'shared', title: '共享' } }),
+    } as Response);
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(
+      fetchMock.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes('action=comment')),
+    ).toEqual(['/api/danmaku?action=comment&id=manual']);
+  });
+
+  test('restarts matching with the hydrated Douban ID when the same episode is still active', async () => {
+    const initial = createDeferred<Response>();
+    const fetchMock = jest
+      .fn()
+      .mockReturnValueOnce(initial.promise)
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({ danmu: [{ text: '补全后' }] }),
+      });
+    global.fetch = fetchMock;
+    const params = createControllerParams();
+    params.videoDoubanIdRef.current = 0;
+    const { result } = renderHook(() =>
+      useDanmuController({
+        ...params,
+        canUseSharedCacheRef: { current: false },
+      }),
+    );
+    const request = result.current.loadExternalDanmu();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    params.videoDoubanIdRef.current = 123;
+    initial.resolve({
+      ok: true,
+      json: async () => ({ danmu: [{ text: '补全前' }] }),
+    } as Response);
+    await expect(request).resolves.toEqual([{ text: '补全后' }]);
+    expect(fetchMock.mock.calls[1][0]).toContain('douban_id=123');
   });
 
   test('本地手动选择优先于共享选择，不再读取共享记录', async () => {

@@ -237,7 +237,6 @@ export function useSourceSwitcher({
           deferredDanmuTimeoutRef.current = null;
         }
 
-        clearDanmakuDisplay(artPlayerRef.current, { hide: true });
         const artBeforeSwitch = artPlayerRef.current;
 
         const currentPlayTime = artPlayerRef.current?.currentTime || 0;
@@ -306,6 +305,7 @@ export function useSourceSwitcher({
           return;
         }
 
+        clearDanmakuDisplay(artBeforeSwitch);
         setVideoTitle(resolvedTitle);
         setVideoYear(resolvedDetail.year);
         setVideoCover(resolvedDetail.poster);
@@ -380,7 +380,7 @@ export function useSourceSwitcher({
               }
 
               renderDanmakuList(art, danmaku, {
-                preserveHidden: false,
+                preserveHidden: true,
                 showNotice: true,
               });
             } catch (error) {

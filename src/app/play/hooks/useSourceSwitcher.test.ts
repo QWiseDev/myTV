@@ -499,6 +499,38 @@ describe('useSourceSwitcher', () => {
     expect(art.notice.show).toBe('');
   });
 
+  test('换源不写入临时隐藏状态，也保留用户已有的隐藏选择', async () => {
+    jest.useFakeTimers();
+    const sourceB = createSource('source-b', 'id-b', { douban_id: 2 });
+    const params = createParams([sourceB]);
+    const plugin = {
+      isHide: true,
+      option: { danmuku: [] },
+      hide: jest.fn(),
+      show: jest.fn(),
+      load: jest.fn(),
+      config: jest.fn(),
+    };
+    params.artPlayerRef.current = {
+      plugins: { artplayerPluginDanmuku: plugin },
+    };
+    params.externalDanmuEnabledRef.current = true;
+    const { result } = renderHook(() => useSourceSwitcher(params));
+
+    await act(async () => {
+      await result.current.handleSourceChange(
+        'source-b',
+        'id-b',
+        sourceB.title,
+      );
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(params.loadExternalDanmu).toHaveBeenCalledTimes(1);
+    expect(plugin.hide).not.toHaveBeenCalled();
+    expect(plugin.show).not.toHaveBeenCalled();
+  });
+
   test('skips deferred danmaku load if player instance was rebuilt during switch', async () => {
     jest.useFakeTimers();
     const sourceA = createSource('source-a', 'id-a', { douban_id: 1 });

@@ -90,7 +90,7 @@ export function extractEpisodeNumber(episodeTitle: string): number | null {
   if (!episodeTitle) return null;
 
   // EP01 / E02 / [03] 前缀写法（部分源站不用「第N期」）
-  const prefixed = episodeTitle.match(/(?:\bEP|\bE)\s*0*(\d{1,4})\b/i);
+  const prefixed = episodeTitle.match(/\b(?:S\d{1,2}\s*)?EP?\s*0*(\d{1,4})\b/i);
   if (prefixed) {
     const num = Number.parseInt(prefixed[1], 10);
     if (Number.isFinite(num) && num > 0) return num;
@@ -100,6 +100,9 @@ export function extractEpisodeNumber(episodeTitle: string): number | null {
     const num = Number.parseInt(bracketed[1], 10);
     if (Number.isFinite(num) && num > 0) return num;
   }
+
+  const numeric = episodeTitle.trim().match(/^(\d{1,4})(?:集|话|期)?$/);
+  if (numeric) return Number(numeric[1]) || null;
 
   const arabic = episodeTitle.match(/第\s*(\d{1,4})\s*[集话期]/);
   if (arabic) {
@@ -213,8 +216,8 @@ export function scoreEpisodeCandidate(
 
   // 日期：双方都能解析出日期时是最强的对齐信号
   const candidateDate =
-    extractEpisodeDate(candidate.episodeTitle || '') ??
-    extractEpisodeDate(candidate.animeTitle || '');
+    extractEpisodeDate(candidate.episodeTitle || '', target.year) ??
+    extractEpisodeDate(candidate.animeTitle || '', target.year);
   if (target.date && candidateDate) {
     if (candidateDate === target.date) score += 40;
     else score -= 20;

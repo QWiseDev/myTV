@@ -39,6 +39,7 @@ function LivePageClient() {
 
   // 播放器相关
   const [unsupportedType, setUnsupportedType] = useState<string | null>(null);
+  const [playbackAttempt, setPlaybackAttempt] = useState(0);
 
   // 切换直播源状态
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
@@ -230,6 +231,14 @@ function LivePageClient() {
   const handleChannelChange = async (channel: LiveChannel) => {
     // 如果正在切换直播源，则禁用频道切换
     if (isSwitchingSource) return;
+
+    if (channel.id === currentChannel?.id && channel.url === videoUrl) {
+      const player = artPlayerRef.current;
+      if (!player || player.video?.error || unsupportedType) {
+        setPlaybackAttempt((attempt) => attempt + 1);
+      }
+      return;
+    }
 
     // 首先销毁当前播放器
     cleanupPlayer();
@@ -665,7 +674,7 @@ function LivePageClient() {
     return () => {
       active = false;
     };
-  }, [videoUrl, currentChannel, loading]);
+  }, [videoUrl, currentChannel, loading, playbackAttempt]);
 
   // 清理播放器资源
   useEffect(() => {

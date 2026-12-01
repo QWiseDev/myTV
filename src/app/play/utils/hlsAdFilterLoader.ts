@@ -174,7 +174,7 @@ export function createAdFilterHlsLoader(
       let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
       let stallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
       let hedgeController: AbortController | null = null;
-      let suppressNativeAbort = false;
+      let loadDeadline = Infinity;
 
       const internals = this as unknown as LoaderInternals;
       const lifecycleTarget = this as unknown as {
@@ -279,12 +279,11 @@ export function createAdFilterHlsLoader(
         stats.aborted = false;
         servingClaim = claim;
 
-        const loaderConf = (conf || {}) as HlsLoaderConfiguration;
-        const timeoutMs =
-          loaderConf.timeout ?? loaderConf.loadPolicy?.maxLoadTimeMs ?? 0;
+        const remainingMs = loadDeadline - perfNow();
         let settled = false;
+        let claimFailed = false;
 
-        if (timeoutMs > 0) {
+        if (Number.isFinite(remainingMs)) {
           servingTimer = setTimeout(() => {
             if (settled || cancelled) return;
             settled = true;
@@ -292,7 +291,7 @@ export function createAdFilterHlsLoader(
             servingClaim = null;
             claim.cancel();
             callbacks.onTimeout?.(stats, context, null);
-          }, timeoutMs);
+          }, remainingMs);
           unrefTimerIfPossible(servingTimer);
         }
 
@@ -316,6 +315,26 @@ export function createAdFilterHlsLoader(
             context,
             null,
           );
+        };
+
+        const retryIfBothFailed = () => {
+          if (settled || cancelled || !claimFailed || hedgeController) return;
+          settled = true;
+          clearAuxiliaryWatchers();
+          servingClaim = null;
+          if (perfNow() >= loadDeadline) {
+            callbacks.onTimeout?.(stats, context, null);
+            return;
+          }
+          // 释放 claim 的占位状态，让 hls.js 原生 loader 在本次分片的剩余时限内重试。
+          stats.loading.start = 0;
+          stats.loading.first = 0;
+          stats.loading.end = 0;
+          stats.aborted = false;
+          internals.context = null;
+          internals.config = null;
+          internals.callbacks = null;
+          loadWithUrgentProtection(context, conf, callbacks);
         };
 
         // 如果领取的是在途预取且长时间无进展，发起对冲请求竞速
@@ -352,7 +371,8 @@ export function createAdFilterHlsLoader(
                 fetchImpl,
                 signal: hedgeController.signal,
                 noProgressTimeoutMs,
-                maxLoadTimeMs: timeoutMs > 0 ? timeoutMs : 45_000,
+                // 有整体时限时由 loader 统一到期取消，避免两个到期计时器竞争。
+                maxLoadTimeMs: Number.isFinite(loadDeadline) ? 0 : 45_000,
                 perfNow,
                 mode: 'cors',
                 credentials: 'same-origin',
@@ -363,7 +383,9 @@ export function createAdFilterHlsLoader(
                   deliverSuccess(hedged);
                 })
                 .catch(() => {
-                  // 对冲失败时静默让原预取链路继续或走回退
+                  if (settled || cancelled) return;
+                  hedgeController = null;
+                  retryIfBothFailed();
                 });
             }, delayMs);
             unrefTimerIfPossible(hedgeTimer);
@@ -376,20 +398,8 @@ export function createAdFilterHlsLoader(
             deliverSuccess(fragment);
           },
           () => {
-            if (settled) return;
-            settled = true;
-            clearAuxiliaryWatchers();
-            servingClaim = null;
-            if (cancelled) return;
-            // 预取失败：重置为未使用状态后回退到 hls.js 原生加载
-            stats.loading.start = 0;
-            stats.loading.first = 0;
-            stats.loading.end = 0;
-            stats.aborted = false;
-            internals.context = null;
-            internals.config = null;
-            internals.callbacks = null;
-            loadWithUrgentProtection(context, conf, callbacks);
+            claimFailed = true;
+            retryIfBothFailed();
           },
         );
       };
@@ -411,20 +421,11 @@ export function createAdFilterHlsLoader(
         const targetUrl = context.url;
         const fragSn =
           typeof context.frag?.sn === 'number' ? context.frag.sn : undefined;
-        let nativeSettled = false;
+        let settled = false;
+        let pendingNativeFailure: (() => void) | null = null;
         let notifiedUrgentProgress = false;
         let lastLoadedBytes = 0;
         let lastProgressAt = perfNow();
-
-        const loaderConf = (conf || {}) as HlsLoaderConfiguration;
-        const configuredTimeoutMs =
-          loaderConf.timeout ?? loaderConf.loadPolicy?.maxLoadTimeMs ?? 0;
-        const effectiveNoProgressMs =
-          noProgressTimeoutMs > 0
-            ? configuredTimeoutMs > 0
-              ? Math.min(noProgressTimeoutMs, configuredTimeoutMs)
-              : noProgressTimeoutMs
-            : 0;
 
         const origOnSuccess = callbacks.onSuccess;
         const origOnError = callbacks.onError;
@@ -432,26 +433,41 @@ export function createAdFilterHlsLoader(
         const origOnAbort = callbacks.onAbort;
         const origOnProgress = callbacks.onProgress;
 
+        const finish = () => {
+          if (settled) return false;
+          settled = true;
+          clearAuxiliaryWatchers();
+          return true;
+        };
+
         const armNoProgressWatchdog = () => {
           if (stallWatchdogTimer) {
             clearTimeout(stallWatchdogTimer);
             stallWatchdogTimer = null;
           }
-          if (effectiveNoProgressMs <= 0) return;
+          const waitMs = Math.min(
+            noProgressTimeoutMs > 0 ? noProgressTimeoutMs : Infinity,
+            loadDeadline - perfNow(),
+          );
+          if (!Number.isFinite(waitMs)) return;
           stallWatchdogTimer = setTimeout(() => {
             stallWatchdogTimer = null;
-            if (nativeSettled || cancelled) return;
-            nativeSettled = true;
-            clearAuxiliaryWatchers();
-            suppressNativeAbort = true;
-            try {
-              rawAbort?.();
-            } finally {
-              suppressNativeAbort = false;
-            }
+            if (!finish()) return;
+            rawAbort?.();
             origOnTimeout?.(internals.stats, context, null);
-          }, effectiveNoProgressMs);
+          }, waitMs);
           unrefTimerIfPossible(stallWatchdogTimer);
+        };
+
+        // 两条连接共享停滞与总时限，只有实际新增的正文数据能延长停滞时限。
+        const recordProgress = () => {
+          if (settled || cancelled) return;
+          lastProgressAt = perfNow();
+          armNoProgressWatchdog();
+          if (!notifiedUrgentProgress) {
+            notifiedUrgentProgress = true;
+            fragmentPrefetcher?.notifyUrgentProgress?.(fragSn);
+          }
         };
 
         const fetchImpl = resolveFetchImpl();
@@ -459,7 +475,7 @@ export function createAdFilterHlsLoader(
           if (!fetchImpl || hedgeDelayMs <= 0) return;
           hedgeTimer = setTimeout(() => {
             hedgeTimer = null;
-            if (nativeSettled || cancelled) return;
+            if (settled || cancelled) return;
             if (
               lastLoadedBytes > 0 &&
               perfNow() - lastProgressAt < hedgeDelayMs
@@ -475,32 +491,18 @@ export function createAdFilterHlsLoader(
             void fetchFragmentWithStallWatchdog(targetUrl, {
               fetchImpl,
               signal: hedgeController.signal,
-              noProgressTimeoutMs:
-                effectiveNoProgressMs > 0
-                  ? effectiveNoProgressMs
-                  : DEFAULT_URGENT_NO_PROGRESS_TIMEOUT_MS,
-              maxLoadTimeMs:
-                configuredTimeoutMs > 0 ? configuredTimeoutMs : 45_000,
+              noProgressTimeoutMs,
+              maxLoadTimeMs: Number.isFinite(loadDeadline) ? 0 : 45_000,
               perfNow,
               mode: 'cors',
               credentials: 'same-origin',
-              onFirstByte: () => {
-                if (!notifiedUrgentProgress) {
-                  notifiedUrgentProgress = true;
-                  fragmentPrefetcher?.notifyUrgentProgress?.(fragSn);
-                }
+              onProgress: (loaded) => {
+                if (loaded > 0) recordProgress();
               },
             })
               .then((hedged) => {
-                if (nativeSettled || cancelled) return;
-                nativeSettled = true;
-                clearAuxiliaryWatchers();
-                suppressNativeAbort = true;
-                try {
-                  rawAbort?.();
-                } finally {
-                  suppressNativeAbort = false;
-                }
+                if (cancelled || !finish()) return;
+                rawAbort?.();
                 const stats = internals.stats;
                 if (stats) {
                   stats.aborted = false;
@@ -514,7 +516,9 @@ export function createAdFilterHlsLoader(
                 );
               })
               .catch(() => {
-                // 对冲失败时继续等待原生加载或看门狗兜底
+                if (settled || cancelled) return;
+                hedgeController = null;
+                if (pendingNativeFailure && finish()) pendingNativeFailure();
               });
           }, delayMs);
           unrefTimerIfPossible(hedgeTimer);
@@ -523,21 +527,25 @@ export function createAdFilterHlsLoader(
         const recordNativeProgress = (loaded: number) => {
           if (loaded > lastLoadedBytes) {
             lastLoadedBytes = loaded;
-            lastProgressAt = perfNow();
-            armNoProgressWatchdog();
-            if (!notifiedUrgentProgress) {
-              notifiedUrgentProgress = true;
-              fragmentPrefetcher?.notifyUrgentProgress?.(fragSn);
-            }
+            recordProgress();
           }
         };
         // XhrLoader 在收到整片后才调用 loader.onProgress，传输期间的增量由 XHR 事件提供。
         onXhrProgress = (event) => recordNativeProgress(event.loaded);
 
+        const handleNativeFailure = (report: () => void) => {
+          if (settled || cancelled) return;
+          if (hedgeController) {
+            pendingNativeFailure = report;
+          } else if (finish()) {
+            report();
+          }
+        };
+
         const wrappedCallbacks: HlsLoaderCallbacks = {
           ...callbacks,
           onProgress: (stats, ctx, data, networkDetails) => {
-            if (nativeSettled || cancelled) return;
+            if (settled || cancelled) return;
             const loaded =
               stats && typeof stats === 'object'
                 ? Number((stats as { loaded?: unknown }).loaded ?? 0)
@@ -546,27 +554,21 @@ export function createAdFilterHlsLoader(
             origOnProgress?.(stats, ctx, data, networkDetails);
           },
           onSuccess: (response, stats, ctx, networkDetails) => {
-            if (nativeSettled) return;
-            nativeSettled = true;
-            clearAuxiliaryWatchers();
+            if (cancelled || !finish()) return;
             origOnSuccess?.(response, stats, ctx, networkDetails);
           },
           onError: (response, ctx, networkDetails, stats) => {
-            if (nativeSettled) return;
-            nativeSettled = true;
-            clearAuxiliaryWatchers();
-            origOnError?.(response, ctx, networkDetails, stats);
+            handleNativeFailure(() =>
+              origOnError?.(response, ctx, networkDetails, stats),
+            );
           },
           onTimeout: (stats, ctx, networkDetails) => {
-            if (nativeSettled) return;
-            nativeSettled = true;
-            clearAuxiliaryWatchers();
-            origOnTimeout?.(stats, ctx, networkDetails);
+            handleNativeFailure(() =>
+              origOnTimeout?.(stats, ctx, networkDetails),
+            );
           },
           onAbort: (stats, ctx, networkDetails) => {
-            if (suppressNativeAbort) return;
-            nativeSettled = true;
-            clearAuxiliaryWatchers();
+            if (!finish()) return;
             origOnAbort?.(stats, ctx, networkDetails);
           },
         };
@@ -583,6 +585,10 @@ export function createAdFilterHlsLoader(
       ) {
         cancelled = false;
         clearAuxiliaryWatchers();
+        const loaderConf = conf as HlsLoaderConfiguration | undefined;
+        const timeoutMs =
+          loaderConf?.timeout ?? loaderConf?.loadPolicy?.maxLoadTimeMs ?? 0;
+        loadDeadline = timeoutMs > 0 ? perfNow() + timeoutMs : Infinity;
         let prefetchClaim: PrefetchClaim | null = null;
 
         if (context.type === 'manifest' || context.type === 'level') {

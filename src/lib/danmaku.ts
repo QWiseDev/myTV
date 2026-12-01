@@ -1,4 +1,5 @@
 import { ClientCache } from '@/lib/client-cache';
+import { MAX_DANMU_INPUT_ITEMS, sampleDanmuItems } from '@/lib/danmu/sampling';
 
 export interface DanmakuAnime {
   id: string;
@@ -216,8 +217,7 @@ export function matchesDanmakuFilters(
 export function normalizeDanmakuComments(comments: unknown) {
   if (!Array.isArray(comments)) return [];
   const seen = new Set<string>();
-  return comments
-    .slice(0, 50000)
+  const normalized = sampleDanmuItems(comments, MAX_DANMU_INPUT_ITEMS)
     .flatMap((item: unknown) => {
       if (!item || typeof item !== 'object') return [];
       const raw = item as Record<string, unknown>;
@@ -247,6 +247,6 @@ export function normalizeDanmakuComments(comments: unknown) {
       seen.add(key);
       return [{ text: text.slice(0, 1000), time, mode, color }];
     })
-    .sort((a, b) => a.time - b.time)
-    .slice(0, 20000);
+    .sort((a, b) => a.time - b.time);
+  return sampleDanmuItems(normalized);
 }

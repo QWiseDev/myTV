@@ -3,10 +3,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import { searchFromCaijiAPI } from '@/lib/danmu/caiji';
 import { extractPlatformUrls } from '@/lib/danmu/douban-platform';
 import {
+  extractEpisodeDate,
+  extractEpisodeNumber,
+  extractEpisodeSplitDirection,
+  extractEpisodeVariant,
+} from '@/lib/danmu/episode-match';
+import {
   fetchDanmuFromKlmAPI,
   fetchDanmuFromKlmEpisode,
   isSupportedDanmuPlatformUrl,
 } from '@/lib/danmu/klm';
+import { sampleDanmuItems } from '@/lib/danmu/sampling';
 import { fetchDanmuFromAPI, fetchDanmuFromXMLAPI } from '@/lib/danmu/sources';
 import type {
   DanmuItem,
@@ -54,12 +61,22 @@ export async function GET(request: NextRequest) {
     rawDoubanId && /^\d{1,20}$/.test(rawDoubanId) ? rawDoubanId : null;
   const title = searchParams.get('title');
   const year = searchParams.get('year');
-  const episode = searchParams.get('episode');
   const rawVideoUrl = searchParams.get('video_url');
   const videoUrl =
     rawVideoUrl && rawVideoUrl.length <= 2048 ? rawVideoUrl : null;
   // 本地集名与同版式内序数：综艺智能匹配（日期/版式/序数综合打分）用
   const episodeTitle = searchParams.get('episode_title')?.slice(0, 100) || null;
+  // 普通剧可能缺集或倒序；所有按集查询的来源共用集名中明确标出的集号。
+  const titleNumber =
+    episodeTitle &&
+    extractEpisodeVariant(episodeTitle) === '正片' &&
+    !extractEpisodeSplitDirection(episodeTitle) &&
+    !extractEpisodeDate(episodeTitle, year)
+      ? extractEpisodeNumber(episodeTitle)
+      : null;
+  const episode = titleNumber
+    ? String(titleNumber)
+    : searchParams.get('episode');
   const variantEpisodeRaw = Number.parseInt(
     searchParams.get('variant_episode') || '',
     10,
@@ -249,10 +266,11 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const danmu = sampleDanmuItems(uniqueDanmu);
     return NextResponse.json({
-      danmu: uniqueDanmu,
+      danmu,
       platforms: platformInfo,
-      total: uniqueDanmu.length,
+      total: danmu.length,
     });
   } catch (error) {
     console.error('外部弹幕获取失败:', error);

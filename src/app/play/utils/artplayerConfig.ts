@@ -165,7 +165,6 @@ export function getSettingsConfig(options: ArtplayerConfigOptions) {
       tooltip: externalDanmuEnabledRef.current ? '已开启' : '已关闭',
       onClick() {
         const newVal = !externalDanmuEnabledRef.current;
-        externalDanmuEnabledRef.current = newVal;
         onDanmuToggle(newVal);
         return newVal ? '当前开启' : '当前关闭';
       },
