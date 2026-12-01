@@ -8,34 +8,7 @@ import type { PlayRecord } from '../types';
 
 // ---------------- 用户统计相关 API ----------------
 
-/**
- * 计算注册天数
- * 基于注册时间或首次观看时间计算用户已注册的自然天数
- */
-export function calculateRegistrationDays(startDate: number): number {
-  if (!startDate || startDate <= 0) return 0;
-
-  const firstDate = new Date(startDate);
-  const currentDate = new Date();
-
-  // 获取自然日（忽略时分秒）
-  const firstDay = new Date(
-    firstDate.getFullYear(),
-    firstDate.getMonth(),
-    firstDate.getDate(),
-  );
-  const currentDay = new Date(
-    currentDate.getFullYear(),
-    currentDate.getMonth(),
-    currentDate.getDate(),
-  );
-
-  // 计算自然日差值并加1
-  const daysDiff = Math.floor(
-    (currentDay.getTime() - firstDay.getTime()) / (1000 * 60 * 60 * 24),
-  );
-  return daysDiff + 1;
-}
+export { calculateRegistrationDays } from '../date-utils';
 
 /**
  * 获取用户统计数据
@@ -185,126 +158,16 @@ async function calculateStatsFromLocalData(): Promise<UserStats> {
   }
 }
 
-/**
- * 更新用户统计数据
- * 智能计算观看时间增量，支持防刷机制
- */
-export async function updateUserStats(record: PlayRecord): Promise<void> {
+/** 兼容旧调用方：进度保存后读取服务端派生统计，避免重复累计同一段进度。 */
+export async function updateUserStats(_record: PlayRecord): Promise<void> {
   try {
-    // 统一使用相同的movieKey格式，确保影片数量统计准确
-    const movieKey = `${record.title}_${record.source_name}_${record.year}`;
-
-    // 使用包含集数信息的键来缓存每一集的播放进度
-    const episodeKey = `${record.source_name}+${record.title}-${record.year}+${record.index}`;
-    const lastProgressKey = `last_progress_${episodeKey}`;
-    const lastUpdateTimeKey = `last_update_time_${episodeKey}`;
-
-    // 获取上次播放进度和更新时间
-    const lastProgress = parseInt(localStorage.getItem(lastProgressKey) || '0');
-    const lastUpdateTime = parseInt(
-      localStorage.getItem(lastUpdateTimeKey) || '0',
+    const stats = await fetchFromApi<UserStats>('/api/user/my-stats');
+    cacheManager.cacheUserStats(stats);
+    window.dispatchEvent(
+      new CustomEvent('userStatsUpdated', { detail: stats }),
     );
-
-    // 计算观看时间增量
-    let watchTimeIncrement = 0;
-    const currentTime = Date.now();
-    const timeSinceLastUpdate = currentTime - lastUpdateTime;
-
-    // 放宽更新条件：只要有实际播放进度变化就更新
-    if (
-      timeSinceLastUpdate < 10 * 1000 &&
-      Math.abs(record.play_time - lastProgress) < 1
-    ) {
-      return;
-    }
-
-    // 改进的观看时间计算逻辑
-    if (record.play_time > lastProgress) {
-      // 正常播放进度增加
-      watchTimeIncrement = record.play_time - lastProgress;
-
-      // 如果进度增加过大（可能是快进），限制增量
-      if (watchTimeIncrement > 300) {
-        // 超过5分钟认为是快进
-        watchTimeIncrement = Math.min(
-          watchTimeIncrement,
-          Math.floor(timeSinceLastUpdate / 1000) + 60,
-        );
-      }
-    } else if (record.play_time < lastProgress) {
-      // 进度回退的情况（重新观看、跳转等）
-      if (timeSinceLastUpdate > 1 * 60 * 1000) {
-        // 1分钟以上认为是重新开始观看
-        watchTimeIncrement = Math.min(record.play_time, 60); // 重新观看最多给60秒增量
-      } else {
-        // 短时间内的回退，可能是快退操作，不给增量
-        watchTimeIncrement = 0;
-      }
-    } else {
-      // 进度相同，可能是暂停后继续，给予少量时间增量
-      if (timeSinceLastUpdate > 30 * 1000) {
-        // 30秒以上认为有观看时间
-        watchTimeIncrement = Math.min(
-          Math.floor(timeSinceLastUpdate / 1000),
-          60,
-        ); // 最多1分钟
-      }
-    }
-
-    // 只要有观看时间增量就更新统计数据
-    if (watchTimeIncrement > 0) {
-      // 发送到服务器更新
-      try {
-        const response = await fetchWithAuth('/api/user/my-stats', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            watchTime: watchTimeIncrement,
-            movieKey: movieKey,
-            timestamp: currentTime,
-          }),
-        });
-
-        if (response.ok) {
-          const responseData = await response.json();
-
-          // 更新localStorage中的上次播放进度和更新时间
-          localStorage.setItem(lastProgressKey, record.play_time.toString());
-          localStorage.setItem(lastUpdateTimeKey, currentTime.toString());
-
-          // 立即更新缓存中的用户统计数据
-          if (responseData.userStats) {
-            cacheManager.cacheUserStats(responseData.userStats);
-
-            // 触发用户统计数据更新事件
-            window.dispatchEvent(
-              new CustomEvent('userStatsUpdated', {
-                detail: responseData.userStats,
-              }),
-            );
-          }
-        } else {
-          console.error(`更新用户统计数据失败: ${response.status}`);
-          // API调用失败时，仍然更新本地进度记录
-          localStorage.setItem(lastProgressKey, record.play_time.toString());
-          localStorage.setItem(lastUpdateTimeKey, currentTime.toString());
-        }
-      } catch (error) {
-        console.error('统计数据更新请求异常:', error);
-        // 即使API请求失败，也要更新本地进度记录
-        localStorage.setItem(lastProgressKey, record.play_time.toString());
-        localStorage.setItem(lastUpdateTimeKey, currentTime.toString());
-      }
-    } else {
-      // 即使没有增量，也要更新时间戳和进度
-      localStorage.setItem(lastProgressKey, record.play_time.toString());
-      localStorage.setItem(lastUpdateTimeKey, currentTime.toString());
-    }
   } catch (error) {
-    console.error('更新用户统计数据失败:', error);
-    // 静默失败，不影响用户体验
+    console.error('刷新用户统计失败:', error);
   }
 }
 

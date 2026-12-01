@@ -1,4 +1,4 @@
-import { toDateKey } from './date-utils';
+import { calculateRegistrationDays, statsDateKey } from './date-utils';
 import { PlayRecord, PlayStatsResult } from './types';
 
 export interface PlayStatsUserInput {
@@ -35,28 +35,6 @@ export function hasFutureSaveTime(
   );
 }
 
-function computeNaturalRegistrationDays(
-  createdAt: number,
-  now: number,
-): number {
-  const firstDate = new Date(createdAt);
-  const currentDate = new Date(now);
-  const firstDay = new Date(
-    firstDate.getFullYear(),
-    firstDate.getMonth(),
-    firstDate.getDate(),
-  );
-  const currentDay = new Date(
-    currentDate.getFullYear(),
-    currentDate.getMonth(),
-    currentDate.getDate(),
-  );
-  return Math.max(
-    1,
-    Math.floor((currentDay.getTime() - firstDay.getTime()) / DAY_MS) + 1,
-  );
-}
-
 /**
  * 统一计算全站播放与用户活跃度统计，供 Redis / Upstash / 管理端路由复用。
  */
@@ -64,12 +42,6 @@ export function aggregatePlayStats(
   users: PlayStatsUserInput[],
   now = Date.now(),
 ): PlayStatsResult {
-  const todayStartDate = new Date(now);
-  const todayStart = new Date(
-    todayStartDate.getFullYear(),
-    todayStartDate.getMonth(),
-    todayStartDate.getDate(),
-  ).getTime();
   const sevenDaysAgo = now - 7 * DAY_MS;
 
   const userStats: PlayStatsResult['userStats'] = [];
@@ -78,7 +50,6 @@ export function aggregatePlayStats(
   const sourceCount: Record<string, number> = {};
   const dailyData: Record<string, { watchTime: number; plays: number }> = {};
   const registrationData: Record<string, number> = {};
-  let todayNewUsers = 0;
 
   for (const user of users) {
     const allRecords = Array.isArray(user.records) ? user.records : [];
@@ -108,7 +79,7 @@ export function aggregatePlayStats(
       sourceCount[sourceName] = (sourceCount[sourceName] || 0) + 1;
 
       if (saveTime >= sevenDaysAgo) {
-        const dateKey = toDateKey(saveTime);
+        const dateKey = statsDateKey(saveTime);
         if (!dailyData[dateKey]) {
           dailyData[dateKey] = { watchTime: 0, plays: 0 };
         }
@@ -124,13 +95,10 @@ export function aggregatePlayStats(
         : user.loginStats?.firstWatchDate || DEFAULT_PROJECT_START_DATE;
 
     const userCreatedAt = user.createdAt || fallbackCreated;
-    const registrationDays = computeNaturalRegistrationDays(userCreatedAt, now);
+    const registrationDays = calculateRegistrationDays(userCreatedAt, now);
 
-    if (userCreatedAt >= todayStart) {
-      todayNewUsers++;
-    }
-    if (userCreatedAt >= sevenDaysAgo) {
-      const regDate = toDateKey(userCreatedAt);
+    if (userCreatedAt >= sevenDaysAgo && userCreatedAt <= now) {
+      const regDate = statsDateKey(userCreatedAt);
       registrationData[regDate] = (registrationData[regDate] || 0) + 1;
     }
 
@@ -183,7 +151,7 @@ export function aggregatePlayStats(
 
   const dailyStats: PlayStatsResult['dailyStats'] = [];
   for (let i = 6; i >= 0; i--) {
-    const dateKey = toDateKey(now - i * DAY_MS);
+    const dateKey = statsDateKey(now - i * DAY_MS);
     const data = dailyData[dateKey] || { watchTime: 0, plays: 0 };
     dailyStats.push({
       date: dateKey,
@@ -195,7 +163,7 @@ export function aggregatePlayStats(
   const registrationTrend: PlayStatsResult['registrationStats']['registrationTrend'] =
     [];
   for (let i = 6; i >= 0; i--) {
-    const dateKey = toDateKey(now - i * DAY_MS);
+    const dateKey = statsDateKey(now - i * DAY_MS);
     registrationTrend.push({
       date: dateKey,
       newUsers: registrationData[dateKey] || 0,
@@ -223,7 +191,7 @@ export function aggregatePlayStats(
     topSources,
     dailyStats,
     registrationStats: {
-      todayNewUsers,
+      todayNewUsers: registrationData[statsDateKey(now)] ?? 0,
       totalRegisteredUsers: users.length,
       registrationTrend,
     },

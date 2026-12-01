@@ -149,6 +149,7 @@ export const formatDateTime = (timestamp: number): string => {
   if (Number.isNaN(date.getTime())) return '时间格式错误';
 
   return date.toLocaleString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -162,6 +163,7 @@ export const formatDateTime = (timestamp: number): string => {
 export const formatDate = (dateStr: string): string => {
   const date = new Date(dateStr);
   return date.toLocaleDateString('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     month: '2-digit',
     day: '2-digit',
   });

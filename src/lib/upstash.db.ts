@@ -11,8 +11,6 @@ import {
 } from './play-stats-shared';
 import {
   decodeHashObject,
-  EMPTY_PLAY_STATS,
-  emptyUserPlayStat,
   encodeHashObject,
   ensureString,
   ensureStringArray,
@@ -816,7 +814,7 @@ export class UpstashRedisStorage implements IStorage {
       return result;
     } catch (error) {
       console.error('获取播放统计失败:', error);
-      return EMPTY_PLAY_STATS;
+      throw error;
     }
   }
 
@@ -856,8 +854,7 @@ export class UpstashRedisStorage implements IStorage {
       return { stat, records: playRecords };
     } catch (error) {
       console.error(`获取用户 ${userName} 统计失败:`, error);
-      // 失败时不写入内存缓存，避免短时间内把临时网络故障固定为空结果
-      return { stat: emptyUserPlayStat(userName), records: [] };
+      throw error;
     }
   }
 
@@ -1057,6 +1054,7 @@ export class UpstashRedisStorage implements IStorage {
           lastLoginDate: loginTime,
         });
       });
+      this.userStatsCache.delete(userName);
     } catch (error) {
       console.error(`更新用户 ${userName} 登入统计失败:`, error);
       throw error;

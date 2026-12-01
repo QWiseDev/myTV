@@ -19,9 +19,6 @@ const record: PlayRecord = {
   search_title: '',
 };
 
-const LAST_PROGRESS_KEY = 'last_progress_源+剧-2024+1';
-const LAST_UPDATE_TIME_KEY = 'last_update_time_源+剧-2024+1';
-
 function listen(name: string) {
   const events: unknown[] = [];
   const handler = (event: Event) => events.push((event as CustomEvent).detail);
@@ -50,12 +47,10 @@ describe('calculateRegistrationDays', () => {
     (window as RuntimeWindow).RUNTIME_CONFIG = { STORAGE_TYPE: 'localstorage' };
     const { calculateRegistrationDays } = await import('./db.client');
 
-    const now = new Date();
-    const startOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-    ).getTime();
+    jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.parse('2026-12-01T00:30:00+08:00'));
+    const startOfToday = Date.parse('2026-12-01T00:00:00+08:00');
 
     expect(calculateRegistrationDays(0)).toBe(0);
     expect(calculateRegistrationDays(-1)).toBe(0);
@@ -91,7 +86,6 @@ describe('db.client user-stats（redis 模式）', () => {
   };
 
   let fetchMock: jest.Mock;
-  let postUserStats: Record<string, unknown> | null;
   let playRecords: Record<string, PlayRecord>;
 
   beforeEach(() => {
@@ -99,16 +93,13 @@ describe('db.client user-stats（redis 模式）', () => {
     document.cookie = `user_auth=${encodeURIComponent(
       JSON.stringify({ username: 'test-user' }),
     )}; path=/`;
-    postUserStats = null;
     playRecords = {};
     fetchMock = jest.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         const method = (init?.method ?? 'GET').toUpperCase();
         if (url.startsWith('/api/user/my-stats')) {
-          if (method === 'POST') {
-            return jsonResponse({ userStats: postUserStats });
-          }
+          if (method === 'DELETE') return jsonResponse({}, false);
           return jsonResponse(serverStats);
         }
         if (url.startsWith('/api/playrecords')) {
@@ -184,72 +175,18 @@ describe('db.client user-stats（redis 模式）', () => {
     expect(stats.recentRecords[0].search_title).toBe('剧');
   });
 
-  it('updateUserStats 在 10 秒内且进度无变化时不发起请求', async () => {
-    localStorage.setItem(LAST_PROGRESS_KEY, '50');
-    localStorage.setItem(LAST_UPDATE_TIME_KEY, String(Date.now()));
-    const { updateUserStats } = await import('./db.client');
-
-    await updateUserStats(record);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('updateUserStats 计算观看增量后 POST 统计并写入本地进度', async () => {
-    postUserStats = { ...serverStats, totalWatchTime: 150 };
+  it('进度保存后通过 GET 刷新统计', async () => {
     const updates = listen('userStatsUpdated');
     const { updateUserStats } = await import('./db.client');
-
     await updateUserStats(record);
-
-    const postCall = fetchMock.mock.calls.find(
-      ([, init]) => (init?.method ?? '').toUpperCase() === 'POST',
-    );
-    const body = JSON.parse(String(postCall?.[1]?.body));
-    expect(body).toMatchObject({
-      watchTime: 50,
-      movieKey: '剧_源_2024',
-    });
-    expect(typeof body.timestamp).toBe('number');
-
-    expect(localStorage.getItem(LAST_PROGRESS_KEY)).toBe('50');
-    expect(updates).toEqual([postUserStats]);
+    expect(fetchMock).toHaveBeenCalledWith('/api/user/my-stats', undefined);
+    expect(updates).toEqual([serverStats]);
   });
 
-  it('updateUserStats 服务端失败时仅更新本地进度记录', async () => {
-    fetchMock.mockImplementation(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = (init?.method ?? 'GET').toUpperCase();
-        if (url.startsWith('/api/user/my-stats') && method === 'POST') {
-          return { ok: false, status: 500 } as Response;
-        }
-        return { ok: false } as Response;
-      },
-    );
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { updateUserStats } = await import('./db.client');
-
-    await updateUserStats(record);
-    expect(localStorage.getItem(LAST_PROGRESS_KEY)).toBe('50');
-    expect(localStorage.getItem(LAST_UPDATE_TIME_KEY)).toBeTruthy();
-  });
-
-  it('clearUserStats 调用 DELETE 并派发清零事件', async () => {
+  it('清零请求被拒绝时保留客户端统计', async () => {
     const updates = listen('userStatsUpdated');
     const { clearUserStats } = await import('./db.client');
-
-    await clearUserStats();
-
-    const deleteCall = fetchMock.mock.calls.find(
-      ([, init]) => (init?.method ?? '').toUpperCase() === 'DELETE',
-    );
-    expect(String(deleteCall?.[0])).toBe('/api/user/my-stats');
-
-    expect(updates).toHaveLength(1);
-    expect(updates[0]).toMatchObject({
-      username: 'test-user',
-      totalWatchTime: 0,
-      totalPlays: 0,
-      totalMovies: 0,
-    });
+    await expect(clearUserStats()).rejects.toThrow();
+    expect(updates).toEqual([]);
   });
 });
