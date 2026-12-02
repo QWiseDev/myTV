@@ -1,6 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import * as aiStatus from '@/hooks/useAiRecommendStatus';
+
 import SearchPage from './SearchPageClient';
+
+jest.mock('@/hooks/useAiRecommendStatus', () => ({
+  useAiRecommendStatus: jest.fn(),
+}));
 
 let mockQuery = '第一部';
 let mockParams = new URLSearchParams({ q: mockQuery });
@@ -70,6 +76,52 @@ test('切换 YouTube 并提交新词只查当前页签，返回综合后再查�
     );
   } finally {
     fetchMock.mockRestore();
+    localStorage.clear();
+  }
+});
+
+test('只在已提交的原始搜索确实为空时允许按剧情认片，失败可重试', async () => {
+  localStorage.setItem('fluidSearch', 'false');
+  const status = jest
+    .mocked(aiStatus.useAiRecommendStatus)
+    .mockReturnValue(true);
+  let finish!: (response: Response) => void;
+  const mock = jest
+    .spyOn(global, 'fetch')
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ error: '模型繁忙' }, { status: 503 }),
+    )
+    .mockResolvedValueOnce(Response.json({ message: { content: '[]' } }))
+    .mockResolvedValueOnce(
+      Response.json({
+        results: [
+          { title: '另一个结果', year: '2021', episodes: [], source: 's' },
+        ],
+      }),
+    );
+  try {
+    const page = render(<SearchPage />);
+    expect(screen.queryByRole('button', { name: 'AI 按剧情找片' })).toBeNull();
+    finish(Response.json({ results: [] }));
+    const button = await screen.findByRole('button', { name: 'AI 按剧情找片' });
+    expect(mock).toHaveBeenCalledTimes(1);
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('模型繁忙');
+    fireEvent.click(button);
+    expect(await screen.findByText(/暂时没有认出作品/)).toBeVisible();
+    mockParams = new URLSearchParams({ q: '新搜索' });
+    page.rerender(<SearchPage />);
+    await waitFor(() => expect(mock).toHaveBeenCalledTimes(4));
+    expect(screen.queryByRole('button', { name: 'AI 按剧情找片' })).toBeNull();
+  } finally {
+    mock.mockRestore();
+    status.mockReset();
     localStorage.clear();
   }
 });

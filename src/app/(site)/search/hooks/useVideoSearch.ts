@@ -33,6 +33,10 @@ export function useVideoSearch({
   analytics,
 }: UseVideoSearchOptions) {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [emptySearch, setEmptySearch] = useState<{
+    query: string;
+    revision: number;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
   const [totalSources, setTotalSources] = useState(0);
@@ -62,6 +66,7 @@ export function useVideoSearch({
   };
 
   useEffect(() => {
+    setEmptySearch(null);
     if (!query) return;
     const controller = new AbortController();
     setSearchResults([]);
@@ -134,6 +139,8 @@ export function useVideoSearch({
               setCompletedSources((prev) => prev + 1);
               break;
             case 'complete':
+              if (payload.totalResults === 0)
+                setEmptySearch({ query, revision });
               setCompletedSources(payload.completedSources || totalSources);
               // 完成前确保将缓冲写入
               if (pendingResultsRef.current.length > 0) {
@@ -196,7 +203,10 @@ export function useVideoSearch({
       fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
         signal: controller.signal,
       })
-        .then((response) => response.json())
+        .then((response) => {
+          if (!response.ok) throw new Error('搜索失败');
+          return response.json();
+        })
         .then((data) => {
           if (controller.signal.aborted) return;
 
@@ -209,6 +219,7 @@ export function useVideoSearch({
                 : (data.results as SearchResult[]);
 
             setSearchResults(results);
+            if (results.length === 0) setEmptySearch({ query, revision });
             setTotalSources(1);
             setCompletedSources(1);
 
@@ -242,6 +253,8 @@ export function useVideoSearch({
   }, [query, revision]);
 
   return {
+    completedEmpty:
+      emptySearch?.query === query && emptySearch.revision === revision,
     searchResults,
     isLoading,
     totalSources,

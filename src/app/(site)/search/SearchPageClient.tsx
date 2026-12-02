@@ -5,6 +5,7 @@ import { ChevronUp, Search, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useEffect, useState } from 'react';
 
+import { identifyFilms } from '@/lib/ai-agent/page-actions';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -13,11 +14,13 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { safeJsonParse } from '@/lib/safe-storage';
+import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { usePrefetchPlayRoute } from '@/hooks/usePrefetchPlayRoute';
 import { useSearchPageAnalytics } from '@/hooks/useSearchPageAnalytics';
 
+import AiPageAction from '@/components/AiPageAction';
 import NetDiskSearchResults from '@/components/NetDiskSearchResults';
 import SearchSuggestions from '@/components/SearchSuggestions';
 
@@ -114,6 +117,7 @@ function SearchPageClient() {
 
   // 影视/聚合搜索：状态、流式连接与结果缓冲（拆分至 useVideoSearch）
   const {
+    completedEmpty,
     searchResults,
     isLoading,
     totalSources,
@@ -127,6 +131,14 @@ function SearchPageClient() {
     revision,
     analytics,
   });
+
+  const canIdentify =
+    isLoggedIn &&
+    completedEmpty &&
+    !isLoading &&
+    searchResults.length === 0 &&
+    effectiveSearchType === 'video';
+  const aiEnabled = useAiRecommendStatus({ enabled: canIdentify });
 
   // 网盘 / YouTube / TMDB演员三路搜索（各拆分至独立 hook）
   const { netdiskResults, netdiskLoading, netdiskError, netdiskTotal } =
@@ -403,6 +415,14 @@ function SearchPageClient() {
                     completedSources={completedSources}
                     useFluidSearch={useFluidSearch}
                   />
+                  {canIdentify && aiEnabled && (
+                    <AiPageAction
+                      key={submittedQuery}
+                      label='AI 按剧情找片'
+                      emptyText='暂时没有认出作品，可以补充角色、年代或场景再搜。'
+                      run={(_, signal) => identifyFilms(submittedQuery, signal)}
+                    />
+                  )}
                 </>
               )}
             </section>

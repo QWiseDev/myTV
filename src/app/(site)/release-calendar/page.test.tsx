@@ -1,8 +1,15 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import type { ReleaseCalendarItem, ReleaseCalendarResult } from '@/lib/types';
+import * as aiHooks from '@/hooks/useAiRecommendStatus';
+import * as loginHooks from '@/hooks/useIsLoggedIn';
 
 import ReleaseCalendarPage from './page';
+
+jest.mock('@/hooks/useIsLoggedIn', () => ({ useIsLoggedIn: jest.fn() }));
+jest.mock('@/hooks/useAiRecommendStatus', () => ({
+  useAiRecommendStatus: jest.fn(),
+}));
 
 const items: ReleaseCalendarItem[] = Array.from({ length: 21 }, (_, index) => ({
   id: `release-${index}`,
@@ -151,4 +158,36 @@ test('刷新失败时保留片单并可重试，登录过期时收起受限数�
   expect(
     screen.queryByRole('heading', { name: '影片 1' }),
   ).not.toBeInTheDocument();
+});
+
+test('日历提问复用当前筛选后的真实日程，切换筛选清除旧回答', async () => {
+  const auth = jest.mocked(loginHooks.useIsLoggedIn).mockReturnValue(true);
+  const ai = jest.mocked(aiHooks.useAiRecommendStatus).mockReturnValue(true);
+  const mock = jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValueOnce(Response.json(calendar))
+    .mockResolvedValueOnce(
+      Response.json({ message: { content: '[{"number":1}]' } }),
+    );
+  try {
+    render(<ReleaseCalendarPage />);
+    await screen.findByRole('button', { name: 'AI 问日历' });
+    fireEvent.change(screen.getByLabelText('地区'), {
+      target: { value: '香港' },
+    });
+    fireEvent.change(screen.getByLabelText('上映日历问题'), {
+      target: { value: '月底有哪些港剧？' },
+    });
+    expect(mock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'AI 问日历' }));
+    expect(await screen.findByText('2026-12-31 · 月末新片')).toBeVisible();
+    const payload = String(mock.mock.calls[1][1]?.body);
+    expect(payload).toContain('月底有哪些港剧');
+    expect(payload).not.toContain('影片 1');
+    fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
+    expect(screen.queryByText('2026-12-31 · 月末新片')).toBeNull();
+  } finally {
+    auth.mockReset();
+    ai.mockReset();
+  }
 });

@@ -1,13 +1,20 @@
 'use client';
 
 import { ChevronDown, ExternalLink, RotateCcw } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useId } from 'react';
 
+import {
+  COMMENT_SAMPLE_SIZE,
+  summarizeComments,
+} from '@/lib/ai-agent/page-actions';
 import { useDoubanComments } from '@/hooks/useDoubanComments';
+
+import AiPageAction from '@/components/AiPageAction';
 
 import CommentItem from './CommentItem';
 
 interface CommentSectionProps {
+  aiEnabled?: boolean;
   videoDoubanId?: string | number;
 }
 
@@ -17,10 +24,13 @@ interface CommentSectionProps {
  */
 const CommentSection = memo(function CommentSection({
   videoDoubanId,
+  aiEnabled,
 }: CommentSectionProps) {
   const { comments, loading, error, hasMore, loadMore } = useDoubanComments(
     String(videoDoubanId || ''),
   );
+  const anchor = `douban-comment-${useId()}`;
+  const sampleCount = Math.min(comments.length, COMMENT_SAMPLE_SIZE);
   if (!videoDoubanId || String(videoDoubanId) === '0') return null;
 
   return (
@@ -28,15 +38,26 @@ const CommentSection = memo(function CommentSection({
       <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200 mb-4'>
         豆瓣短评
       </h3>
+      {aiEnabled && sampleCount > 0 && (
+        <AiPageAction
+          key={`${videoDoubanId}-${sampleCount}`}
+          label={`AI 看口碑 · 基于 ${sampleCount} 条短评`}
+          emptyText='这批短评暂时无法归纳出有依据的观点。'
+          run={(_, signal) => summarizeComments(comments, anchor, signal)}
+        />
+      )}
       <div className='space-y-4'>
-        {comments.map((comment) => (
-          <CommentItem
+        {comments.map((comment, index) => (
+          <div
+            id={`${anchor}-${index + 1}`}
+            className='scroll-mt-24'
             key={
               comment.id ||
               JSON.stringify([comment.user_id, comment.time, comment.content])
             }
-            comment={comment}
-          />
+          >
+            <CommentItem comment={comment} />
+          </div>
         ))}
       </div>
       {!loading && !error && comments.length === 0 && (

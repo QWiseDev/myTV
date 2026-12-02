@@ -14,10 +14,18 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import {
+  pickCalendarReleases,
+  WEEKLY_RELEASE_QUESTION,
+} from '@/lib/ai-agent/page-actions';
 import { statsDateKey } from '@/lib/date-utils';
 import { openLoginModal } from '@/lib/login-modal';
 import type { ReleaseCalendarResult } from '@/lib/types';
+import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
+import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
+
+import AiPageAction from '@/components/AiPageAction';
 
 import { ReleaseGrid, ReleaseTimeline } from './_components/ReleaseCards';
 import ReleaseHeader from './_components/ReleaseHeader';
@@ -61,6 +69,8 @@ export default function ReleaseCalendarPage() {
   const [page, setPage] = useState(1);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const { scrollToTop } = useBackToTopController({ setShowBackToTop });
+  const isLoggedIn = useIsLoggedIn();
+  const aiEnabled = useAiRecommendStatus({ enabled: isLoggedIn });
   const today = statsDateKey(Date.now());
 
   const upcoming = useMemo(
@@ -264,6 +274,22 @@ export default function ReleaseCalendarPage() {
         </div>
       </section>
 
+      {isLoggedIn &&
+        aiEnabled &&
+        !loading &&
+        !error &&
+        !invalidDates &&
+        filteredItems.length > 0 && (
+          <AiPageAction
+            key={JSON.stringify([filters, today, revision])}
+            label='AI 问日历'
+            defaultQuestion={WEEKLY_RELEASE_QUESTION}
+            emptyText='当前筛选的上映日程中没有符合问题的作品。'
+            run={(question, signal) =>
+              pickCalendarReleases(question, filteredItems, today, signal)
+            }
+          />
+        )}
       {error && (
         <div
           role='alert'

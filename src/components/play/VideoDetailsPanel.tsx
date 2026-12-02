@@ -25,6 +25,7 @@ const NetDiskSearchResults = dynamic(
 );
 
 interface VideoDetailsPanelProps {
+  aiEnabled?: boolean;
   videoTitle: string;
   videoYear?: string;
   detail: SearchResult | null;
@@ -99,6 +100,7 @@ function Tag({ children }: { children: React.ReactNode }) {
 }
 
 export default function VideoDetailsPanel({
+  aiEnabled,
   videoTitle,
   videoYear,
   detail,
@@ -300,7 +302,11 @@ export default function VideoDetailsPanel({
       />
 
       {/* 豆瓣短评 */}
-      <CommentSection key={videoDoubanId} videoDoubanId={videoDoubanId} />
+      <CommentSection
+        key={videoDoubanId}
+        videoDoubanId={videoDoubanId}
+        aiEnabled={aiEnabled}
+      />
 
       {/* 网盘资源区域（访客隐藏） */}
       {isLoggedIn && (

@@ -329,7 +329,12 @@ export default function PlayerAndEpisodeSection({
                 </button>
               </div>
               <div className='absolute inset-0 top-[52px] overflow-y-auto p-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-3'>
-                {hasOpenedInfo && <VideoDetailsPanelDynamic {...infoProps} />}
+                {hasOpenedInfo && (
+                  <VideoDetailsPanelDynamic
+                    {...infoProps}
+                    aiEnabled={aiEnabled}
+                  />
+                )}
               </div>
             </div>
 

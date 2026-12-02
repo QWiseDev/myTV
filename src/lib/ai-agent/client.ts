@@ -134,7 +134,7 @@ export interface RunFrontendAgentResult {
   model?: string;
 }
 
-async function requestAgentTurn(
+export async function requestAgentTurn(
   endpoint: string,
   payload: AgentChatApiRequest,
   options: {
