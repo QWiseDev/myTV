@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 
 import {
+  getPlaybackProgressReply,
   type PlayPageAiContextSource,
   usePlayPageAiTools,
 } from '@/hooks/usePlayPageAiTools';
@@ -15,11 +16,12 @@ export interface PlayAiAssistantPanelProps {
   onClose: () => void;
 }
 
+const PROGRESS_PROMPT = '我现在看到哪一集、什么进度了？';
 const QUICK_PROMPTS = [
   '别剧透！聊聊这部剧的看点、豆瓣评分和大家口碑咋样',
   '看完这部想接着刷，推荐几部类似风格且站内能看的剧',
   '翻翻我的历史记录分析下观影口味，再安利几部我会喜欢的',
-  '我现在看到哪一集、什么进度了？',
+  PROGRESS_PROMPT,
   '联网扒一下这部剧的幕后花絮和原著背景',
 ];
 
@@ -63,6 +65,11 @@ export default function PlayAiAssistantPanel({
       placeholder='问剧情防剧透、查豆瓣口碑、找同类下饭剧，随时找爆米花…'
       runningToolText='爆米花正在翻剧集资料...'
       quickPrompts={QUICK_PROMPTS}
+      getQuickReply={(prompt) =>
+        prompt === PROGRESS_PROMPT
+          ? getPlaybackProgressReply(contextSource)
+          : undefined
+      }
       onClose={onClose}
       welcomeContent={
         <>

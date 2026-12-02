@@ -34,6 +34,7 @@ export interface PlayPageAiContextSource {
 }
 
 interface LivePlayerSnapshot {
+  hasCurrentTime: boolean;
   currentTimeSeconds: number;
   durationSeconds: number;
   isPlaying: boolean | null;
@@ -62,7 +63,7 @@ function readLivePlayerSnapshot(
       : typeof player?.currentTime === 'number' &&
           Number.isFinite(player.currentTime)
         ? player.currentTime
-        : 0;
+        : null;
 
   const rawDuration =
     typeof videoEl?.duration === 'number' &&
@@ -92,11 +93,28 @@ function readLivePlayerSnapshot(
         : null;
 
   return {
-    currentTimeSeconds: Math.max(0, Math.round(rawCurrentTime)),
+    hasCurrentTime: rawCurrentTime !== null,
+    currentTimeSeconds: Math.max(0, Math.round(rawCurrentTime ?? 0)),
     durationSeconds: Math.max(0, Math.round(rawDuration || 0)),
     isPlaying,
     playbackRate,
   };
+}
+
+export function getPlaybackProgressReply(ctx: PlayPageAiContextSource): string {
+  const live = readLivePlayerSnapshot(ctx.artPlayerRef, ctx.videoDuration);
+  const title = ctx.detail?.title || ctx.videoTitle || '当前影片';
+  const total = ctx.totalEpisodes || ctx.detail?.episodes?.length || 0;
+  const episode =
+    total > 1 ? `第 ${ctx.currentEpisodeIndex + 1} 集（共 ${total} 集）` : '';
+  const subject = `《${title}》${episode}`;
+  if (!live.hasCurrentTime) return `${subject}，播放器暂时还没有进度信息。`;
+  const elapsed = formatPlaybackTime(live.currentTimeSeconds);
+  const duration =
+    live.durationSeconds > 0
+      ? ` / ${formatPlaybackTime(live.durationSeconds)}`
+      : '';
+  return `${subject}，已看到 ${elapsed}${duration}。`;
 }
 
 function buildNearbyEpisodes(

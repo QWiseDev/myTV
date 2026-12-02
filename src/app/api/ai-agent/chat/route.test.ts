@@ -221,3 +221,37 @@ it('ends a partial answer with an error when the upstream emits an SSE error', a
   expect(events.map((event) => event.type)).toEqual(['delta', 'error']);
   expect(events.at(-1).error).toContain('重试');
 });
+
+it('finishes a turn on a fragmented [DONE] before the upstream closes', async () => {
+  let upstream!: ReadableStreamDefaultController<Uint8Array>;
+  const cancel = jest.fn();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      upstream = controller;
+    },
+    cancel,
+  });
+  jest.mocked(fetch).mockResolvedValueOnce(
+    new Response(stream, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }),
+  );
+  const response = await post({ messages: [question] });
+  const encoder = new TextEncoder();
+  upstream.enqueue(
+    encoder.encode(
+      'data: {"choices":[{"delta":{"content":"好"}}]}\n\ndata: [DO',
+    ),
+  );
+  upstream.enqueue(encoder.encode('NE]\r\n\r\n'));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const cancelledBeforeEof = cancel.mock.calls.length;
+  if (!cancelledBeforeEof) upstream.close();
+  const events = (await response.text())
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(events.map((event) => event.type)).toEqual(['delta', 'done']);
+  expect(events[1].payload.message.content).toBe('好');
+  expect(cancelledBeforeEof).toBe(1);
+});

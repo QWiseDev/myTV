@@ -46,7 +46,16 @@ export function useSiteAiTools(
       label: '读取观看历史与收藏',
       execute: async (args, signal) => {
         const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 30);
-        const includeFavorites = args.includeFavorites !== false;
+        const favoritesRequest =
+          args.includeFavorites !== false
+            ? fetch('/api/favorites', { signal })
+                .then(async (res) =>
+                  res.ok
+                    ? ((await res.json()) as Record<string, Favorite>)
+                    : null,
+                )
+                .catch(() => null)
+            : null;
 
         let recordsMap: Record<string, PlayRecord> | null =
           optionsRef.current?.getPlayRecords?.() || null;
@@ -100,35 +109,16 @@ export function useSiteAiTools(
             };
           });
 
-        let favorites: Array<{
-          title: string;
-          year: string;
-          totalEpisodes: number;
-          sourceName: string;
-        }> = [];
-        if (includeFavorites) {
-          try {
-            const favRes = await fetch('/api/favorites', { signal });
-            if (favRes.ok) {
-              const favMap = (await favRes.json().catch(() => ({}))) as Record<
-                string,
-                Favorite
-              >;
-              favorites = Object.values(favMap || {})
-                .filter((f): f is Favorite => Boolean(f && f.title))
-                .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
-                .slice(0, 20)
-                .map((fav) => ({
-                  title: fav.title,
-                  year: fav.year && fav.year !== 'unknown' ? fav.year : '',
-                  totalEpisodes: fav.total_episodes || 0,
-                  sourceName: fav.source_name || '',
-                }));
-            }
-          } catch {
-            // 忽略收藏读取失败
-          }
-        }
+        const favorites = Object.values((await favoritesRequest) || {})
+          .filter((f): f is Favorite => Boolean(f && f.title))
+          .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
+          .slice(0, 20)
+          .map((fav) => ({
+            title: fav.title,
+            year: fav.year && fav.year !== 'unknown' ? fav.year : '',
+            totalEpisodes: fav.total_episodes || 0,
+            sourceName: fav.source_name || '',
+          }));
 
         return {
           totalHistoryCount: watchHistory.length,

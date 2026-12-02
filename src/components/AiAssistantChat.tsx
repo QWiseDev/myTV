@@ -55,6 +55,7 @@ export interface AiAssistantChatProps {
   subtitle: string;
   welcomeContent: ReactNode;
   quickPrompts: string[];
+  getQuickReply?: (prompt: string) => string | undefined;
   placeholder: string;
   runningToolText?: string;
   /** 'sidebar'：播放页右侧栏；'modal'：头部宽弹窗 */
@@ -363,6 +364,7 @@ export default function AiAssistantChat({
   subtitle,
   welcomeContent,
   quickPrompts,
+  getQuickReply,
   placeholder,
   runningToolText = '爆米花正在翻片库查资料...',
   layout = 'sidebar',
@@ -414,7 +416,9 @@ export default function AiAssistantChat({
     if (text === undefined) {
       setInput('');
     }
-    await sendMessage(query);
+    const localReply = text === undefined ? undefined : getQuickReply?.(text);
+    if (localReply) await sendMessage(query, localReply);
+    else await sendMessage(query);
   };
 
   return (

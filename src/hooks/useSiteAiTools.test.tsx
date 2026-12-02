@@ -94,7 +94,16 @@ describe('useSiteAiTools', () => {
     const historyTool = result.current.find(
       (t) => t.name === 'get_user_watch_history',
     );
-    const historyRes = (await historyTool?.execute({ limit: 10 })) as {
+    const pendingHistory = historyTool?.execute({ limit: 10 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/favorites',
+      expect.any(Object),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/playrecords?limit=10',
+      expect.any(Object),
+    );
+    const historyRes = (await pendingHistory) as {
       totalHistoryCount: number;
       totalFavoritesCount: number;
       watchHistory: Array<{ title: string }>;

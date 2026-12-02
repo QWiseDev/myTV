@@ -88,7 +88,7 @@ export function useFrontendAgent({
   }, []);
 
   const sendMessage = useCallback(
-    async (rawInput: string) => {
+    async (rawInput: string, localReply?: string) => {
       const content = rawInput.trim();
       if (!content || abortControllerRef.current) return;
 
@@ -98,6 +98,21 @@ export function useFrontendAgent({
         content,
         createdAt: Date.now(),
       };
+
+      if (localReply) {
+        setMessages((prev) => [
+          ...prev,
+          userMessage,
+          {
+            id: `reply-${userMessage.id}`,
+            role: 'assistant',
+            content: localReply,
+            createdAt: userMessage.createdAt,
+          },
+        ]);
+        setError(null);
+        return;
+      }
 
       const historyMessages: AgentProtocolMessage[] = [
         ...messagesRef.current

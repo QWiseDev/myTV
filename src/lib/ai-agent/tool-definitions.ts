@@ -87,7 +87,8 @@ export const TOOL_DEFINITIONS = {
         },
         includeComments: {
           type: 'boolean',
-          description: '是否附带豆瓣热门短评（默认 true）',
+          description:
+            '用户询问口碑、观众评价或短评时传 true，其他查询默认不获取短评',
         },
       },
     },

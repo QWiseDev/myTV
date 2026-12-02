@@ -63,8 +63,6 @@ export async function POST(request: NextRequest) {
       body.episodeNumber > 0
         ? Math.floor(body.episodeNumber)
         : undefined;
-    const includeComments =
-      typeof body.includeComments === 'boolean' ? body.includeComments : true;
 
     if (!query && !doubanId) {
       return NextResponse.json(
@@ -80,7 +78,7 @@ export async function POST(request: NextRequest) {
       mediaType,
       seasonNumber,
       episodeNumber,
-      includeComments,
+      includeComments: body.includeComments === true,
     });
 
     return NextResponse.json(result, { headers: NO_STORE_HEADERS });

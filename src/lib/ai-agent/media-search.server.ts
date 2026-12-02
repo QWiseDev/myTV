@@ -585,23 +585,28 @@ async function searchTmdbMedia(
   }
 
   const mediaType = matched.media_type;
-  const details = await fetchTmdbJson<TmdbMediaDetails>(
-    `/${mediaType}/${matched.id}`,
-    apiKey,
-    { append_to_response: 'credits' },
-  );
+  const targetSeason =
+    mediaType === 'tv' && (options.episodeNumber || options.seasonNumber)
+      ? Math.max(1, Math.floor(options.seasonNumber || 1))
+      : undefined;
+  const [details, seasonData] = await Promise.all([
+    fetchTmdbJson<TmdbMediaDetails>(`/${mediaType}/${matched.id}`, apiKey, {
+      append_to_response: 'credits',
+    }),
+    targetSeason
+      ? fetchTmdbJson<TmdbSeasonResponse>(
+          `/tv/${matched.id}/season/${targetSeason}`,
+          apiKey,
+        )
+      : null,
+  ]);
   if (!details) return { configured: true };
 
   let episodeDetail: TmdbMediaSummary['episodeDetail'];
   let nearbyEpisodes: TmdbMediaSummary['nearbyEpisodes'];
 
-  if (mediaType === 'tv' && (options.episodeNumber || options.seasonNumber)) {
-    const targetSeason = Math.max(1, Math.floor(options.seasonNumber || 1));
-    const seasonData = await fetchTmdbJson<TmdbSeasonResponse>(
-      `/tv/${matched.id}/season/${targetSeason}`,
-      apiKey,
-    );
-    const episodes = seasonData?.episodes || [];
+  if (targetSeason && seasonData) {
+    const episodes = seasonData.episodes || [];
     if (episodes.length > 0) {
       if (options.episodeNumber) {
         const ep = episodes.find(
@@ -695,7 +700,7 @@ export async function performMediaSearch(
     typeof params.doubanId === 'number' && params.doubanId > 0
       ? Math.floor(params.doubanId)
       : undefined;
-  const includeComments = params.includeComments !== false;
+  const includeComments = params.includeComments === true;
 
   if (!doubanId && variants.length === 0) {
     return {

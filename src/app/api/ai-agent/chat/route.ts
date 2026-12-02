@@ -534,9 +534,15 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          while (true) {
+          readStream: while (true) {
             const { done, value } = await upstreamReader.read();
-            if (done) break;
+            if (done) {
+              buffer += decoder.decode();
+              if (buffer.trim().startsWith('data:')) {
+                handleSsePayload(buffer.trim().slice(5).trim());
+              }
+              break;
+            }
             resetIdleTimer();
 
             buffer += decoder.decode(value, { stream: true });
@@ -547,13 +553,9 @@ export async function POST(request: NextRequest) {
               const trimmed = line.trim();
               if (!trimmed.startsWith('data:')) continue;
               const rawData = trimmed.slice(5).trim();
+              if (rawData === '[DONE]') break readStream;
               handleSsePayload(rawData);
             }
-          }
-
-          buffer += decoder.decode();
-          if (buffer.trim().startsWith('data:')) {
-            handleSsePayload(buffer.trim().slice(5).trim());
           }
 
           const trailingDelta = dsmlFilter.flush();
@@ -625,11 +627,8 @@ export async function POST(request: NextRequest) {
         } finally {
           clearTimers();
           request.signal.removeEventListener('abort', onClientAbort);
-          try {
-            await upstreamReader.cancel();
-          } catch {
-            // 忽略取消时的重复关闭错误
-          }
+          void upstreamReader.cancel().catch(() => undefined);
+          upstreamReader.releaseLock();
           controller.close();
         }
       },

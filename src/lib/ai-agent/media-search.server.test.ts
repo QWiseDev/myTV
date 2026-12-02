@@ -71,6 +71,15 @@ describe('ai-agent media-search.server', () => {
     expect(parsed.variants[0]).toBe('长安的荔枝');
   });
 
+  it('skips comments unless requested', async () => {
+    mockedDoubanFetch.mockImplementation(async () =>
+      Response.json({ title: '影' }),
+    );
+    const result = await performMediaSearch({ doubanId: 1 });
+    expect(result.douban?.title).toBe('影');
+    expect(mockedDoubanFetch).toHaveBeenCalledTimes(1);
+  });
+
   it('aggregates Douban details + hot comments and TMDB details + episode info', async () => {
     mockedDoubanFetch.mockImplementation(async (url: string) => {
       if (url.includes('subject_suggest')) {
@@ -111,6 +120,8 @@ describe('ai-agent media-search.server', () => {
       } as Response;
     });
 
+    let seasonRequested = false;
+    let requestedSeasonBeforeDetailsResolved = false;
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/search/multi')) {
@@ -130,6 +141,7 @@ describe('ai-agent media-search.server', () => {
         } as Response;
       }
       if (url.includes('/season/1')) {
+        seasonRequested = true;
         return {
           ok: true,
           json: async () => ({
@@ -145,6 +157,8 @@ describe('ai-agent media-search.server', () => {
           }),
         } as Response;
       }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      requestedSeasonBeforeDetailsResolved = seasonRequested;
       return {
         ok: true,
         json: async () => ({
@@ -167,7 +181,9 @@ describe('ai-agent media-search.server', () => {
     const result = await performMediaSearch({
       query: '长安的荔枝2025 HD国语',
       episodeNumber: 2,
+      includeComments: true,
     });
+    expect(requestedSeasonBeforeDetailsResolved).toBe(true);
 
     expect(result.douban).toMatchObject({
       id: 36185502,
