@@ -85,12 +85,12 @@ export function UserGroupModal({
   sourceConfig,
   checkboxAccent = 'blue',
 }: UserGroupModalProps) {
+  const availableSources =
+    sourceConfig?.filter((source) => !source.disabled) ?? [];
+
   const handleSelectAll = () => {
-    const allApis =
-      sourceConfig?.filter((source) => !source.disabled).map((s) => s.key) ||
-      [];
     onSetEnabledApis([
-      ...allApis,
+      ...availableSources.map((source) => source.key),
       ...SPECIAL_FEATURES.map((feature) => feature.key),
     ]);
   };
@@ -120,7 +120,7 @@ export function UserGroupModal({
             可用视频源
           </label>
           <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3'>
-            {sourceConfig?.map((source) => (
+            {availableSources.map((source) => (
               <label
                 key={source.key}
                 className='flex items-center space-x-3 p-3 border border-gray-200 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer transition-colors'
