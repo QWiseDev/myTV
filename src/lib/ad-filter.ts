@@ -7,10 +7,17 @@ type M3u8SectionStats = {
   totalDuration: number;
   maxSegmentDuration: number;
   segmentCount: number;
+  segmentDurations: number[];
   adUriCount: number;
   /** 与全站主体路径指纹不一致的分片数（伪装目录的广告分片） */
   foreignUriCount: number;
   hasExplicitAdMarker: boolean;
+};
+
+type ManifestAdContext = {
+  baselineDirectoryKey: string | null;
+  repeatedDurationFingerprints: Set<string>;
+  baselineFrameRateGrids: number[];
 };
 
 type AdFilterOptions = {
@@ -51,6 +58,24 @@ export const DEFAULT_AD_FILTER_WORKER_TIMEOUT_MS = 80;
 
 const AD_URI_PATTERN =
   /(^|[/?&#._=-])(ad|ads|advert|advertise|advertisement|commercial|preroll|pre-roll|midroll|mid-roll|postroll|post-roll|sponsor|vast|vmap)([/?&#._=-]|$)/i;
+
+const STANDARD_VIDEO_FRAME_RATES = [
+  24,
+  25,
+  30,
+  24000 / 1001,
+  30000 / 1001,
+  50,
+  60,
+  60000 / 1001,
+] as const;
+
+const FRAME_RATE_FIT_TOLERANCE_FRAMES = 0.035;
+const MIN_CADENCE_BASELINE_SEGMENTS = 20;
+const MIN_CADENCE_BASELINE_FRACTIONAL_SEGMENTS = 10;
+const MIN_CADENCE_BASELINE_FIT_RATIO = 0.95;
+const MIN_FOREIGN_CADENCE_OFF_GRID_RATIO = 0.5;
+const MIN_FOREIGN_CADENCE_ALT_FIT_RATIO = 0.75;
 
 export const DEFAULT_CUSTOM_AD_FILTER_CODE = `function filterAdsFromM3U8(type: string, m3u8Content: string): string {
   if (!m3u8Content) return '';
@@ -611,6 +636,7 @@ function getM3u8SectionStats(
   let totalDuration = 0;
   let maxSegmentDuration = 0;
   let segmentCount = 0;
+  const segmentDurations: number[] = [];
   let adUriCount = 0;
   let foreignUriCount = 0;
   let hasExplicitAdMarker = false;
@@ -645,6 +671,7 @@ function getM3u8SectionStats(
     }
 
     const segmentDuration = pendingDuration ?? 0;
+    segmentDurations.push(segmentDuration);
     totalDuration += segmentDuration;
     maxSegmentDuration = Math.max(maxSegmentDuration, segmentDuration);
     pendingDuration = null;
@@ -654,47 +681,227 @@ function getM3u8SectionStats(
     totalDuration,
     maxSegmentDuration,
     segmentCount,
+    segmentDurations,
     adUriCount,
     foreignUriCount,
     hasExplicitAdMarker,
   };
 }
 
+function isShortDiscontinuityIsland(
+  section: M3u8Section,
+  stats: M3u8SectionStats,
+): boolean {
+  // 片尾（最后一节）同样适用：部分源的 post-roll 广告岛只在 manifest 末尾出现
+  return (
+    section.leadingDiscontinuity !== null &&
+    stats.totalDuration > 0 &&
+    stats.totalDuration <= 45 &&
+    stats.segmentCount <= 8 &&
+    stats.maxSegmentDuration <= 15
+  );
+}
+
+/**
+ * 为短广告岛提取毫秒级分片时长序列指纹。
+ * 同目录混淆源（如 dytt-kan 类 32 位十六进制相对路径 .ts）会在片中多次复用同一条广告素材，
+ * 其分片时长序列（如 5.566667,2.933333,5.700000,3.333333,1.533333）完全一致。
+ * 排除单分片与等长/纯整数序列，避免误伤常规等长分段。
+ */
+function getDurationFingerprint(durations: number[]): string | null {
+  if (durations.length < 2) return null;
+
+  const msValues: number[] = [];
+  const distinctMs = new Set<number>();
+  let hasFractionalDuration = false;
+
+  for (const duration of durations) {
+    if (!Number.isFinite(duration) || duration <= 0) return null;
+    const ms = Math.round(duration * 1000);
+    msValues.push(ms);
+    distinctMs.add(ms);
+    if (Math.abs(duration - Math.round(duration)) >= 0.01) {
+      hasFractionalDuration = true;
+    }
+  }
+
+  if (distinctMs.size < 2 || !hasFractionalDuration) {
+    return null;
+  }
+
+  return msValues.join(',');
+}
+
+function getRepeatedShortIslandDurationFingerprints(
+  sections: M3u8Section[],
+  statsList: M3u8SectionStats[],
+): Set<string> {
+  const counts = new Map<string, number>();
+  const segmentSums = new Map<string, number>();
+  let totalNonMarkedSegments = 0;
+
+  sections.forEach((section, index) => {
+    const stats = statsList[index];
+    if (stats.hasExplicitAdMarker || stats.segmentCount === 0) return;
+    totalNonMarkedSegments += stats.segmentCount;
+
+    if (!isShortDiscontinuityIsland(section, stats)) return;
+    const fingerprint = getDurationFingerprint(stats.segmentDurations);
+    if (!fingerprint) return;
+    counts.set(fingerprint, (counts.get(fingerprint) ?? 0) + 1);
+    segmentSums.set(
+      fingerprint,
+      (segmentSums.get(fingerprint) ?? 0) + stats.segmentCount,
+    );
+  });
+
+  const repeated = new Set<string>();
+  counts.forEach((count, fingerprint) => {
+    if (count < 2) return;
+    const segTotal = segmentSums.get(fingerprint) ?? 0;
+    // 防误删：重复短岛必须在清单中占少数，避免纯短片集锦类清单相互误判
+    if (segTotal * 2 < totalNonMarkedSegments) {
+      repeated.add(fingerprint);
+    }
+  });
+  return repeated;
+}
+
+function fitsFrameRateGrid(duration: number, fps: number): boolean {
+  if (!Number.isFinite(duration) || duration <= 0) return false;
+  const frames = duration * fps;
+  return (
+    Math.abs(frames - Math.round(frames)) <= FRAME_RATE_FIT_TOLERANCE_FRAMES
+  );
+}
+
+/**
+ * 识别正片主体分片严格遵循的标准视频帧率网格（如国产剧/综艺的 25fps=0.04s 步进）。
+ * 同目录混淆广告常由独立 30fps 素材预编码后切片插入，会成片偏离正片帧率网格。
+ */
+function getBaselineFrameRateGrids(
+  sections: M3u8Section[],
+  statsList: M3u8SectionStats[],
+): number[] {
+  const baselineDurations: number[] = [];
+  let fractionalCount = 0;
+
+  sections.forEach((section, index) => {
+    const stats = statsList[index];
+    if (stats.hasExplicitAdMarker || stats.segmentCount === 0) return;
+    if (isShortDiscontinuityIsland(section, stats)) return;
+
+    stats.segmentDurations.forEach((duration) => {
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      baselineDurations.push(duration);
+      if (Math.abs(duration - Math.round(duration)) >= 0.01) {
+        fractionalCount += 1;
+      }
+    });
+  });
+
+  if (
+    baselineDurations.length < MIN_CADENCE_BASELINE_SEGMENTS ||
+    fractionalCount < MIN_CADENCE_BASELINE_FRACTIONAL_SEGMENTS
+  ) {
+    return [];
+  }
+
+  const matchingRates = STANDARD_VIDEO_FRAME_RATES.filter((fps) => {
+    let fits = 0;
+    for (const duration of baselineDurations) {
+      if (fitsFrameRateGrid(duration, fps)) {
+        fits += 1;
+      }
+    }
+    return fits / baselineDurations.length >= MIN_CADENCE_BASELINE_FIT_RATIO;
+  });
+
+  // 全部标准帧率均匹配时（如纯整数时长分片）无区分度，不启用帧率偏离判定
+  if (
+    matchingRates.length === 0 ||
+    matchingRates.length === STANDARD_VIDEO_FRAME_RATES.length
+  ) {
+    return [];
+  }
+
+  return matchingRates;
+}
+
+function hasForeignFrameRateCadence(
+  durations: number[],
+  baselineGrids: number[],
+): boolean {
+  if (baselineGrids.length === 0 || durations.length < 2) {
+    return false;
+  }
+
+  for (const baseFps of baselineGrids) {
+    let offGridCount = 0;
+    for (const duration of durations) {
+      if (!fitsFrameRateGrid(duration, baseFps)) {
+        offGridCount += 1;
+      }
+    }
+    if (
+      offGridCount < 2 ||
+      offGridCount / durations.length < MIN_FOREIGN_CADENCE_OFF_GRID_RATIO
+    ) {
+      return false;
+    }
+  }
+
+  // 短岛自身需契合另一个标准视频帧率（如 30fps），避免误删非视频帧对齐的异常截断段
+  const baselineSet = new Set(baselineGrids);
+  return STANDARD_VIDEO_FRAME_RATES.some((candidateFps) => {
+    if (baselineSet.has(candidateFps)) return false;
+    let fits = 0;
+    for (const duration of durations) {
+      if (fitsFrameRateGrid(duration, candidateFps)) {
+        fits += 1;
+      }
+    }
+    return fits / durations.length >= MIN_FOREIGN_CADENCE_ALT_FIT_RATIO;
+  });
+}
+
 function shouldDropM3u8Section(
   section: M3u8Section,
-  sections: M3u8Section[],
-  baseUrl?: string,
+  stats: M3u8SectionStats,
+  context: ManifestAdContext,
 ): boolean {
-  const baselineDirectoryKey = getMajorityDirectoryKey(sections, baseUrl);
-  const stats = getM3u8SectionStats(
-    section.lines,
-    baselineDirectoryKey,
-    baseUrl,
-  );
   if (stats.segmentCount === 0) return false;
 
   if (stats.hasExplicitAdMarker) {
     return true;
   }
 
-  // 片尾（最后一节）同样适用：部分源的 post-roll 广告岛只在 manifest 末尾出现
-  const isDiscontinuityBounded = section.leadingDiscontinuity !== null;
-  const isShortIsland =
-    stats.totalDuration > 0 &&
-    stats.totalDuration <= 45 &&
-    stats.segmentCount <= 8 &&
-    stats.maxSegmentDuration <= 15;
+  if (!isShortDiscontinuityIsland(section, stats)) {
+    return false;
+  }
+
   const hasMostlyAdUris =
     stats.adUriCount > 0 && stats.adUriCount / stats.segmentCount >= 0.5;
   // 伪装目录特征：广告分片无广告关键词但目录指纹与主体不一致（如正片 /videos/、广告 /stream/）
   const hasMostlyForeignUris =
-    baselineDirectoryKey !== null &&
+    context.baselineDirectoryKey !== null &&
     stats.foreignUriCount / stats.segmentCount >= 0.5;
+  // 重复时长指纹：同一条混淆广告素材在 manifest 中多次中插（同目录/同帧率也能检出）
+  const fingerprint = getDurationFingerprint(stats.segmentDurations);
+  const hasRepeatedDurationFingerprint =
+    fingerprint !== null &&
+    context.repeatedDurationFingerprints.has(fingerprint);
+  // 帧率时间基准偏离：正片严格遵循固定帧率步进（如 25fps），而短岛按另一标准帧率（如 30fps）切片
+  const hasForeignCadence = hasForeignFrameRateCadence(
+    stats.segmentDurations,
+    context.baselineFrameRateGrids,
+  );
 
   return (
-    isDiscontinuityBounded &&
-    isShortIsland &&
-    (hasMostlyAdUris || hasMostlyForeignUris)
+    hasMostlyAdUris ||
+    hasMostlyForeignUris ||
+    hasRepeatedDurationFingerprint ||
+    hasForeignCadence
   );
 }
 
@@ -707,11 +914,23 @@ function filterAdsFromM3U8Default(
   const hadTrailingNewline = m3u8Content.endsWith('\n');
   const lines = m3u8Content.split('\n');
   const sections = splitM3u8ByDiscontinuity(lines);
+  const baselineDirectoryKey = getMajorityDirectoryKey(sections, baseUrl);
+  const statsList = sections.map((section) =>
+    getM3u8SectionStats(section.lines, baselineDirectoryKey, baseUrl),
+  );
+  const context: ManifestAdContext = {
+    baselineDirectoryKey,
+    repeatedDurationFingerprints: getRepeatedShortIslandDurationFingerprints(
+      sections,
+      statsList,
+    ),
+    baselineFrameRateGrids: getBaselineFrameRateGrids(sections, statsList),
+  };
   let droppedAnySection = false;
 
   const filteredLines: string[] = [];
-  sections.forEach((section) => {
-    if (shouldDropM3u8Section(section, sections, baseUrl)) {
+  sections.forEach((section, index) => {
+    if (shouldDropM3u8Section(section, statsList[index], context)) {
       droppedAnySection = true;
       return;
     }

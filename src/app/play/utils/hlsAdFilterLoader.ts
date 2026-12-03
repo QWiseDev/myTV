@@ -607,18 +607,20 @@ export function createAdFilterHlsLoader(
                 return onSuccess(response, stats, ctx, null);
               }
 
+              const resolvedBaseUrl =
+                cachedManifest?.url || response.url || ctx.url;
               const customCode = customAdFilterCodeRef.current.trim();
               if (!customCode) {
                 response.data = filterAdsFromM3U8(response.data, {
                   type: source,
-                  baseUrl: cachedManifest?.url || ctx.url,
+                  baseUrl: resolvedBaseUrl,
                 });
                 return onSuccess(response, stats, ctx, null);
               }
 
               void filterAdsFromM3U8Async(response.data, {
                 type: source,
-                baseUrl: cachedManifest?.url || ctx.url,
+                baseUrl: resolvedBaseUrl,
                 customCode,
                 onCustomError: (error) => {
                   console.error(

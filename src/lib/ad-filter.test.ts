@@ -389,4 +389,244 @@ function filterAdsFromM3U8(type, m3u8Content) {
     // 广告岛连同各自的 DISCONTINUITY 标记一并移除；正片段间标记保留（3 段正片 2 个边界）
     expect(filtered.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(2);
   });
+
+  test('drops same-directory disguised mid-roll ads by duration fingerprint and frame-rate cadence (dytt-kan real sample)', () => {
+    // 线上真实样本（后会友期 20261203上，dyttzyapi.com / vip.dytt-kan.com，2026-12-03）：
+    // 正片与广告全部是同目录 32 位十六进制相对路径 .ts，无广告关键词且目录一致；
+    // 正片全量严格 25fps（0.04s 整数倍），4 处中插广告岛（04:56 / 25:18 / 01:01:34 / 01:30:52）
+    // 均为 30fps（1/30s）且两两共享完全一致的时长指纹。
+    const baseUrl =
+      'https://vip.dytt-kan.com/20261203/16757_44e8c3e9/3000k/hls/mixed.m3u8';
+    const mainDurations = [
+      '5.160000',
+      '4.880000',
+      '2.640000',
+      '7.200000',
+      '1.400000',
+      '6.320000',
+      '3.120000',
+      '4.000000',
+      '3.520000',
+      '1.720000',
+    ];
+    const makeMainSection = (tag: string, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        `#EXTINF:${mainDurations[i % mainDurations.length]},`,
+        `${tag}${String(i).padStart(28, '0')}.ts`,
+      ]).flat();
+    const adA = (tag: string) => [
+      '#EXTINF:5.566667,',
+      `${tag}0000000000000000000000000001.ts`,
+      '#EXTINF:2.933333,',
+      `${tag}0000000000000000000000000002.ts`,
+      '#EXTINF:5.700000,',
+      `${tag}0000000000000000000000000003.ts`,
+      '#EXTINF:3.333333,',
+      `${tag}0000000000000000000000000004.ts`,
+      '#EXTINF:1.533333,',
+      `${tag}0000000000000000000000000005.ts`,
+    ];
+    const adB = (tag: string) => [
+      '#EXTINF:6.666667,',
+      `${tag}0000000000000000000000000001.ts`,
+      '#EXTINF:2.133333,',
+      `${tag}0000000000000000000000000002.ts`,
+      '#EXTINF:3.233333,',
+      `${tag}0000000000000000000000000003.ts`,
+      '#EXTINF:5.433333,',
+      `${tag}0000000000000000000000000004.ts`,
+    ];
+
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      '#EXT-X-TARGETDURATION:8',
+      '#EXT-X-DISCONTINUITY',
+      ...makeMainSection('aaa1', 10),
+      '#EXT-X-DISCONTINUITY',
+      ...adA('bbb1'),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMainSection('aaa2', 10),
+      '#EXT-X-DISCONTINUITY',
+      ...adB('ccc1'),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMainSection('aaa3', 10),
+      '#EXT-X-DISCONTINUITY',
+      ...adA('bbb2'),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMainSection('aaa4', 10),
+      '#EXT-X-DISCONTINUITY',
+      ...adB('ccc2'),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMainSection('aaa5', 10),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filtered = filterAdsFromM3U8(manifest, { baseUrl });
+    expect(filtered).not.toContain('bbb1');
+    expect(filtered).not.toContain('bbb2');
+    expect(filtered).not.toContain('ccc1');
+    expect(filtered).not.toContain('ccc2');
+    expect(filtered).toContain('aaa10000000000000000000000000000.ts');
+    expect(filtered).toContain('aaa50000000000000000000000000009.ts');
+    // 4 处广告岛与各自前导 DISCONTINUITY 均被移除，9 -> 5
+    expect(filtered.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(5);
+  });
+
+  test('drops single non-repeating foreign frame-rate ad island inside strict 25fps main video', () => {
+    const mainDurations = [
+      '5.160000',
+      '4.880000',
+      '2.640000',
+      '3.520000',
+      '1.720000',
+      '4.000000',
+    ];
+    const makeMain = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        `#EXTINF:${mainDurations[i % mainDurations.length]},`,
+        `${prefix}-${i}.ts`,
+      ]).flat();
+
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      ...makeMain('main-a', 12),
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:5.566667,',
+      'single-ad-1.ts',
+      '#EXTINF:2.933333,',
+      'single-ad-2.ts',
+      '#EXTINF:5.700000,',
+      'single-ad-3.ts',
+      '#EXTINF:3.333333,',
+      'single-ad-4.ts',
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-b', 12),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filtered = filterAdsFromM3U8(manifest);
+    expect(filtered).not.toContain('single-ad-');
+    expect(filtered).toContain('main-a-0.ts');
+    expect(filtered).toContain('main-b-11.ts');
+  });
+
+  test('drops same-frame-rate repeated mid-roll ad islands by duration fingerprint', () => {
+    const mainDurations = ['4.000000', '5.160000', '3.520000', '2.640000'];
+    const makeMain = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        `#EXTINF:${mainDurations[i % mainDurations.length]},`,
+        `${prefix}-${i}.ts`,
+      ]).flat();
+    // 同样是 25fps，但同一组非均匀小数时长序列在片中重复出现两次
+    const sameFpsAd = (prefix: string) => [
+      '#EXTINF:5.120000,',
+      `${prefix}-1.ts`,
+      '#EXTINF:2.840000,',
+      `${prefix}-2.ts`,
+      '#EXTINF:6.160000,',
+      `${prefix}-3.ts`,
+      '#EXTINF:3.240000,',
+      `${prefix}-4.ts`,
+    ];
+
+    const manifest = [
+      '#EXTM3U',
+      ...makeMain('main-a', 12),
+      '#EXT-X-DISCONTINUITY',
+      ...sameFpsAd('repeat-ad-1'),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-b', 12),
+      '#EXT-X-DISCONTINUITY',
+      ...sameFpsAd('repeat-ad-2'),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-c', 12),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filtered = filterAdsFromM3U8(manifest);
+    expect(filtered).not.toContain('repeat-ad-1');
+    expect(filtered).not.toContain('repeat-ad-2');
+    expect(filtered).toContain('main-a-0.ts');
+    expect(filtered).toContain('main-c-11.ts');
+  });
+
+  test('keeps non-repeating same-cadence short island, repeated uniform integer islands, and long foreign-cadence sections', () => {
+    const mainDurations = [
+      '5.160000',
+      '4.880000',
+      '2.640000',
+      '3.520000',
+      '1.720000',
+      '4.000000',
+    ];
+    const makeMain = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        `#EXTINF:${mainDurations[i % mainDurations.length]},`,
+        `${prefix}-${i}.ts`,
+      ]).flat();
+
+    // 1. 同帧率且不重复的合法短章节（25fps）保留
+    const sameCadenceChapter = [
+      '#EXTM3U',
+      ...makeMain('main-a', 12),
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:4.480000,',
+      'chapter-1.ts',
+      '#EXTINF:3.760000,',
+      'chapter-2.ts',
+      '#EXTINF:5.040000,',
+      'chapter-3.ts',
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-b', 12),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(sameCadenceChapter)).toBe(sameCadenceChapter);
+
+    // 2. 重复出现的等长整数短章节（[4, 4, 4]）不触发时长指纹，保留
+    const uniformIntegerIslands = [
+      '#EXTM3U',
+      ...makeMain('main-a', 12),
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:4.000000,',
+      'bumper-a1.ts',
+      '#EXTINF:4.000000,',
+      'bumper-a2.ts',
+      '#EXTINF:4.000000,',
+      'bumper-a3.ts',
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-b', 12),
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:4.000000,',
+      'bumper-b1.ts',
+      '#EXTINF:4.000000,',
+      'bumper-b2.ts',
+      '#EXTINF:4.000000,',
+      'bumper-b3.ts',
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-c', 12),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(uniformIntegerIslands)).toBe(
+      uniformIntegerIslands,
+    );
+
+    // 3. 异帧率但超过 45s 的长片段（如 30fps 正片花絮）保留
+    const longForeignSection = [
+      '#EXTM3U',
+      ...makeMain('main-a', 12),
+      '#EXT-X-DISCONTINUITY',
+      ...Array.from({ length: 12 }, (_, i) => [
+        '#EXTINF:4.133333,',
+        `bonus-30fps-${i}.ts`,
+      ]).flat(),
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('main-b', 12),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(longForeignSection)).toBe(longForeignSection);
+  });
 });

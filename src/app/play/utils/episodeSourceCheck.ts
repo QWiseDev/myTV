@@ -333,18 +333,19 @@ export async function followManifestToSegment(
     customAdFilterCode?: string;
   } = {},
 ): Promise<{ segmentUrl: string | null; declaredHeight: number }> {
-  const applyFilter = async (text: string) =>
+  const applyFilter = async (text: string, manifestBaseUrl: string) =>
     options.filterAds
       ? filterAdsFromM3U8Async(text, {
           type: options.adFilterType,
           customCode: options.customAdFilterCode,
+          baseUrl: manifestBaseUrl,
         })
       : text;
 
   const declaredHeightOuter = pickDeclaredResolutionHeight(manifestText);
   let declaredHeight = declaredHeightOuter;
   let segmentUrl = pickFirstMediaSegment(
-    await applyFilter(manifestText),
+    await applyFilter(manifestText, baseUrl),
     baseUrl,
   );
 
@@ -371,7 +372,7 @@ export async function followManifestToSegment(
     // 重定向后的相对路径要基于最终地址解析
     const childBase = response.url || segmentUrl;
     const childSegment = pickFirstMediaSegment(
-      await applyFilter(childText),
+      await applyFilter(childText, childBase),
       childBase,
     );
     if (childSegment) segmentUrl = childSegment;
@@ -1029,12 +1030,13 @@ export async function probePlayableMediaUrl(
                         );
                       }
 
+                      const resolvedBaseUrl = response.url || ctx.url;
                       const trimmedCustom = customAdFilterCode.trim();
                       if (!trimmedCustom) {
                         recordFirstSegment(
                           filterAdsFromM3U8(response.data, {
                             type: options.adFilterType,
-                            baseUrl: ctx.url,
+                            baseUrl: resolvedBaseUrl,
                           }),
                         );
                         return originalOnSuccess(
@@ -1047,7 +1049,7 @@ export async function probePlayableMediaUrl(
 
                       void filterAdsFromM3U8Async(response.data, {
                         type: options.adFilterType,
-                        baseUrl: ctx.url,
+                        baseUrl: resolvedBaseUrl,
                         customCode: trimmedCustom,
                       }).then((filtered) => {
                         if (done || options.signal.aborted) return;
