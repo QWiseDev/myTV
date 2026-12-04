@@ -96,7 +96,7 @@ export const TOOL_DEFINITIONS = {
   web_search: {
     name: 'web_search',
     description:
-      '通过页面暴露的联网搜索工具检索互联网公开信息（支持必应/百度百科/维基百科等），用于查询幕后花絮、原著对比、最新新闻热点或豆瓣/TMDB 未覆盖的外部背景知识。',
+      '通过页面暴露的联网搜索工具检索互联网公开信息（支持网页搜索/新闻/百科等），用于查询幕后花絮、原著对比、最新新闻热点或豆瓣/TMDB 未覆盖的外部背景知识。',
     parameters: {
       type: 'object',
       properties: {

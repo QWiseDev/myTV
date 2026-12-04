@@ -12,11 +12,97 @@ const MAX_RESULTS_DEFAULT = 6;
 const MAX_RESULTS_LIMIT = 8;
 const FETCH_TIMEOUT_MS = 8000;
 const FALLBACK_TIMEOUT_MS = 4000;
+const SO360_TIMEOUT_MS = 3000;
+const DUCKDUCKGO_TIMEOUT_MS = 4500;
 const SEARCH_TIMEOUT_MS = 12000;
 const CACHE_TTL_SECONDS = 600;
+const CACHE_KEY_PREFIX = 'ai-agent-web-search-v2-';
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const DICTIONARY_TITLE_RE =
+  /[（(](?:汉语文字|汉语汉字|汉语词语|汉字|英语单词|常用汉字)[）)]|[-–—|]\s*(?:汉典|汉语国学|新华字典|在线新华字典|百度汉语|剑桥词典|Cambridge Dictionary)|中文\s*[（(]简体[）)]\s*翻译/i;
+const DICTIONARY_HOST_RE =
+  /(?:^|\.)(?:zdic\.net|hanyuguoxue\.com|xh\.5156edu\.com|hanyu\.baidu\.com|dict\.baidu\.com|dictionary\.cambridge\.org)$/i;
+const QUERY_ASKS_DEFINITION_RE =
+  /什么意思|释义|字义|词义|读音|拼音|组词|造句|笔顺|部首|翻译|怎么读|怎么写|meaning|definition/i;
+const SEGMENT_SPLIT_RE =
+  /[\s,，。、；;：:！？!?&/|《》<>「」『』【】[\]()（）"'“”‘’]+/;
+const EN_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'what',
+  'when',
+  'where',
+  'how',
+  'who',
+  'why',
+  'are',
+  'was',
+  'were',
+  'has',
+  'have',
+  'had',
+  'about',
+  'into',
+  'over',
+  'after',
+  'before',
+]);
+const GENERIC_CJK_SEGMENTS = new Set([
+  '电影',
+  '电视剧',
+  '剧集',
+  '网剧',
+  '短剧',
+  '综艺',
+  '动漫',
+  '动画',
+  '番剧',
+  '新片',
+  '新剧',
+  '推荐',
+  '最新',
+  '消息',
+  '新闻',
+  '近况',
+  '剧情',
+  '简介',
+  '介绍',
+  '评价',
+  '口碑',
+  '影评',
+  '剧评',
+  '短评',
+  '豆瓣',
+  '评分',
+  '结局',
+  '大结局',
+  '演员',
+  '演员表',
+  '主演',
+  '导演',
+  '什么时候播',
+  '什么时候上映',
+  '上映时间',
+  '播出时间',
+  '开播时间',
+  '定档',
+  '票房',
+  '预售',
+  '彩蛋',
+  '花絮',
+  '原著',
+  '好看吗',
+  '怎么看',
+  '在线观看',
+]);
 
 function cleanText(text: string | undefined | null, maxLength = 260): string {
   if (!text) return '';
@@ -122,6 +208,133 @@ export function parseDuckDuckGoHtml(
   });
 
   return deduplicateResults(results, limit);
+}
+
+export function parseDuckDuckGoLiteHtml(
+  html: string,
+  limit = MAX_RESULTS_DEFAULT,
+): WebSearchResultItem[] {
+  const $ = cheerio.load(html);
+  const results: WebSearchResultItem[] = [];
+
+  $('a.result-link').each((_, element) => {
+    const link = $(element);
+    const title = cleanText(link.text(), 120);
+    const url = normalizeDuckDuckGoHref(link.attr('href') || '');
+    const snippet = cleanText(
+      link.closest('tr').next('tr').find('.result-snippet').first().text(),
+      260,
+    );
+
+    if (title && url) {
+      results.push({ title, url, snippet, source: 'duckduckgo' });
+    }
+  });
+
+  return deduplicateResults(results, limit);
+}
+
+function isUnrequestedDictionaryResult(
+  query: string,
+  item: WebSearchResultItem,
+): boolean {
+  if (QUERY_ASKS_DEFINITION_RE.test(query)) return false;
+  if (DICTIONARY_TITLE_RE.test(item.title)) return true;
+  try {
+    const host = new URL(item.url).hostname;
+    if (DICTIONARY_HOST_RE.test(host)) return true;
+  } catch {
+    // 非法 URL 会在上游去重阶段过滤
+  }
+  return false;
+}
+
+/**
+ * 过滤明显跑题、反爬诱饵或仅命中单字释义的低质量网页结果，
+ * 避免搜索引擎退化时把无关页面返回给模型并写入缓存。
+ */
+export function filterRelevantWebResults(
+  query: string,
+  items: WebSearchResultItem[],
+): WebSearchResultItem[] {
+  if (items.length === 0) return [];
+
+  const segments = query
+    .trim()
+    .split(SEGMENT_SPLIT_RE)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const units = new Set<string>();
+  const subjectSegments = new Set<string>();
+
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    const compactSeg = lower.replace(/[\s\p{P}\p{S}]+/gu, '');
+
+    for (const match of segment.matchAll(/[\u3400-\u9fff]+/g)) {
+      const run = match[0];
+      if (run.length >= 2) {
+        for (let i = 0; i < run.length - 1; i += 1) {
+          units.add(run.slice(i, i + 2));
+        }
+      }
+    }
+
+    for (const match of segment.matchAll(/[\u3400-\u9fff]+\d+/g)) {
+      units.add(match[0].toLowerCase());
+    }
+
+    for (const match of lower.matchAll(/[a-z0-9]{2,}/g)) {
+      const token = match[0];
+      if (!EN_STOPWORDS.has(token)) {
+        units.add(token);
+      }
+    }
+
+    if (
+      /[\u3400-\u9fff]{2,}/.test(compactSeg) &&
+      !GENERIC_CJK_SEGMENTS.has(compactSeg)
+    ) {
+      subjectSegments.add(compactSeg);
+    }
+  }
+
+  const unitList = Array.from(units);
+  const compactQuery = query.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+  const isMultiSegment = segments.length >= 2;
+
+  return items.filter((item) => {
+    if (isUnrequestedDictionaryResult(query, item)) return false;
+
+    const haystack = `${item.title} ${item.snippet}`.toLowerCase();
+    const compactHaystack = haystack.replace(/[\s\p{P}\p{S}]+/gu, '');
+
+    if (unitList.length === 0) {
+      return compactQuery ? compactHaystack.includes(compactQuery) : true;
+    }
+
+    let matchedUnits = 0;
+    for (const unit of unitList) {
+      if (compactHaystack.includes(unit)) {
+        matchedUnits += 1;
+      }
+    }
+
+    if (unitList.length === 1) {
+      return matchedUnits >= 1;
+    }
+    if (matchedUnits >= 2) {
+      return true;
+    }
+
+    for (const subject of subjectSegments) {
+      if (compactHaystack.includes(subject)) {
+        return true;
+      }
+    }
+
+    return !isMultiSegment && matchedUnits >= 1;
+  });
 }
 
 async function searchViaBocha(
@@ -322,42 +535,36 @@ async function searchViaGoogleNews(
   return deduplicateResults(results, limit);
 }
 
-async function searchViaBing(
-  query: string,
-  limit: number,
-  signal: AbortSignal,
-): Promise<WebSearchResultItem[]> {
-  const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-CN&cc=CN`;
-  const response = await safeFetch(url, {
-    signal,
-    headers: {
-      'User-Agent': BROWSER_USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    },
-  });
-  if (!response.ok) return [];
-  const html = await response.text();
-  return parseBingSearchHtml(html, limit);
-}
-
 async function searchViaDuckDuckGo(
   query: string,
   limit: number,
   signal: AbortSignal,
 ): Promise<WebSearchResultItem[]> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const response = await safeFetch(url, {
-    signal,
-    headers: {
-      'User-Agent': BROWSER_USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    },
-  });
-  if (!response.ok) return [];
-  const html = await response.text();
-  return parseDuckDuckGoHtml(html, limit);
+  const headers = {
+    'User-Agent': BROWSER_USER_AGENT,
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  };
+  const encodedQuery = encodeURIComponent(query);
+  const htmlUrl = `https://html.duckduckgo.com/html/?q=${encodedQuery}`;
+  const response = await safeFetch(htmlUrl, { signal, headers });
+
+  let challenged = !response.ok || response.status === 202;
+  if (!challenged) {
+    const html = await response.text();
+    const results = parseDuckDuckGoHtml(html, limit);
+    if (results.length > 0) return results;
+    challenged = html.includes('anomaly-modal');
+  }
+
+  if (!challenged || signal.aborted) return [];
+
+  const liteUrl = `https://lite.duckduckgo.com/lite/?q=${encodedQuery}`;
+  const liteResponse = await safeFetch(liteUrl, { signal, headers });
+  if (!liteResponse.ok || liteResponse.status === 202) return [];
+  const liteHtml = await liteResponse.text();
+  if (liteHtml.includes('anomaly-modal')) return [];
+  return parseDuckDuckGoLiteHtml(liteHtml, limit);
 }
 
 export function parseBaiduBaikeCard(
@@ -481,7 +688,7 @@ export async function performWebSearch(
   const deadline = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
   const searchSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   searchSignal.throwIfAborted();
-  const cacheKey = `ai-agent-web-search-${aiCacheDigest(`${query.toLowerCase()}::${limit}`)}`;
+  const cacheKey = `${CACHE_KEY_PREFIX}${aiCacheDigest(`${query.toLowerCase()}::${limit}`)}`;
   try {
     const cached = (await db.getCache(cacheKey)) as WebSearchResponse | null;
     if (
@@ -499,6 +706,7 @@ export async function performWebSearch(
   const providers: Array<{
     name: string;
     timeoutMs?: number;
+    filterRelevance?: boolean;
     run: (signal: AbortSignal) => Promise<WebSearchResultItem[]>;
   }> = [];
 
@@ -535,6 +743,8 @@ export async function performWebSearch(
     });
   }
 
+  const hasCjk = /[\u3400-\u9fff]/.test(query);
+
   if (/新闻|最新|近况|定档|上映时间|官宣|票房|预售|开播时间/.test(query)) {
     providers.push({
       name: 'google-news',
@@ -542,22 +752,33 @@ export async function performWebSearch(
       run: (signal) => searchViaGoogleNews(query, limit, signal),
     });
   }
-  if (/[\u3400-\u9fff]/.test(query)) {
+  if (hasCjk) {
     providers.push({
       name: 'so360',
-      timeoutMs: 2000,
+      timeoutMs: SO360_TIMEOUT_MS,
+      filterRelevance: true,
+      run: (signal) => searchViaSo360(query, limit, signal),
+    });
+  }
+  providers.push({
+    name: 'duckduckgo',
+    timeoutMs: DUCKDUCKGO_TIMEOUT_MS,
+    filterRelevance: true,
+    run: (signal) => searchViaDuckDuckGo(query, limit, signal),
+  });
+  if (!hasCjk) {
+    providers.push({
+      name: 'so360',
+      timeoutMs: SO360_TIMEOUT_MS,
+      filterRelevance: true,
       run: (signal) => searchViaSo360(query, limit, signal),
     });
   }
   providers.push(
-    { name: 'bing', run: (signal) => searchViaBing(query, limit, signal) },
-    {
-      name: 'duckduckgo',
-      run: (signal) => searchViaDuckDuckGo(query, limit, signal),
-    },
     { name: 'baike', run: (signal) => searchViaBaiduBaike(query, signal) },
     {
       name: 'wikipedia',
+      filterRelevance: true,
       run: (signal) => searchViaWikipedia(query, limit, signal),
     },
   );
@@ -569,8 +790,11 @@ export async function performWebSearch(
       AbortSignal.timeout(provider.timeoutMs ?? FALLBACK_TIMEOUT_MS),
     ]);
     try {
-      const results = await provider.run(providerSignal);
+      const rawResults = await provider.run(providerSignal);
       searchSignal.throwIfAborted();
+      const results = provider.filterRelevance
+        ? filterRelevantWebResults(query, rawResults)
+        : rawResults;
       if (results.length > 0) {
         const payload: WebSearchResponse = {
           query,
