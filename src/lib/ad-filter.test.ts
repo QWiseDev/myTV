@@ -346,6 +346,51 @@ function filterAdsFromM3U8(type, m3u8Content) {
     ).resolves.not.toContain('/20261003/84_9109598f/');
   });
 
+  test('drops 9-segment 3s-sliced adjump mid-roll ad island (bfzy.tv real sample)', () => {
+    // 线上真实样本（火旺 EP01，bfzy.tv / v.fengbao14.com，2026-12-05，5分02s 中插漏网）：
+    // 正片为 3s 左右相对路径分片 0000000.ts..0000558.ts，中插广告为 9 分片（8×3s + 1.76s = 25.76s）
+    // 的 /video/adjump/time/*.ts；旧规则 segmentCount <= 8 放过 9 分片短岛，且 AD_URI_PATTERN 未含 adjump。
+    const baseUrl =
+      'https://v.fengbao14.com/video/huowang/b2817f7c098f/index.m3u8';
+    const makeMain = (start: number, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        '#EXTINF:3,',
+        `${String(start + i).padStart(7, '0')}.ts`,
+      ]).flat();
+    const adSegs = [
+      ...Array.from({ length: 8 }, (_, i) => [
+        '#EXTINF:3,',
+        `/video/adjump/time/1793281984887000000${i}.ts`,
+      ]).flat(),
+      '#EXTINF:1.76,',
+      '/video/adjump/time/17932819848870000008.ts',
+    ];
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:6',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      ...makeMain(0, 12),
+      '#EXT-X-DISCONTINUITY',
+      ...adSegs,
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain(100, 12),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filteredWithBase = filterAdsFromM3U8(manifest, { baseUrl });
+    expect(filteredWithBase).not.toContain('/video/adjump/time/');
+    expect(filteredWithBase).toContain('0000000.ts');
+    expect(filteredWithBase).toContain('0000111.ts');
+    expect(filteredWithBase.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(1);
+
+    // 即使未传 baseUrl，adjump 显式广告路径词也能命中清除
+    const filteredWithoutBase = filterAdsFromM3U8(manifest);
+    expect(filteredWithoutBase).not.toContain('/video/adjump/time/');
+    expect(filteredWithoutBase.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(1);
+  });
+
   test('drops post-roll ad island at the end of the manifest (360zy real sample)', () => {
     // 线上真实样本（360zy 源剧集片尾广告，2026-11-29）：中插两段广告岛本可删除，
     // 但片尾广告岛因「最后一节永不删」旧守卫被豁免——正片结束后整段 17.6s

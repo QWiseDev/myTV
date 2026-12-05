@@ -57,7 +57,11 @@ export type AdFilterAsyncOptions = AdFilterOptions & {
 export const DEFAULT_AD_FILTER_WORKER_TIMEOUT_MS = 80;
 
 const AD_URI_PATTERN =
-  /(^|[/?&#._=-])(ad|ads|advert|advertise|advertisement|commercial|preroll|pre-roll|midroll|mid-roll|postroll|post-roll|sponsor|vast|vmap)([/?&#._=-]|$)/i;
+  /(^|[/?&#._=-])(ad|ads|adjump|advert|advertise|advertisement|commercial|preroll|pre-roll|midroll|mid-roll|postroll|post-roll|sponsor|vast|vmap)([/?&#._=-]|$)/i;
+
+const MAX_SHORT_ISLAND_DURATION_SEC = 45;
+const MAX_SHORT_ISLAND_SEGMENTS = 24;
+const MAX_SHORT_ISLAND_SEGMENT_DURATION_SEC = 15;
 
 const STANDARD_VIDEO_FRAME_RATES = [
   24,
@@ -692,13 +696,14 @@ function isShortDiscontinuityIsland(
   section: M3u8Section,
   stats: M3u8SectionStats,
 ): boolean {
-  // 片尾（最后一节）同样适用：部分源的 post-roll 广告岛只在 manifest 末尾出现
+  // 片尾（最后一节）同样适用：部分源的 post-roll 广告岛只在 manifest 末尾出现；
+  // 2s~3s 精细切片源（如 bfzy.tv 的 3s×8 + 1.76s = 9 分片 25.76s）在 ≤45s 内可达十余至二十余片
   return (
     section.leadingDiscontinuity !== null &&
     stats.totalDuration > 0 &&
-    stats.totalDuration <= 45 &&
-    stats.segmentCount <= 8 &&
-    stats.maxSegmentDuration <= 15
+    stats.totalDuration <= MAX_SHORT_ISLAND_DURATION_SEC &&
+    stats.segmentCount <= MAX_SHORT_ISLAND_SEGMENTS &&
+    stats.maxSegmentDuration <= MAX_SHORT_ISLAND_SEGMENT_DURATION_SEC
   );
 }
 
