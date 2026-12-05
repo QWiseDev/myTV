@@ -3,10 +3,34 @@
  * 根据设备类型和性能优化 HLS.js 配置
  */
 
+import type Hls from 'hls.js';
 import type { HlsConfig } from 'hls.js';
-import Hls from 'hls.js';
 
 import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
+
+type HlsConstructor = typeof Hls;
+
+const HLS_ERROR_TYPES = {
+  NETWORK_ERROR: 'networkError',
+  MEDIA_ERROR: 'mediaError',
+  OTHER_ERROR: 'otherError',
+} as const;
+
+const HLS_ERROR_DETAILS = {
+  MANIFEST_LOAD_ERROR: 'manifestLoadError',
+  LEVEL_LOAD_ERROR: 'levelLoadError',
+  FRAG_LOAD_ERROR: 'fragLoadError',
+  FRAG_PARSING_ERROR: 'fragParsingError',
+  BUFFER_APPEND_ERROR: 'bufferAppendError',
+  MSE_ERROR: 'mseError',
+  MSE_UNSUPPORTED_CODEC: 'mseUnsupportedCodec',
+} as const;
+
+const HLS_EVENTS = {
+  BUFFER_RESET: 'hlsBufferReset',
+  DESTROYING: 'hlsDestroying',
+  ERROR: 'hlsError',
+} as const;
 
 interface DeviceInfo {
   isMobile: boolean;
@@ -18,6 +42,8 @@ interface HlsConfigOptions {
   deviceInfo: DeviceInfo;
   blockAdEnabled: boolean;
   customLoader?: HlsConfig['loader'];
+  /** 由调用方（CDN 或本地动态导入）注入 Hls 构造器，避免 hlsConfig 静态捆绑 600KB hls.js */
+  HlsCtor?: HlsConstructor;
 }
 
 type PlayerHlsConfig = Partial<HlsConfig> & Record<string, unknown>;
@@ -36,18 +62,15 @@ interface HlsErrorData {
   url?: string;
 }
 
-export type HlsRuntimeInstance = InstanceType<typeof Hls> & {
+export type HlsRuntimeInstance = InstanceType<HlsConstructor> & {
   levels: Array<{ height?: number }>;
   currentLevel: number;
 };
 
 const MANIFEST_LIKE_ERROR_DETAILS = new Set<unknown>([
-  'manifestLoadError',
-  'levelLoadError',
-  'fragLoadError',
-  Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
-  Hls.ErrorDetails.LEVEL_LOAD_ERROR,
-  Hls.ErrorDetails.FRAG_LOAD_ERROR,
+  HLS_ERROR_DETAILS.MANIFEST_LOAD_ERROR,
+  HLS_ERROR_DETAILS.LEVEL_LOAD_ERROR,
+  HLS_ERROR_DETAILS.FRAG_LOAD_ERROR,
 ]);
 
 const MAX_FATAL_NETWORK_RETRIES = 2;
@@ -121,14 +144,14 @@ export function isServerUnavailableManifestError(errorData: unknown): boolean {
 }
 
 export function isRecoverableFragmentParsingError(errorData: unknown): boolean {
-  return asRecord(errorData)?.details === Hls.ErrorDetails.FRAG_PARSING_ERROR;
+  return asRecord(errorData)?.details === HLS_ERROR_DETAILS.FRAG_PARSING_ERROR;
 }
 
 export function isRecoverableTimestampAppendError(errorData: unknown): boolean {
   const errorRecord = asRecord(errorData);
   if (
     !errorRecord ||
-    errorRecord.details !== Hls.ErrorDetails.BUFFER_APPEND_ERROR
+    errorRecord.details !== HLS_ERROR_DETAILS.BUFFER_APPEND_ERROR
   ) {
     return false;
   }
@@ -289,8 +312,8 @@ export function getOptimizedHlsConfig(
       },
     },
 
-    /* 自定义loader */
-    loader: customLoader || Hls.DefaultConfig.loader,
+    /* 自定义loader（未传时交由 hls.js 内置 DefaultConfig.loader 处理，避免静态捆绑 hls.js） */
+    ...(customLoader ? { loader: customLoader } : {}),
   };
 }
 
@@ -312,7 +335,7 @@ export function handleHlsError(
 
   // 构建用户友好的错误信息
   const getErrorMessage = (errorData: HlsErrorData): string => {
-    if (errorData.type === Hls.ErrorTypes.NETWORK_ERROR) {
+    if (errorData.type === HLS_ERROR_TYPES.NETWORK_ERROR) {
       // 提取具体网络错误信息
       const url = errorData.context?.url || errorData.url || '未知地址';
       const details = errorData.details || '';
@@ -352,11 +375,11 @@ export function handleHlsError(
       return message;
     }
 
-    if (errorData.type === Hls.ErrorTypes.MEDIA_ERROR) {
+    if (errorData.type === HLS_ERROR_TYPES.MEDIA_ERROR) {
       return `媒体错误 - 视频编码或格式不兼容`;
     }
 
-    if (errorData.type === Hls.ErrorTypes.OTHER_ERROR) {
+    if (errorData.type === HLS_ERROR_TYPES.OTHER_ERROR) {
       return `其他错误: ${errorData.details || errorData.type}`;
     }
 
@@ -395,7 +418,10 @@ export function handleHlsError(
   if (isRecoverableTimestampAppendError(data)) {
     try {
       const currentTime = video.currentTime;
-      hls.trigger(Hls.Events.BUFFER_RESET, undefined);
+      hls.trigger(
+        HLS_EVENTS.BUFFER_RESET as Parameters<typeof hls.trigger>[0],
+        undefined as never,
+      );
       hls.startLoad(currentTime);
     } catch (e) {
       console.warn('缓冲区重置失败:', e);
@@ -408,7 +434,7 @@ export function handleHlsError(
     const errorMessage = getErrorMessage(data);
 
     switch (data.type) {
-      case Hls.ErrorTypes.NETWORK_ERROR: {
+      case HLS_ERROR_TYPES.NETWORK_ERROR: {
         const status = extractHlsHttpStatus(data);
 
         // 上游 5xx 往往会重试刷屏，直接交给上层自动切源
@@ -453,7 +479,7 @@ export function handleHlsError(
         }
         break;
       }
-      case Hls.ErrorTypes.MEDIA_ERROR: {
+      case HLS_ERROR_TYPES.MEDIA_ERROR: {
         const retryState = getFatalRetryState(hls);
         if (retryState.media >= MAX_FATAL_MEDIA_RETRIES) {
           try {
@@ -477,8 +503,8 @@ export function handleHlsError(
 
           // 如果恢复失败，尝试降级处理
           if (
-            data.details === Hls.ErrorDetails.MSE_ERROR ||
-            data.details === Hls.ErrorDetails.MSE_UNSUPPORTED_CODEC
+            data.details === HLS_ERROR_DETAILS.MSE_ERROR ||
+            data.details === HLS_ERROR_DETAILS.MSE_UNSUPPORTED_CODEC
           ) {
             // 尝试重新加载更低码率的级别（若期间实例已销毁则跳过）
             setTimeout(() => {
@@ -535,7 +561,13 @@ export function initAdaptiveHls(
   memoryPressure?: 'low' | 'medium' | 'high' | 'critical',
   onError?: (event: unknown, data: HlsErrorData) => void,
 ): HlsRuntimeInstance | null {
-  if (!Hls) {
+  const ResolvedHls =
+    options.HlsCtor ??
+    (typeof window !== 'undefined'
+      ? (window as Window & { Hls?: HlsConstructor }).Hls
+      : undefined);
+
+  if (!ResolvedHls) {
     console.error('HLS.js 未加载');
     return null;
   }
@@ -554,8 +586,11 @@ export function initAdaptiveHls(
   // 内存压力日志
 
   // 创建新的 HLS 实例
-  const hls = new Hls(hlsConfig as Partial<HlsConfig>) as HlsRuntimeInstance;
-  const destroyingEvent = Hls.Events?.DESTROYING ?? 'hlsDestroying';
+  const hls = new ResolvedHls(
+    hlsConfig as Partial<HlsConfig>,
+  ) as HlsRuntimeInstance;
+  const destroyingEvent =
+    ResolvedHls.Events?.DESTROYING ?? HLS_EVENTS.DESTROYING;
   if (typeof hls.on === 'function') {
     hls.on(destroyingEvent as Parameters<typeof hls.on>[0], () => {
       markHlsDestroyed(hls);
@@ -567,7 +602,8 @@ export function initAdaptiveHls(
   video.hls = hls;
 
   // 错误处理
-  hls.on(Hls.Events.ERROR, (event, data) => {
+  const errorEvent = ResolvedHls.Events?.ERROR ?? HLS_EVENTS.ERROR;
+  hls.on(errorEvent as Parameters<typeof hls.on>[0], (event, data) => {
     if (onError) {
       onError(event, data);
     } else {

@@ -1,11 +1,16 @@
 import { Film, MessageSquare, RefreshCw } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import type { MutableRefObject } from 'react';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 
 import AIRecommendButton from '@/components/AIRecommendButton';
-import SkipController from '@/components/SkipController';
 
 import type { ArtPlayerLike } from '@/app/play/utils/danmakuRuntime';
+
+const SkipControllerDynamic = dynamic(
+  () => import('@/components/SkipController'),
+  { ssr: false },
+);
 
 interface PlayerContainerProps {
   // 播放器状态
@@ -325,9 +330,9 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
             </button>
           )}
 
-          {/* SkipController 组件 */}
+          {/* SkipController 组件（异步拆分出首屏主包，不影响起播后自动跳过） */}
           {currentSource && currentId && detailTitle && (
-            <SkipController
+            <SkipControllerDynamic
               source={currentSource}
               id={currentId}
               title={detailTitle}

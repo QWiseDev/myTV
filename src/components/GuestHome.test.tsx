@@ -263,32 +263,13 @@ describe('GuestHome 多源聚合分区', () => {
     });
   });
 
-  it('点击条目先跨访客源搜索可用源再进播放页（不固定来源）', async () => {
-    const fetchMock = jest.fn(async (url: string) => {
-      if (String(url).includes('/api/search')) {
-        return {
-          ok: true,
-          json: async () => ({
-            results: [
-              {
-                source: 'xinlangapi.com',
-                id: 'x9',
-                title: '短剧聚合影片',
-                year: '2026',
-              },
-              {
-                source: 'mtzy.me',
-                id: 'm1',
-                title: '短剧聚合影片',
-                year: '2026',
-              },
-            ],
-          }),
-        };
-      }
-      // 聚合行补拉（无 SSR 数据场景不触发，此用例走 initialData 直出）
-      return { ok: true, json: async () => ({ categoryRows: [] }) };
-    });
+  it('点击条目立即跳转 /play 并携带兜底源（不阻塞在首页等待 /api/search）', async () => {
+    const fetchMock = jest.fn(
+      (_url: string) =>
+        new Promise(() => {
+          // 刻意保持挂起，验证点击不会阻塞在首页等待搜索返回
+        }),
+    );
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
@@ -308,12 +289,18 @@ describe('GuestHome 多源聚合分区', () => {
     );
 
     fireEvent.click(screen.getByText('短剧聚合影片'));
-    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
-    // 取服务端健康度/优先级排序后的首个可用源（标注源为 mtzy 也不例外）
-    const pushedUrl = decodeURIComponent(String(mockPush.mock.calls[0][0]));
-    expect(pushedUrl).toContain('/play?source=xinlangapi.com&id=x9');
-    expect(pushedUrl).toContain('title=短剧聚合影片');
-    // 精确搜索请求带 mode=exact 与标题/年份
+    // 同步立即触发跳转，不等待 /api/search 返回
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    const pushedUrl = String(mockPush.mock.calls[0][0]);
+    const parsedUrl = new URL(pushedUrl, 'http://localhost');
+    expect(parsedUrl.pathname).toBe('/play');
+    expect(parsedUrl.searchParams.get('title')).toBe('短剧聚合影片');
+    expect(parsedUrl.searchParams.get('year')).toBe('2026');
+    expect(parsedUrl.searchParams.get('fsource')).toBe('mtzy.me');
+    expect(parsedUrl.searchParams.get('fid')).toBe('m1');
+    expect(parsedUrl.searchParams.get('source')).toBeNull();
+
+    // 同时并行预热与 /play 页同键的精确搜索请求
     const searchEntry = fetchMock.mock.calls.find((call) =>
       String(call[0]).includes('/api/search'),
     );
@@ -324,16 +311,15 @@ describe('GuestHome 多源聚合分区', () => {
     expect(decodeURIComponent(searchCall)).toContain('year=2026');
   });
 
-  it('跨源搜索失败时降级按条目标注源直跳', async () => {
-    const fetchMock = jest.fn(async (url: string) => {
-      if (String(url).includes('/api/search')) {
-        return { ok: false, json: async () => ({}) };
-      }
-      return { ok: true, json: async () => ({ categoryRows: [] }) };
-    });
-    global.fetch = fetchMock as unknown as typeof fetch;
+  it('条目无标题时直接按标注源跳转 /play', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+    }) as unknown as typeof fetch;
 
     const GuestHome = (await import('./GuestHome')).default;
+    const untitledRow = row('短剧');
+    untitledRow.items[0] = { ...untitledRow.items[0], title: '' };
     render(
       <GuestHome
         initialData={{
@@ -344,65 +330,16 @@ describe('GuestHome 多源聚合分区', () => {
               api: 'https://mtzy.me/api.php/provide/vod/',
             },
           ],
-          categoryRows: [row('短剧')],
+          categoryRows: [untitledRow],
         }}
       />,
     );
 
-    fireEvent.click(screen.getByText('短剧聚合影片'));
-    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1));
+    const card = screen.getByRole('button');
+    fireEvent.click(card);
+    expect(mockPush).toHaveBeenCalledTimes(1);
     const pushedUrl = decodeURIComponent(String(mockPush.mock.calls[0][0]));
     expect(pushedUrl).toContain('/play?source=mtzy.me&id=m1');
-  });
-
-  it.each([true, false])(
-    '连续选片仅按最后一部跳转（旧请求 ok=%s）',
-    async (ok) => {
-      const first = deferredResponse();
-      global.fetch = jest
-        .fn()
-        .mockReturnValueOnce(first.promise)
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ results: [{ source: 'match-b', id: 'b' }] }),
-        });
-      const GuestHome = (await import('./GuestHome')).default;
-      const movies = row('电影');
-      movies.items.push({ ...movies.items[0], id: 'm2', title: '第二部' });
-      render(
-        <GuestHome initialData={{ sources: [], categoryRows: [movies] }} />,
-      );
-
-      fireEvent.click(screen.getByText('电影聚合影片'));
-      fireEvent.click(screen.getByText('第二部'));
-      await waitFor(() =>
-        expect(mockPush).toHaveBeenCalledWith(
-          expect.stringContaining('source=match-b&id=b'),
-        ),
-      );
-      await act(async () => {
-        first.resolve({
-          ok,
-          json: async () => ({ results: [{ source: 'match-a', id: 'a' }] }),
-        });
-      });
-      expect(mockPush).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it('离开首页后不再执行未完成选片的兜底跳转', async () => {
-    const request = deferredResponse();
-    global.fetch = jest.fn(() => request.promise) as unknown as typeof fetch;
-    const GuestHome = (await import('./GuestHome')).default;
-    const { unmount } = render(
-      <GuestHome initialData={{ sources: [], categoryRows: [row('电影')] }} />,
-    );
-    fireEvent.click(screen.getByText('电影聚合影片'));
-    unmount();
-    await act(async () => {
-      request.resolve({ ok: false, json: async () => ({}) });
-    });
-    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('顶部不显示空置「精选推荐」标题，并用 HeroCarousel 展示本地继续播放记录', async () => {

@@ -1,6 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any,react-hooks/exhaustive-deps */
 
-import { Heart, Link, PlayCircleIcon, Radio, Trash2 } from 'lucide-react';
+import {
+  Heart,
+  Link,
+  Loader2,
+  PlayCircleIcon,
+  Radio,
+  Trash2,
+} from 'lucide-react';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
 import React, {
@@ -43,6 +50,7 @@ import {
 } from '@/lib/video-card-utils';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useMobileActions } from '@/hooks/useMobileActions';
+import { triggerPlayRoutePrefetch } from '@/hooks/usePrefetchPlayRoute';
 
 import AggregateSourceIndicator from '@/components/AggregateSourceIndicator';
 import { ImagePlaceholder } from '@/components/ImagePlaceholder';
@@ -395,6 +403,10 @@ const VideoCard = memo(function VideoCard({
 }: VideoCardProps) {
   const [actionSheetPhase, setActionSheetPhase] =
     useState<ActionSheetPhase>('closed');
+  const [isNavigating, setIsNavigating] = useState(false);
+  const navigatingResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const showMobileActions = actionSheetPhase === 'open';
 
   const actualTitle = title;
@@ -596,7 +608,27 @@ const VideoCard = memo(function VideoCard({
 
   const appRouter = useContext(AppRouterContext);
 
+  useEffect(() => {
+    setIsNavigating(false);
+    return () => {
+      if (navigatingResetTimerRef.current) {
+        clearTimeout(navigatingResetTimerRef.current);
+        navigatingResetTimerRef.current = null;
+      }
+    };
+  }, [playUrl]);
+
   const handleClick = useCallback(() => {
+    if (playUrl) {
+      setIsNavigating(true);
+      if (navigatingResetTimerRef.current) {
+        clearTimeout(navigatingResetTimerRef.current);
+      }
+      navigatingResetTimerRef.current = setTimeout(() => {
+        navigatingResetTimerRef.current = null;
+        setIsNavigating(false);
+      }, 6000);
+    }
     if (appRouter) {
       navigateVideoCardPlayUrl(playUrl, appRouter);
     } else {
@@ -731,6 +763,16 @@ const VideoCard = memo(function VideoCard({
             href={playUrl}
             aria-label={`播放 ${actualTitle}`}
             className='absolute inset-0 z-20 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00b84d] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111214]'
+            onMouseEnter={() => {
+              if (playUrl.startsWith('/play')) {
+                triggerPlayRoutePrefetch(appRouter);
+              }
+            }}
+            onPointerDown={() => {
+              if (playUrl.startsWith('/play')) {
+                triggerPlayRoutePrefetch(appRouter);
+              }
+            }}
             onClick={handlePrimaryLinkClick}
             onDragStart={preventDragStart}
             {...longPressProps}
@@ -791,20 +833,33 @@ const VideoCard = memo(function VideoCard({
             onContextMenu={preventContextMenu}
           />
 
-          {/* 播放按钮 */}
+          {/* 播放按钮（点击后立即显示加载指示，弱网跳转前不显得无响应） */}
           {config.showPlayButton && (
             <div
-              className='absolute inset-0 flex items-center justify-center opacity-0 transition-all duration-300 ease-in-out delay-75 group-hover:opacity-100 group-hover:scale-100'
+              className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ease-in-out delay-75 ${
+                isNavigating
+                  ? 'bg-black/40 opacity-100 scale-100'
+                  : 'opacity-0 group-hover:opacity-100 group-hover:scale-100'
+              }`}
               style={noSelectStyle}
               onContextMenu={preventContextMenu}
             >
-              <PlayCircleIcon
-                size={50}
-                strokeWidth={0.8}
-                className='text-white fill-transparent transition-all duration-300 ease-out hover:fill-[#00b84d] hover:scale-[1.1]'
-                style={noSelectStyle}
-                onContextMenu={preventContextMenu}
-              />
+              {isNavigating ? (
+                <Loader2
+                  size={36}
+                  className='animate-spin text-white'
+                  style={noSelectStyle}
+                  aria-hidden='true'
+                />
+              ) : (
+                <PlayCircleIcon
+                  size={50}
+                  strokeWidth={0.8}
+                  className='text-white fill-transparent transition-all duration-300 ease-out hover:fill-[#00b84d] hover:scale-[1.1]'
+                  style={noSelectStyle}
+                  onContextMenu={preventContextMenu}
+                />
+              )}
             </div>
           )}
 

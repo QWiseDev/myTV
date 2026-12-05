@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react';
 
 import {
+  PLAY_ROUTE_PREFETCH_TTL_MS,
   resetPrefetchPlayRouteForTests,
   usePrefetchPlayRoute,
 } from './usePrefetchPlayRoute';
@@ -57,5 +58,22 @@ describe('usePrefetchPlayRoute', () => {
     renderHook(() => usePrefetchPlayRoute());
     jest.advanceTimersByTime(2000);
     expect(mockPrefetch).not.toHaveBeenCalled();
+  });
+
+  test('skips prefetch when disabled and refreshes after dynamic cache TTL', () => {
+    const disabled = renderHook(() => usePrefetchPlayRoute(false));
+    jest.advanceTimersByTime(2000);
+    expect(mockPrefetch).not.toHaveBeenCalled();
+    disabled.unmount();
+
+    const first = renderHook(() => usePrefetchPlayRoute(true));
+    jest.advanceTimersByTime(800);
+    expect(mockPrefetch).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    jest.advanceTimersByTime(PLAY_ROUTE_PREFETCH_TTL_MS + 1000);
+    renderHook(() => usePrefetchPlayRoute(true));
+    jest.advanceTimersByTime(800);
+    expect(mockPrefetch).toHaveBeenCalledTimes(2);
   });
 });

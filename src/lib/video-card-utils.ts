@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { prefetchPlayTarget } from './play-prefetch.client';
 import { IMAGE_PLACEHOLDER_URL } from './utils';
 
 /**
@@ -105,6 +106,7 @@ export function navigateVideoCardPlayUrl(
 
   // 优先走 Next.js 客户端路由，保留路由缓存、JS 运行时与预加载 chunk，避免整页硬刷新
   if (typeof target.push === 'function') {
+    prefetchPlayTarget(playUrl);
     target.push(playUrl);
     return;
   }

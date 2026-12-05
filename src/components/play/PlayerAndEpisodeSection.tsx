@@ -14,10 +14,15 @@ import { SearchResult } from '@/lib/types';
 import type { PlayPageAiContextSource } from '@/hooks/usePlayPageAiTools';
 
 import AIRecommendButton from '@/components/AIRecommendButton';
-import DanmakuPanel from '@/components/play/DanmakuPanel';
+import type DanmakuPanelComponent from '@/components/play/DanmakuPanel';
 import EpisodePanel from '@/components/play/EpisodePanel';
 import PlayerContainer from '@/components/play/PlayerContainer';
 import type VideoDetailsPanelComponent from '@/components/play/VideoDetailsPanel';
+
+const DanmakuPanelDynamic = dynamic(
+  () => import('@/components/play/DanmakuPanel'),
+  { ssr: false },
+);
 
 const VideoDetailsPanelDynamic = dynamic(
   () => import('@/components/play/VideoDetailsPanel'),
@@ -71,7 +76,7 @@ interface PlayerAndEpisodeSectionProps {
   /** 「详情」覆盖面板内容：视频信息 + 收藏 + 网盘（原播放器下方区块） */
   infoProps: ComponentProps<typeof VideoDetailsPanelComponent>;
   /** 「详情」覆盖面板内容：弹幕管理 */
-  danmakuProps: Omit<ComponentProps<typeof DanmakuPanel>, 'key'>;
+  danmakuProps: Omit<ComponentProps<typeof DanmakuPanelComponent>, 'key'>;
   /** 播放页 AI 观影助手配置（含实时播放上下文与前端工具） */
   aiAssistantProps?: PlayAiAssistantConfig;
   /** 首次打开「详情」覆盖面板时的回调（用于按需立刻触发豆瓣/Bangumi详情加载） */
@@ -375,7 +380,7 @@ export default function PlayerAndEpisodeSection({
                 <X size={16} />
               </button>
               <div className='p-3 pt-2'>
-                <DanmakuPanel
+                <DanmakuPanelDynamic
                   key={`${danmakuProps.mediaKey}-${danmakuProps.episodeIndex}`}
                   {...danmakuProps}
                 />

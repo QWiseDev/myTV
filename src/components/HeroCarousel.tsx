@@ -1,15 +1,24 @@
 'use client';
 
 import { Volume2, VolumeX } from 'lucide-react';
+import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { analytics } from '@/lib/analytics';
 import {
   fetchDoubanTrailer,
   peekCachedDoubanTrailer,
 } from '@/lib/douban-trailer.client';
+import { prefetchPlayTarget } from '@/lib/play-prefetch.client';
 import type { TMDBHeroInfo } from '@/lib/tmdb.client';
 import {
   fetchTMDBHeroInfoBatch,
@@ -21,6 +30,7 @@ import {
   buildPlayUrl,
   shouldUseUnoptimizedImage,
 } from '@/lib/video-card-utils';
+import { triggerPlayRoutePrefetch } from '@/hooks/usePrefetchPlayRoute';
 
 /** 继续追轮播帧所需的最小信息（由 HomeTabContent 从播放记录派生） */
 export interface HeroContinueItem {
@@ -180,6 +190,7 @@ export default function HeroCarousel({
   deferEnrich = false,
   enableTrailer = true,
 }: HeroCarouselProps) {
+  const appRouter = useContext(AppRouterContext);
   const slides = useMemo(
     () => buildSlides(continueItems, movies, recommendedItems),
     [continueItems, movies, recommendedItems],
@@ -708,11 +719,14 @@ export default function HeroCarousel({
                   </div>
                 )}
               </div>
-              {/* 爱奇艺式整帧可点：点击 banner 任意位置即进入播放页（按钮层级：静音/箭头 z-10 在其上方） */}
+              {/* 爱奇艺式整帧可点：点击 banner 任意位置即进入播放页（关闭默认逐帧带参预取，改由共享 /play 路由预取避免首屏并发轰炸） */}
               <Link
                 href={slide.href}
+                prefetch={false}
                 // 隐藏帧的链接移出 Tab 序列，避免键盘聚焦到不可见元素
                 tabIndex={isActive ? undefined : -1}
+                onMouseEnter={() => triggerPlayRoutePrefetch(appRouter)}
+                onPointerDown={() => triggerPlayRoutePrefetch(appRouter)}
                 onClick={(e) => {
                   // banner 播放漏斗起点：帧位 + 类型（片名等由 lib 层脱敏）
                   analytics.trackFeatureUsage('banner_play_click', true, {
@@ -721,15 +735,18 @@ export default function HeroCarousel({
                     source: 'banner',
                   });
                   if (
-                    slide.onSelect &&
                     e.button === 0 &&
                     !e.metaKey &&
                     !e.ctrlKey &&
                     !e.shiftKey &&
                     !e.altKey
                   ) {
-                    e.preventDefault();
-                    slide.onSelect();
+                    if (slide.onSelect) {
+                      e.preventDefault();
+                      slide.onSelect();
+                    } else {
+                      prefetchPlayTarget(slide.href);
+                    }
                   }
                 }}
                 className='absolute inset-0'
@@ -782,10 +799,15 @@ export default function HeroCarousel({
                   <Link
                     key={slide.key}
                     href={slide.href}
+                    prefetch={false}
                     aria-label={`播放 ${slide.title}`}
                     aria-current={isActive}
-                    // 爱奇艺式预览：鼠标移到卡片上 banner 即切到该帧
-                    onMouseEnter={() => activateSlide(slide.key)}
+                    // 爱奇艺式预览：鼠标移到卡片上 banner 即切到该帧，同时确保 /play 路由已预取
+                    onMouseEnter={() => {
+                      activateSlide(slide.key);
+                      triggerPlayRoutePrefetch(appRouter);
+                    }}
+                    onPointerDown={() => triggerPlayRoutePrefetch(appRouter)}
                     onClick={(e) => {
                       // 缩略图卡片与 banner 主体共用播放漏斗埋点，来源区分
                       analytics.trackFeatureUsage('banner_play_click', true, {
@@ -794,15 +816,18 @@ export default function HeroCarousel({
                         source: 'thumb',
                       });
                       if (
-                        slide.onSelect &&
                         e.button === 0 &&
                         !e.metaKey &&
                         !e.ctrlKey &&
                         !e.shiftKey &&
                         !e.altKey
                       ) {
-                        e.preventDefault();
-                        slide.onSelect();
+                        if (slide.onSelect) {
+                          e.preventDefault();
+                          slide.onSelect();
+                        } else {
+                          prefetchPlayTarget(slide.href);
+                        }
                       }
                     }}
                     className='group w-[clamp(8rem,11.5vw,15rem)] shrink-0 text-left'

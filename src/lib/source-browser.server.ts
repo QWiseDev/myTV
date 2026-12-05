@@ -143,13 +143,26 @@ export interface ProbeCapabilitiesOptions {
   ignoreCooldown?: boolean;
 }
 
+const ALL_CATEGORIES_MEM_TTL_MS = 60 * 1000;
+const ALL_CATEGORIES_MEM_STALE_MS = 10 * 60 * 1000;
+
 const inflightRefreshes = new Map<string, Promise<CacheEntry<unknown>>>();
 const backgroundRefreshFailedUntil = new Map<string, number>();
+let cachedAllCategories: Map<string, CachedSourceCategoryRecord> | null = null;
+let cachedAllCategoriesLoadedAt = 0;
+let allCategoriesInflight: Promise<
+  Map<string, CachedSourceCategoryRecord>
+> | null = null;
+let allCategoriesGeneration = 0;
 
-/** 清理进程内运行态（并发合并/冷却表，供单元测试使用；缓存本体在 Redis） */
+/** 清理进程内运行态（并发合并/冷却表/分类短缓存，供单元测试使用；缓存本体在 Redis） */
 export function clearSourceBrowserMemoryCache(): void {
   inflightRefreshes.clear();
   backgroundRefreshFailedUntil.clear();
+  allCategoriesGeneration += 1;
+  cachedAllCategories = null;
+  cachedAllCategoriesLoadedAt = 0;
+  allCategoriesInflight = null;
 }
 
 function parseCacheEnvelope<T>(
@@ -499,29 +512,73 @@ export async function readCachedSourceCategories(
   }
 }
 
+function refreshAllCachedSourceCategories(): Promise<
+  Map<string, CachedSourceCategoryRecord>
+> {
+  if (allCategoriesInflight) {
+    return allCategoriesInflight;
+  }
+
+  const generation = allCategoriesGeneration;
+  const loadPromise = (async () => {
+    const result = new Map<string, CachedSourceCategoryRecord>();
+    try {
+      const all = await withAbortableTimeout(
+        () => db.getCacheHash(CATEGORIES_HASH_KEY),
+        DB_READ_TIMEOUT_MS,
+      );
+      for (const [sourceKey, raw] of Object.entries(all || {})) {
+        const parsed = parseCategoryRecord(raw);
+        if (parsed) {
+          result.set(sourceKey, parsed);
+        }
+      }
+      if (generation === allCategoriesGeneration) {
+        cachedAllCategories = result;
+        cachedAllCategoriesLoadedAt = Date.now();
+      }
+      return result;
+    } catch {
+      // 读取超时/异常时优先沿用上次成功缓存，否则返回空 Map 由上层安全降级
+      if (cachedAllCategories && generation === allCategoriesGeneration) {
+        return cachedAllCategories;
+      }
+      return result;
+    }
+  })();
+
+  allCategoriesInflight = loadPromise;
+  void loadPromise
+    .catch(() => undefined)
+    .finally(() => {
+      if (allCategoriesInflight === loadPromise) {
+        allCategoriesInflight = null;
+      }
+    });
+
+  return loadPromise;
+}
+
 /**
- * 批量仅读定时任务生产的全部源分类缓存（单次 HGETALL，绝不回源）。
- * 供站点列表、TVBox 配置、搜索优质源打分与缓存预热复用，将 N 次 Redis 往返降为 1 次。
+ * 批量仅读定时任务生产的全部源分类缓存（单次 HGETALL + 进程内 60s SWR，绝不回源）。
+ * 供站点列表、TVBox 配置、搜索优质源打分与缓存预热复用，避免每次点击播放都重复阻塞全量 HGETALL。
  */
 export async function readAllCachedSourceCategories(): Promise<
   Map<string, CachedSourceCategoryRecord>
 > {
-  const result = new Map<string, CachedSourceCategoryRecord>();
-  try {
-    const all = await withAbortableTimeout(
-      () => db.getCacheHash(CATEGORIES_HASH_KEY),
-      DB_READ_TIMEOUT_MS,
-    );
-    for (const [sourceKey, raw] of Object.entries(all || {})) {
-      const parsed = parseCategoryRecord(raw);
-      if (parsed) {
-        result.set(sourceKey, parsed);
-      }
+  if (cachedAllCategories) {
+    const age = Date.now() - cachedAllCategoriesLoadedAt;
+    if (age < ALL_CATEGORIES_MEM_TTL_MS) {
+      return new Map(cachedAllCategories);
     }
-  } catch {
-    // 读取超时/异常时返回空 Map，由上层安全降级
+    if (age < ALL_CATEGORIES_MEM_STALE_MS) {
+      void refreshAllCachedSourceCategories().catch(() => undefined);
+      return new Map(cachedAllCategories);
+    }
   }
-  return result;
+
+  const loaded = await refreshAllCachedSourceCategories();
+  return new Map(loaded);
 }
 
 export interface SourceVideoListMetaResult {
@@ -660,6 +717,10 @@ export async function probeSourceCapabilities(
   await cleanupSourceBrowserStores(
     new Set(uniqueTargets.map((t) => t.source.key)),
   );
+  allCategoriesGeneration += 1;
+  cachedAllCategories = null;
+  cachedAllCategoriesLoadedAt = 0;
+  allCategoriesInflight = null;
 }
 
 /**

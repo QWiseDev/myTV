@@ -74,11 +74,13 @@ export const API_CONFIG = {
   },
 };
 
-// 在模块加载时根据环境决定配置来源（带 TTL 与单飞合并，避免并发竞态和永久陈旧）
+// 在模块加载时根据环境决定配置来源（SWR + 单飞合并 + 代际防覆写，避免 30s 硬过期阻塞 RSC/API）
 const CONFIG_CACHE_TTL_MS = 30 * 1000;
+const CONFIG_STALE_MAX_AGE_MS = 10 * 60 * 1000;
 let cachedConfig: AdminConfig | null = null;
 let cachedConfigLoadedAt = 0;
 let configLoadPromise: Promise<AdminConfig> | null = null;
+let configCacheGeneration = 0;
 
 // 从配置文件补充管理员配置
 export function refineConfig(adminConfig: AdminConfig): AdminConfig {
@@ -344,26 +346,33 @@ async function getInitConfig(
   return adminConfig;
 }
 
-export async function getConfig(): Promise<AdminConfig> {
-  // 直接使用有效期内内存缓存
-  if (cachedConfig && Date.now() - cachedConfigLoadedAt < CONFIG_CACHE_TTL_MS) {
-    return cachedConfig;
-  }
-
-  // 单飞复用正在进行的加载，防止并发重复读库或死锁
+function startConfigRefresh(): Promise<AdminConfig> {
   if (configLoadPromise) {
     return configLoadPromise;
   }
 
+  const generation = configCacheGeneration;
   const loadPromise = (async (): Promise<AdminConfig> => {
     let adminConfig: AdminConfig | null;
+    let prefetchedUsers: string[] | undefined;
     let isNewConfig = false;
 
     try {
-      adminConfig = await db.getAdminConfig();
+      // 并行读取管理员配置与用户列表，避免冷启动或后台刷新时串行两次 DB 往返
+      const [loadedConfig, loadedUsers] = await Promise.all([
+        db.getAdminConfig(),
+        db.getAllUsers().catch((e) => {
+          console.error('获取最新用户列表失败:', e);
+          return undefined;
+        }),
+      ]);
+      adminConfig = loadedConfig;
+      prefetchedUsers = loadedUsers;
     } catch (e) {
       console.error('[CONFIG] 获取管理员配置失败:', e);
-      if (cachedConfig) return cachedConfig;
+      if (cachedConfig && generation === configCacheGeneration) {
+        return cachedConfig;
+      }
       throw e;
     }
 
@@ -379,14 +388,16 @@ export async function getConfig(): Promise<AdminConfig> {
     }
 
     adminConfig = refineConfig(adminConfig);
-    adminConfig = await configSelfCheck(adminConfig);
+    adminConfig = await configSelfCheck(adminConfig, prefetchedUsers);
 
-    cachedConfig = adminConfig;
-    cachedConfigLoadedAt = Date.now();
+    if (generation === configCacheGeneration) {
+      cachedConfig = adminConfig;
+      cachedConfigLoadedAt = Date.now();
+    }
 
-    // 只在配置真正变化时才保存（新配置或内容有变化）
+    // 只在配置真正变化时异步回写规范化结果，避免阻塞读请求
     if (isNewConfig || JSON.stringify(adminConfig) !== originalConfigSnapshot) {
-      await db.saveAdminConfig(cachedConfig).catch((e) => {
+      void db.saveAdminConfig(adminConfig).catch((e) => {
         console.error('[CONFIG] 保存规范化配置失败:', e);
       });
     }
@@ -395,17 +406,37 @@ export async function getConfig(): Promise<AdminConfig> {
   })();
 
   configLoadPromise = loadPromise;
-  try {
-    return await loadPromise;
-  } finally {
-    if (configLoadPromise === loadPromise) {
-      configLoadPromise = null;
+  void loadPromise
+    .catch(() => undefined)
+    .finally(() => {
+      if (configLoadPromise === loadPromise) {
+        configLoadPromise = null;
+      }
+    });
+
+  return loadPromise;
+}
+
+export async function getConfig(): Promise<AdminConfig> {
+  if (cachedConfig) {
+    const age = Date.now() - cachedConfigLoadedAt;
+    // 直接使用有效期内内存缓存
+    if (age < CONFIG_CACHE_TTL_MS) {
+      return cachedConfig;
+    }
+    // SWR 窗口内立即返回上次成功配置并在后台单飞刷新，避免每 30s 阻塞 /play 等 RSC 导航
+    if (age < CONFIG_STALE_MAX_AGE_MS) {
+      void startConfigRefresh().catch(() => undefined);
+      return cachedConfig;
     }
   }
+
+  return startConfigRefresh();
 }
 
 // 清除配置缓存，强制重新从数据库读取
 export function clearConfigCache(): void {
+  configCacheGeneration += 1;
   cachedConfig = null;
   cachedConfigLoadedAt = 0;
   configLoadPromise = null;
@@ -624,8 +655,10 @@ export async function resetConfig() {
     originConfig.ConfigFile,
     originConfig.ConfigSubscribtion,
   );
+  configCacheGeneration += 1;
   cachedConfig = adminConfig;
   cachedConfigLoadedAt = Date.now();
+  configLoadPromise = null;
   await db.saveAdminConfig(adminConfig);
   await db.deleteCache?.('guest-home-rows').catch(() => undefined);
 

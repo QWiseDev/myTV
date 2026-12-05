@@ -641,7 +641,8 @@ async function getProbeHls(video: HTMLVideoElement, url: string) {
       navigator.maxTouchPoints > 2);
   if (isIPad && supportsNativeHls(video)) return null;
 
-  const { default: Hls } = await import('hls.js');
+  const { loadHlsModule } = await import('./playerCdnLoader');
+  const Hls = await loadHlsModule();
   const mode = getHlsPlaybackMode(Hls, video);
   if (mode === 'unsupported') {
     throw new EpisodeSourceProbeError('当前浏览器不支持 HLS 播放');

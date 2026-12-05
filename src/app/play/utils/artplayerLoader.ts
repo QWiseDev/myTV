@@ -1,5 +1,12 @@
 import type Artplayer from 'artplayer';
 
+import {
+  loadArtplayerModule,
+  loadDanmukuPluginModule,
+  loadHlsModule,
+  preconnectPlayerCdn,
+} from './playerCdnLoader';
+
 export type ArtplayerConstructor = (new (
   option: ConstructorParameters<typeof Artplayer>[0],
 ) => Artplayer) & {
@@ -40,10 +47,13 @@ function normalizeDanmukuPluginFactory(plugin: unknown): DanmukuPluginFactory {
 }
 
 const defaultLoaders: ArtplayerModuleLoaders = {
-  loadArtplayer: () => import('artplayer'),
+  loadArtplayer: () =>
+    loadArtplayerModule().then((ArtplayerCtor) => ({
+      default: ArtplayerCtor as ArtplayerConstructor,
+    })),
   loadDanmukuPlugin: () =>
-    import('artplayer-plugin-danmuku').then((module) => ({
-      default: normalizeDanmukuPluginFactory(module.default),
+    loadDanmukuPluginModule().then((plugin) => ({
+      default: normalizeDanmukuPluginFactory(plugin),
     })),
 };
 
@@ -171,16 +181,17 @@ export function preloadArtplayerModules(
 }
 
 const defaultLoadHlsRuntime = () =>
-  Promise.all([import('hls.js'), import('@/app/play/utils/hlsConfig')]);
+  Promise.all([loadHlsModule(), import('@/app/play/utils/hlsConfig')]);
 
 /**
  * 并行预加载播放页关键运行时（Artplayer + 弹幕插件 + hls.js + HLS 配置模块），
- * 避免等详情就绪后再串行拉取脚本，缩短首帧起播时间。
+ * 优先走国内线路优化 CDN（带 SRI 与本地自动回退），避免等详情就绪后再串行拉取脚本，缩短首帧起播时间。
  */
 export function preloadPlayerModules(
   loaders: ArtplayerModuleLoaders = defaultLoaders,
   loadHlsRuntime: () => Promise<unknown> = defaultLoadHlsRuntime,
 ) {
+  preconnectPlayerCdn();
   preloadArtplayerModules(loaders);
   if (!canUseWindow()) {
     return;

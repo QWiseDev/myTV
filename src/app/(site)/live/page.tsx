@@ -18,6 +18,10 @@ import { cleanEpgData } from '@/lib/live-epg';
 import { m3u8Loader } from '@/lib/live-hls';
 
 import { setupArtplayerGlobals } from '@/app/play/utils/artplayerConfig';
+import {
+  loadArtplayerModule,
+  loadHlsModule,
+} from '@/app/play/utils/playerCdnLoader';
 
 import { ChannelInfoPanel } from './_components/ChannelInfoPanel';
 import { ChannelSidebar } from './_components/ChannelSidebar';
@@ -590,13 +594,12 @@ function LivePageClient() {
       )}&klmtv-source=${currentSourceRef.current?.key || ''}`;
 
       try {
-        // 直接使用动态导入，避免竞态条件
-        const [{ default: Artplayer }, { default: Hls }, hlsRuntime] =
-          await Promise.all([
-            import('artplayer'),
-            import('hls.js'),
-            import('@/app/play/utils/hlsConfig'),
-          ]);
+        // 优先走国内优化 CDN（带 SRI 与本地分包回退），避免竞态条件
+        const [Artplayer, Hls, hlsRuntime] = await Promise.all([
+          loadArtplayerModule(),
+          loadHlsModule(),
+          import('@/app/play/utils/hlsConfig'),
+        ]);
         if (!active) return;
 
         setupArtplayerGlobals(Artplayer);

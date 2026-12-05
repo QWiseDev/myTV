@@ -32,6 +32,7 @@ const MobileBottomNav = ({ activePath, menuItems }: MobileBottomNavProps) => {
     return (
       <Link
         href={item.href}
+        prefetch={false}
         onNavigate={() => saveProgressBeforeNavigation(item.href)}
         className='group relative flex flex-col items-center justify-center w-full h-14 gap-1 text-xs'
       >
@@ -86,6 +87,7 @@ const MobileBottomNav = ({ activePath, menuItems }: MobileBottomNavProps) => {
                   <Link
                     key={item.href}
                     href={item.href}
+                    prefetch={false}
                     onNavigate={() => {
                       saveProgressBeforeNavigation(item.href);
                       setMoreOpen(false);

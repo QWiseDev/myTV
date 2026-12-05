@@ -14,6 +14,7 @@ import {
 } from 'react';
 
 import { ClientCache } from '@/lib/client-cache';
+import { prefetchPlayTarget } from '@/lib/play-prefetch.client';
 import {
   pickDefaultSourceCategory,
   pickGuestHomeRowCategoryGroups,
@@ -846,7 +847,9 @@ function SourceBrowserPageClient() {
     if (mergedTitle) params.set('title', mergedTitle);
     if (mergedYear) params.set('year', mergedYear);
     if (previewDoubanId) params.set('douban_id', String(previewDoubanId));
-    router.push(`/play?${params.toString()}`);
+    const targetUrl = `/play?${params.toString()}`;
+    prefetchPlayTarget(targetUrl);
+    router.push(targetUrl);
   };
 
   return (

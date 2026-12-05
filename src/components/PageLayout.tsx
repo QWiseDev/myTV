@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { SIDEBAR_PADDING_CLASS } from '@/lib/constants/layout';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { useNavMenuItems } from '@/hooks/useNavMenus';
+import { usePrefetchPlayRoute } from '@/hooks/usePrefetchPlayRoute';
 
 import Header from './Header';
 import MobileBottomNav from './MobileBottomNav';
@@ -18,6 +19,8 @@ interface PageLayoutProps {
 const PageLayout = ({ children, initialLoggedIn }: PageLayoutProps) => {
   const pathname = usePathname();
   const params = useSearchParams();
+  // 全站非播放页持续保活 /play 路由与 loading 边界预取，防止豆瓣/历史/片源库等入口点击卡顿
+  usePrefetchPlayRoute(pathname !== '/play');
   const isLoggedIn = useIsLoggedIn(initialLoggedIn) && initialLoggedIn;
   const menuItems = useNavMenuItems(isLoggedIn);
   const isShortVideo = pathname === '/shortvideo';

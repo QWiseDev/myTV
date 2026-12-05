@@ -10,6 +10,12 @@ import {
 
 export const runtime = 'nodejs';
 
+/** mode=exact 播放页精确寻源软/硬截止（避免慢源或仅 1~2 源命中时阻塞播放页 20s+） */
+const EXACT_MODE_SOFT_DEADLINE_MS = 3_000;
+const EXACT_MODE_HARD_DEADLINE_MS = 7_500;
+const EXACT_MODE_MIN_NON_EMPTY_SOURCES = 2;
+const EXACT_MODE_MIN_COMPLETED_RATIO = 0.4;
+
 /** mode=fast 轻量快速搜索参数（供 AI 观影助手等高时效场景使用） */
 const FAST_MODE_MAX_SITES = 8;
 const FAST_MODE_REQUEST_TIMEOUT_MS = 2_500;
@@ -68,6 +74,12 @@ export async function GET(request: NextRequest) {
                 queryTitle: exactTitle,
                 year: exactYear || undefined,
                 searchType: exactType || undefined,
+              },
+              softDeadline: {
+                softDeadlineMs: EXACT_MODE_SOFT_DEADLINE_MS,
+                hardDeadlineMs: EXACT_MODE_HARD_DEADLINE_MS,
+                minNonEmptySources: EXACT_MODE_MIN_NON_EMPTY_SOURCES,
+                minCompletedRatio: EXACT_MODE_MIN_COMPLETED_RATIO,
               },
             }
           : isFastMode

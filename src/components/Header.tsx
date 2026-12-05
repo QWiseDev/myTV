@@ -214,6 +214,7 @@ const Header = ({
                     <Link
                       key={item.label}
                       href={item.href}
+                      prefetch={false}
                       data-active={isActive}
                       onNavigate={() => saveProgressBeforeNavigation(item.href)}
                       className='group relative flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1.5 text-xs font-medium transition-all duration-200 ease-out text-white/70 hover:bg-white/10 hover:text-white data-[active=true]:text-white data-[active=true]:font-semibold lg:px-2.5'
@@ -257,6 +258,7 @@ const Header = ({
                             <Link
                               key={item.label}
                               href={item.href}
+                              prefetch={false}
                               data-active={activePath === item.href}
                               onNavigate={() => {
                                 setIsTheaterMoreOpen(false);

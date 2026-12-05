@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronRight, Film, Loader, Tv } from 'lucide-react';
+import { ChevronRight, Film, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +16,7 @@ import {
   clearBrowserAuthCookies,
   hasBrowserAuthCookie,
 } from '@/lib/login-modal';
+import { prefetchPlayTarget } from '@/lib/play-prefetch.client';
 import {
   type GuestHomeCategoryRow,
   type GuestHomeInitialData,
@@ -32,19 +33,17 @@ import HeroCarousel, {
 } from '@/components/HeroCarousel';
 
 /**
- * 竖版海报卡：聚合分类行共用。点击后先跨访客源搜索可用源再进 /play，
- * pending 时封面遮罩转圈；封面挂掉时降级占位。
+ * 竖版海报卡：聚合分类行共用。点击后立即进入 /play 由播放页跨访客源寻源（失败降级至标注源）；
+ * 封面挂掉时降级占位。
  */
 function PosterCard({
   item,
   broken,
-  pending,
   onBroken,
   onPlay,
 }: {
   item: SourceVideoItem;
   broken: boolean;
-  pending?: boolean;
   onBroken: (id: string) => void;
   onPlay: (item: SourceVideoItem) => void;
 }) {
@@ -88,21 +87,11 @@ function PosterCard({
             {item.year}
           </span>
         )}
-        {/* hover 播放遮罩；点击后跳转中显示转圈（跨访客源搜索可用源） */}
-        <div
-          className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
-            pending
-              ? 'bg-black/40 opacity-100'
-              : 'bg-black/0 opacity-0 group-hover:bg-black/30 group-hover:opacity-100'
-          }`}
-        >
-          {pending ? (
-            <Loader className='h-7 w-7 animate-spin text-white' />
-          ) : (
-            <span className='flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-[#0b3a10]'>
-              <Film className='h-5 w-5' />
-            </span>
-          )}
+        {/* hover 播放遮罩 */}
+        <div className='absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-300 group-hover:bg-black/30 group-hover:opacity-100'>
+          <span className='flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-[#0b3a10]'>
+            <Film className='h-5 w-5' />
+          </span>
         </div>
       </div>
       <p className='mt-1.5 line-clamp-1 text-sm font-medium text-[#111214] transition-colors group-hover:text-[#009940] dark:text-[#f5f7fc] dark:group-hover:text-[#57e07a]'>
@@ -141,14 +130,12 @@ function CategoryRowHeader({
 function CategoryRowItems({
   sourceKey,
   row,
-  pendingPlayKey,
   brokenPosterIds,
   onBrokenPoster,
   onPlay,
 }: {
   sourceKey: string;
   row: GuestHomeCategoryRow;
-  pendingPlayKey: string | null;
   brokenPosterIds: Set<string>;
   onBrokenPoster: (id: string) => void;
   onPlay: (item: SourceVideoItem) => void;
@@ -177,7 +164,6 @@ function CategoryRowItems({
               <PosterCard
                 item={item}
                 broken={brokenPosterIds.has(itemKey)}
-                pending={pendingPlayKey === itemKey}
                 onBroken={onBrokenPoster}
                 onPlay={onPlay}
               />
@@ -217,10 +203,32 @@ async function fetchGuestHomeRows(): Promise<GuestHomeCategoryRow[]> {
   }
 }
 
+function buildGuestPlayUrl(
+  item: SourceVideoItem,
+  defaultSourceKey?: string,
+): string {
+  const params = new URLSearchParams();
+  const title = item.title?.trim() || '';
+  const fallbackSource = item.sourceKey || defaultSourceKey || '';
+  if (title) {
+    // 聚合行条目不固定来源：立即进 /play 由播放页跨访客源精确寻源，
+    // 附带 fsource/fid 作为搜源无结果时的兜底来源，避免在首页阻塞等待搜索响应
+    params.set('title', title);
+    if (item.year) params.set('year', item.year);
+    if (fallbackSource) params.set('fsource', fallbackSource);
+    if (item.id) params.set('fid', item.id);
+  } else {
+    if (fallbackSource) params.set('source', fallbackSource);
+    if (item.id) params.set('id', item.id);
+    if (item.year) params.set('year', item.year);
+  }
+  return `/play?${params.toString()}`;
+}
+
 /**
  * 访客版首页（爱奇艺式多源聚合分区）：未登录用户可见，展示访客源集合
  * 聚合去重后的各分类最新内容；搜索走顶部搜索框进 /search（服务端已限访客源）。
- * 点击条目不固定来源：先跨访客源精确搜索可用源再进 /play，「更多」跳片源库。
+ * 点击条目不固定来源：立即进 /play 并行跨访客源寻源（无匹配时回退至标注源），「更多」跳片源库。
  * 登录后由 首页路由 切换回常规首页。
  */
 export default function GuestHome({
@@ -234,12 +242,6 @@ export default function GuestHome({
   const rowsRequestRef = useRef<Promise<GuestHomeCategoryRow[]> | null>(null);
   const hasInitialRows = Boolean(initialData?.categoryRows?.length);
   const rows = hasInitialRows ? initialData?.categoryRows : fetchedRows;
-  /** 点击跳转中的条目（跨源搜索可用源期间显示转圈） */
-  const [pendingPlayKey, setPendingPlayKey] = useState<string | null>(null);
-  const playRequestRef = useRef<{
-    key: string;
-    controller: AbortController;
-  } | null>(null);
   const [brokenPosterIds, setBrokenPosterIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -279,57 +281,15 @@ export default function GuestHome({
     });
   }, []);
 
-  useEffect(() => () => playRequestRef.current?.controller.abort(), []);
+  const primarySourceKey = initialData?.sources?.[0]?.key || '';
 
   const goPlay = useCallback(
-    async (item: SourceVideoItem) => {
-      const itemKey = `${item.sourceKey || ''}:${item.id}`;
-      if (playRequestRef.current?.key === itemKey) return;
-      playRequestRef.current?.controller.abort();
-      const controller = new AbortController();
-      playRequestRef.current = { key: itemKey, controller };
-      setPendingPlayKey(itemKey);
-      let source = item.sourceKey;
-      let id = item.id;
-      try {
-        // 聚合行条目不固定来源：点击时跨访客源精确搜索，取服务端
-        // 优先级/健康度排序后的首个可用源，防止标注源已失效
-        const searchParams = new URLSearchParams({
-          q: item.title,
-          mode: 'exact',
-          title: item.title,
-        });
-        if (item.year) searchParams.set('year', item.year);
-        const res = await fetch(`/api/search?${searchParams.toString()}`, {
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            results?: Array<{ source?: string; id?: string }>;
-          };
-          const first = (data.results || []).find(
-            (r): r is { source: string; id: string } =>
-              Boolean(r.source) && Boolean(r.id),
-          );
-          if (first) {
-            source = first.source;
-            id = first.id;
-          }
-        }
-      } catch {
-        // 搜索失败按聚合条目标注的源直跳（播放页内仍可换源）
-      }
-      if (controller.signal.aborted) return;
-      playRequestRef.current = null;
-      setPendingPlayKey(null);
-      const params = new URLSearchParams();
-      if (source) params.set('source', source);
-      params.set('id', id);
-      if (item.title) params.set('title', item.title);
-      if (item.year) params.set('year', item.year);
-      router.push(`/play?${params.toString()}`);
+    (item: SourceVideoItem) => {
+      const targetUrl = buildGuestPlayUrl(item, primarySourceKey);
+      prefetchPlayTarget(targetUrl);
+      router.push(targetUrl);
     },
-    [router],
+    [primarySourceKey, router],
   );
 
   // SSR 未直出聚合行（缓存未就绪/软超时）时补拉一次聚合接口
@@ -349,8 +309,6 @@ export default function GuestHome({
       active = false;
     };
   }, [hasInitialRows]);
-
-  const primarySourceKey = initialData?.sources?.[0]?.key || '';
 
   // 首屏 Banner「继续播放」帧：直接取浏览器本地缓存，与登录首页复用同一构建逻辑
   const heroContinueItems = useMemo<HeroContinueItem[]>(
@@ -378,13 +336,7 @@ export default function GuestHome({
 
     return candidates.map(({ item, rowTypeName }) => {
       const itemKey = `${item.sourceKey || primarySourceKey}:${item.id}`;
-      const params = new URLSearchParams();
-      if (item.sourceKey || primarySourceKey) {
-        params.set('source', item.sourceKey || primarySourceKey);
-      }
-      params.set('id', item.id);
-      params.set('title', item.title);
-      if (item.year) params.set('year', item.year);
+      const href = buildGuestPlayUrl(item, primarySourceKey);
 
       return {
         key: itemKey,
@@ -396,9 +348,9 @@ export default function GuestHome({
         overview: item.heroOverview,
         genres: item.heroGenres,
         cast: item.heroCast,
-        href: `/play?${params.toString()}`,
+        href,
         onSelect: () => {
-          void goPlay(item);
+          goPlay(item);
         },
       };
     });
@@ -440,7 +392,6 @@ export default function GuestHome({
             key={row.typeName}
             sourceKey={primarySourceKey}
             row={row}
-            pendingPlayKey={pendingPlayKey}
             brokenPosterIds={brokenPosterIds}
             onBrokenPoster={onBrokenPoster}
             onPlay={goPlay}

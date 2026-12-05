@@ -41,6 +41,8 @@ interface DeviceInfo {
 export interface UseSourceInitializationParams {
   currentSource: string;
   currentId: string;
+  fallbackSource?: string;
+  fallbackId?: string;
   videoTitle: string;
   searchTitle: string;
   fallbackTitle?: string;
@@ -87,6 +89,8 @@ export interface UseSourceInitializationResult {
 export function useSourceInitialization({
   currentSource,
   currentId,
+  fallbackSource,
+  fallbackId,
   videoTitle,
   searchTitle,
   fallbackTitle,
@@ -357,6 +361,8 @@ export function useSourceInitialization({
         const routeSignature = [
           currentSource,
           currentId,
+          fallbackSource || '',
+          fallbackId || '',
           videoTitle,
           searchTitle,
           searchType,
@@ -414,7 +420,14 @@ export function useSourceInitialization({
           return;
         }
 
-        if (!currentSource && !currentId && !videoTitle && !searchTitle) {
+        if (
+          !currentSource &&
+          !currentId &&
+          !fallbackSource &&
+          !fallbackId &&
+          !videoTitle &&
+          !searchTitle
+        ) {
           failInitialization(new Error('缺少必要参数'));
           return;
         }
@@ -432,6 +445,7 @@ export function useSourceInitialization({
         const hasExplicitSource = Boolean(currentSource && currentId);
         let sourcesInfo: SearchResult[] = [];
         let ignoreProvidedSource = false;
+        let usedFallbackDetail = false;
 
         if (hasExplicitSource) {
           const providedSourceDetail = await fetchSourceDetail(
@@ -472,6 +486,31 @@ export function useSourceInitialization({
           if (!isActive()) return;
         }
 
+        // 访客首页等聚合入口不固定来源：跨源搜索无匹配时，按附带的兜底源（fsource/fid）直连
+        if (
+          sourcesInfo.length === 0 &&
+          !hasExplicitSource &&
+          fallbackSource &&
+          fallbackId
+        ) {
+          const fallbackDetail = await fetchSourceDetail(
+            fallbackSource,
+            fallbackId,
+            {
+              silent: true,
+              includeRelatedSources: false,
+            },
+          );
+          if (!isActive()) return;
+          const playableFallback = fallbackDetail.filter(
+            (item) => Array.isArray(item.episodes) && item.episodes.length > 0,
+          );
+          if (playableFallback.length > 0) {
+            sourcesInfo = playableFallback;
+            usedFallbackDetail = true;
+          }
+        }
+
         if (sourcesInfo.length === 0) {
           failInitialization(new Error('未找到匹配结果'));
           return;
@@ -495,6 +534,7 @@ export function useSourceInitialization({
 
         if (
           (!hasExplicitSource || ignoreProvidedSource) &&
+          !usedFallbackDetail &&
           optimizationEnabled
         ) {
           setLoadingStage('preferring');
@@ -508,7 +548,8 @@ export function useSourceInitialization({
           if (!isActive()) return;
         }
 
-        const alreadyFetchedDetail = hasExplicitSource && !ignoreProvidedSource;
+        const alreadyFetchedDetail =
+          (hasExplicitSource && !ignoreProvidedSource) || usedFallbackDetail;
 
         setNeedPrefer(false);
         setCurrentSource(detailData.source);
@@ -576,6 +617,8 @@ export function useSourceInitialization({
             newUrl.searchParams.delete('douban_id');
           }
           newUrl.searchParams.delete('prefer');
+          newUrl.searchParams.delete('fsource');
+          newUrl.searchParams.delete('fid');
           replacePlayPageUrl(newUrl.toString());
         };
 
@@ -661,6 +704,8 @@ export function useSourceInitialization({
   }, [
     currentId,
     currentSource,
+    fallbackId,
+    fallbackSource,
     currentIdRef,
     currentEpisodeIndexRef,
     currentSourceRef,

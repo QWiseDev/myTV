@@ -50,6 +50,7 @@ import {
   scheduleAutoPlayWithFallback,
 } from '../utils/playerAutoPlay';
 import { detectPlayerBrowserSupport } from '../utils/playerBrowserSupport';
+import { loadHlsModule } from '../utils/playerCdnLoader';
 import {
   applyPlayerMediaSwitch,
   buildDisplayTitle,
@@ -658,6 +659,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
                 deviceInfo: { isMobile, isIOS, isIOS13 },
                 blockAdEnabled: blockAdEnabledRef.current,
                 customLoader: CustomHlsJsLoader,
+                HlsCtor: Hls,
               },
               latestParamsRef.current.memoryPressure,
               (event, data) => {
@@ -1309,13 +1311,13 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
       }
 
       try {
-        const [artplayerModules, hlsRuntime, hlsModule] = await Promise.all([
+        const [artplayerModules, hlsRuntime, HlsCtor] = await Promise.all([
           loadArtplayerModules(),
           import('../utils/hlsConfig'),
-          import('hls.js'),
+          loadHlsModule(),
         ]);
         if (!isCurrentInitialization()) return;
-        await initPlayer(artplayerModules, hlsRuntime, hlsModule.default);
+        await initPlayer(artplayerModules, hlsRuntime, HlsCtor);
       } catch (error) {
         if (!isCurrentInitialization()) return;
         console.error('动态导入 ArtPlayer 失败:', error);

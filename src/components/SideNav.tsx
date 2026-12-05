@@ -32,6 +32,7 @@ const SideNav = ({ activePath, menuItems }: SideNavProps) => {
       <Link
         key={item.label}
         href={item.href}
+        prefetch={false}
         data-active={isActive}
         className='group relative flex h-11 items-center gap-2.5 rounded-lg px-2 text-base transition-all duration-200 text-[#2c2c2c] hover:bg-[#eef0f4] hover:text-[#111214] data-[active=true]:text-[#009940] dark:text-[#d5d9e0] dark:hover:bg-[#1f1f1f] dark:hover:text-[#f5f7fc] dark:data-[active=true]:text-[#57e07a]'
       >

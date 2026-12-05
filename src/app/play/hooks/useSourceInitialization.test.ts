@@ -619,4 +619,53 @@ describe('useSourceInitialization', () => {
       }),
     );
   });
+
+  test('falls back to fsource/fid detail when title search returns empty and strips fallback query params', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/play?title=%E7%9F%AD%E5%89%A7&year=2026&fsource=mtzy.me&fid=m1',
+    );
+    const fallbackDetail: SearchResult = {
+      ...detail,
+      source: 'mtzy.me',
+      id: 'm1',
+      title: '短剧',
+      year: '2026',
+    };
+
+    mockedCachedGet.mockImplementation(async (url) => {
+      if (url === '/api/search') {
+        return mockCachedResult({ results: [] });
+      }
+      if (url === '/api/detail') {
+        return fallbackDetail;
+      }
+      throw new Error(`unexpected url: ${url}`);
+    });
+
+    const params = createParams({
+      currentSource: '',
+      currentId: '',
+      fallbackSource: 'mtzy.me',
+      fallbackId: 'm1',
+      videoTitle: '短剧',
+      searchTitle: '',
+      optimizationEnabled: false,
+    });
+
+    renderHook(() => useSourceInitialization(params));
+
+    await waitFor(() => {
+      expect(params.setLoading).toHaveBeenLastCalledWith(false);
+    });
+    expect(mockedCachedGet).toHaveBeenCalledWith('/api/detail', {
+      source: 'mtzy.me',
+      id: 'm1',
+    });
+    expect(params.setDetail).toHaveBeenCalledWith(fallbackDetail);
+    expect(window.location.search).not.toContain('fsource=');
+    expect(window.location.search).not.toContain('fid=');
+    expect(window.location.search).toContain('source=mtzy.me');
+  });
 });

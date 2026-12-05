@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import {
   Suspense,
@@ -26,8 +27,17 @@ import { useSyncedRef } from '@/hooks/useSyncedRef';
 import BackToTopButton from '@/components/play/BackToTopButton';
 import ErrorScreen from '@/components/play/ErrorScreen';
 import LoadingScreen from '@/components/play/LoadingScreen';
-import PlayerAndEpisodeSection from '@/components/play/PlayerAndEpisodeSection';
 import { useSite } from '@/components/SiteProvider';
+
+const PlayerAndEpisodeSection = dynamic(
+  () => import('@/components/play/PlayerAndEpisodeSection'),
+  {
+    ssr: false,
+    loading: () => (
+      <LoadingScreen loadingStage='ready' loadingMessage='正在准备播放界面' />
+    ),
+  },
+);
 
 import {
   PlaybackDataProvider,
@@ -87,6 +97,8 @@ function PlayPageClient() {
       doubanId,
       searchTitle: params.get('stitle') || '',
       searchType: params.get('stype') || '',
+      fallbackSource: params.get('fsource') || '',
+      fallbackId: params.get('fid') || '',
       needPrefer: params.get('prefer') === 'true',
     };
   }, [routeQuery]);
@@ -539,6 +551,8 @@ function PlayPageClient() {
   const { loadAvailableSources } = useSourceInitialization({
     currentSource: routeParams.source,
     currentId: routeParams.id,
+    fallbackSource: routeParams.fallbackSource,
+    fallbackId: routeParams.fallbackId,
     videoTitle: routeParams.title,
     searchTitle,
     fallbackTitle: routePlayRecord?.title,
@@ -886,9 +900,12 @@ function PlayPageClient() {
     };
   }, [isVideoLoading]);
 
-  // 🚀 提前预加载播放器与 HLS 核心模块
+  // 🚀 提前预加载播放器、HLS 核心模块与主播放界面分包
   useEffect(() => {
     preloadPlayerModules();
+    void import('@/components/play/PlayerAndEpisodeSection').catch(
+      () => undefined,
+    );
   }, []);
   // 当组件卸载时清理定时器、Wake Lock 和播放器资源
   useEffect(() => {

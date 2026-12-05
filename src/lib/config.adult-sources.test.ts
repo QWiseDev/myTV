@@ -193,3 +193,33 @@ it('配置刷新失败时沿用最后一次成功结果', async () => {
     clearConfigCache();
   }
 });
+
+it('超过 30s 软新鲜期后立即返回缓存并在后台单飞刷新（不阻塞当前请求）', async () => {
+  const initialConfig = buildConfig();
+  const refreshedConfig = buildConfig();
+  let resolveRefresh!: (value: AdminConfig) => void;
+  const pendingRefresh = new Promise<AdminConfig>((resolve) => {
+    resolveRefresh = resolve;
+  });
+
+  jest.useFakeTimers();
+  try {
+    await setCachedConfig(initialConfig);
+    mockGetAdminConfig.mockClear();
+    jest.advanceTimersByTime(31000);
+    mockGetAdminConfig.mockReturnValueOnce(pendingRefresh);
+
+    // 即使后台刷新尚未返回，getConfig 也会在 SWR 窗口内立即返回旧缓存
+    expect(await getConfig()).toBe(initialConfig);
+    expect(mockGetAdminConfig).toHaveBeenCalledTimes(1);
+
+    resolveRefresh(refreshedConfig);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(await getConfig()).toBe(refreshedConfig);
+  } finally {
+    jest.useRealTimers();
+    clearConfigCache();
+  }
+});
