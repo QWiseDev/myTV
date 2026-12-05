@@ -289,8 +289,20 @@ export default function SkipController({
         // 🔥 关键修复：立即调用 onNextEpisode，不使用延迟
         onNextEpisode();
       } else {
-        // 否则跳到片段结束位置
-        const targetTime = segment.end + 1;
+        // 否则跳到片段结束位置（最后一集若片尾已直达视频结尾，不再向 duration+1 越界 seek，避免触发 HLS 尾段错误）
+        if (
+          segment.type === 'ending' &&
+          !onNextEpisode &&
+          duration > 0 &&
+          segment.end >= duration - 1
+        ) {
+          setCurrentSkipSegment(null);
+          return;
+        }
+        const targetTime =
+          duration > 0
+            ? Math.min(segment.end + 1, Math.max(0, duration - 0.5))
+            : segment.end + 1;
         artPlayerRef.current.currentTime = targetTime;
         // 显示跳过提示
         if (artPlayerRef.current.notice) {
@@ -301,7 +313,7 @@ export default function SkipController({
 
       setCurrentSkipSegment(null);
     },
-    [artPlayerRef, onNextEpisode],
+    [artPlayerRef, duration, onNextEpisode],
   );
 
   // 计算当前生效的跳过片段配置
@@ -389,7 +401,15 @@ export default function SkipController({
 
       // 也就是直接使用 memo 后的结果
       const currentSegment = effectiveSegments.find(
-        (segment) => time >= segment.start && time <= segment.end,
+        (segment) =>
+          time >= segment.start &&
+          time <= segment.end &&
+          !(
+            segment.type === 'ending' &&
+            !onNextEpisode &&
+            duration > 0 &&
+            segment.end >= duration - 1
+          ),
       );
 
       // 🔥 关键修复：使用 source + id + episodeIndex 作为集数标识，确保不同集数有不同的ID
@@ -452,6 +472,8 @@ export default function SkipController({
       id,
       episodeIndex,
       source,
+      duration,
+      onNextEpisode,
       effectiveSegments,
       currentSkipSegment?.type,
       handleAutoSkip,
@@ -488,8 +510,11 @@ export default function SkipController({
       return;
     }
 
-    // 片头或没有下一集回调时，执行普通跳过
-    const targetTime = currentSkipSegment.end + 1; // 跳到片段结束后1秒
+    // 片头或没有下一集回调时，执行普通跳过（避免向 duration+1 越界 seek）
+    const targetTime =
+      duration > 0
+        ? Math.min(currentSkipSegment.end + 1, Math.max(0, duration - 0.5))
+        : currentSkipSegment.end + 1; // 跳到片段结束后1秒
     artPlayerRef.current.currentTime = targetTime;
     setShowSkipButton(false);
     setCurrentSkipSegment(null);
@@ -504,7 +529,7 @@ export default function SkipController({
         currentSkipSegment.type === 'opening' ? '片头' : '片尾';
       artPlayerRef.current.notice.show = `已跳过${segmentName}`;
     }
-  }, [currentSkipSegment, artPlayerRef, onNextEpisode]);
+  }, [currentSkipSegment, artPlayerRef, duration, onNextEpisode]);
 
   const notifyPlayer = useCallback(
     (message: string) => {

@@ -321,6 +321,16 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
       sourceChangeOwnerRef.current = null;
     };
 
+    const isPlaybackAtEpisodeEnd = (
+      videoEl?: HTMLVideoElement | null,
+    ): boolean => {
+      if (!videoEl) return false;
+      if (videoEl.ended) return true;
+      const dur = videoEl.duration || 0;
+      const cur = videoEl.currentTime || 0;
+      return Number.isFinite(dur) && dur > 0 && cur > 0 && dur - cur <= 15;
+    };
+
     const handleCurrentSourceFailure = (
       finalNotice: string,
       options: { allowAutoSwitch?: boolean } = {},
@@ -683,7 +693,12 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
                               100,
                             )}...\n\n没有更多播放源了`
                           : errorMessage;
-                      handleCurrentSourceFailure(displayMessage);
+                      // 临近片尾/已播完时尾段分片异常不再触发自动换源，避免跳到其他源重播或破坏记录
+                      if (video.ended) return;
+                      const nearEnd = isPlaybackAtEpisodeEnd(video);
+                      handleCurrentSourceFailure(displayMessage, {
+                        allowAutoSwitch: !nearEnd,
+                      });
                     }, 100);
                   },
                 );
@@ -872,7 +887,10 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           setIsVideoLoading(false);
           clearMediaLoadingTimeout();
 
-          handleCurrentSourceFailure(getVideoErrorMessage(error));
+          if (videoElement.ended) return;
+          handleCurrentSourceFailure(getVideoErrorMessage(error), {
+            allowAutoSwitch: !isPlaybackAtEpisodeEnd(videoElement),
+          });
         };
 
         videoErrorHandlerRef.current = videoErrorHandler;

@@ -350,4 +350,48 @@ describe('SkipController', () => {
     expect(onNextEpisode).not.toHaveBeenCalled();
     expect(player.currentTime).toBe(10);
   });
+
+  it('最后一集（无 onNextEpisode）进入片尾时不自动越界 seek 到 duration 之后', async () => {
+    localStorage.setItem('enableAutoSkip', 'true');
+    localStorage.setItem('enableAutoNextEpisode', 'true');
+    mockGetSkipConfig.mockResolvedValue(null);
+
+    let timeUpdateListener: (() => void) | undefined;
+    const player = {
+      currentTime: 2600,
+      isReady: true,
+      paused: false,
+      pause: jest.fn(),
+      notice: { show: '' },
+      on: jest.fn((event: string, cb: () => void) => {
+        if (event === 'video:timeupdate') timeUpdateListener = cb;
+      }),
+      off: jest.fn(),
+      once: jest.fn(),
+    };
+
+    jest.spyOn(Date, 'now').mockReturnValue(10_000);
+    render(
+      <SkipController
+        source='source-last'
+        id='id-last'
+        title='测试剧集'
+        episodeIndex={35}
+        duration={2700}
+        artPlayerRef={{ current: player }}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(mockGetSkipConfig).toHaveBeenCalledWith('source-last', 'id-last'),
+    );
+
+    jest.spyOn(Date, 'now').mockReturnValue(20_000);
+    act(() => {
+      timeUpdateListener?.();
+    });
+
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(player.currentTime).toBe(2600);
+  });
 });

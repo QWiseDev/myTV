@@ -278,6 +278,11 @@ export function useSourceSwitcher({
           !resolvedDetail.episodes ||
           targetIndex >= resolvedDetail.episodes.length
         ) {
+          // 自动容灾换源绝不允许回退到第 1 集（会破坏用户当前观看集数与播放记录），
+          // 仅允许用户手动切源时兜底回第 1 集
+          if (initiatedBy === 'auto') {
+            throw new Error(`目标播放源暂无第 ${activeEpisodeIndex + 1} 集`);
+          }
           targetIndex = 0;
         }
 

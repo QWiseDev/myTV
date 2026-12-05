@@ -647,4 +647,34 @@ describe('useSourceSwitcher', () => {
     expect(params.setCurrentSource).toHaveBeenCalledWith('source-b');
     expect(params.setCurrentId).toHaveBeenCalledWith('id-b');
   });
+
+  test('aborts auto failover without resetting to episode 1 when target source lacks current episode', async () => {
+    const sourceA = createSource('source-a', 'id-a', {
+      episodes: [
+        'https://a.example/ep1.m3u8',
+        'https://a.example/ep2.m3u8',
+        'https://a.example/ep3.m3u8',
+      ],
+    });
+    const sourceB = createSource('source-b', 'id-b', {
+      episodes: ['https://b.example/ep1.m3u8'],
+      douban_id: 222,
+    });
+    const params = {
+      ...createParams([sourceA, sourceB]),
+      currentEpisodeIndex: 2,
+    };
+
+    const { result } = renderHook(() => useSourceSwitcher(params));
+
+    await act(async () => {
+      await result.current.handleSourceChange('source-b', 'id-b', 'source-b', {
+        initiatedBy: 'auto',
+      });
+    });
+
+    expect(params.setCurrentEpisodeIndex).not.toHaveBeenCalled();
+    expect(params.setCurrentSource).not.toHaveBeenCalled();
+    expect(params.isSourceChangingRef.current).toBe(false);
+  });
 });

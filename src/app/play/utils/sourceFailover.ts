@@ -84,8 +84,24 @@ export function markSourceFailedAndFindNext(
     return source;
   });
 
+  const hasTargetEpisode = (source: SearchResult) => {
+    if (typeof episodeIndex !== 'number' || episodeIndex < 0) {
+      return true;
+    }
+    return (
+      Array.isArray(source.episodes) &&
+      source.episodes.length > episodeIndex &&
+      Boolean(source.episodes[episodeIndex]?.trim())
+    );
+  };
+
+  // 自动换源必须确保备用源包含当前正在观看的集数，
+  // 避免观看最后一集时切到集数更少的备用源，被迫重置到第 1 集并破坏播放记录
   const candidates = updatedSources.filter(
-    (source) => !source.failed && !isSameSource(source, current),
+    (source) =>
+      !source.failed &&
+      !isSameSource(source, current) &&
+      hasTargetEpisode(source),
   );
   if (candidates.length === 0) {
     return { sources: updatedSources, nextSource: null };

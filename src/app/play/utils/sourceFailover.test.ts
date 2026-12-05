@@ -194,4 +194,44 @@ describe('sourceFailover', () => {
 
     expect(result.nextSource).toBe(untested);
   });
+
+  test('自动换源跳过缺少当前集数的备用源，避免观看最后一集时回跳第 1 集', () => {
+    const current = createSource({
+      source: 's1',
+      id: 'a',
+      episodes: [
+        'https://s1.example/ep1.m3u8',
+        'https://s1.example/ep2.m3u8',
+        'https://s1.example/ep3.m3u8',
+      ],
+    });
+    const outdatedBackup = createSource({
+      source: 's2',
+      id: 'b',
+      episodes: ['https://s2.example/ep1.m3u8', 'https://s2.example/ep2.m3u8'],
+    });
+    const fullBackup = createSource({
+      source: 's3',
+      id: 'c',
+      episodes: [
+        'https://s3.example/ep1.m3u8',
+        'https://s3.example/ep2.m3u8',
+        'https://s3.example/ep3.m3u8',
+      ],
+    });
+
+    const resultWithFull = markSourceFailedAndFindNext(
+      [current, outdatedBackup, fullBackup],
+      { source: 's1', id: 'a' },
+      { failedUrl: 'https://s1.example/ep3.m3u8', episodeIndex: 2 },
+    );
+    expect(resultWithFull.nextSource).toBe(fullBackup);
+
+    const resultWithoutFull = markSourceFailedAndFindNext(
+      [current, outdatedBackup],
+      { source: 's1', id: 'a' },
+      { failedUrl: 'https://s1.example/ep3.m3u8', episodeIndex: 2 },
+    );
+    expect(resultWithoutFull.nextSource).toBeNull();
+  });
 });
