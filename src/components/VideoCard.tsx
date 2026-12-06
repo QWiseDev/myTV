@@ -1,13 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,react-hooks/exhaustive-deps */
-
-import {
-  Heart,
-  Link,
-  Loader2,
-  PlayCircleIcon,
-  Radio,
-  Trash2,
-} from 'lucide-react';
+import { Heart, Link, Loader2, PlayCircleIcon, Trash2 } from 'lucide-react';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
 import React, {
@@ -18,24 +9,12 @@ import React, {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 
 import {
-  deleteFavorite,
-  deletePlayRecord,
-  generateStorageKey,
-  isFavorited,
-  saveFavorite,
-  subscribeToDataUpdates,
-} from '@/lib/db.client';
-import { getImageFallbackUrls, processImageUrl } from '@/lib/utils';
-import {
   buildPlayUrl,
   buildVideoCardSubjectUrl,
-  canToggleVideoCardFavorite,
   cardContainerStyle,
-  type FavoriteStatusLoadParams,
   getVideoCardConfig,
   getVideoCardSearchType,
   navigateVideoCardPlayUrl,
@@ -43,10 +22,6 @@ import {
   noSelectStyle,
   preventContextMenu,
   preventDragStart,
-  type SearchFavoriteStatusParams,
-  shouldCheckSearchFavoriteStatus,
-  shouldLoadVideoCardFavoriteStatus,
-  shouldUseUnoptimizedImage,
 } from '@/lib/video-card-utils';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useMobileActions } from '@/hooks/useMobileActions';
@@ -61,6 +36,14 @@ import {
   RatingBadge,
   YearBadge,
 } from '@/components/VideoCardBadges';
+
+import {
+  useVideoCardFavoriteStatus,
+  useVideoCardImageState,
+  useVideoCardMutations,
+  useVideoCardSearchFavoriteStatus,
+} from './video-card/useVideoCardState';
+import { VideoCardFooter } from './video-card/VideoCardFooter';
 
 export interface VideoCardProps {
   id?: string;
@@ -82,297 +65,9 @@ export interface VideoCardProps {
   isBangumi?: boolean;
   isAggregate?: boolean;
   origin?: 'vod' | 'live';
-  remarks?: string; // 备注信息（如"已完结"、"更新至20集"等）
-  priority?: boolean; // 是否优先加载（用于LCP优化）
+  remarks?: string;
+  priority?: boolean;
   sizes?: string;
-}
-
-let imageProxyVersion = 0;
-const imageProxyListeners = new Set<() => void>();
-let detachImageProxyListeners: (() => void) | null = null;
-
-function notifyImageProxyChange() {
-  imageProxyVersion += 1;
-  imageProxyListeners.forEach((listener) => listener());
-}
-
-function subscribeImageProxyVersion(listener: () => void) {
-  imageProxyListeners.add(listener);
-
-  if (!detachImageProxyListeners) {
-    const handleStorageChange = (event: StorageEvent) => {
-      if (
-        event.key === 'doubanImageProxyType' ||
-        event.key === 'doubanImageProxyUrl'
-      ) {
-        notifyImageProxyChange();
-      }
-    };
-
-    window.addEventListener('doubanImageProxyChanged', notifyImageProxyChange);
-    window.addEventListener('storage', handleStorageChange);
-    detachImageProxyListeners = () => {
-      window.removeEventListener(
-        'doubanImageProxyChanged',
-        notifyImageProxyChange,
-      );
-      window.removeEventListener('storage', handleStorageChange);
-    };
-  }
-
-  return () => {
-    imageProxyListeners.delete(listener);
-    if (imageProxyListeners.size === 0 && detachImageProxyListeners) {
-      detachImageProxyListeners();
-      detachImageProxyListeners = null;
-    }
-  };
-}
-
-function useImageProxyVersion() {
-  return useSyncExternalStore(
-    subscribeImageProxyVersion,
-    () => imageProxyVersion,
-    () => 0,
-  );
-}
-
-function scheduleFavoriteStatusFetch(fetchFavoriteStatus: () => void) {
-  let delayTimer: ReturnType<typeof setTimeout> | null = null;
-  let idleCallbackId: number | null = null;
-
-  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-    idleCallbackId = (
-      window as Window & {
-        requestIdleCallback: (
-          callback: IdleRequestCallback,
-          options?: IdleRequestOptions,
-        ) => number;
-      }
-    ).requestIdleCallback(
-      () => {
-        delayTimer = setTimeout(fetchFavoriteStatus, 300);
-      },
-      { timeout: 1200 },
-    );
-  } else {
-    delayTimer = setTimeout(fetchFavoriteStatus, 400);
-  }
-
-  return () => {
-    if (delayTimer) {
-      clearTimeout(delayTimer);
-    }
-
-    if (
-      typeof window !== 'undefined' &&
-      idleCallbackId !== null &&
-      'cancelIdleCallback' in window
-    ) {
-      (
-        window as Window & {
-          cancelIdleCallback: (handle: number) => void;
-        }
-      ).cancelIdleCallback(idleCallbackId);
-    }
-  };
-}
-
-type FavoriteUpdatePayload = Record<string, any>;
-type FavoriteUpdateListener = (favorites: FavoriteUpdatePayload) => void;
-
-const favoriteUpdateListeners = new Set<FavoriteUpdateListener>();
-let detachFavoriteUpdateListener: (() => void) | null = null;
-
-function subscribeToFavoriteUpdates(listener: FavoriteUpdateListener) {
-  favoriteUpdateListeners.add(listener);
-
-  if (!detachFavoriteUpdateListener) {
-    detachFavoriteUpdateListener =
-      subscribeToDataUpdates<FavoriteUpdatePayload>(
-        'favoritesUpdated',
-        (favorites) => {
-          favoriteUpdateListeners.forEach((currentListener) => {
-            try {
-              currentListener(favorites);
-            } catch (error) {
-              console.error('处理收藏更新失败:', error);
-            }
-          });
-        },
-      );
-  }
-
-  let subscribed = true;
-  return () => {
-    if (!subscribed) return;
-    subscribed = false;
-    favoriteUpdateListeners.delete(listener);
-
-    if (favoriteUpdateListeners.size === 0 && detachFavoriteUpdateListener) {
-      detachFavoriteUpdateListener();
-      detachFavoriteUpdateListener = null;
-    }
-  };
-}
-
-function useVideoCardFavoriteStatus({
-  from,
-  source,
-  id,
-}: FavoriteStatusLoadParams): [
-  boolean,
-  React.Dispatch<React.SetStateAction<boolean>>,
-] {
-  const [favorited, setFavorited] = useState(
-    from === 'favorite' && Boolean(source) && Boolean(id),
-  );
-  const favoriteRevisionRef = useRef(0);
-  const updateFavorited = useCallback<
-    React.Dispatch<React.SetStateAction<boolean>>
-  >((nextFavorited) => {
-    favoriteRevisionRef.current += 1;
-    setFavorited(nextFavorited);
-  }, []);
-
-  useEffect(() => {
-    const favoriteStatusParams = {
-      from,
-      source,
-      id,
-    };
-
-    if (!shouldLoadVideoCardFavoriteStatus(favoriteStatusParams)) {
-      return;
-    }
-    const { source: favoriteSource, id: favoriteId } = favoriteStatusParams;
-
-    let cancelled = false;
-    const requestRevision = ++favoriteRevisionRef.current;
-
-    const fetchFavoriteStatus = async () => {
-      try {
-        const fav = await isFavorited(favoriteSource, favoriteId);
-        if (!cancelled && favoriteRevisionRef.current === requestRevision) {
-          setFavorited(fav);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error('检查收藏状态失败:', err);
-        }
-      }
-    };
-
-    const cancelFavoriteStatusFetch = scheduleFavoriteStatusFetch(() => {
-      void fetchFavoriteStatus();
-    });
-
-    const storageKey = generateStorageKey(favoriteSource, favoriteId);
-    const unsubscribe = subscribeToFavoriteUpdates((newFavorites) => {
-      const isNowFavorited = !!newFavorites[storageKey];
-      updateFavorited(isNowFavorited);
-    });
-
-    return () => {
-      cancelled = true;
-      favoriteRevisionRef.current += 1;
-      cancelFavoriteStatusFetch();
-      unsubscribe();
-    };
-  }, [from, id, source, updateFavorited]);
-
-  return [favorited, updateFavorited];
-}
-
-function useVideoCardSearchFavoriteStatus({
-  from,
-  isAggregate,
-  source,
-  id,
-}: Omit<SearchFavoriteStatusParams, 'searchFavorited'>) {
-  const [searchFavorited, setSearchFavorited] = useState<boolean | null>(null);
-
-  const checkSearchFavoriteStatus = useCallback(async () => {
-    const searchFavoriteStatusParams = {
-      from,
-      isAggregate,
-      source,
-      id,
-      searchFavorited,
-    };
-
-    if (!shouldCheckSearchFavoriteStatus(searchFavoriteStatusParams)) {
-      return;
-    }
-
-    if (!source || !id) {
-      return;
-    }
-
-    try {
-      const fav = await isFavorited(source, id);
-      setSearchFavorited(fav);
-    } catch (err) {
-      setSearchFavorited(false);
-    }
-  }, [from, isAggregate, source, id, searchFavorited]);
-
-  return {
-    searchFavorited,
-    setSearchFavorited,
-    checkSearchFavoriteStatus,
-  };
-}
-
-function useVideoCardImageState(poster: string) {
-  const [isLoading, setIsLoading] = useState(false);
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [imageFallbackIndex, setImageFallbackIndex] = useState(0);
-  const imageProxyVersion = useImageProxyVersion();
-  const imageFallbackUrls = useMemo(
-    () => getImageFallbackUrls(poster),
-    [poster, imageProxyVersion],
-  );
-  const imageSrc =
-    imageFallbackUrls[imageFallbackIndex] || processImageUrl(poster);
-  // 影视聚合站封面来自大量第三方域名，服务端图片优化容易触发限流、
-  // 超时或请求放大；外部 http(s) 图改由浏览器直连并保留 fallback。
-  const useUnoptimizedImage = shouldUseUnoptimizedImage(imageSrc);
-
-  useEffect(() => {
-    setImageFallbackIndex(0);
-    setImageLoaded(false);
-    setIsLoading(false);
-  }, [poster, imageProxyVersion]);
-
-  const handleImageLoad = useCallback(() => {
-    setIsLoading(true);
-    setImageLoaded(true);
-  }, []);
-
-  const handleImageError = useCallback(
-    (e: React.SyntheticEvent<HTMLImageElement>) => {
-      e.currentTarget.dataset.failedSrc = imageSrc;
-      if (imageFallbackIndex < imageFallbackUrls.length - 1) {
-        setImageLoaded(false);
-        setImageFallbackIndex((index) => index + 1);
-        return;
-      }
-
-      setIsLoading(true);
-      setImageLoaded(true);
-    },
-    [imageFallbackIndex, imageFallbackUrls.length, imageSrc],
-  );
-
-  return {
-    isLoading,
-    imageLoaded,
-    imageSrc,
-    useUnoptimizedImage,
-    handleImageLoad,
-    handleImageError,
-  };
 }
 
 type ActionSheetPhase = 'closed' | 'open' | 'closing';
@@ -409,26 +104,13 @@ const VideoCard = memo(function VideoCard({
   );
   const showMobileActions = actionSheetPhase === 'open';
 
-  const actualTitle = title;
-  const actualPoster = poster;
-  const actualSource = source;
-  const actualId = id;
-  const actualDoubanId = douban_id;
-  const actualEpisodes = episodes;
-  const actualYear = year;
-  const actualQuery = query || '';
-  // 用 NUL 分隔保持与原 JSON 数组编码同级的唯一性，省去每张卡片每次渲染的 stringify 开销
-  const cardIdentity = `${from}\u0000${actualSource ?? ''}\u0000${actualId ?? ''}`;
-  const latestCardIdentityRef = useRef(cardIdentity);
-  const favoriteMutationsRef = useRef(new Map<string, Promise<void>>());
-  const deleteMutationsRef = useRef(new Map<string, Promise<void>>());
-  latestCardIdentityRef.current = cardIdentity;
-  const subjectUrl = buildVideoCardSubjectUrl(actualDoubanId, isBangumi);
+  const subjectUrl = buildVideoCardSubjectUrl(douban_id, isBangumi);
   const actualSearchType = getVideoCardSearchType({
     isAggregate,
-    episodes: actualEpisodes,
+    episodes,
     type,
   });
+
   const {
     isLoading,
     imageLoaded,
@@ -436,99 +118,36 @@ const VideoCard = memo(function VideoCard({
     useUnoptimizedImage,
     handleImageLoad,
     handleImageError,
-  } = useVideoCardImageState(actualPoster);
+  } = useVideoCardImageState(poster);
 
   const [favorited, setFavorited] = useVideoCardFavoriteStatus({
     from,
-    source: actualSource,
-    id: actualId,
+    source,
+    id,
   });
   const { searchFavorited, setSearchFavorited, checkSearchFavoriteStatus } =
     useVideoCardSearchFavoriteStatus({
       from,
       isAggregate,
-      source: actualSource,
-      id: actualId,
+      source,
+      id,
     });
 
-  const setCurrentFavoriteState = useCallback(
-    (nextFavorited: boolean) => {
-      if (from === 'search') {
-        setSearchFavorited(nextFavorited);
-      } else {
-        setFavorited(nextFavorited);
-      }
-    },
-    [from],
-  );
-
-  const toggleFavorite = useCallback((): Promise<void> => {
-    const favoriteToggleParams = {
-      from,
-      source: actualSource,
-      id: actualId,
-    };
-
-    if (!canToggleVideoCardFavorite(favoriteToggleParams)) {
-      return Promise.resolve();
-    }
-    const pendingMutation = favoriteMutationsRef.current.get(cardIdentity);
-    if (pendingMutation) return pendingMutation;
-
-    const { source: favoriteSource, id: favoriteId } = favoriteToggleParams;
-    const mutationIdentity = cardIdentity;
-
-    const mutation = (async () => {
-      try {
-        // 确定当前收藏状态
-        const currentFavorited =
-          from === 'search' ? searchFavorited : favorited;
-
-        if (currentFavorited) {
-          // 如果已收藏，删除收藏
-          await deleteFavorite(favoriteSource, favoriteId);
-          if (latestCardIdentityRef.current === mutationIdentity) {
-            setCurrentFavoriteState(false);
-          }
-        } else {
-          // 如果未收藏，添加收藏
-          await saveFavorite(favoriteSource, favoriteId, {
-            title: actualTitle,
-            source_name: source_name || '',
-            year: actualYear || '',
-            cover: actualPoster,
-            total_episodes: actualEpisodes ?? 1,
-            save_time: Date.now(),
-          });
-          if (latestCardIdentityRef.current === mutationIdentity) {
-            setCurrentFavoriteState(true);
-          }
-        }
-      } catch {
-        // 持久层已触发全局错误提示；业务命令边界在此消费 rejection。
-      }
-    })();
-
-    favoriteMutationsRef.current.set(mutationIdentity, mutation);
-    return mutation.finally(() => {
-      if (favoriteMutationsRef.current.get(mutationIdentity) === mutation) {
-        favoriteMutationsRef.current.delete(mutationIdentity);
-      }
-    });
-  }, [
+  const { toggleFavorite, deleteRecord } = useVideoCardMutations({
     from,
-    actualSource,
-    actualId,
-    actualTitle,
-    source_name,
-    actualYear,
-    actualPoster,
-    actualEpisodes,
+    source,
+    id,
+    title,
+    sourceName: source_name,
+    year,
+    poster,
+    episodes,
     favorited,
     searchFavorited,
-    setCurrentFavoriteState,
-    cardIdentity,
-  ]);
+    setFavorited,
+    setSearchFavorited,
+    onDelete,
+  });
 
   const handleToggleFavorite = useCallback(
     (event: React.MouseEvent): Promise<void> => {
@@ -538,36 +157,6 @@ const VideoCard = memo(function VideoCard({
     },
     [toggleFavorite],
   );
-
-  const deleteRecord = useCallback((): Promise<void> => {
-    if (from !== 'playrecord' || !actualSource || !actualId) {
-      return Promise.resolve();
-    }
-    const pendingMutation = deleteMutationsRef.current.get(cardIdentity);
-    if (pendingMutation) return pendingMutation;
-
-    const mutationIdentity = cardIdentity;
-
-    const mutation = (async () => {
-      try {
-        if (onDelete) {
-          await onDelete();
-          return;
-        }
-
-        await deletePlayRecord(actualSource, actualId);
-      } catch {
-        // db.client 或上层 onDelete 已负责提示/回滚，避免 React 丢弃的 Promise 继续抛错。
-      }
-    })();
-
-    deleteMutationsRef.current.set(mutationIdentity, mutation);
-    return mutation.finally(() => {
-      if (deleteMutationsRef.current.get(mutationIdentity) === mutation) {
-        deleteMutationsRef.current.delete(mutationIdentity);
-      }
-    });
-  }, [from, actualSource, actualId, onDelete, cardIdentity]);
 
   const handleDeleteRecord = useCallback(
     (event: React.MouseEvent): Promise<void> => {
@@ -583,26 +172,26 @@ const VideoCard = memo(function VideoCard({
       buildPlayUrl({
         origin,
         from,
-        source: actualSource,
-        id: actualId,
-        title: actualTitle,
-        year: actualYear,
-        doubanId: actualDoubanId,
+        source,
+        id,
+        title,
+        year,
+        doubanId: douban_id,
         searchType: actualSearchType,
         isAggregate,
-        query: actualQuery,
+        query,
       }),
     [
       origin,
       from,
       isAggregate,
-      actualSource,
-      actualId,
-      actualTitle,
-      actualYear,
+      source,
+      id,
+      title,
+      year,
       actualSearchType,
-      actualQuery,
-      actualDoubanId,
+      query,
+      douban_id,
     ],
   );
 
@@ -655,36 +244,26 @@ const VideoCard = memo(function VideoCard({
     [handleClick],
   );
 
-  // 新标签页播放处理函数
   const handlePlayInNewTab = useCallback(() => {
     if (playUrl) window.open(playUrl, '_blank');
   }, [playUrl]);
 
   const openMobileActions = useCallback(() => {
     setActionSheetPhase('open');
-
-    // 异步检查收藏状态，不阻塞菜单显示
     void checkSearchFavoriteStatus();
   }, [checkSearchFavoriteStatus]);
 
-  // 长按操作
   const handleLongPress = useCallback(() => {
     if (!showMobileActions) {
-      // 防止重复触发
-      // 立即显示菜单，避免等待数据加载导致动画卡顿
       openMobileActions();
     }
   }, [showMobileActions, openMobileActions]);
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
-      // 阻止默认右键菜单
       e.preventDefault();
       e.stopPropagation();
-
-      // 右键弹出操作菜单
       openMobileActions();
-
       return false;
     },
     [openMobileActions],
@@ -702,15 +281,13 @@ const VideoCard = memo(function VideoCard({
     );
   }, []);
 
-  // 长按手势hook
   const longPressProps = useLongPress({
     onLongPress: handleLongPress,
-    onClick: handleClick, // 保持点击播放功能
+    onClick: handleClick,
     longPressDelay: 500,
   });
 
   const config = useMemo(() => getVideoCardConfig(from, rate), [from, rate]);
-  // 爱奇艺式副标题类型标签
   const typeLabel =
     type === 'movie'
       ? '电影'
@@ -720,7 +297,7 @@ const VideoCard = memo(function VideoCard({
           ? '综艺'
           : '';
   const subtitleParts = [
-    ...(actualYear && !config.showYear ? [actualYear] : []),
+    ...(year && !config.showYear ? [year] : []),
     ...(typeLabel ? [typeLabel] : []),
   ];
   const isLiveCard = origin === 'live';
@@ -732,14 +309,13 @@ const VideoCard = memo(function VideoCard({
     [isAggregate, source_names],
   );
 
-  // 移动端操作菜单配置
   const mobileActions = useMobileActions({
     config,
     from,
     origin,
-    source: actualSource,
-    id: actualId,
-    doubanId: actualDoubanId,
+    source,
+    id,
+    doubanId: douban_id,
     isBangumi,
     favorited,
     searchFavorited,
@@ -761,7 +337,7 @@ const VideoCard = memo(function VideoCard({
         {playUrl && (
           <a
             href={playUrl}
-            aria-label={`播放 ${actualTitle}`}
+            aria-label={`播放 ${title}`}
             className='absolute inset-0 z-20 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00b84d] focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#111214]'
             onMouseEnter={() => {
               if (playUrl.startsWith('/play')) {
@@ -779,7 +355,6 @@ const VideoCard = memo(function VideoCard({
           />
         )}
 
-        {/* 海报容器 */}
         <div
           className={`relative aspect-[2/3] overflow-hidden rounded-lg ${
             isLiveCard ? 'ring-1 ring-[#d5d9e0] dark:ring-[#464646]' : ''
@@ -787,7 +362,6 @@ const VideoCard = memo(function VideoCard({
           style={noSelectStyle}
           onContextMenu={preventContextMenu}
         >
-          {/* 渐变光泽动画层 */}
           <div
             className='absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-500 motion-reduce:transition-none pointer-events-none z-10 motion-safe:animate-[card-shimmer_2.5s_ease-in-out_infinite] motion-safe:[animation-play-state:paused] motion-safe:group-hover:[animation-play-state:running] motion-safe:group-focus-within:[animation-play-state:running]'
             style={{
@@ -797,12 +371,10 @@ const VideoCard = memo(function VideoCard({
             }}
           />
 
-          {/* 骨架屏 */}
           {!isLoading && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
-          {/* 图片 */}
           <Image
             src={imageSrc}
-            alt={actualTitle}
+            alt={title}
             fill
             className={`${
               isLiveCard ? 'object-contain' : 'object-cover'
@@ -826,14 +398,12 @@ const VideoCard = memo(function VideoCard({
             onDragStart={preventDragStart}
           />
 
-          {/* 悬浮遮罩 */}
           <div
             className='absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent transition-opacity duration-300 ease-in-out opacity-0 group-hover:opacity-100'
             style={noSelectStyle}
             onContextMenu={preventContextMenu}
           />
 
-          {/* 播放按钮（点击后立即显示加载指示，弱网跳转前不显得无响应） */}
           {config.showPlayButton && (
             <div
               className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ease-in-out delay-75 ${
@@ -863,7 +433,6 @@ const VideoCard = memo(function VideoCard({
             </div>
           )}
 
-          {/* 操作按钮 */}
           {(config.showHeart || config.showCheckCircle) && (
             <div
               className='pointer-events-none absolute bottom-3 right-3 z-[30] flex gap-2 opacity-0 translate-y-2 transition-all duration-300 ease-in-out sm:group-hover:pointer-events-auto sm:group-hover:opacity-100 sm:group-hover:translate-y-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-focus-within:translate-y-0'
@@ -874,7 +443,7 @@ const VideoCard = memo(function VideoCard({
                 <button
                   type='button'
                   data-button='true'
-                  aria-label={`删除 ${actualTitle} 的播放记录`}
+                  aria-label={`删除 ${title} 的播放记录`}
                   onClick={handleDeleteRecord}
                   className='inline-flex h-8 w-8 items-center justify-center rounded-full text-white transition-all duration-300 ease-out hover:text-[#00b84d] hover:scale-[1.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white'
                   style={noSelectStyle}
@@ -887,7 +456,7 @@ const VideoCard = memo(function VideoCard({
                 <button
                   type='button'
                   data-button='true'
-                  aria-label={`${favorited ? '取消收藏' : '收藏'} ${actualTitle}`}
+                  aria-label={`${favorited ? '取消收藏' : '收藏'} ${title}`}
                   aria-pressed={favorited}
                   onClick={handleToggleFavorite}
                   className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all duration-300 ease-out hover:scale-[1.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
@@ -906,16 +475,15 @@ const VideoCard = memo(function VideoCard({
             </div>
           )}
 
-          {/* 徽章组件 */}
           <EpisodeBadge
-            episodes={actualEpisodes || 0}
+            episodes={episodes || 0}
             currentEpisode={currentEpisode}
           />
 
           {config.showYear && (
             <YearBadge
-              year={actualYear || ''}
-              hasEpisodeBadge={!!(actualEpisodes && actualEpisodes > 1)}
+              year={year || ''}
+              hasEpisodeBadge={!!(episodes && episodes > 1)}
             />
           )}
 
@@ -923,7 +491,6 @@ const VideoCard = memo(function VideoCard({
 
           {config.showRating && rate && <RatingBadge rate={rate} />}
 
-          {/* 豆瓣链接 */}
           {config.showDoubanLink && subjectUrl && (
             <a
               href={subjectUrl}
@@ -945,7 +512,6 @@ const VideoCard = memo(function VideoCard({
             </a>
           )}
 
-          {/* 聚合播放源指示器 */}
           {playUrl &&
             isAggregate &&
             source_names &&
@@ -953,110 +519,35 @@ const VideoCard = memo(function VideoCard({
               <AggregateSourceIndicator
                 href={playUrl}
                 sourceNames={source_names}
-                title={actualTitle}
+                title={title}
               />
             )}
         </div>
 
-        {/* 进度条 */}
-        {config.showProgress && progress !== undefined && (
-          <div
-            className='mt-1 h-1 w-full bg-[#e5e8ee] rounded-full overflow-hidden dark:bg-[#3a3d44]'
-            style={noSelectStyle}
-            onContextMenu={preventContextMenu}
-          >
-            <div
-              className='h-full bg-[#00b84d] transition-all duration-500 ease-out dark:bg-[#00d157]'
-              style={{ ...noSelectStyle, width: `${progress}%` }}
-              onContextMenu={preventContextMenu}
-            />
-          </div>
-        )}
-
-        {/* 标题与来源 — 爱奇艺式左对齐 */}
-        <div
-          className='mt-1.5 text-left'
-          style={noSelectStyle}
-          onContextMenu={preventContextMenu}
-        >
-          <div className='relative px-1' style={noSelectStyle}>
-            {/* 背景高亮效果 */}
-            <div className='absolute inset-0 bg-gradient-to-r from-transparent via-[#e6f9ef]/0 to-transparent group-hover:via-[#e6f9ef]/45 dark:via-[#172e25]/0 dark:group-hover:via-[#172e25]/45 transition-all duration-300 rounded-md'></div>
-
-            <span
-              title={actualTitle}
-              className='block text-sm font-semibold sm:text-[15px] xl:text-[18px] xl:font-medium line-clamp-2 text-[#111214] dark:text-[#f5f7fc] transition-all duration-300 ease-in-out group-hover:text-[#009940] dark:group-hover:text-[#57e07a] relative z-10'
-              style={{
-                ...noSelectStyle,
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-                lineHeight: '1.4',
-              }}
-              onContextMenu={preventContextMenu}
-            >
-              {actualTitle}
-            </span>
-          </div>
-          {/* 副标题：年份 · 类型 */}
-          {subtitleParts.length > 0 && (
-            <div
-              className='mt-1 px-1 text-xs text-[#5c626c] dark:text-[#9aa0ab] line-clamp-1'
-              style={noSelectStyle}
-              onContextMenu={preventContextMenu}
-            >
-              {subtitleParts.join(' · ')}
-            </div>
-          )}
-          {config.showSourceName && source_name && (
-            <div
-              className='flex items-center justify-start mt-2'
-              style={noSelectStyle}
-              onContextMenu={preventContextMenu}
-            >
-              <span
-                className='relative inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-full border border-[#d5d9e0] dark:border-[#464646] text-[#5c626c] dark:text-[#9aa0ab] transition-all duration-300 ease-out overflow-hidden group-hover:border-[#00b84d]/80 group-hover:text-[#009940] dark:group-hover:text-[#57e07a] group-hover:shadow-sm group-hover:scale-105'
-                style={noSelectStyle}
-                onContextMenu={preventContextMenu}
-              >
-                {/* 背景渐变效果 */}
-                <span className='absolute inset-0 bg-gradient-to-r from-transparent via-[#e6f9ef]/0 to-transparent group-hover:via-[#e6f9ef]/60 dark:via-[#172e25]/0 dark:group-hover:via-[#172e25]/50 transition-all duration-300'></span>
-
-                {/* 左侧装饰点 */}
-                <span className='relative w-1.5 h-1.5 rounded-full bg-[#868c96] dark:bg-[#6e6e6e] group-hover:bg-[#00b84d] dark:group-hover:bg-[#00d157] transition-all duration-300'></span>
-
-                {isLiveCard && (
-                  <Radio
-                    size={12}
-                    className='relative inline-block transition-all duration-300 group-hover:text-[#00b84d] dark:group-hover:text-[#00d157]'
-                  />
-                )}
-
-                <span className='relative font-semibold'>{source_name}</span>
-
-                {/* 右侧装饰点 */}
-                <span className='relative w-1.5 h-1.5 rounded-full bg-[#868c96] dark:bg-[#6e6e6e] group-hover:bg-[#00b84d] dark:group-hover:bg-[#00d157] transition-all duration-300'></span>
-              </span>
-            </div>
-          )}
-        </div>
+        <VideoCardFooter
+          title={title}
+          subtitleParts={subtitleParts}
+          sourceName={source_name}
+          showSourceName={config.showSourceName}
+          showProgress={config.showProgress}
+          progress={progress}
+          isLiveCard={isLiveCard}
+        />
       </div>
 
-      {/* 操作菜单 - 支持右键和长按触发 */}
       {actionSheetPhase !== 'closed' && (
         <MobileActionSheet
           isOpen={showMobileActions}
           onClose={closeMobileActions}
           onExited={handleMobileActionsExited}
-          title={actualTitle}
+          title={title}
           poster={imageSrc}
           actions={mobileActions}
           sources={actionSheetSources}
           isAggregate={isAggregate}
           sourceName={source_name}
           currentEpisode={currentEpisode}
-          totalEpisodes={actualEpisodes}
+          totalEpisodes={episodes}
           origin={origin}
         />
       )}

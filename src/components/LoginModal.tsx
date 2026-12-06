@@ -12,7 +12,15 @@ import {
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import {
+  markLoginRecordedLocally,
+  readFormInput,
+  recordLoginStat,
+  submitLogin,
+  submitRegister,
+} from '@/lib/auth-client';
 import { OPEN_LOGIN_MODAL_EVENT } from '@/lib/login-modal';
+import { useScrollLock } from '@/hooks/useScrollLock';
 
 type AuthTab = 'login' | 'register';
 
@@ -35,12 +43,17 @@ export default function LoginModal() {
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const usernameInputRef = useRef<HTMLInputElement>(null);
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 登录页/注册页自身已有完整表单，弹窗不需要再叠加
   const shouldRender =
     isOpen && pathname !== '/login' && pathname !== '/register';
 
   const closeModal = useCallback(() => {
+    if (reloadTimerRef.current) {
+      clearTimeout(reloadTimerRef.current);
+      reloadTimerRef.current = null;
+    }
     setIsOpen(false);
     setError(null);
     setSuccess(null);
@@ -48,6 +61,14 @@ export default function LoginModal() {
     setPassword('');
     setConfirmPassword('');
     setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -73,7 +94,9 @@ export default function LoginModal() {
     };
   }, []);
 
-  // 打开时锁定页面滚动并聚焦用户名输入框
+  useScrollLock(shouldRender);
+
+  // 打开时聚焦用户名输入框并支持 Esc 关闭
   useEffect(() => {
     if (!shouldRender) return undefined;
 
@@ -89,17 +112,8 @@ export default function LoginModal() {
     };
     document.addEventListener('keydown', handleKeyDown);
 
-    const body = document.body;
-    const html = document.documentElement;
-    const originalBodyOverflow = body.style.overflow;
-    const originalHtmlOverflow = html.style.overflow;
-    body.style.overflow = 'hidden';
-    html.style.overflow = 'hidden';
-
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      body.style.overflow = originalBodyOverflow;
-      html.style.overflow = originalHtmlOverflow;
     };
   }, [closeModal, shouldRender]);
 
@@ -107,25 +121,13 @@ export default function LoginModal() {
   const handleAuthSuccess = (message?: string) => {
     if (message) {
       setSuccess(message);
-      setTimeout(() => {
+      reloadTimerRef.current = setTimeout(() => {
         loginModalNavigation.reload();
       }, 1200);
     } else {
       loginModalNavigation.reload();
     }
   };
-
-  /**
-   * iOS 钥匙串/QuickType 自动填充可能不派发 React 能捕获的 input 事件，
-   * 受控 state 停留为空导致提交按钮一直 disabled（用户看到"按钮点不动"）。
-   * 提交时以表单 DOM 实际值为准兜底，并把读到的值同步回受控 state，
-   * 避免失败提示触发重渲染时把自动填充的内容清掉。
-   */
-  function readFormInput(form: HTMLFormElement, name: string): string {
-    return (
-      (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? ''
-    );
-  }
 
   const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -144,37 +146,17 @@ export default function LoginModal() {
       return;
     }
 
-    try {
-      setLoading(true);
-      const res = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          password: inputPassword,
-          username: inputUsername,
-        }),
-      });
+    setLoading(true);
+    const result = await submitLogin({
+      username: inputUsername,
+      password: inputPassword,
+    });
 
-      if (res.ok) {
-        // 记录登入时间（与 SessionTracker 共用节流键，避免刷新后重复记录）
-        // 不等待、keepalive 绕过导航取消：这是一次纯打点，串行等待会多付一个完整回源往返
-        localStorage.setItem('lastRecordedLogin', Date.now().toString());
-        fetch('/api/user/my-stats', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ loginTime: Date.now() }),
-          keepalive: true,
-        }).catch(() => undefined);
-        handleAuthSuccess();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        setError(
-          data.error ?? (res.status === 401 ? '密码错误' : '服务器错误'),
-        );
-        setLoading(false);
-      }
-    } catch (error) {
-      setError('网络错误，请稍后重试');
+    if (result.ok) {
+      recordLoginStat();
+      handleAuthSuccess();
+    } else {
+      setError(result.error ?? '服务器错误');
       setLoading(false);
     }
   };
@@ -203,29 +185,19 @@ export default function LoginModal() {
       return;
     }
 
-    try {
-      setLoading(true);
-      const res = await fetch('/api/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: inputUsername,
-          password: inputPassword,
-          confirmPassword: inputConfirm,
-        }),
-      });
+    setLoading(true);
+    const result = await submitRegister({
+      username: inputUsername,
+      password: inputPassword,
+      confirmPassword: inputConfirm,
+    });
 
-      if (res.ok) {
-        // 注册接口成功后已自动登录（服务端直接下发认证 cookie）
-        localStorage.setItem('lastRecordedLogin', Date.now().toString());
-        handleAuthSuccess('注册成功，已自动登录');
-      } else {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? '注册失败');
-        setLoading(false);
-      }
-    } catch (error) {
-      setError('网络错误，请稍后重试');
+    if (result.ok) {
+      // 注册接口成功后已自动登录（服务端直接下发认证 cookie）
+      markLoginRecordedLocally();
+      handleAuthSuccess('注册成功，已自动登录');
+    } else {
+      setError(result.error ?? '注册失败');
       setLoading(false);
     }
   };

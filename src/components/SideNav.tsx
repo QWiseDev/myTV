@@ -17,10 +17,7 @@ interface SideNavProps {
  */
 const SideNav = ({ activePath, menuItems }: SideNavProps) => {
   const primaryItems = menuItems.filter(
-    (item) =>
-      item.group === 'primary' &&
-      item.label !== '搜索' &&
-      item.label !== '收藏夹',
+    (item) => item.group === 'primary' && item.label !== '搜索',
   );
   const channelItems = menuItems.filter((item) => item.group === 'channel');
 

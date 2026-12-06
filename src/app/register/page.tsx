@@ -2,20 +2,32 @@
 
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle,
   Compass,
   Lock,
   Shield,
   User,
-  UserPlus,
 } from 'lucide-react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
-import { useGuestEnabled } from '@/hooks/useGuestEnabled';
+import styles from '../login/login.module.css';
+
+import {
+  markLoginRecordedLocally,
+  notifyAuthStateChanged,
+  readFormInput,
+  sanitizeRedirectPath,
+  submitRegister,
+} from '@/lib/auth-client';
+import { usePublicAuthConfig } from '@/hooks/useGuestEnabled';
 
 import { useSite } from '@/components/SiteProvider';
+
+import cinemaNight from '../login/cinema-night.webp';
 
 function RegisterPageClient() {
   const router = useRouter();
@@ -26,352 +38,295 @@ function RegisterPageClient() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [shouldShowRegister, setShouldShowRegister] = useState(false);
-  const [registrationDisabled, setRegistrationDisabled] = useState(false);
-  const [disabledReason, setDisabledReason] = useState('');
-  const [bingWallpaper, setBingWallpaper] = useState<string>('');
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 访客访问开关：管理页开启时显示「游客访问」入口（默认 false 防关闭态误显示）
-  const guestEnabled = useGuestEnabled();
-
+  const { guestEnabled, allowRegister, storageType, loaded } =
+    usePublicAuthConfig();
   const { siteName } = useSite();
 
-  // 获取 Bing 每日壁纸（通过代理 API）
+  // localStorage 模式不支持注册，直接引导回登录页（不再发空 POST /api/register 探活消耗限速）
   useEffect(() => {
-    const fetchBingWallpaper = async () => {
-      try {
-        const response = await fetch('/api/bing-wallpaper');
-        const data = await response.json();
-        if (data.url) {
-          setBingWallpaper(data.url);
-        }
-      } catch (error) {
-        /* 忽略错误 */
+    if (loaded && storageType === 'localstorage') {
+      router.replace('/login');
+    }
+  }, [loaded, storageType, router]);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
       }
     };
-
-    fetchBingWallpaper();
   }, []);
-
-  // 检查注册是否可用
-  useEffect(() => {
-    const checkRegistrationAvailable = async () => {
-      try {
-        // 用空数据检测，这样不会创建用户但能得到正确的错误信息
-        const res = await fetch('/api/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: '',
-            password: '',
-            confirmPassword: '',
-          }),
-        });
-
-        const data = await res.json();
-
-        // 如果是localStorage模式，跳转登录
-        if (data.error === 'localStorage 模式不支持用户注册') {
-          router.replace('/login');
-          return;
-        }
-
-        // 如果是管理员关闭了注册
-        if (data.error === '管理员已关闭用户注册功能') {
-          setRegistrationDisabled(true);
-          setDisabledReason('管理员已关闭用户注册功能');
-          setShouldShowRegister(true);
-          return;
-        }
-
-        // 其他情况显示注册表单（包括用户名已存在等正常的验证错误）
-        setShouldShowRegister(true);
-      } catch (error) {
-        // 网络错误也显示注册页面
-        setShouldShowRegister(true);
-      }
-    };
-
-    checkRegistrationAvailable();
-  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
 
-    if (!username || !password || !confirmPassword) {
-      setError('请填写完整信息');
+    if (loading || success) return;
+
+    const form = e.currentTarget;
+    const inputUsername = readFormInput(form, 'username').trim();
+    const inputPassword = readFormInput(form, 'password');
+    const inputConfirm = readFormInput(form, 'confirmPassword');
+    setUsername(inputUsername);
+    setPassword(inputPassword);
+    setConfirmPassword(inputConfirm);
+
+    if (!inputUsername || !inputPassword || !inputConfirm) {
+      setError('请填写完整的注册信息');
       return;
     }
 
-    if (password !== confirmPassword) {
+    if (inputPassword !== inputConfirm) {
       setError('两次输入的密码不一致');
       return;
     }
 
     try {
       setLoading(true);
-      const res = await fetch('/api/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username,
-          password,
-          confirmPassword,
-        }),
+      const result = await submitRegister({
+        username: inputUsername,
+        password: inputPassword,
+        confirmPassword: inputConfirm,
       });
 
-      if (res.ok) {
-        await res.json(); // 读取响应但不使用
-        // 显示成功消息，稍等一下再跳转
+      if (result.ok) {
+        markLoginRecordedLocally();
+        notifyAuthStateChanged();
         setError(null);
         setSuccess('注册成功！正在跳转...');
-        // 给用户一个成功提示，然后再跳转
-        setTimeout(() => {
-          const redirect = searchParams.get('redirect') || '/';
+        const redirect = sanitizeRedirectPath(searchParams.get('redirect'));
+        redirectTimerRef.current = setTimeout(() => {
           router.replace(redirect);
-          // 登录态已变化，重新获取服务端布局，避免沿用访客预取结果。
           router.refresh();
-        }, 1500); // 1.5秒后跳转，让用户看到成功消息
+        }, 1200);
       } else {
-        const data = await res.json();
-        setError(data.error ?? '注册失败');
+        setError(result.error ?? '注册失败');
       }
-    } catch (error) {
-      setError('网络错误，请稍后重试');
     } finally {
       setLoading(false);
     }
   };
 
-  if (!shouldShowRegister) {
-    return <div>Loading...</div>;
-  }
-
-  // 如果注册被禁用，显示提示页面
-  if (registrationDisabled) {
-    return (
-      <div className='relative min-h-screen flex items-center justify-center px-4 overflow-hidden'>
-        {/* Bing 每日壁纸背景 */}
-        {bingWallpaper && (
-          <div
-            className='absolute inset-0 bg-cover bg-center bg-no-repeat transition-opacity duration-1000 animate-ken-burns'
-            style={{ backgroundImage: `url(${bingWallpaper})` }}
-          />
-        )}
-
-        {/* 渐变叠加层 */}
-        <div className='absolute inset-0 bg-gradient-to-br from-purple-600/40 via-blue-600/30 to-pink-500/40 dark:from-purple-900/50 dark:via-blue-900/40 dark:to-pink-900/50' />
-        <div className='absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/30' />
-
-        <div className='relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-br from-white/95 via-white/85 to-white/75 dark:from-zinc-900/95 dark:via-zinc-900/85 dark:to-zinc-900/75 backdrop-blur-2xl shadow-[0_20px_80px_rgba(0,0,0,0.3)] dark:shadow-[0_20px_80px_rgba(0,0,0,0.6)] p-10 border border-white/50 dark:border-zinc-700/50 animate-fade-in hover:shadow-[0_25px_100px_rgba(0,0,0,0.4)] transition-shadow duration-500'>
-          {/* 装饰性光效 */}
-          <div className='absolute -top-20 -left-20 w-40 h-40 bg-gradient-to-br from-yellow-400/30 to-orange-400/30 rounded-full blur-3xl animate-pulse' />
-          <div
-            className='absolute -bottom-20 -right-20 w-40 h-40 bg-gradient-to-br from-blue-400/30 to-purple-400/30 rounded-full blur-3xl animate-pulse'
-            style={{ animationDelay: '1s' }}
-          />
-
-          <div className='text-center mb-8'>
-            <div className='inline-flex items-center justify-center w-16 h-16 mb-4 rounded-2xl bg-gradient-to-br from-yellow-500 to-orange-600 shadow-lg shadow-yellow-500/50 dark:shadow-yellow-500/30'>
-              <AlertCircle className='w-8 h-8 text-white' />
-            </div>
-            <h1 className='text-transparent bg-clip-text bg-gradient-to-r from-yellow-600 via-orange-600 to-red-600 dark:from-yellow-400 dark:via-orange-400 dark:to-red-400 tracking-tight text-4xl font-extrabold mb-2 drop-shadow-sm'>
-              {siteName}
-            </h1>
-          </div>
-          <div className='text-center space-y-6'>
-            <h2 className='text-xl font-semibold text-gray-800 dark:text-gray-200'>
-              注册功能暂不可用
-            </h2>
-            <div className='p-4 rounded-xl bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800/50'>
-              <p className='text-gray-700 dark:text-gray-300 text-sm leading-relaxed'>
-                {disabledReason || '管理员已关闭用户注册功能'}
-              </p>
-            </div>
-            <p className='text-gray-500 dark:text-gray-500 text-xs'>
-              如需注册账户，请联系网站管理员
-            </p>
-            <button
-              onClick={() => router.push('/login')}
-              className='group relative inline-flex w-full justify-center items-center gap-2 rounded-xl bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 py-3.5 text-base font-semibold text-white shadow-lg shadow-green-500/30 transition-all duration-300 hover:shadow-xl hover:shadow-green-500/40 hover:-translate-y-0.5 overflow-hidden'
-            >
-              <span className='absolute inset-0 w-full h-full bg-gradient-to-r from-white/0 via-white/20 to-white/0 -translate-x-full group-hover:translate-x-full transition-transform duration-1000' />
-              返回登录 →
-            </button>
-            {guestEnabled && (
-              <Link
-                href='/'
-                className='flex items-center justify-center gap-2 w-full px-6 py-2.5 rounded-lg text-gray-600 dark:text-gray-300 text-sm font-medium hover:text-green-600 dark:hover:text-green-400 transition-colors'
-              >
-                <Compass className='w-4 h-4' />
-                <span>游客访问，随便逛逛</span>
-              </Link>
-            )}
-          </div>
-        </div>
-      </div>
-    );
+  if (!loaded || storageType === 'localstorage') {
+    return <div className='fixed inset-0 bg-[#091410]' />;
   }
 
   return (
-    <div className='relative min-h-screen flex items-center justify-center px-4 overflow-hidden bg-[#111214]'>
-      {/* Bing 每日壁纸背景 */}
-      {bingWallpaper && (
-        <div
-          className='absolute inset-0 bg-cover bg-center bg-no-repeat opacity-40 transition-opacity duration-1000 animate-ken-burns'
-          style={{ backgroundImage: `url(${bingWallpaper})` }}
+    <main className='fixed inset-x-0 top-0 isolate flex h-dvh flex-col overflow-hidden bg-[#091410] text-[#f5f7f6]'>
+      <div
+        aria-hidden='true'
+        className='pointer-events-none absolute inset-0 -z-10 overflow-hidden'
+      >
+        <Image
+          src={cinemaNight}
+          alt=''
+          priority
+          unoptimized
+          fill
+          sizes='100vw'
+          className={`${styles.cinemaScene} object-cover object-[15%_center] lg:object-center`}
         />
-      )}
-
-      {/* 暗色叠加层 */}
-      <div className='absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(0, 184, 77,0.10),transparent_32rem),linear-gradient(180deg,rgba(13,13,13,0.72)_0%,rgba(13,13,13,0.9)_100%)]' />
-
-      <div className='relative z-10 w-full max-w-md rounded-2xl border border-[#2e3138] bg-[#1c1d1f]/92 backdrop-blur-xl shadow-[0_20px_80px_rgba(0,0,0,0.55)] p-8 sm:p-10 animate-fade-in'>
-        {/* 标题区域 */}
-        <div className='text-center mb-8'>
-          <div className='inline-flex items-center justify-center w-12 h-12 mb-4 rounded-lg bg-[#00b84d]/15'>
-            <span className='h-3.5 w-3.5 rounded-full bg-[#00b84d]' />
-          </div>
-          <h1 className='text-3xl font-bold text-[#f5f7fc] mb-2'>{siteName}</h1>
-          <p className='text-sm text-[#9aa0ab]'>创建您的新账户</p>
-        </div>
-
-        <form onSubmit={handleSubmit} className='space-y-5'>
-          <div className='group'>
-            <label
-              htmlFor='username'
-              className='block text-sm font-medium text-[#d5d9e0] mb-2'
-            >
-              用户名
-            </label>
-            <div className='relative'>
-              <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <User className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
-              </div>
-              <input
-                id='username'
-                type='text'
-                autoComplete='username'
-                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
-                placeholder='3-20位字母数字下划线'
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className='group'>
-            <label
-              htmlFor='password'
-              className='block text-sm font-medium text-[#d5d9e0] mb-2'
-            >
-              密码
-            </label>
-            <div className='relative'>
-              <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <Lock className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
-              </div>
-              <input
-                id='password'
-                type='password'
-                autoComplete='new-password'
-                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
-                placeholder='至少6位字符'
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className='group'>
-            <label
-              htmlFor='confirmPassword'
-              className='block text-sm font-medium text-[#d5d9e0] mb-2'
-            >
-              确认密码
-            </label>
-            <div className='relative'>
-              <div className='absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none'>
-                <Shield className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
-              </div>
-              <input
-                id='confirmPassword'
-                type='password'
-                autoComplete='new-password'
-                className='block w-full rounded-lg border border-[#3a3d44] bg-[#292c33] py-3.5 pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
-                placeholder='再次输入密码'
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {error && (
-            <div className='flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 animate-slide-down'>
-              <AlertCircle className='h-4 w-4 text-red-400 flex-shrink-0' />
-              <p className='text-sm text-red-400'>{error}</p>
-            </div>
-          )}
-
-          {success && (
-            <div className='flex items-center gap-2 p-3 rounded-lg bg-[#00b84d]/10 border border-[#00b84d]/30 animate-slide-down'>
-              <CheckCircle className='h-4 w-4 text-[#00b84d] flex-shrink-0' />
-              <p className='text-sm text-[#4fd06a]'>{success}</p>
-            </div>
-          )}
-
-          <button
-            type='submit'
-            disabled={
-              !username || !password || !confirmPassword || loading || !!success
-            }
-            className='inline-flex w-full justify-center items-center gap-2 rounded-lg bg-[#00b84d] py-3.5 text-base font-semibold text-white transition-colors duration-200 hover:bg-[#009940] disabled:cursor-not-allowed disabled:opacity-50'
-          >
-            <UserPlus className='h-5 w-5' />
-            {loading
-              ? '注册中...'
-              : success
-                ? '注册成功，正在跳转...'
-                : '立即注册'}
-          </button>
-
-          <div className='pt-5 border-t border-[#2e3138]'>
-            <p className='text-center text-[#9aa0ab] text-sm mb-3'>
-              已有账户？
-            </p>
-            <a
-              href='/login'
-              className='flex items-center justify-center gap-2 w-full px-6 py-2.5 rounded-lg border border-[#3a3d44] text-[#f5f7fc] text-sm font-medium hover:border-[#00b84d] hover:text-[#00b84d] transition-colors'
-            >
-              <Lock className='w-4 h-4' />
-              <span>立即登录</span>
-              <span className='inline-block transition-transform group-hover:translate-x-1'>
-                →
-              </span>
-            </a>
-
-            {/* 游客访问入口：仅管理页开启访客访问时显示 */}
-            {guestEnabled && (
-              <Link
-                href='/'
-                className='flex items-center justify-center gap-2 w-full mt-3 px-6 py-2.5 rounded-lg text-[#9aa0ab] text-sm font-medium hover:text-[#00b84d] transition-colors'
-              >
-                <Compass className='w-4 h-4' />
-                <span>游客访问，随便逛逛</span>
-              </Link>
-            )}
-          </div>
-        </form>
+        <div className='absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-[#08130f]/95 md:bg-gradient-to-r md:from-black/10 md:via-transparent md:to-[#08130f]/75' />
       </div>
-    </div>
+
+      <header className='mx-auto flex w-full max-w-[1600px] shrink-0 items-center justify-between gap-4 px-6 py-5 sm:px-[5vw] sm:py-[clamp(0.75rem,2.5dvh,2rem)]'>
+        <div className='flex min-w-0 items-center gap-2.5'>
+          <Image
+            src='/icons/icon-192x192.png'
+            unoptimized
+            width={40}
+            height={40}
+            alt=''
+            className='rounded-xl'
+          />
+          <span className='truncate text-xl font-extrabold tracking-tight text-white drop-shadow-md sm:text-2xl'>
+            {siteName}
+          </span>
+        </div>
+      </header>
+
+      <div className='mx-auto flex min-h-0 w-full max-w-[1520px] flex-1 flex-col items-center overflow-y-auto overscroll-contain px-4 pb-[max(clamp(1rem,10dvh,6rem),env(safe-area-inset-bottom))] pt-4 sm:px-[6vw] md:items-end md:pb-[clamp(1rem,4dvh,3rem)]'>
+        <section className='mt-auto w-full max-w-[304px] shrink-0 md:mb-auto rounded-[20px] md:max-w-[420px] md:rounded-[26px] border border-white/15 bg-[#101c16]/60 px-5 pb-4 pt-5 shadow-[0_8px_30px_#0004] backdrop-blur-md md:bg-[#111d19]/95 md:px-10 md:py-[clamp(1rem,3dvh,2.75rem)] md:shadow-[0_18px_64px_#0006] md:backdrop-blur-xl'>
+          {!allowRegister ? (
+            <div className='space-y-5 text-center'>
+              <div className='mx-auto inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15'>
+                <AlertCircle className='h-6 w-6 text-amber-400' />
+              </div>
+              <div>
+                <h1 className='text-2xl font-bold text-[#f5f7fc]'>
+                  注册功能暂不可用
+                </h1>
+                <p className='mt-2 text-sm text-[#afbeb6]'>
+                  管理员已关闭用户注册功能，如需账户请联系网站管理员。
+                </p>
+              </div>
+              <Link
+                href='/login'
+                className='flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[#90ef38] py-2 text-base font-bold text-[#102006] transition-colors hover:bg-[#abff58]'
+              >
+                返回登录
+                <ArrowRight size={18} aria-hidden />
+              </Link>
+              {guestEnabled && (
+                <Link
+                  href='/'
+                  className='flex min-h-11 w-full items-center justify-center gap-1.5 text-sm font-medium text-[#ced8d1] transition-colors hover:text-[#00b84d]'
+                >
+                  <Compass className='h-4 w-4' />
+                  <span>游客访问，随便逛逛</span>
+                </Link>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className='mb-4 md:mb-[clamp(1rem,2.5dvh,2rem)]'>
+                <h1 className='text-[22px] md:text-[32px] font-bold leading-tight tracking-tight'>
+                  创建账户
+                </h1>
+                <p className='hidden md:block mt-2 text-sm leading-6 text-[#afbeb6]'>
+                  注册后自动登录，跨设备同步观看记录。
+                </p>
+              </div>
+
+              <form
+                onSubmit={handleSubmit}
+                className='space-y-2.5 md:space-y-[clamp(0.75rem,2dvh,1.25rem)]'
+              >
+                <div className='group'>
+                  <label
+                    htmlFor='username'
+                    className='sr-only md:not-sr-only md:mb-2 md:block text-sm font-medium text-[#d5d9e0]'
+                  >
+                    用户名
+                  </label>
+                  <div className='relative'>
+                    <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
+                      <User className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
+                    </div>
+                    <input
+                      id='username'
+                      name='username'
+                      type='text'
+                      autoComplete='username'
+                      className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-[clamp(0.5rem,1.3dvh,0.875rem)] pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                      placeholder='3-20位字母数字下划线'
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className='group'>
+                  <label
+                    htmlFor='password'
+                    className='sr-only md:not-sr-only md:mb-2 md:block text-sm font-medium text-[#d5d9e0]'
+                  >
+                    密码
+                  </label>
+                  <div className='relative'>
+                    <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
+                      <Lock className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
+                    </div>
+                    <input
+                      id='password'
+                      name='password'
+                      type='password'
+                      autoComplete='new-password'
+                      className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-[clamp(0.5rem,1.3dvh,0.875rem)] pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                      placeholder='至少8位字符'
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className='group'>
+                  <label
+                    htmlFor='confirmPassword'
+                    className='sr-only md:not-sr-only md:mb-2 md:block text-sm font-medium text-[#d5d9e0]'
+                  >
+                    确认密码
+                  </label>
+                  <div className='relative'>
+                    <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>
+                      <Shield className='h-5 w-5 text-[#8a909a] transition-colors group-focus-within:text-[#00b84d]' />
+                    </div>
+                    <input
+                      id='confirmPassword'
+                      name='confirmPassword'
+                      type='password'
+                      autoComplete='new-password'
+                      className='block w-full rounded-lg border border-[#405047] bg-[#16251d]/75 py-2 text-base min-h-11 md:bg-[#202e28] md:py-[clamp(0.5rem,1.3dvh,0.875rem)] pl-12 pr-4 text-[#f5f7fc] outline-none transition-colors duration-200 placeholder:text-[#b2bdb7] md:placeholder:text-[#8a909a] focus:border-[#00b84d] focus:ring-2 focus:ring-[#00b84d]/20 sm:text-base'
+                      placeholder='再次输入密码'
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div className='flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 animate-slide-down'>
+                    <AlertCircle className='h-4 w-4 text-red-400 flex-shrink-0' />
+                    <p className='text-sm text-red-400'>{error}</p>
+                  </div>
+                )}
+
+                {success && (
+                  <div className='flex items-center gap-2 p-3 rounded-lg bg-[#00b84d]/10 border border-[#00b84d]/30 animate-slide-down'>
+                    <CheckCircle className='h-4 w-4 text-[#00b84d] flex-shrink-0' />
+                    <p className='text-sm text-[#4fd06a]'>{success}</p>
+                  </div>
+                )}
+
+                <button
+                  type='submit'
+                  disabled={loading || !!success}
+                  className='flex w-full items-center justify-center gap-2 rounded-full bg-[#90ef38] min-h-11 py-2 md:py-[clamp(0.5rem,1.3dvh,0.875rem)] text-base font-bold text-[#102006] transition-colors hover:bg-[#abff58] active:bg-[#7bdf2e] disabled:cursor-wait disabled:opacity-60'
+                >
+                  {loading
+                    ? '注册中...'
+                    : success
+                      ? '注册成功，正在跳转...'
+                      : '立即注册'}
+                  <ArrowRight size={18} aria-hidden />
+                </button>
+
+                <div className='flex items-center justify-center gap-6 text-center text-xs text-[#ced8d1] md:block md:border-t md:border-white/10 md:pt-5 md:text-sm md:text-[#adbcb3]'>
+                  <span className='hidden md:inline'>已有账户？ </span>
+                  <Link
+                    href='/login'
+                    className='inline-flex min-h-11 items-center font-semibold text-[#a4f76a] hover:underline md:inline'
+                  >
+                    立即登录
+                  </Link>
+                  {guestEnabled && (
+                    <Link
+                      href='/'
+                      className='group flex min-h-11 items-center justify-center gap-1 rounded-lg text-[#ced8d1] font-medium md:mt-3 md:w-full md:gap-2 md:px-6 md:py-2.5 md:text-sm md:text-[#9aa0ab] hover:text-[#00b84d] transition-colors'
+                    >
+                      <Compass className='w-4 h-4' />
+                      <span>
+                        游客访问
+                        <span className='hidden md:inline'>，随便逛逛</span>
+                      </span>
+                    </Link>
+                  )}
+                </div>
+              </form>
+            </>
+          )}
+        </section>
+      </div>
+    </main>
   );
 }
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={<div className='fixed inset-0 bg-[#091410]' />}>
       <RegisterPageClient />
     </Suspense>
   );

@@ -6,7 +6,6 @@ import { useEffect, useState } from 'react';
 import {
   IqiyiAnimeIcon,
   IqiyiCloudIcon,
-  IqiyiFollowIcon,
   IqiyiHomeIcon,
   IqiyiLiveIcon,
   IqiyiMovieIcon,
@@ -99,13 +98,6 @@ export function useNavMenuItems(isLoggedIn: boolean): NavMenuItem[] {
       icon: IqiyiHomeIcon,
       label: '首页',
       href: '/',
-      group: 'primary',
-      iqiyi: true,
-    },
-    {
-      icon: IqiyiFollowIcon,
-      label: '收藏夹',
-      href: '/?tab=favorites',
       group: 'primary',
       iqiyi: true,
     },

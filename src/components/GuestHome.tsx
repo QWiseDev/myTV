@@ -38,13 +38,15 @@ import HeroCarousel, {
  */
 function PosterCard({
   item,
+  itemKey,
   broken,
   onBroken,
   onPlay,
 }: {
   item: SourceVideoItem;
+  itemKey: string;
   broken: boolean;
-  onBroken: (id: string) => void;
+  onBroken: (key: string) => void;
   onPlay: (item: SourceVideoItem) => void;
 }) {
   return (
@@ -69,7 +71,7 @@ function PosterCard({
             className='h-full w-full object-cover'
             loading='lazy'
             referrerPolicy='no-referrer'
-            onError={() => onBroken(item.id)}
+            onError={() => onBroken(itemKey)}
           />
         ) : (
           <div className='flex h-full w-full flex-col items-center justify-center text-[#868c96]'>
@@ -163,6 +165,7 @@ function CategoryRowItems({
             >
               <PosterCard
                 item={item}
+                itemKey={itemKey}
                 broken={brokenPosterIds.has(itemKey)}
                 onBroken={onBrokenPoster}
                 onPlay={onPlay}

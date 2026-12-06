@@ -145,8 +145,30 @@ export default function HeaderHistoryPanel({
       if (isActive) setLoaded(true);
     });
 
+    // 登录态同步响应外部观看记录与收藏变更，避免面板打开期间数据陈旧
+    const unsubscribePlayRecords = subscribeToDataUpdates<
+      Record<string, PlayRecord>
+    >('playRecordsUpdated', (records) => {
+      if (!isActive || !records || typeof records !== 'object') return;
+      setHistoryEntries(
+        buildHistoryEntries(records).slice(0, PANEL_LIST_LIMIT),
+      );
+    });
+    const unsubscribeFavorites = subscribeToDataUpdates<
+      Record<string, Favorite>
+    >('favoritesUpdated', (favoritesData) => {
+      if (!isActive || !favoritesData || typeof favoritesData !== 'object') {
+        return;
+      }
+      setFavoriteEntries(
+        buildWatchingEntries(favoritesData).slice(0, PANEL_LIST_LIMIT),
+      );
+    });
+
     return () => {
       isActive = false;
+      unsubscribePlayRecords();
+      unsubscribeFavorites();
     };
   }, [open, guest]);
 

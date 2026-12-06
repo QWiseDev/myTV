@@ -138,4 +138,22 @@ describe('Header AI assistant entry', () => {
       screen.queryByRole('button', { name: '爆米花 · 追剧搭子' }),
     ).not.toBeInTheDocument();
   });
+
+  it('does not request /api/douban hot keywords in guest mode', () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      render(
+        <SiteProvider siteName='测试站'>
+          <Header activePath='/' guest menuItems={[]} />
+        </SiteProvider>,
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });

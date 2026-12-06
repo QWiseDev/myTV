@@ -387,4 +387,24 @@ describe('GuestHome 多源聚合分区', () => {
     expect(screen.getByText('看到第 3 集 / 共 24 集')).toBeInTheDocument();
     localStorage.clear();
   });
+
+  it('封面加载失败时按 sourceKey:id 准确降级为无封面占位', async () => {
+    const movieRow = row('电影');
+    movieRow.items[0].poster = 'https://img.example.com/broken.jpg';
+
+    const GuestHome = (await import('./GuestHome')).default;
+    render(
+      <GuestHome
+        initialData={{
+          sources: [{ key: 'mtzy.me', name: '奶茶', api: '' }],
+          categoryRows: [movieRow],
+        }}
+      />,
+    );
+
+    const img = screen.getByAltText('电影聚合影片');
+    fireEvent.error(img);
+
+    expect(screen.getByText('无封面')).toBeInTheDocument();
+  });
 });

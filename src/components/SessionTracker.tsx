@@ -3,77 +3,95 @@
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 
+import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { LAST_RECORDED_LOGIN_STORAGE_KEY } from '@/lib/auth-client';
+import { AUTH_STATE_CHANGED_EVENT } from '@/lib/login-modal';
+
+const SKIP_SESSION_TRACK_PATHS = new Set(['/login', '/register', '/warning']);
+const SESSION_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+
 /**
- * 会话追踪组件
- * 负责检测会话恢复并记录登入时间
+ * 会话追踪组件：
+ * 检测有效登录态恢复并节流记录登入时间（与登录页/弹窗共用 lastRecordedLogin 节流键）。
  */
 export function SessionTracker() {
   const pathname = usePathname();
 
   useEffect(() => {
+    if (SKIP_SESSION_TRACK_PATHS.has(pathname)) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
+
     const checkSessionResume = async () => {
       try {
-        // 如果在登录页面，跳过检测（登录页面会自己记录）
-        if (pathname === '/login') {
+        if (cancelled) return;
+        const authInfo = getAuthInfoFromBrowserCookie();
+        if (!authInfo?.username) {
           return;
         }
 
-        // 检查用户是否已登录
-        const authCookie = document.cookie
-          .split(';')
-          .find((cookie) => cookie.trim().startsWith('auth='));
-
-        if (!authCookie) {
-          // 用户未登录，不需要记录
-          return;
-        }
-
-        // 检查上次记录的登入时间
-        const lastRecordedLogin = localStorage.getItem('lastRecordedLogin');
+        const lastRecordedLogin = localStorage.getItem(
+          LAST_RECORDED_LOGIN_STORAGE_KEY,
+        );
         const now = Date.now();
-        const sessionTimeout = 4 * 60 * 60 * 1000; // 4小时
-
+        const parsedLast = lastRecordedLogin ? Number(lastRecordedLogin) : NaN;
         const shouldRecordLogin =
-          !lastRecordedLogin ||
-          now - parseInt(lastRecordedLogin) > sessionTimeout;
+          !Number.isFinite(parsedLast) || now - parsedLast > SESSION_TIMEOUT_MS;
 
-        if (shouldRecordLogin) {
-          // 记录新的登入时间
-          const response = await fetch('/api/user/my-stats', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ loginTime: now }),
-          });
+        if (!shouldRecordLogin) {
+          return;
+        }
 
-          if (response.ok) {
-            localStorage.setItem('lastRecordedLogin', now.toString());
-          } else {
-            console.warn('会话恢复登入时间记录失败:', response.status);
-          }
+        const response = await fetch('/api/user/my-stats', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ loginTime: now }),
+        });
+
+        if (!cancelled && response.ok) {
+          localStorage.setItem(LAST_RECORDED_LOGIN_STORAGE_KEY, String(now));
+        } else if (!cancelled && !response.ok) {
+          console.warn('会话恢复登入时间记录失败:', response.status);
         }
       } catch (error) {
-        console.error('会话检测失败:', error);
+        if (!cancelled) {
+          console.error('会话检测失败:', error);
+        }
       }
     };
 
-    // 页面加载时检查
-    checkSessionResume();
+    void checkSessionResume();
 
-    // 页面可见性变化时也检查（用户切换回来时）
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
-        // 页面变为可见时，延迟一点再检查
-        setTimeout(checkSessionResume, 1000);
+      if (document.hidden) return;
+      if (visibilityTimer) {
+        clearTimeout(visibilityTimer);
       }
+      visibilityTimer = setTimeout(() => {
+        visibilityTimer = null;
+        void checkSessionResume();
+      }, 1000);
+    };
+
+    const handleAuthChanged = () => {
+      void checkSessionResume();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChanged);
 
     return () => {
+      cancelled = true;
+      if (visibilityTimer) {
+        clearTimeout(visibilityTimer);
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener(AUTH_STATE_CHANGED_EVENT, handleAuthChanged);
     };
-  }, [pathname]); // 路径变化时重新检测
+  }, [pathname]);
 
-  // 这个组件不渲染任何UI
   return null;
 }

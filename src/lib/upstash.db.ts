@@ -1,57 +1,89 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { Redis } from '@upstash/redis';
 
-import { AdminConfig } from './admin.types';
-import { hashPassword, isPasswordHash, verifyPassword } from './password';
-import {
-  aggregatePlayStats,
-  hasFutureSaveTime,
-  PlayStatsUserInput,
-} from './play-stats-shared';
-import {
-  exportStorageBackup,
-  publishStorageRestore,
-  type StorageRestore,
-} from './storage-backup';
-import {
-  decodeHashObject,
-  encodeHashObject,
-  ensureString,
-  ensureStringArray,
-  getSlotRankScore,
-  LoginStats,
-  normalizeLoginStats,
-  parseRankMembers,
-  SEARCH_HISTORY_LIMIT,
-  SLOT_RANK_TYPES,
-  slotRankKey,
-  SlotUserData,
-  slotUserKey,
-  slotUsersKey,
-  UserAlreadyExistsError,
-} from './storage-shared';
-import {
-  ContentStat,
-  EpisodeSkipConfig,
-  Favorite,
-  IStorage,
-  PlayRecord,
-  PlayStatsResult,
-  UserPlayStat,
-} from './types';
+import { KvPipeline, KvStorageBase } from './kv-storage-base.db';
+import { isConnectionError } from './storage-shared';
 
-// Upstash 返回值可能是字符串或已反序列化对象，统一做防御性解析
-function parseMaybeJson(value: unknown): any {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return value;
-  }
+type UpstashBatch = ReturnType<Redis['pipeline']>;
+
+function wrapUpstashPipeline(pipeline: UpstashBatch): KvPipeline {
+  const wrapper: KvPipeline = {
+    set(key, value) {
+      pipeline.set(key, value);
+      return wrapper;
+    },
+    del(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      if (list.length === 0) return wrapper;
+      pipeline.del(...list);
+      return wrapper;
+    },
+    hSet(key, field, value) {
+      pipeline.hset(key, { [field]: value });
+      return wrapper;
+    },
+    hSetObject(key, values) {
+      pipeline.hset(key, values);
+      return wrapper;
+    },
+    hDel(key, fields) {
+      const list = Array.isArray(fields) ? fields : [fields];
+      if (list.length === 0) return wrapper;
+      pipeline.hdel(key, ...list);
+      return wrapper;
+    },
+    hGetAll(key) {
+      pipeline.hgetall(key);
+      return wrapper;
+    },
+    hIncrBy(key, field, increment) {
+      pipeline.hincrby(key, field, increment);
+      return wrapper;
+    },
+    expire(key, seconds, mode) {
+      if (mode) {
+        pipeline.expire(key, seconds, mode);
+      } else {
+        pipeline.expire(key, seconds);
+      }
+      return wrapper;
+    },
+    sAdd(key, member) {
+      pipeline.sadd(key, member);
+      return wrapper;
+    },
+    sRem(key, member) {
+      pipeline.srem(key, member);
+      return wrapper;
+    },
+    zAdd(key, score, member) {
+      pipeline.zadd(key, { score, member });
+      return wrapper;
+    },
+    zRem(key, member) {
+      pipeline.zrem(key, member);
+      return wrapper;
+    },
+    lRem(key, count, element) {
+      pipeline.lrem(key, count, element);
+      return wrapper;
+    },
+    lPush(key, element) {
+      pipeline.lpush(key, element);
+      return wrapper;
+    },
+    lTrim(key, start, stop) {
+      pipeline.ltrim(key, start, stop);
+      return wrapper;
+    },
+    incr(key) {
+      pipeline.incr(key);
+      return wrapper;
+    },
+  };
+  return wrapper;
 }
 
-// 添加Upstash Redis操作重试包装器
+// 添加 Upstash Redis 操作重试包装器
 async function withRetry<T>(
   operation: () => Promise<T>,
   maxRetries = 3,
@@ -59,20 +91,15 @@ async function withRetry<T>(
   for (let i = 0; i < maxRetries; i++) {
     try {
       return await operation();
-    } catch (err: any) {
+    } catch (err: unknown) {
       const isLastAttempt = i === maxRetries - 1;
-      const isConnectionError =
-        err.message?.includes('Connection') ||
-        err.message?.includes('ECONNREFUSED') ||
-        err.message?.includes('ENOTFOUND') ||
-        err.code === 'ECONNRESET' ||
-        err.code === 'EPIPE' ||
-        err.name === 'UpstashError';
 
-      if (isConnectionError && !isLastAttempt) {
-        console.error('Error:', err.message);
+      if (isConnectionError(err, true) && !isLastAttempt) {
+        console.error(
+          'Error:',
+          err instanceof Error ? err.message : String(err),
+        );
 
-        // 等待一段时间后重试
         await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
         continue;
       }
@@ -84,19 +111,28 @@ async function withRetry<T>(
   throw new Error('Max retries exceeded');
 }
 
-export class UpstashRedisStorage implements IStorage {
+export class UpstashRedisStorage extends KvStorageBase {
+  protected readonly clientName = 'Upstash';
   private client: Redis;
-  private userStatsCache: Map<
-    string,
-    { data: UserPlayStat; timestamp: number }
-  > = new Map();
-  private userStatsCacheTTL = 60000; // 60秒缓存
 
   constructor() {
+    super();
     this.client = getUpstashRedisClient();
   }
 
-  private async scanKeys(pattern: string): Promise<string[]> {
+  /**
+   * 批量执行一组相互独立的命令（Upstash pipeline 合并为一次 HTTP 往返）。
+   * 任一命令失败时整条 pipeline 抛错（默认 keepErrors=false），由 withRetry 统一重试。
+   */
+  protected async withPipeline<T = unknown>(
+    queue: (pipeline: UpstashBatch) => void,
+  ): Promise<T[]> {
+    const pipeline = this.client.pipeline();
+    queue(pipeline);
+    return (await withRetry(() => pipeline.exec())) as T[];
+  }
+
+  protected async kvScanKeys(pattern: string): Promise<string[]> {
     const keys: string[] = [];
     let cursor = '0';
 
@@ -111,953 +147,138 @@ export class UpstashRedisStorage implements IStorage {
     return keys;
   }
 
-  /**
-   * 批量执行一组相互独立的命令（Upstash pipeline 合并为一次 HTTP 往返）。
-   * 任一命令失败时整条 pipeline 抛错（默认 keepErrors=false），由 withRetry 统一重试。
-   * 返回值按入队顺序排列。
-   */
-  protected async withPipeline<T = unknown>(
-    queue: (pipeline: ReturnType<Redis['pipeline']>) => void,
+  protected kvPipeline<T = unknown>(
+    queue: (pipe: KvPipeline) => void,
   ): Promise<T[]> {
-    const pipeline = this.client.pipeline();
-    queue(pipeline);
-    return (await withRetry(() => pipeline.exec())) as T[];
+    return this.withPipeline<T>((pipeline) =>
+      queue(wrapUpstashPipeline(pipeline)),
+    );
   }
 
-  private parseStoredObject<T>(value: unknown): T | null {
-    if (!value) {
-      return null;
-    }
-    if (typeof value === 'string') {
-      return JSON.parse(value) as T;
-    }
-    return value as T;
+  protected async kvTransaction<T = unknown>(
+    queue: (pipe: KvPipeline) => void,
+  ): Promise<T[]> {
+    const multi = this.client.multi();
+    queue(wrapUpstashPipeline(multi));
+    return (await withRetry(() => multi.exec())) as T[];
   }
 
-  private loginStatsKey(userName: string) {
-    return `user_login_stats:${userName}`;
+  protected kvGet(key: string): Promise<unknown> {
+    return withRetry(() => this.client.get(key));
   }
 
-  // ---------- 播放记录 ----------
-  private prHashKey(user: string) {
-    return `u:${user}:prh`; // 新结构：u:username:prh（Hash）
+  protected async kvMGet(keys: string[]): Promise<unknown[]> {
+    if (keys.length === 0) return [];
+    return withRetry(() => this.client.mget<unknown[]>(keys));
   }
 
-  async getPlayRecord(
-    userName: string,
+  protected async kvSet(key: string, value: string): Promise<void> {
+    await withRetry(() => this.client.set(key, value));
+  }
+
+  protected async kvSetEx(
     key: string,
-  ): Promise<PlayRecord | null> {
-    const hashKey = this.prHashKey(userName);
-
-    return await withRetry(() => this.client.hget<PlayRecord>(hashKey, key));
-  }
-
-  async setPlayRecord(
-    userName: string,
-    key: string,
-    record: PlayRecord,
-    replacedKeys?: string[],
+    ttlSeconds: number,
+    value: string,
   ): Promise<void> {
-    const hashKey = this.prHashKey(userName);
-
-    if (replacedKeys?.length) {
-      await this.client
-        .multi()
-        .hset(hashKey, { [key]: record })
-        .hdel(hashKey, ...replacedKeys)
-        .exec();
-    } else {
-      await withRetry(() => this.client.hset(hashKey, { [key]: record }));
-    }
-    this.userStatsCache.delete(userName);
+    await withRetry(() => this.client.setex(key, ttlSeconds, value));
   }
 
-  async getAllPlayRecords(
-    userName: string,
-  ): Promise<Record<string, PlayRecord>> {
-    const records = await withRetry(() =>
-      this.client.hgetall<Record<string, PlayRecord>>(this.prHashKey(userName)),
-    );
-
-    return records ?? {};
-  }
-
-  async deletePlayRecord(userName: string, key: string): Promise<void> {
-    await withRetry(() => this.client.hdel(this.prHashKey(userName), key));
-    this.userStatsCache.delete(userName);
-  }
-
-  async clearAllPlayRecords(userName: string): Promise<void> {
-    await withRetry(() => this.client.del(this.prHashKey(userName)));
-    this.userStatsCache.delete(userName);
-  }
-
-  // ---------- 收藏 ----------
-  private favHashKey(user: string) {
-    return `u:${user}:favh`;
-  }
-
-  async clearAllFavorites(userName: string): Promise<void> {
-    await withRetry(() => this.client.del(this.favHashKey(userName)));
-  }
-
-  async getFavorite(userName: string, key: string): Promise<Favorite | null> {
-    return await withRetry(() =>
-      this.client.hget<Favorite>(this.favHashKey(userName), key),
-    );
-  }
-
-  async setFavorite(
-    userName: string,
-    key: string,
-    favorite: Favorite,
-  ): Promise<void> {
-    await withRetry(() =>
-      this.client.hset(this.favHashKey(userName), { [key]: favorite }),
-    );
-  }
-
-  async getAllFavorites(userName: string): Promise<Record<string, Favorite>> {
-    return (
-      (await withRetry(() =>
-        this.client.hgetall<Record<string, Favorite>>(
-          this.favHashKey(userName),
-        ),
-      )) ?? {}
-    );
-  }
-
-  async deleteFavorite(userName: string, key: string): Promise<void> {
-    await withRetry(() => this.client.hdel(this.favHashKey(userName), key));
-  }
-
-  // ---------- 用户注册 / 登录 ----------
-  private userPwdKey(user: string) {
-    return `u:${user}:pwd`;
-  }
-
-  async registerUser(userName: string, password: string): Promise<void> {
-    const storedPassword = isPasswordHash(password)
-      ? password
-      : await hashPassword(password);
-    // 原子 SET NX：防止并发注册同名账号静默覆写密码
+  protected async kvSetNx(key: string, value: string): Promise<boolean> {
     const created = await withRetry(() =>
-      this.client.set(this.userPwdKey(userName), storedPassword, { nx: true }),
+      this.client.set(key, value, { nx: true }),
     );
-    if (!created) {
-      throw new UserAlreadyExistsError(userName);
-    }
-    await withRetry(() => this.client.sadd(this.usersSetKey(), userName));
+    return Boolean(created);
   }
 
-  async verifyUser(userName: string, password: string): Promise<boolean> {
-    const stored = await withRetry(() =>
-      this.client.get(this.userPwdKey(userName)),
-    );
-    if (stored === null) return false;
-    const { valid, needsRehash } = await verifyPassword(
-      password,
-      ensureString(stored),
-    );
-    if (valid && needsRehash) {
-      this.changePassword(userName, password).catch(() => undefined);
-    }
-    return valid;
+  protected async kvDel(keys: string | string[]): Promise<number> {
+    const list = Array.isArray(keys) ? keys : [keys];
+    if (list.length === 0) return 0;
+    return withRetry(() => this.client.del(...list));
   }
 
-  // 检查用户是否存在
-  async checkUserExist(userName: string): Promise<boolean> {
-    // 使用 EXISTS 判断 key 是否存在
-    const exists = await withRetry(() =>
-      this.client.exists(this.userPwdKey(userName)),
-    );
+  protected async kvExists(key: string): Promise<boolean> {
+    const exists = await withRetry(() => this.client.exists(key));
     return exists === 1;
   }
 
-  // 修改用户密码
-  async changePassword(userName: string, newPassword: string): Promise<void> {
-    const storedPassword = isPasswordHash(newPassword)
-      ? newPassword
-      : await hashPassword(newPassword);
-    // 顺带补进用户索引以防索引漂移
-    await this.withPipeline((pipeline) => {
-      pipeline
-        .set(this.userPwdKey(userName), storedPassword)
-        .sadd(this.usersSetKey(), userName);
-    });
+  protected async kvExpire(key: string, seconds: number): Promise<void> {
+    await withRetry(() => this.client.expire(key, seconds));
   }
 
-  // 用户名索引 SET：getAllUsers 的 O(1) 读取路径（见 getAllUsers 的惰性回填说明）
-  private usersSetKey() {
-    return 'users';
+  protected kvHGet(key: string, field: string): Promise<unknown> {
+    return withRetry(() => this.client.hget(key, field));
   }
 
-  // 删除用户及其所有数据
-  async deleteUser(userName: string): Promise<void> {
-    // episodeskip 为一剧一 key，需要 SCAN 后一并删除；其余均为整键删除
-    const episodeSkipKeys = await this.scanKeys(`u:${userName}:episodeskip:*`);
-
-    await this.withPipeline((pipeline) => {
-      pipeline
-        .del(
-          this.userPwdKey(userName),
-          this.shKey(userName),
-          this.prHashKey(userName),
-          this.favHashKey(userName),
-          this.skipHashKey(userName),
-          this.loginStatsKey(userName),
-          // 老虎机数据（此前 deleteUser 不会清理，排行榜与用户集合会残留）
-          slotUserKey(userName),
-        )
-        .srem(slotUsersKey(), userName)
-        .srem(this.usersSetKey(), userName);
-      for (const rankType of SLOT_RANK_TYPES) {
-        pipeline.zrem(slotRankKey(rankType), userName);
-      }
-      for (const key of episodeSkipKeys) {
-        pipeline.del(key);
-      }
-    });
-    this.userStatsCache.delete(userName);
+  protected kvHGetAll(key: string): Promise<Record<string, unknown> | null> {
+    return withRetry(() => this.client.hgetall<Record<string, unknown>>(key));
   }
 
-  // ---------- 搜索历史 ----------
-  private shKey(user: string) {
-    return `u:${user}:sh`; // u:username:sh
-  }
-
-  async getSearchHistory(userName: string): Promise<string[]> {
-    const result = await withRetry(() =>
-      this.client.lrange(this.shKey(userName), 0, -1),
-    );
-    // 确保返回的都是字符串类型
-    return ensureStringArray(result as any[]);
-  }
-
-  async addSearchHistory(userName: string, keyword: string): Promise<void> {
-    const key = this.shKey(userName);
-    // 去重 → 插入到最前 → 限制最大长度，合并为一次 pipeline 往返
-    await this.withPipeline((pipeline) => {
-      pipeline
-        .lrem(key, 0, ensureString(keyword))
-        .lpush(key, ensureString(keyword))
-        .ltrim(key, 0, SEARCH_HISTORY_LIMIT - 1);
-    });
-  }
-
-  async deleteSearchHistory(userName: string, keyword?: string): Promise<void> {
-    const key = this.shKey(userName);
-    if (keyword) {
-      await withRetry(() => this.client.lrem(key, 0, ensureString(keyword)));
-    } else {
-      await withRetry(() => this.client.del(key));
-    }
-  }
-
-  // ---------- 获取全部用户 ----------
-  async getAllUsers(): Promise<string[]> {
-    // 优先走用户索引 SET（SMEMBERS 1 次往返）。
-    // 索引为空时惰性回填一次（兼容存量部署）：SCAN u:*:pwd 重建并持久化。
-    const members = await withRetry(() =>
-      this.client.smembers<string[]>(this.usersSetKey()),
-    );
-    if (members && members.length > 0) {
-      return members.map(ensureString);
-    }
-
-    const keys = await this.scanKeys('u:*:pwd');
-    const users = keys
-      .map((k) => {
-        const match = k.match(/^u:(.+?):pwd$/);
-        return match ? ensureString(match[1]) : undefined;
-      })
-      .filter((u): u is string => typeof u === 'string');
-
-    if (users.length > 0) {
-      await withRetry(() => this.client.sadd(this.usersSetKey(), users));
-    }
-    return users;
-  }
-
-  // ---------- 管理员配置 ----------
-  private adminConfigKey() {
-    return 'admin:config';
-  }
-
-  async getAdminConfig(): Promise<AdminConfig | null> {
-    const val = await withRetry(() => this.client.get(this.adminConfigKey()));
-    return this.parseStoredObject<AdminConfig>(val);
-  }
-
-  async setAdminConfig(config: AdminConfig): Promise<void> {
-    await withRetry(() =>
-      this.client.set(this.adminConfigKey(), JSON.stringify(config)),
-    );
-  }
-
-  // ---------- 跳过片头片尾配置 ----------
-  private skipHashKey(user: string) {
-    return `u:${user}:skiph`;
-  }
-
-  async getSkipConfig(
-    userName: string,
-    source: string,
-    id: string,
-  ): Promise<EpisodeSkipConfig | null> {
-    const field = `${source}+${id}`;
-    return await withRetry(() =>
-      this.client.hget<EpisodeSkipConfig>(this.skipHashKey(userName), field),
-    );
-  }
-
-  async setSkipConfig(
-    userName: string,
-    source: string,
-    id: string,
-    config: EpisodeSkipConfig,
-  ): Promise<void> {
-    const field = `${source}+${id}`;
-
-    await withRetry(() =>
-      this.client.hset(this.skipHashKey(userName), { [field]: config }),
-    );
-  }
-
-  async deleteSkipConfig(
-    userName: string,
-    source: string,
-    id: string,
-  ): Promise<void> {
-    const field = `${source}+${id}`;
-
-    await withRetry(() => this.client.hdel(this.skipHashKey(userName), field));
-  }
-
-  async getAllSkipConfigs(
-    userName: string,
-  ): Promise<{ [key: string]: EpisodeSkipConfig }> {
-    const configs = await withRetry(() =>
-      this.client.hgetall<Record<string, EpisodeSkipConfig>>(
-        this.skipHashKey(userName),
-      ),
-    );
-
-    return configs ?? {};
-  }
-
-  async clearAllSkipConfigs(userName: string): Promise<void> {
-    await withRetry(() => this.client.del(this.skipHashKey(userName)));
-  }
-
-  // ---------- 剧集跳过配置（新版，多片段支持）----------
-  private episodeSkipConfigKey(user: string, source: string, id: string) {
-    return `u:${user}:episodeskip:${source}+${id}`;
-  }
-
-  async getEpisodeSkipConfig(
-    userName: string,
-    source: string,
-    id: string,
-  ): Promise<EpisodeSkipConfig | null> {
-    const val = await withRetry(() =>
-      this.client.get(this.episodeSkipConfigKey(userName, source, id)),
-    );
-    return val ? (val as EpisodeSkipConfig) : null;
-  }
-
-  async saveEpisodeSkipConfig(
-    userName: string,
-    source: string,
-    id: string,
-    config: EpisodeSkipConfig,
-  ): Promise<void> {
-    await withRetry(() =>
-      this.client.set(this.episodeSkipConfigKey(userName, source, id), config),
-    );
-  }
-
-  async deleteEpisodeSkipConfig(
-    userName: string,
-    source: string,
-    id: string,
-  ): Promise<void> {
-    await withRetry(() =>
-      this.client.del(this.episodeSkipConfigKey(userName, source, id)),
-    );
-  }
-
-  async getAllEpisodeSkipConfigs(
-    userName: string,
-  ): Promise<{ [key: string]: EpisodeSkipConfig }> {
-    const pattern = `u:${userName}:episodeskip:*`;
-    const keys = await this.scanKeys(pattern);
-
-    if (keys.length === 0) {
-      return {};
-    }
-
-    const configs: { [key: string]: EpisodeSkipConfig } = {};
-
-    // 批量获取所有配置
-    const values = await withRetry(() => this.client.mget(keys));
-
-    keys.forEach((key, index) => {
-      const value = values[index];
-      if (value) {
-        // 从key中提取source+id
-        const match = key.match(/^u:.+?:episodeskip:(.+)$/);
-        if (match) {
-          const sourceAndId = match[1];
-          configs[sourceAndId] = value as EpisodeSkipConfig;
-        }
-      }
-    });
-
-    return configs;
-  }
-
-  // 清空所有数据
-  exportBackup() {
-    return exportStorageBackup((script, args) =>
-      this.client.eval(script, [], args),
-    );
-  }
-
-  async restoreBackup(restore: StorageRestore) {
-    await publishStorageRestore(
-      (script, args) => this.client.eval(script, [], args),
-      restore,
-    );
-    this.userStatsCache.clear();
-  }
-
-  // ---------- 通用缓存方法 ----------
-  private cacheKey(key: string) {
-    return `cache:${key}`;
-  }
-
-  async getCache(key: string): Promise<any | null> {
-    try {
-      const val = await withRetry(() => this.client.get(this.cacheKey(key)));
-      if (!val) return null;
-
-      // 智能处理返回值：Upstash 可能返回字符串或已解析的对象
-      if (typeof val === 'string') {
-        try {
-          return JSON.parse(val);
-        } catch (parseError) {
-          console.warn(`JSON解析失败，返回原字符串 (key: ${key}):`, parseError);
-          return val; // 解析失败返回原字符串
-        }
-      } else {
-        // Upstash 可能直接返回解析后的对象
-        return val;
-      }
-    } catch (error) {
-      console.error(`Upstash getCache error (key: ${key}):`, error);
-      return null;
-    }
-  }
-
-  async setCache(
-    key: string,
-    data: any,
-    expireSeconds?: number,
-  ): Promise<void> {
-    const cacheKey = this.cacheKey(key);
-    const value = JSON.stringify(data);
-
-    if (expireSeconds !== undefined) {
-      if (expireSeconds <= 0) {
-        throw new Error(
-          `Upstash Invalid TTL: ${expireSeconds} seconds. TTL must be positive.`,
-        );
-      }
-      const ttl = Math.floor(expireSeconds);
-      await withRetry(() => this.client.setex(cacheKey, ttl, value));
-    } else {
-      await withRetry(() => this.client.set(cacheKey, value));
-    }
-  }
-
-  async deleteCache(key: string): Promise<void> {
-    await withRetry(() => this.client.del(this.cacheKey(key)));
-  }
-
-  async keys(pattern: string): Promise<string[]> {
-    try {
-      return await this.scanKeys(pattern);
-    } catch (error) {
-      console.error(`Upstash keys error (pattern: ${pattern}):`, error);
-      return [];
-    }
-  }
-
-  async clearCacheByPrefix(prefix: string): Promise<number> {
-    if (!prefix) return 0;
-    const keys = await this.scanKeys(`cache:${prefix}*`);
-    const batchSize = 500;
-    let removed = 0;
-    for (let offset = 0; offset < keys.length; offset += batchSize) {
-      const batch = keys.slice(offset, offset + batchSize);
-      removed += await withRetry(() => this.client.del(...batch));
-    }
-    return removed;
-  }
-
-  // ---------- 通用缓存 hash 聚合（一个 key 承载多个 field，收敛 key 数量） ----------
-  async getCacheHash(key: string): Promise<Record<string, any>> {
-    try {
-      const all = await withRetry(() =>
-        this.client.hgetall<Record<string, unknown>>(this.cacheKey(key)),
-      );
-      if (!all) return {};
-      const result: Record<string, any> = {};
-      for (const [field, value] of Object.entries(all)) {
-        result[field] = parseMaybeJson(value);
-      }
-      return result;
-    } catch (error) {
-      console.error(`Upstash getCacheHash error (key: ${key}):`, error);
-      return {};
-    }
-  }
-
-  async getCacheHashField(key: string, field: string): Promise<any | null> {
-    try {
-      const val = await withRetry(() =>
-        this.client.hget(this.cacheKey(key), field),
-      );
-      if (val === null || val === undefined) return null;
-      return parseMaybeJson(val);
-    } catch (error) {
-      console.error(
-        `Upstash getCacheHashField error (key: ${key}, field: ${field}):`,
-        error,
-      );
-      return null;
-    }
-  }
-
-  async setCacheHashField(
+  protected async kvHSet(
     key: string,
     field: string,
-    data: any,
-    expireSeconds?: number,
+    value: string,
   ): Promise<void> {
-    try {
-      const cacheKey = this.cacheKey(key);
-      await withRetry(() =>
-        this.client.hset(cacheKey, { [field]: JSON.stringify(data) }),
-      );
-      if (expireSeconds !== undefined && expireSeconds > 0) {
-        await withRetry(() =>
-          this.client.expire(cacheKey, Math.floor(expireSeconds)),
-        );
-      }
-    } catch (error) {
-      console.error(
-        `Upstash setCacheHashField error (key: ${key}, field: ${field}):`,
-        error,
-      );
-      throw error;
-    }
+    await withRetry(() => this.client.hset(key, { [field]: value }));
   }
 
-  async deleteCacheHashField(key: string, field: string): Promise<void> {
-    await withRetry(() => this.client.hdel(this.cacheKey(key), field));
+  protected async kvHDel(key: string, field: string): Promise<void> {
+    await withRetry(() => this.client.hdel(key, field));
   }
 
-  // ---------- Redis 业务结构化能力 ----------
-
-  async getSlotUserData(userName: string): Promise<SlotUserData | null> {
-    const hashData = await withRetry(() =>
-      this.client.hgetall<Record<string, unknown>>(slotUserKey(userName)),
-    );
-
-    return hashData && Object.keys(hashData).length > 0
-      ? decodeHashObject(hashData)
-      : null;
+  protected kvLRange(
+    key: string,
+    start: number,
+    stop: number,
+  ): Promise<unknown[]> {
+    return withRetry(() => this.client.lrange(key, start, stop));
   }
 
-  async setSlotUserData(
-    userName: string,
-    data: SlotUserData,
-    expireSeconds = 86400 * 30,
+  protected async kvLRem(
+    key: string,
+    count: number,
+    element: string,
   ): Promise<void> {
-    // HSET + EXPIRE + SADD + 3×ZADD 合并为一次 pipeline 往返
-    await this.withPipeline((pipeline) => {
-      pipeline
-        .hset(slotUserKey(userName), encodeHashObject(data))
-        .expire(slotUserKey(userName), expireSeconds)
-        .sadd(slotUsersKey(), userName);
-      for (const rankType of SLOT_RANK_TYPES) {
-        pipeline.zadd(slotRankKey(rankType), {
-          score: getSlotRankScore(data, rankType),
-          member: userName,
-        });
-      }
-    });
+    await withRetry(() => this.client.lrem(key, count, element));
   }
 
-  // 分批 pipeline 拉取成员数据（每批一次往返）
-  private async getSlotUsersBatched(
-    userNames: string[],
-  ): Promise<Array<SlotUserData & { username: string }>> {
-    const BATCH_SIZE = 64;
-    const result: Array<SlotUserData & { username: string }> = [];
-    for (let i = 0; i < userNames.length; i += BATCH_SIZE) {
-      const batch = userNames.slice(i, i + BATCH_SIZE);
-      const hashDatas = await this.withPipeline<Record<string, unknown>>(
-        (pipeline) => {
-          for (const userName of batch) {
-            pipeline.hgetall<Record<string, unknown>>(slotUserKey(userName));
-          }
-        },
-      );
-
-      batch.forEach((userName, index) => {
-        const hashData = hashDatas?.[index];
-        if (hashData && Object.keys(hashData).length > 0) {
-          result.push({ username: userName, ...decodeHashObject(hashData) });
-        }
-      });
-    }
-    return result;
+  protected async kvSAdd(
+    key: string,
+    members: string | string[],
+  ): Promise<void> {
+    const list = Array.isArray(members) ? members : [members];
+    if (list.length === 0) return;
+    const [first, ...rest] = list;
+    await withRetry(() => this.client.sadd(key, first, ...rest));
   }
 
-  async listSlotUsers(): Promise<Array<SlotUserData & { username: string }>> {
-    const users = await withRetry(() =>
-      this.client.smembers<string[]>(slotUsersKey()),
-    );
-
-    return this.getSlotUsersBatched(users ?? []);
+  protected async kvSMembers(key: string): Promise<string[]> {
+    const members = await withRetry(() => this.client.smembers<string[]>(key));
+    return members ?? [];
   }
 
-  async getSlotLeaderboard(
-    type = 'coins',
-    limit = 10,
-  ): Promise<Array<SlotUserData & { username: string }>> {
-    const rankType = SLOT_RANK_TYPES.includes(type) ? type : 'coins';
-
-    const raw = await withRetry(() =>
-      this.client.zrange(slotRankKey(rankType), 0, Math.max(0, limit - 1), {
+  protected kvZRevRangeWithScores(
+    key: string,
+    start: number,
+    stop: number,
+  ): Promise<unknown> {
+    return withRetry(() =>
+      this.client.zrange(key, start, stop, {
         rev: true,
         withScores: true,
       }),
     );
-
-    return this.getSlotUsersBatched(parseRankMembers(raw));
   }
 
-  async incrementRateLimit(
-    key: string,
-    expireSeconds: number,
-  ): Promise<number> {
-    // INCR + EXPIRE NX 合并为一次 pipeline 往返（Upstash 兼容 Redis 7 的 EXPIRE NX）：
-    // NX 仅在 key 无 TTL 时设置，与旧逻辑"仅首次 INCR 设 TTL"的固定窗口语义一致
-    const [count] = await this.withPipeline<number>((pipeline) => {
-      pipeline.incr(key);
-      pipeline.expire(key, expireSeconds, 'NX');
-    });
-    return Number(count);
-  }
-
-  // ---------- 播放统计相关 ----------
-  async getPlayStats(): Promise<PlayStatsResult> {
-    try {
-      const cached = await this.getCache('play_stats_summary');
-      if (cached) {
-        return cached as PlayStatsResult;
-      }
-
-      const allUsers = await this.getAllUsers();
-      const PLAY_RECORDS_BATCH_SIZE = 8;
-      const inputs: PlayStatsUserInput[] = [];
-
-      for (let i = 0; i < allUsers.length; i += PLAY_RECORDS_BATCH_SIZE) {
-        const batch = allUsers.slice(i, i + PLAY_RECORDS_BATCH_SIZE);
-        const rows = await Promise.all(
-          batch.map(async (username) => {
-            const { stat, records } =
-              await this.getUserPlayStatWithRecords(username);
-            return {
-              username,
-              records,
-              loginStats: stat,
-            };
-          }),
-        );
-        inputs.push(...rows);
-      }
-
-      const result = aggregatePlayStats(inputs);
-
-      // 缓存结果30分钟
-      await this.setCache('play_stats_summary', result, 1800);
-      return result;
-    } catch (error) {
-      console.error('获取播放统计失败:', error);
-      throw error;
-    }
-  }
-
-  async getUserPlayStat(userName: string): Promise<UserPlayStat> {
-    // 检查缓存
-    const now = Date.now();
-    const cached = this.userStatsCache.get(userName);
-    if (cached && now - cached.timestamp < this.userStatsCacheTTL) {
-      return cached.data;
-    }
-    return (await this.getUserPlayStatWithRecords(userName)).stat;
-  }
-
-  // 用户统计 + 全量播放记录组合读取：一次 pipeline 拿齐，供 admin 统计页免双读
-  async getUserPlayStatWithRecords(
-    userName: string,
-  ): Promise<{ stat: UserPlayStat; records: PlayRecord[] }> {
-    try {
-      // 一次 pipeline 同时拉取播放记录与登入统计（2 次往返 → 1 次）
-      const [records, loginStatsStored] = await this.withPipeline<
-        Record<string, PlayRecord>
-      >((pipeline) => {
-        pipeline.hgetall<Record<string, PlayRecord>>(this.prHashKey(userName));
-        pipeline.hgetall<Partial<LoginStats>>(this.loginStatsKey(userName));
-      });
-      const playRecords = Object.values(records ?? {});
-      const loginStats = normalizeLoginStats(loginStatsStored ?? {});
-
-      const stat = this.buildUserPlayStat(userName, playRecords, loginStats);
-
-      // 存入缓存（上限 500 条 LRU，防止全量统计无限增长）
-      if (this.userStatsCache.has(userName)) {
-        this.userStatsCache.delete(userName);
-      }
-      this.userStatsCache.set(userName, {
-        data: stat,
-        timestamp: Date.now(),
-      });
-      while (this.userStatsCache.size > 500) {
-        const oldestKey = this.userStatsCache.keys().next().value;
-        if (oldestKey === undefined) break;
-        this.userStatsCache.delete(oldestKey);
-      }
-
-      return { stat, records: playRecords };
-    } catch (error) {
-      console.error(`获取用户 ${userName} 统计失败:`, error);
-      throw error;
-    }
-  }
-
-  // 纯内存统计计算，供 getUserPlayStatWithRecords 复用
-  private buildUserPlayStat(
-    userName: string,
-    playRecords: PlayRecord[],
-    loginStats: LoginStats,
-  ): UserPlayStat {
-    // 剔除未来时间戳脏记录，避免其霸占最近播放与污染时长统计
-    const records = playRecords.filter((record) => !hasFutureSaveTime(record));
-    let totalWatchTime = 0;
-    let lastPlayTime = 0;
-    const sourceCount: Record<string, number> = {};
-
-    records.forEach((record) => {
-      totalWatchTime += record.play_time || 0;
-      if ((record.save_time || 0) > lastPlayTime) {
-        lastPlayTime = record.save_time || 0;
-      }
-      const sourceName = record.source_name || '未知来源';
-      sourceCount[sourceName] = (sourceCount[sourceName] || 0) + 1;
-    });
-
-    // 计算观看影片总数（去重）
-    const totalMovies = new Set(
-      records.map((r) => `${r.title}_${r.source_name}_${r.year}`),
-    ).size;
-
-    // 计算首次观看时间
-    const firstWatchDate = records.length
-      ? Math.min(...records.map((r) => r.save_time || Date.now()))
-      : Date.now();
-
-    // 获取最近播放记录
-    const recentRecords = records
-      .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
-      .slice(0, 10);
-
-    // 找出最常观看的来源
-    let mostWatchedSource = '';
-    let maxCount = 0;
-    for (const [source, count] of Object.entries(sourceCount)) {
-      if (count > maxCount) {
-        maxCount = count;
-        mostWatchedSource = source;
-      }
-    }
-
-    return {
-      username: userName,
-      totalWatchTime,
-      totalPlays: records.length,
-      lastPlayTime,
-      recentRecords,
-      avgWatchTime: records.length > 0 ? totalWatchTime / records.length : 0,
-      mostWatchedSource,
-      totalMovies,
-      firstWatchDate,
-      lastUpdateTime: Date.now(),
-      loginCount: loginStats.loginCount,
-      firstLoginTime: loginStats.firstLoginTime,
-      lastLoginTime: loginStats.lastLoginTime,
-      lastLoginDate: loginStats.lastLoginDate,
-    };
-  }
-
-  async getContentStats(limit = 10): Promise<ContentStat[]> {
-    try {
-      // 获取所有用户的播放记录
-      const allUsers = await this.getAllUsers();
-      const contentStats: Record<
-        string,
-        {
-          source: string;
-          id: string;
-          title: string;
-          source_name: string;
-          cover: string;
-          year: string;
-          playCount: number;
-          totalWatchTime: number;
-          uniqueUsers: Set<string>;
-          lastPlayed: number;
-        }
-      > = {};
-
-      // 分批并行收集所有用户播放记录（串行逐用户 RTT 在隧道环境下代价高）
-      const CONTENT_RECORDS_BATCH_SIZE = 8;
-      const recordsByUsername: Array<{
-        username: string;
-        records: Record<string, PlayRecord>;
-      }> = [];
-      for (let i = 0; i < allUsers.length; i += CONTENT_RECORDS_BATCH_SIZE) {
-        const batch = allUsers.slice(i, i + CONTENT_RECORDS_BATCH_SIZE);
-        const rows = await Promise.all(
-          batch.map(async (username) => ({
-            username,
-            records: await this.getAllPlayRecords(username),
-          })),
-        );
-        recordsByUsername.push(...rows);
-      }
-
-      for (const { username, records } of recordsByUsername) {
-        Object.entries(records).forEach(([key, record]) => {
-          if (!contentStats[key]) {
-            // 从key中解析source和id
-            const [source, id] = key.split('+', 2);
-            contentStats[key] = {
-              source: source || '',
-              id: id || '',
-              title: record.title || '未知标题',
-              source_name: record.source_name || '未知来源',
-              cover: record.cover || '',
-              year: record.year || '',
-              playCount: 0,
-              totalWatchTime: 0,
-              uniqueUsers: new Set(),
-              lastPlayed: 0,
-            };
-          }
-
-          const stat = contentStats[key];
-          stat.playCount += 1;
-          stat.totalWatchTime += record.play_time || 0;
-          stat.uniqueUsers.add(username);
-          if ((record.save_time || 0) > stat.lastPlayed) {
-            stat.lastPlayed = record.save_time || 0;
-          }
-        });
-      }
-
-      // 转换 Set 为数量并排序
-      const result = Object.values(contentStats)
-        .map((stat) => ({
-          source: stat.source,
-          id: stat.id,
-          title: stat.title,
-          source_name: stat.source_name,
-          cover: stat.cover,
-          year: stat.year,
-          playCount: stat.playCount,
-          totalWatchTime: stat.totalWatchTime,
-          averageWatchTime:
-            stat.playCount > 0 ? stat.totalWatchTime / stat.playCount : 0,
-          lastPlayed: stat.lastPlayed,
-          uniqueUsers: stat.uniqueUsers.size,
-        }))
-        .sort((a, b) => b.playCount - a.playCount)
-        .slice(0, limit);
-
-      return result;
-    } catch (error) {
-      console.error('获取内容统计失败:', error);
-      return [];
-    }
-  }
-
-  async updatePlayStatistics(
-    _userName: string,
-    _source: string,
-    _id: string,
-    _watchTime: number,
-  ): Promise<void> {
-    try {
-      // 清除全站统计缓存，下次查询时重新计算
-      await this.deleteCache('play_stats_summary');
-    } catch (error) {
-      console.error('更新播放统计失败:', error);
-    }
-  }
-
-  // 更新用户登入统计
-  async updateUserLoginStats(
-    userName: string,
-    loginTime: number,
-    isFirstLogin?: boolean,
-  ): Promise<void> {
-    try {
-      const loginStatsKey = this.loginStatsKey(userName);
-      const currentStats = normalizeLoginStats(
-        await withRetry(() =>
-          this.client.hgetall<Partial<LoginStats>>(loginStatsKey),
-        ),
-      );
-      const firstLoginTime =
-        isFirstLogin || !currentStats.firstLoginTime
-          ? loginTime
-          : currentStats.firstLoginTime;
-
-      // HINCRBY 与 HSET 相互独立，合并为一次 pipeline 往返
-      await this.withPipeline((pipeline) => {
-        pipeline.hincrby(loginStatsKey, 'loginCount', 1).hset(loginStatsKey, {
-          firstLoginTime,
-          lastLoginTime: loginTime,
-          lastLoginDate: loginTime,
-        });
-      });
-      this.userStatsCache.delete(userName);
-    } catch (error) {
-      console.error(`更新用户 ${userName} 登入统计失败:`, error);
-      throw error;
-    }
+  protected kvEval(script: string, args: string[]): Promise<unknown> {
+    return this.client.eval(script, [], args);
   }
 }
+
 // 单例 Upstash Redis 客户端
 function getUpstashRedisClient(): Redis {
   const globalKey = Symbol.for('__KLMTV_UPSTASH_REDIS_CLIENT__');
-  let client: Redis | undefined = (global as any)[globalKey];
+  let client = Reflect.get(globalThis, globalKey) as Redis | undefined;
 
   if (!client) {
     const upstashUrl = process.env.UPSTASH_URL;
@@ -1069,11 +290,9 @@ function getUpstashRedisClient(): Redis {
       );
     }
 
-    // 创建 Upstash Redis 客户端
     client = new Redis({
       url: upstashUrl,
       token: upstashToken,
-      // 可选配置
       retry: {
         retries: 3,
         backoff: (retryCount: number) =>
@@ -1081,7 +300,7 @@ function getUpstashRedisClient(): Redis {
       },
     });
 
-    (global as any)[globalKey] = client;
+    Reflect.set(globalThis, globalKey, client);
   }
 
   return client;

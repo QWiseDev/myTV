@@ -49,7 +49,21 @@ describe('GET /api/server-config', () => {
 
     expect(res.status).toBe(200);
     expect(data.GuestEnabled).toBe(true);
+    expect(data.AllowRegister).toBe(true);
     expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('UserConfig.AllowRegister=false 时返回 AllowRegister=false', async () => {
+    mockGetConfig.mockResolvedValueOnce({
+      ...baseConfig,
+      UserConfig: { AllowRegister: false, Users: [] },
+    });
+
+    const res = await GET(makeRequest());
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.AllowRegister).toBe(false);
   });
 
   it('GuestConfig.enabled=false 时返回 GuestEnabled=false', async () => {

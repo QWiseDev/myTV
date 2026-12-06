@@ -29,6 +29,7 @@ import {
 } from '@/lib/guest-search-history';
 import { AUTH_STATE_CHANGED_EVENT } from '@/lib/login-modal';
 import type { PlayRecord } from '@/lib/types';
+import { useScrollLock } from '@/hooks/useScrollLock';
 
 const SKIP_ROUTES = new Set(['/login', '/register', '/warning']);
 const DISMISS_SESSION_PREFIX = 'klmtv_guest_merge_dismissed:';
@@ -158,6 +159,8 @@ export default function GuestCacheMergePrompt() {
     }
     setOpen(false);
   }, [merging, username]);
+
+  useScrollLock(Boolean(open && username));
 
   // Esc 关闭弹窗
   useEffect(() => {

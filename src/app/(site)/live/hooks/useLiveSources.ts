@@ -213,6 +213,37 @@ export function useLiveSources({
     }
   };
 
+  // 拉取指定频道的 EPG 节目单数据（切源首播与切换频道共用）
+  const fetchChannelEpg = async (sourceKey: string, tvgId?: string) => {
+    if (!tvgId) {
+      setEpgData(null);
+      setIsEpgLoading(false);
+      return;
+    }
+
+    try {
+      setIsEpgLoading(true);
+      const epgResponse = await fetch(
+        `/api/live/epg?source=${sourceKey}&tvgId=${tvgId}`,
+      );
+      if (epgResponse.ok) {
+        const epgResult = await epgResponse.json();
+        if (epgResult.success) {
+          // 清洗EPG数据，去除重叠的节目
+          const cleanedData = {
+            ...epgResult.data,
+            programs: cleanEpgData(epgResult.data.programs),
+          };
+          setEpgData(cleanedData);
+        }
+      }
+    } catch (error) {
+      console.error('获取节目单信息失败:', error);
+    } finally {
+      setIsEpgLoading(false);
+    }
+  };
+
   // 获取频道列表
   const fetchChannels = async (source: LiveSource) => {
     try {
@@ -339,33 +370,7 @@ export function useLiveSources({
       }
 
       // 🔑 关键修复：首次加载时也要加载选中频道的 EPG 数据
-      if (selectedChannel && selectedChannel.tvgId) {
-        try {
-          setIsEpgLoading(true);
-          const epgResponse = await fetch(
-            `/api/live/epg?source=${source.key}&tvgId=${selectedChannel.tvgId}`,
-          );
-          if (epgResponse.ok) {
-            const epgResult = await epgResponse.json();
-            if (epgResult.success) {
-              // 清洗EPG数据，去除重叠的节目
-              const cleanedData = {
-                ...epgResult.data,
-                programs: cleanEpgData(epgResult.data.programs),
-              };
-              setEpgData(cleanedData);
-            }
-          }
-        } catch (error) {
-          console.error('获取节目单信息失败:', error);
-        } finally {
-          setIsEpgLoading(false);
-        }
-      } else {
-        // 如果没有 tvgId，清空 EPG 数据
-        setEpgData(null);
-        setIsEpgLoading(false);
-      }
+      await fetchChannelEpg(source.key, selectedChannel?.tvgId);
 
       setIsVideoLoading(false);
     } catch (err) {
@@ -423,5 +428,6 @@ export function useLiveSources({
     isRefreshingSource,
     refreshLiveSources,
     fetchChannels,
+    fetchChannelEpg,
   };
 }

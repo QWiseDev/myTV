@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server';
+import * as React from 'react';
 
 import {
   type AuthInfo,
@@ -42,18 +43,29 @@ async function resolveAuthenticatedUserFromAuthInfo(
   return { username: verified.username };
 }
 
+const withRequestCache: <Args extends unknown[], R>(
+  fn: (...args: Args) => R,
+) => (...args: Args) => R =
+  typeof React.cache === 'function' ? React.cache : (fn) => fn;
+
+const resolveAuthenticatedUserFromCookieHeaderCached = withRequestCache(
+  async (cookieHeader: string | null): Promise<{ username: string } | null> =>
+    resolveAuthenticatedUserFromAuthInfo(
+      getAuthInfoFromCookieHeader(cookieHeader),
+    ),
+);
+
 /**
  * SSR 判断登录态：
  * 1. 解析 user_auth（或旧名 auth）cookie 并严格验证 HMAC 签名与有效期；
  * 2. 联动 resolveUserAccess 检查用户是否已删除、封禁或改密吊销；
+ * 3. 通过 React cache() 实现单次 RSC 请求内去重（SiteLayout 与 page 共用结果）；
  * 伪造、篡改、过期、封禁或吊销会话一律按访客处理。
  */
 export async function resolveAuthenticatedUserFromCookieHeader(
   cookieHeader: string | null,
 ): Promise<{ username: string } | null> {
-  return resolveAuthenticatedUserFromAuthInfo(
-    getAuthInfoFromCookieHeader(cookieHeader),
-  );
+  return resolveAuthenticatedUserFromCookieHeaderCached(cookieHeader);
 }
 
 /**

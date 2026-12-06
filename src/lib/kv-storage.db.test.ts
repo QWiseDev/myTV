@@ -1,0 +1,409 @@
+/** @jest-environment node */
+import { RedisStorage } from './redis.db';
+import { UserAlreadyExistsError } from './storage-shared';
+import type { EpisodeSkipConfig, PlayRecord } from './types';
+import { UpstashRedisStorage } from './upstash.db';
+
+const REDIS_SYMBOL = Symbol.for('__KLMTV_REDIS_CLIENT__');
+const UPSTASH_SYMBOL = Symbol.for('__KLMTV_UPSTASH_REDIS_CLIENT__');
+
+function makePlayRecord(overrides: Partial<PlayRecord> = {}): PlayRecord {
+  return {
+    title: '测试剧集',
+    source_name: '源A',
+    cover: 'https://example.com/a.jpg',
+    year: '2026',
+    index: 1,
+    total_episodes: 12,
+    play_time: 120,
+    total_time: 2400,
+    save_time: 1_700_000_000_000,
+    search_title: '测试剧集',
+    ...overrides,
+  };
+}
+
+function createRedisMock() {
+  const multi = {
+    set: jest.fn(),
+    del: jest.fn(),
+    hSet: jest.fn(),
+    hDel: jest.fn(),
+    hGetAll: jest.fn(),
+    hIncrBy: jest.fn(),
+    expire: jest.fn(),
+    sAdd: jest.fn(),
+    sRem: jest.fn(),
+    zAdd: jest.fn(),
+    zRem: jest.fn(),
+    lRem: jest.fn(),
+    lPush: jest.fn(),
+    lTrim: jest.fn(),
+    incr: jest.fn(),
+    exec: jest.fn().mockResolvedValue([]),
+  };
+
+  const client = {
+    isOpen: true,
+    connect: jest.fn().mockResolvedValue(undefined),
+    sendCommand: jest.fn(),
+    multi: jest.fn(() => multi),
+    get: jest.fn(),
+    mGet: jest.fn(),
+    set: jest.fn(),
+    setEx: jest.fn(),
+    del: jest.fn(),
+    exists: jest.fn(),
+    expire: jest.fn(),
+    ttl: jest.fn(),
+    hGet: jest.fn(),
+    hGetAll: jest.fn(),
+    hSet: jest.fn(),
+    hDel: jest.fn(),
+    lRange: jest.fn(),
+    lRem: jest.fn(),
+    sAdd: jest.fn(),
+    sMembers: jest.fn(),
+    eval: jest.fn(),
+  };
+
+  return { client, multi };
+}
+
+function createUpstashMock() {
+  const makeBatch = () => ({
+    set: jest.fn(),
+    del: jest.fn(),
+    hset: jest.fn(),
+    hdel: jest.fn(),
+    hgetall: jest.fn(),
+    hincrby: jest.fn(),
+    expire: jest.fn(),
+    sadd: jest.fn(),
+    srem: jest.fn(),
+    zadd: jest.fn(),
+    zrem: jest.fn(),
+    lrem: jest.fn(),
+    lpush: jest.fn(),
+    ltrim: jest.fn(),
+    incr: jest.fn(),
+    exec: jest.fn().mockResolvedValue([]),
+  });
+
+  const pipeline = makeBatch();
+  const multi = makeBatch();
+
+  const client = {
+    scan: jest.fn(),
+    pipeline: jest.fn(() => pipeline),
+    multi: jest.fn(() => multi),
+    get: jest.fn(),
+    mget: jest.fn(),
+    set: jest.fn(),
+    setex: jest.fn(),
+    del: jest.fn(),
+    exists: jest.fn(),
+    expire: jest.fn(),
+    hget: jest.fn(),
+    hgetall: jest.fn(),
+    hset: jest.fn(),
+    hdel: jest.fn(),
+    lrange: jest.fn(),
+    lrem: jest.fn(),
+    sadd: jest.fn(),
+    smembers: jest.fn(),
+    zrange: jest.fn(),
+    eval: jest.fn(),
+  };
+
+  return { client, pipeline, multi };
+}
+
+describe('KvStorageBase 双后端驱动兼容性', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, REDIS_SYMBOL);
+    Reflect.deleteProperty(globalThis, UPSTASH_SYMBOL);
+    jest.restoreAllMocks();
+  });
+
+  it('Redis 与 Upstash 兼容 JSON 字符串和自动反序列化对象的播放记录读取', async () => {
+    const record = makePlayRecord();
+
+    const redisMock = createRedisMock();
+    redisMock.client.hGet.mockResolvedValue(JSON.stringify(record));
+    redisMock.client.hGetAll.mockResolvedValue({
+      'src+1': JSON.stringify(record),
+    });
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+
+    const upstashMock = createUpstashMock();
+    // Upstash REST 客户端可能直接返回已解析对象
+    upstashMock.client.hget.mockResolvedValue(record);
+    upstashMock.client.hgetall.mockResolvedValue({
+      'src+1': record,
+      'src+2': JSON.stringify(makePlayRecord({ title: '字符串形态' })),
+    });
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const redis = new RedisStorage();
+    const upstash = new UpstashRedisStorage();
+
+    expect(await redis.getPlayRecord('alice', 'src+1')).toEqual(record);
+    expect(await redis.getAllPlayRecords('alice')).toEqual({ 'src+1': record });
+
+    expect(await upstash.getPlayRecord('alice', 'src+1')).toEqual(record);
+    expect(await upstash.getAllPlayRecords('alice')).toEqual({
+      'src+1': record,
+      'src+2': makePlayRecord({ title: '字符串形态' }),
+    });
+  });
+
+  it('setPlayRecord 带 replacedKeys 时在 Upstash 走原子 multi 事务，在 Redis 走 multi', async () => {
+    const record = makePlayRecord();
+
+    const redisMock = createRedisMock();
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+    const redis = new RedisStorage();
+    await redis.setPlayRecord('alice', 'new+1', record, ['old+1', 'old+2']);
+    expect(redisMock.client.multi).toHaveBeenCalledTimes(1);
+    expect(redisMock.multi.hSet).toHaveBeenCalledWith(
+      'u:alice:prh',
+      'new+1',
+      JSON.stringify(record),
+    );
+    expect(redisMock.multi.hDel).toHaveBeenCalledWith('u:alice:prh', [
+      'old+1',
+      'old+2',
+    ]);
+    expect(redisMock.multi.exec).toHaveBeenCalledTimes(1);
+
+    const upstashMock = createUpstashMock();
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+    const upstash = new UpstashRedisStorage();
+    await upstash.setPlayRecord('alice', 'new+1', record, ['old+1', 'old+2']);
+    expect(upstashMock.client.multi).toHaveBeenCalledTimes(1);
+    expect(upstashMock.client.pipeline).not.toHaveBeenCalled();
+    expect(upstashMock.multi.hset).toHaveBeenCalledWith('u:alice:prh', {
+      'new+1': JSON.stringify(record),
+    });
+    expect(upstashMock.multi.hdel).toHaveBeenCalledWith(
+      'u:alice:prh',
+      'old+1',
+      'old+2',
+    );
+    expect(upstashMock.multi.exec).toHaveBeenCalledTimes(1);
+  });
+
+  it('registerUser 保持 SET NX 原子性并在重名时抛出 UserAlreadyExistsError', async () => {
+    const redisMock = createRedisMock();
+    redisMock.client.set
+      .mockResolvedValueOnce('OK')
+      .mockResolvedValueOnce(null);
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+    const redis = new RedisStorage();
+
+    await redis.registerUser('alice', 'pass123');
+    expect(redisMock.client.set).toHaveBeenCalledWith(
+      'u:alice:pwd',
+      expect.any(String),
+      { NX: true },
+    );
+    expect(redisMock.client.sAdd).toHaveBeenCalledWith('users', 'alice');
+    await expect(redis.registerUser('alice', 'pass123')).rejects.toThrow(
+      UserAlreadyExistsError,
+    );
+
+    const upstashMock = createUpstashMock();
+    upstashMock.client.set
+      .mockResolvedValueOnce('OK')
+      .mockResolvedValueOnce(null);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+    const upstash = new UpstashRedisStorage();
+
+    await upstash.registerUser('bob', 'pass123');
+    expect(upstashMock.client.set).toHaveBeenCalledWith(
+      'u:bob:pwd',
+      expect.any(String),
+      { nx: true },
+    );
+    expect(upstashMock.client.sadd).toHaveBeenCalledWith('users', 'bob');
+    await expect(upstash.registerUser('bob', 'pass123')).rejects.toThrow(
+      UserAlreadyExistsError,
+    );
+  });
+
+  it('getAllUsers 索引为空时通过 SCAN 回填，Upstash 多成员正确展开参数', async () => {
+    const upstashMock = createUpstashMock();
+    upstashMock.client.smembers.mockResolvedValue([]);
+    upstashMock.client.scan
+      .mockResolvedValueOnce(['1', ['u:alice:pwd']])
+      .mockResolvedValueOnce(['0', ['u:bob:pwd']]);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const upstash = new UpstashRedisStorage();
+    expect(await upstash.getAllUsers()).toEqual(['alice', 'bob']);
+    expect(upstashMock.client.sadd).toHaveBeenCalledWith(
+      'users',
+      'alice',
+      'bob',
+    );
+  });
+
+  it('Redis incrementRateLimit 在服务端不支持 EXPIRE NX 时自动回退两步逻辑', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const redisMock = createRedisMock();
+    redisMock.multi.exec.mockRejectedValueOnce(new Error('ERR syntax error'));
+    redisMock.client.sendCommand
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(2);
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+
+    const redis = new RedisStorage();
+    expect(await redis.incrementRateLimit('rate:k', 60)).toBe(1);
+    expect(redisMock.client.expire).toHaveBeenCalledWith('rate:k', 60);
+
+    // 确认已记住回退标记，不再重复尝试 multi
+    expect(await redis.incrementRateLimit('rate:k', 60)).toBe(2);
+    expect(redisMock.client.multi).toHaveBeenCalledTimes(1);
+    expect(redisMock.client.expire).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('Upstash incrementRateLimit 使用 pipeline 执行 INCR + EXPIRE NX', async () => {
+    const upstashMock = createUpstashMock();
+    upstashMock.pipeline.exec.mockResolvedValue([5, 0]);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const upstash = new UpstashRedisStorage();
+    expect(await upstash.incrementRateLimit('rate:u', 120)).toBe(5);
+    expect(upstashMock.pipeline.incr).toHaveBeenCalledWith('rate:u');
+    expect(upstashMock.pipeline.expire).toHaveBeenCalledWith(
+      'rate:u',
+      120,
+      'NX',
+    );
+  });
+
+  it('getCache / setCache 正确处理 HTML 异常页、已解析对象、布尔值和非法 TTL', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const upstashMock = createUpstashMock();
+    upstashMock.client.get
+      .mockResolvedValueOnce('<!DOCTYPE html><html>err</html>')
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce(false);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const upstash = new UpstashRedisStorage();
+    expect(await upstash.getCache('html')).toBeNull();
+    expect(await upstash.getCache('obj')).toEqual({ ok: true });
+    expect(await upstash.getCache('bool')).toBe(false);
+    await expect(upstash.setCache('bad', { a: 1 }, 0)).rejects.toThrow(
+      'Invalid TTL',
+    );
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it('getAllEpisodeSkipConfigs 兼容 Upstash 已解析对象与 Redis JSON 字符串', async () => {
+    const cfg: EpisodeSkipConfig = {
+      source: 'src',
+      id: 'ep+1',
+      title: '测试',
+      segments: [{ start: 0, end: 90, type: 'opening' }],
+      updated_time: 100,
+    };
+
+    const upstashMock = createUpstashMock();
+    upstashMock.client.scan.mockResolvedValue([
+      '0',
+      ['u:alice:episodeskip:src+ep+1'],
+    ]);
+    upstashMock.client.mget.mockResolvedValue([cfg]);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const upstash = new UpstashRedisStorage();
+    expect(await upstash.getAllEpisodeSkipConfigs('alice')).toEqual({
+      'src+ep+1': cfg,
+    });
+  });
+
+  it('setSlotUserData 在 Redis 与 Upstash 中分别使用 value / member 写入 ZSET', async () => {
+    const slotData = { coins: 500, biggestWin: 200, totalWins: 3 };
+
+    const redisMock = createRedisMock();
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+    await new RedisStorage().setSlotUserData('alice', slotData, 3600);
+    expect(redisMock.multi.zAdd).toHaveBeenCalledWith('slot:rank:coins', {
+      score: 500,
+      value: 'alice',
+    });
+
+    const upstashMock = createUpstashMock();
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+    await new UpstashRedisStorage().setSlotUserData('alice', slotData, 3600);
+    expect(upstashMock.pipeline.zadd).toHaveBeenCalledWith('slot:rank:coins', {
+      score: 500,
+      member: 'alice',
+    });
+  });
+
+  it('deleteUser 清理全部用户键与扫描到的分集跳过键', async () => {
+    const upstashMock = createUpstashMock();
+    upstashMock.client.scan.mockResolvedValue([
+      '0',
+      ['u:alice:episodeskip:src+1'],
+    ]);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    await new UpstashRedisStorage().deleteUser('alice');
+    expect(upstashMock.pipeline.del).toHaveBeenCalledWith(
+      'u:alice:pwd',
+      'u:alice:sh',
+      'u:alice:prh',
+      'u:alice:favh',
+      'u:alice:skiph',
+      'user_login_stats:alice',
+      'slot:user:alice',
+    );
+    expect(upstashMock.pipeline.del).toHaveBeenCalledWith(
+      'u:alice:episodeskip:src+1',
+    );
+    expect(upstashMock.pipeline.srem).toHaveBeenCalledWith(
+      'slot:users',
+      'alice',
+    );
+    expect(upstashMock.pipeline.srem).toHaveBeenCalledWith('users', 'alice');
+    expect(upstashMock.pipeline.zrem).toHaveBeenCalledWith(
+      'slot:rank:coins',
+      'alice',
+    );
+  });
+
+  it('getContentStats 按多用户聚合播放次数、总时长和最新播放时间', async () => {
+    const redisMock = createRedisMock();
+    redisMock.client.sMembers.mockResolvedValue(['alice', 'bob']);
+    redisMock.client.hGetAll
+      .mockResolvedValueOnce({
+        'src+a+1': JSON.stringify(
+          makePlayRecord({ play_time: 100, save_time: 1000 }),
+        ),
+      })
+      .mockResolvedValueOnce({
+        'src+a+1': JSON.stringify(
+          makePlayRecord({ play_time: 200, save_time: 2000 }),
+        ),
+      });
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+
+    const stats = await new RedisStorage().getContentStats(10);
+    expect(stats).toHaveLength(1);
+    expect(stats[0]).toMatchObject({
+      source: 'src',
+      id: 'a+1',
+      playCount: 2,
+      totalWatchTime: 300,
+      averageWatchTime: 150,
+      lastPlayed: 2000,
+      uniqueUsers: 2,
+    });
+  });
+});

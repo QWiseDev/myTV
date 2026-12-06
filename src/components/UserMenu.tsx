@@ -5,9 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { debug } from '@/lib/debug';
-import { AUTH_STATE_CHANGED_EVENT, openLoginModal } from '@/lib/login-modal';
+import { openLoginModal } from '@/lib/login-modal';
+import { useBrowserAuthInfo } from '@/hooks/useAuthState';
+import { useScrollLock } from '@/hooks/useScrollLock';
 
 import { IqiyiVipIcon } from '@/components/icons/IqiyiNavIcons';
 
@@ -23,11 +24,6 @@ import { useUserMenuContinueWatching } from './user-menu/useUserMenuContinueWatc
 import { useUserMenuFavorites } from './user-menu/useUserMenuFavorites';
 import { useUserMenuSettingsController } from './user-menu/useUserMenuSettingsController';
 import { useUserMenuWatchingUpdates } from './user-menu/useUserMenuWatchingUpdates';
-
-interface AuthInfo {
-  username?: string;
-  role?: 'owner' | 'admin' | 'user';
-}
 
 function isAdminRole(role?: string) {
   return role === 'owner' || role === 'admin';
@@ -70,7 +66,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
   const [isWatchingUpdatesOpen, setIsWatchingUpdatesOpen] = useState(false);
   const [isContinueWatchingOpen, setIsContinueWatchingOpen] = useState(false);
   const [isFavoritesOpen, setIsFavoritesOpen] = useState(false);
-  const [authInfo, setAuthInfo] = useState<AuthInfo | null>(null);
+  const authInfo = useBrowserAuthInfo({ disabled: guest });
   const [storageType] = useState<string>(() => {
     // 🔧 优化：直接从 RUNTIME_CONFIG 读取初始值，避免默认值导致的多次渲染
     if (typeof window !== 'undefined') {
@@ -80,39 +76,14 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
   });
   const [mounted, setMounted] = useState(false);
 
-  // Body 滚动锁定 - 使用 overflow 方式避免布局问题
-  useEffect(() => {
-    if (
-      isSettingsOpen ||
+  // Body 滚动锁定（与其他全局弹窗共用引用计数锁）
+  useScrollLock(
+    isSettingsOpen ||
       isChangePasswordOpen ||
       isWatchingUpdatesOpen ||
       isContinueWatchingOpen ||
-      isFavoritesOpen
-    ) {
-      const body = document.body;
-      const html = document.documentElement;
-
-      // 保存原始样式
-      const originalBodyOverflow = body.style.overflow;
-      const originalHtmlOverflow = html.style.overflow;
-
-      // 只设置 overflow 来阻止滚动
-      body.style.overflow = 'hidden';
-      html.style.overflow = 'hidden';
-
-      return () => {
-        // 恢复所有原始样式
-        body.style.overflow = originalBodyOverflow;
-        html.style.overflow = originalHtmlOverflow;
-      };
-    }
-  }, [
-    isSettingsOpen,
-    isChangePasswordOpen,
-    isWatchingUpdatesOpen,
-    isContinueWatchingOpen,
-    isFavoritesOpen,
-  ]);
+      isFavoritesOpen,
+  );
 
   // 设置面板下拉框状态
   const [isDoubanDropdownOpen, setIsDoubanDropdownOpen] = useState(false);
@@ -130,24 +101,6 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
   useEffect(() => {
     setMounted(true);
   }, []);
-
-  // 获取认证信息，并响应清理失效 cookie 事件
-  useEffect(() => {
-    if (guest) {
-      setAuthInfo(null);
-      return;
-    }
-    const syncAuth = () => {
-      if (typeof window !== 'undefined') {
-        setAuthInfo(getAuthInfoFromBrowserCookie());
-      }
-    };
-    syncAuth();
-    window.addEventListener(AUTH_STATE_CHANGED_EVENT, syncAuth);
-    return () => {
-      window.removeEventListener(AUTH_STATE_CHANGED_EVENT, syncAuth);
-    };
-  }, [guest]);
 
   const {
     handleAggregateToggle,

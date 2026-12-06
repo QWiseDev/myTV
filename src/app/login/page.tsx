@@ -16,10 +16,17 @@ import {
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 import styles from './login.module.css';
 
+import {
+  notifyAuthStateChanged,
+  readFormInput,
+  recordLoginStat,
+  sanitizeRedirectPath,
+  submitLogin,
+} from '@/lib/auth-client';
 import { useGuestEnabled } from '@/hooks/useGuestEnabled';
 
 import { useSite } from '@/components/SiteProvider';
@@ -42,23 +49,21 @@ function LoginPageClient() {
   const [feedbackUsername, setFeedbackUsername] = useState('');
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const [feedbackSuccess, setFeedbackSuccess] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   // 访客访问开关：管理页开启时显示「游客访问」入口（默认 false 防关闭态误显示）
   const guestEnabled = useGuestEnabled();
 
   const { siteName } = useSite();
-
-  /**
-   * iOS 钥匙串/QuickType 自动填充可能不派发 React 能捕获的 input 事件，
-   * 受控 state 停留为空导致提交按钮一直 disabled（用户看到"按钮点不动"）。
-   * 提交时以表单 DOM 实际值为准兜底（namedItem 按 id 命中），并同步回 state
-   * 避免失败提示触发重渲染时把自动填充的内容清掉。
-   */
-  function readFormInput(form: HTMLFormElement, id: string): string {
-    return (
-      (form.elements.namedItem(id) as HTMLInputElement | null)?.value ?? ''
-    );
-  }
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -79,38 +84,21 @@ function LoginPageClient() {
 
     try {
       setLoading(true);
-      const res = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          password: inputPassword,
-          username: inputUsername,
-        }),
+      const result = await submitLogin({
+        username: inputUsername,
+        password: inputPassword,
       });
 
-      if (res.ok) {
-        // 记录登入时间
-        // 不等待、keepalive 绕过路由切换取消：串行等待会多付一个完整回源往返
-        fetch('/api/user/my-stats', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ loginTime: Date.now() }),
-          keepalive: true,
-        }).catch(() => undefined);
-
-        const redirect = searchParams.get('redirect') || '/';
+      if (result.ok) {
+        recordLoginStat();
+        notifyAuthStateChanged();
+        const redirect = sanitizeRedirectPath(searchParams.get('redirect'));
         router.replace(redirect);
         // 登录态已变化，重新获取服务端布局，避免沿用访客预取结果。
         router.refresh();
-      } else if (res.status === 401) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? '密码错误');
       } else {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? '服务器错误');
+        setError(result.error ?? '服务器错误');
       }
-    } catch (error) {
-      setError('网络错误，请稍后重试');
     } finally {
       setLoading(false);
     }
@@ -120,6 +108,7 @@ function LoginPageClient() {
   const handleFeedbackSubmit = async () => {
     if (!feedbackContent.trim()) return;
 
+    setFeedbackError(null);
     setFeedbackLoading(true);
     try {
       const res = await fetch('/api/feedback', {
@@ -135,16 +124,19 @@ function LoginPageClient() {
         setFeedbackSuccess(true);
         setFeedbackContent('');
         setFeedbackUsername('');
-        setTimeout(() => {
+        if (feedbackTimerRef.current) {
+          clearTimeout(feedbackTimerRef.current);
+        }
+        feedbackTimerRef.current = setTimeout(() => {
           setShowFeedbackModal(false);
           setFeedbackSuccess(false);
         }, 2000);
       } else {
         const data = await res.json().catch(() => ({}));
-        setError(data.error ?? '留言提交失败');
+        setFeedbackError(data.error ?? '留言提交失败');
       }
     } catch {
-      setError('网络错误，请稍后重试');
+      setFeedbackError('网络错误，请稍后重试');
     } finally {
       setFeedbackLoading(false);
     }
@@ -309,7 +301,10 @@ function LoginPageClient() {
           <div className='relative max-h-full w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-[#2e3138] bg-[#1c1d1f] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.5)] animate-scaleIn'>
             <button
               aria-label='关闭留言反馈'
-              onClick={() => setShowFeedbackModal(false)}
+              onClick={() => {
+                setShowFeedbackModal(false);
+                setFeedbackError(null);
+              }}
               className='absolute top-4 right-4 p-1 rounded-md hover:bg-[#292c33] transition-colors'
             >
               <X className='w-5 h-5 text-[#9aa0ab]' />
@@ -363,6 +358,12 @@ function LoginPageClient() {
                     {feedbackContent.length}/500
                   </p>
                 </div>
+                {feedbackError && (
+                  <div className='flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30'>
+                    <AlertCircle className='h-4 w-4 text-red-400 flex-shrink-0' />
+                    <p className='text-sm text-red-400'>{feedbackError}</p>
+                  </div>
+                )}
                 <button
                   onClick={handleFeedbackSubmit}
                   disabled={feedbackLoading || !feedbackContent.trim()}

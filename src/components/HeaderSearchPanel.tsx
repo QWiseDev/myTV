@@ -26,6 +26,18 @@ interface HeaderSearchPanelProps {
   onClose: () => void;
 }
 
+const PANEL_CACHE_TTL_MS = 2 * 60 * 1000;
+let cachedSitesEntry: { data: SourceSite[]; expireAt: number } | null = null;
+const cachedCategoriesMap = new Map<
+  string,
+  { data: SourceCategory[]; expireAt: number }
+>();
+
+export function clearHeaderSearchPanelCache(): void {
+  cachedSitesEntry = null;
+  cachedCategoriesMap.clear();
+}
+
 /**
  * 顶部搜索框聚焦弹层（爱奇艺筛选面板式）：
  * 上半区为搜索历史（可清空），下半区为筛选区——
@@ -91,6 +103,18 @@ export default function HeaderSearchPanel({
       },
     );
     (async () => {
+      const now = Date.now();
+      if (cachedSitesEntry && cachedSitesEntry.expireAt > now) {
+        const list = cachedSitesEntry.data;
+        setSites(list);
+        const preferred =
+          list.find((s) => s.name.includes('爱奇艺'))?.key ||
+          list[0]?.key ||
+          '';
+        setActiveSourceKey((prev) => prev || preferred);
+        return;
+      }
+
       try {
         // 与片源库口径一致：仅展示分类能力核验通过的站点
         const res = await fetch(
@@ -102,13 +126,19 @@ export default function HeaderSearchPanel({
         const list: SourceSite[] = Array.isArray(data.sources)
           ? data.sources
           : [];
+        if (list.length > 0) {
+          cachedSitesEntry = {
+            data: list,
+            expireAt: Date.now() + PANEL_CACHE_TTL_MS,
+          };
+        }
         setSites(list);
         // 默认选中爱奇艺，缺失时回退第一个站点
         const preferred =
           list.find((s) => s.name.includes('爱奇艺'))?.key ||
           list[0]?.key ||
           '';
-        setActiveSourceKey(preferred);
+        setActiveSourceKey((prev) => prev || preferred);
         if (list.length === 0) setSitesFailed(true);
       } catch {
         if (!cancelled) {
@@ -123,10 +153,19 @@ export default function HeaderSearchPanel({
     };
   }, [open]);
 
-  // 站点变化时拉取对应分类（切换站点在面板内完成，不直接跳转）
+  // 站点变化时拉取对应分类（命中短期缓存则零网络开销）
   useEffect(() => {
     if (!open || !activeSourceKey) return;
     categoriesAbortRef.current?.abort();
+
+    const cached = cachedCategoriesMap.get(activeSourceKey);
+    if (cached && cached.expireAt > Date.now()) {
+      setCategories(cached.data);
+      setCategoriesFailed(false);
+      setCategoriesLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
     categoriesAbortRef.current = controller;
     setCategoriesLoading(true);
@@ -146,6 +185,10 @@ export default function HeaderSearchPanel({
           ? data.categories
           : [];
         if (controller.signal.aborted) return;
+        cachedCategoriesMap.set(activeSourceKey, {
+          data: list,
+          expireAt: Date.now() + PANEL_CACHE_TTL_MS,
+        });
         setCategories(list);
       })
       .catch((err: unknown) => {
@@ -163,10 +206,11 @@ export default function HeaderSearchPanel({
     return () => controller.abort();
   }, [open, activeSourceKey]);
 
-  // 卸载时中止未完成请求
+  // 卸载时中止未完成请求（读取最新 ref，避免挂载时捕获 null）
   useEffect(() => {
-    const controller = categoriesAbortRef.current;
-    return () => controller?.abort();
+    return () => {
+      categoriesAbortRef.current?.abort();
+    };
   }, []);
 
   const clearHistory = async () => {
@@ -272,34 +316,23 @@ export default function HeaderSearchPanel({
                   站点
                 </div>
                 <div className='flex flex-wrap gap-2'>
-                  {sites.length === 0 && !sitesFailed ? (
-                    <div className='flex items-center gap-2 py-1'>
-                      {Array.from({ length: 4 }).map((_, i) => (
-                        <div
-                          key={i}
-                          className='h-7 w-20 animate-pulse rounded-full bg-[#eef0f4] dark:bg-[#232426]'
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    sites.map((s) => {
-                      const isActive = s.key === activeSourceKey;
-                      return (
-                        <button
-                          key={s.key}
-                          type='button'
-                          onClick={() => setActiveSourceKey(s.key)}
-                          className={`${pillBase} ${
-                            isActive
-                              ? 'bg-[#009940]/10 font-medium text-[#009940] dark:bg-[#00d157]/10 dark:text-[#00d157]'
-                              : 'bg-[#eef0f4] text-[#5c626c] hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
-                          }`}
-                        >
-                          {s.name}
-                        </button>
-                      );
-                    })
-                  )}
+                  {sites.map((s) => {
+                    const isActive = s.key === activeSourceKey;
+                    return (
+                      <button
+                        key={s.key}
+                        type='button'
+                        onClick={() => setActiveSourceKey(s.key)}
+                        className={`${pillBase} ${
+                          isActive
+                            ? 'bg-[#009940]/10 font-medium text-[#009940] dark:bg-[#00d157]/10 dark:text-[#00d157]'
+                            : 'bg-[#eef0f4] text-[#5c626c] hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
+                        }`}
+                      >
+                        {s.name}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
