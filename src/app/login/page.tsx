@@ -27,7 +27,7 @@ import {
   sanitizeRedirectPath,
   submitLogin,
 } from '@/lib/auth-client';
-import { useGuestEnabled } from '@/hooks/useGuestEnabled';
+import { usePublicAuthConfig } from '@/hooks/useGuestEnabled';
 
 import { useSite } from '@/components/SiteProvider';
 
@@ -60,8 +60,16 @@ function LoginPageClient() {
     };
   }, []);
 
-  // 访客访问开关：管理页开启时显示「游客访问」入口（默认 false 防关闭态误显示）
-  const guestEnabled = useGuestEnabled();
+  // 公开鉴权配置：访客访问开关、开放注册开关与存储类型
+  const { guestEnabled, allowRegister, storageType, loaded } =
+    usePublicAuthConfig();
+  const showRegisterEntry =
+    !loaded || (allowRegister && storageType !== 'localstorage');
+  const rawRedirect = searchParams.get('redirect');
+  const safeRedirect = rawRedirect ? sanitizeRedirectPath(rawRedirect, '') : '';
+  const registerHref = safeRedirect
+    ? `/register?redirect=${encodeURIComponent(safeRedirect)}`
+    : '/register';
 
   const { siteName } = useSite();
 
@@ -272,13 +280,17 @@ function LoginPageClient() {
             </button>
 
             <div className='flex items-center justify-center gap-6 text-center text-xs text-[#ced8d1] md:block md:border-t md:border-white/10 md:pt-5 md:text-sm md:text-[#adbcb3]'>
-              <span className='hidden md:inline'>还没有账户？ </span>
-              <Link
-                href='/register'
-                className='inline-flex min-h-11 items-center font-semibold text-[#a4f76a] hover:underline md:inline'
-              >
-                立即注册
-              </Link>
+              {showRegisterEntry && (
+                <>
+                  <span className='hidden md:inline'>还没有账户？ </span>
+                  <Link
+                    href={registerHref}
+                    className='inline-flex min-h-11 items-center font-semibold text-[#a4f76a] hover:underline md:inline'
+                  >
+                    立即注册
+                  </Link>
+                </>
+              )}
               {/* 游客访问入口：仅管理页开启访客访问时显示 */}
               {guestEnabled && (
                 <Link

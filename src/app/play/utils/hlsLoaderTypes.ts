@@ -77,6 +77,8 @@ export interface AdFilterHlsLoaderDeps {
   customAdFilterCodeRef: MutableRefObject<string>;
   /** 当前源标识，用于选择对应的去广告规则 */
   source: string;
+  /** 动态读取当前源标识（切源复用播放器实例时优先使用） */
+  getSource?: () => string;
   /** 慢源并发预取器：命中时直接从缓存交付分片，并在首片首字节到达时提前解除让路 */
   fragmentPrefetcher?: {
     claim: (url: string | undefined | null) => PrefetchClaim | null;

@@ -29,13 +29,15 @@ function SourceBrowserPageClient() {
   const {
     isAdultModule,
     preselect,
+    preselectSignature,
     resolveInitialCategory,
     sourceFilter,
     setSourceFilter,
     query,
     setQuery,
+    committedQuery,
+    commitQuery,
     mode,
-    setMode,
     sortBy,
     setSortBy,
     filterKeyword,
@@ -66,19 +68,19 @@ function SourceBrowserPageClient() {
     hasMore,
     availableYears,
     loadMoreRef,
-    fetchItems,
-    fetchSearch,
   } = useSourceBrowserList({
     isAdultModule,
     preselectSource: preselect.source,
+    preselectSignature,
     resolveInitialCategory,
     mode,
-    query,
+    committedQuery,
     resetSearchState,
     analytics,
   });
 
   const preview = useSourcePreview(activeSourceKey);
+  const { openPreview } = preview;
 
   const filteredSources = useMemo(
     () => filterSources(sources),
@@ -139,27 +141,14 @@ function SourceBrowserPageClient() {
 
   const handleQueryCommit = useCallback(
     (val: string) => {
-      setMode(val.trim() ? 'search' : 'category');
-      if (val.trim()) {
-        fetchSearch(activeSourceKey, val.trim(), 1);
-      } else if (activeCategory) {
-        fetchItems(activeSourceKey, activeCategory, 1);
-      }
+      commitQuery(val);
     },
-    [activeCategory, activeSourceKey, fetchItems, fetchSearch, setMode],
+    [commitQuery],
   );
 
   const handleQueryClear = useCallback(() => {
-    setQuery('');
-    setMode('category');
-    if (activeCategory) {
-      fetchItems(activeSourceKey, activeCategory, 1);
-    }
-  }, [activeCategory, activeSourceKey, fetchItems, setMode, setQuery]);
-
-  const handleQueryEnter = useCallback(() => {
-    setMode(query.trim() ? 'search' : 'category');
-  }, [query, setMode]);
+    resetSearchState();
+  }, [resetSearchState]);
 
   const handleItemClick = useCallback(
     (item: Item, index: number) => {
@@ -180,9 +169,9 @@ function SourceBrowserPageClient() {
           'category',
         ),
       );
-      preview.openPreview(item);
+      openPreview(item);
     },
-    [activeSourceKey, analytics, preview],
+    [activeSourceKey, analytics, openPreview],
   );
 
   return (
@@ -215,7 +204,6 @@ function SourceBrowserPageClient() {
           onQueryChange={setQuery}
           onQueryCommit={handleQueryCommit}
           onQueryClear={handleQueryClear}
-          onQueryEnter={handleQueryEnter}
           onSelectCategory={handleSelectCategory}
           onFilterYearChange={setFilterYear}
           onFilterKeywordChange={handleFilterKeywordChange}

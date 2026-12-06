@@ -22,13 +22,14 @@ type SourceBrowserAnalytics = ReturnType<typeof useSourceBrowserAnalytics>;
 interface UseSourceBrowserListOptions {
   isAdultModule: boolean;
   preselectSource: string;
+  preselectSignature: string;
   resolveInitialCategory: (
     source: string,
     cats: Category[],
     fallback: string | number,
   ) => string | number;
   mode: BrowseMode;
-  query: string;
+  committedQuery: string;
   resetSearchState: () => void;
   analytics: SourceBrowserAnalytics;
 }
@@ -36,9 +37,10 @@ interface UseSourceBrowserListOptions {
 export function useSourceBrowserList({
   isAdultModule,
   preselectSource,
+  preselectSignature,
   resolveInitialCategory,
   mode,
-  query,
+  committedQuery,
   resetSearchState,
   analytics,
 }: UseSourceBrowserListOptions) {
@@ -69,10 +71,18 @@ export function useSourceBrowserList({
   const [availableYears, setAvailableYears] = useState<string[]>([]);
   const hasMore = page < pageCount;
 
+  const pageRef = useRef(page);
+  const pageCountRef = useRef(pageCount);
+  pageRef.current = page;
+  pageCountRef.current = pageCount;
+
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const lastFetchAtRef = useRef(0);
   const autoFillInProgressRef = useRef(false);
   const isFetchingSourcesRef = useRef(false);
+  const appliedPreselectSignatureRef = useRef(preselectSignature);
+  const latestPreselectSourceRef = useRef(preselectSource);
+  latestPreselectSourceRef.current = preselectSource;
   const sourcesReqIdRef = useRef(0);
   const categoriesReqIdRef = useRef(0);
   const itemsReqIdRef = useRef(0);
@@ -98,15 +108,21 @@ export function useSourceBrowserList({
       append: boolean,
     ) => {
       const list: Item[] = data.items || [];
+      const nextPage = Number(data.meta?.page || p);
+      const nextPageCount = Number(data.meta?.pagecount || 1);
+      pageRef.current = nextPage;
+      pageCountRef.current = nextPageCount;
       setItems((prev) => (append ? [...prev, ...list] : list));
-      setPage(Number(data.meta?.page || p));
-      setPageCount(Number(data.meta?.pagecount || 1));
-      // 更新可选年份
-      const years = Array.from(
-        new Set(list.map((i) => (i.year || '').trim()).filter(Boolean)),
-      );
-      years.sort((a, b) => (parseInt(b) || 0) - (parseInt(a) || 0));
-      setAvailableYears(years);
+      setPage(nextPage);
+      setPageCount(nextPageCount);
+      // 更新可选年份（追加翻页时与已有年份去重合并，避免覆盖前页年份）
+      const pageYears = list.map((i) => (i.year || '').trim()).filter(Boolean);
+      setAvailableYears((prevYears) => {
+        const merged = append ? [...prevYears, ...pageYears] : pageYears;
+        const years = Array.from(new Set(merged));
+        years.sort((a, b) => (parseInt(b) || 0) - (parseInt(a) || 0));
+        return years;
+      });
     },
     [],
   );
@@ -166,8 +182,9 @@ export function useSourceBrowserList({
 
       if (list.length > 0) {
         // URL 带 source 预选参数时优先选中该站点，否则回退第一个
-        const firstKey = list.some((s) => s.key === preselectSource)
-          ? preselectSource
+        const targetSource = latestPreselectSourceRef.current;
+        const firstKey = list.some((s) => s.key === targetSource)
+          ? targetSource
           : list[0].key;
         const initialCategories = data.initialCategories;
         // initialCategories/initialList 由服务端按首个源预取，仅当选中的
@@ -232,7 +249,6 @@ export function useSourceBrowserList({
     isAdultModule,
     applyListResult,
     resolveInitialCategory,
-    preselectSource,
     resetSearchState,
   ]);
 
@@ -391,6 +407,47 @@ export function useSourceBrowserList({
     fetchSources();
   }, [fetchSources]);
 
+  // 站内跳转变更 URL 参数（如顶栏搜索面板点击站点/分类）时，直接同步本地选中态而不重拉 /sites
+  useEffect(() => {
+    if (appliedPreselectSignatureRef.current === preselectSignature) return;
+    if (isFetchingSourcesRef.current || sources.length === 0) return;
+
+    appliedPreselectSignatureRef.current = preselectSignature;
+    resetSearchState();
+
+    const targetSourceKey =
+      preselectSource && sources.some((s) => s.key === preselectSource)
+        ? preselectSource
+        : activeSourceKey || sources[0]?.key || '';
+
+    if (!targetSourceKey) return;
+
+    if (targetSourceKey !== activeSourceKey) {
+      setActiveSourceKey(targetSourceKey);
+      return;
+    }
+
+    if (categories.length > 0) {
+      const preferred = pickDefaultSourceCategory(categories, isAdultModule);
+      setActiveCategory(
+        resolveInitialCategory(
+          targetSourceKey,
+          categories,
+          preferred?.type_id ?? '',
+        ),
+      );
+    }
+  }, [
+    preselectSignature,
+    preselectSource,
+    sources,
+    activeSourceKey,
+    categories,
+    isAdultModule,
+    resolveInitialCategory,
+    resetSearchState,
+  ]);
+
   useEffect(() => {
     if (isFetchingSourcesRef.current || !activeSourceKey) return;
     if (prefetchedCategoriesRef.current?.sourceKey === activeSourceKey) {
@@ -424,14 +481,14 @@ export function useSourceBrowserList({
   }, [activeSourceKey, activeCategory, mode, fetchItems]);
 
   useEffect(() => {
-    if (activeSourceKey && mode === 'search' && query.trim()) {
+    if (activeSourceKey && mode === 'search' && committedQuery) {
       // 重置列表并加载第一页
       setItems([]);
       setPage(1);
       setPageCount(1);
-      fetchSearch(activeSourceKey, query.trim(), 1, false);
+      fetchSearch(activeSourceKey, committedQuery, 1, false);
     }
-  }, [activeSourceKey, mode, query, fetchSearch]);
+  }, [activeSourceKey, mode, committedQuery, fetchSearch]);
 
   // IntersectionObserver 处理自动翻页（含简单节流）
   useEffect(() => {
@@ -452,8 +509,8 @@ export function useSourceBrowserList({
           ) {
             lastFetchAtRef.current = now;
             const next = page + 1;
-            if (mode === 'search' && query.trim()) {
-              fetchSearch(activeSourceKey, query.trim(), next, true);
+            if (mode === 'search' && committedQuery) {
+              fetchSearch(activeSourceKey, committedQuery, next, true);
             } else if (mode === 'category' && activeCategory) {
               fetchItems(activeSourceKey, activeCategory, next, true);
             }
@@ -472,15 +529,16 @@ export function useSourceBrowserList({
     mode,
     activeSourceKey,
     activeCategory,
-    query,
+    committedQuery,
     fetchItems,
     fetchSearch,
   ]);
 
   // 首屏填充：若列表高度不足以产生滚动且仍有更多，则自动连续翻页尝试填满视口
   useEffect(() => {
+    let cancelled = false;
     const tryAutoFill = async () => {
-      if (autoFillInProgressRef.current) return;
+      if (cancelled || autoFillInProgressRef.current) return;
       if (!loadMoreRef.current) return;
       if (loadingItems || loadingMore || !hasMore) return;
       const sentinel = loadMoreRef.current.getBoundingClientRect();
@@ -490,15 +548,15 @@ export function useSourceBrowserList({
       autoFillInProgressRef.current = true;
       try {
         let iterations = 0;
-        while (iterations < 5) {
+        while (iterations < 5 && !cancelled) {
           // 最多连续加载5页以防过载
-          if (!hasMore) break;
+          if (pageRef.current >= pageCountRef.current) break;
           const now = Date.now();
           if (now - lastFetchAtRef.current <= 400) break; // 避免过于频繁
           lastFetchAtRef.current = now;
-          const next = page + iterations + 1;
-          if (mode === 'search' && query.trim()) {
-            await fetchSearch(activeSourceKey, query.trim(), next, true);
+          const next = pageRef.current + 1;
+          if (mode === 'search' && committedQuery) {
+            await fetchSearch(activeSourceKey, committedQuery, next, true);
           } else if (mode === 'category' && activeCategory) {
             await fetchItems(activeSourceKey, activeCategory, next, true);
           } else {
@@ -507,7 +565,7 @@ export function useSourceBrowserList({
           iterations++;
 
           // 重新检测是否还在视口之内（内容增长可能已挤出视口）
-          if (!loadMoreRef.current) break;
+          if (cancelled || !loadMoreRef.current) break;
           const rect = loadMoreRef.current.getBoundingClientRect();
           if (rect.top > window.innerHeight + 100) break;
         }
@@ -518,7 +576,10 @@ export function useSourceBrowserList({
 
     // 异步执行以等待布局更新
     const id = setTimeout(tryAutoFill, 50);
-    return () => clearTimeout(id);
+    return () => {
+      cancelled = true;
+      clearTimeout(id);
+    };
   }, [
     items,
     page,
@@ -529,7 +590,7 @@ export function useSourceBrowserList({
     mode,
     activeSourceKey,
     activeCategory,
-    query,
+    committedQuery,
     fetchItems,
     fetchSearch,
   ]);

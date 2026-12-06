@@ -52,12 +52,13 @@ export async function POST(request: NextRequest) {
 
     switch (action) {
       case 'add': {
-        const { key, name, api, detail, adult } = body as {
+        const { key, name, api, detail, adult, disabled } = body as {
           key?: string;
           name?: string;
           api?: string;
           detail?: string;
           adult?: boolean;
+          disabled?: boolean;
         };
         if (!key || !name || !api) {
           return NextResponse.json({ error: '缺少必要参数' }, { status: 400 });
@@ -88,7 +89,7 @@ export async function POST(request: NextRequest) {
           api,
           detail,
           from: 'custom',
-          disabled: false,
+          disabled: Boolean(disabled),
           adult: Boolean(adult),
         });
         resetSiteHealth(key);

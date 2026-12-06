@@ -150,7 +150,15 @@ export abstract class KvStorageBase implements IStorage {
       return null;
     }
     if (typeof value === 'string') {
-      return JSON.parse(value) as T;
+      try {
+        return JSON.parse(value) as T;
+      } catch (error) {
+        console.warn(
+          `${this.clientName} parseStoredObject JSON 解析失败，已忽略脏记录:`,
+          error,
+        );
+        return null;
+      }
     }
     return value as T;
   }

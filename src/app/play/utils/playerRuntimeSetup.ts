@@ -85,6 +85,7 @@ export function createAdaptiveHlsRuntime(deps: {
     blockAdEnabledRef,
     customAdFilterCodeRef,
     source: currentSource,
+    getSource: () => latestParamsRef.current.currentSource,
     fragmentPrefetcher,
   });
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ClientCache } from '@/lib/client-cache';
 import { prefetchPlayTarget } from '@/lib/play-prefetch.client';
@@ -35,63 +35,103 @@ export function useSourcePreview(activeSourceKey: string) {
   const [previewSearchPick, setPreviewSearchPick] =
     useState<GlobalSearchResult | null>(null);
 
-  const fetchDoubanDetails = useCallback(async (doubanId: number) => {
-    try {
-      setPreviewDoubanLoading(true);
-      setPreviewDouban(null);
-      const keyRaw = `douban-details-id=${doubanId}`;
-      // 1) 先查缓存（与全站一致的 ClientCache）
-      const cached = (await ClientCache.get(keyRaw)) as DoubanItem | null;
-      if (cached) {
-        setPreviewDouban(cached);
-        return;
-      }
+  const previewReqIdRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
 
-      // 2) 缓存未命中，回源请求 /api/douban/details
-      const fallback = await fetch(
-        `/api/douban/details?id=${encodeURIComponent(String(doubanId))}`,
-      );
-      if (fallback.ok) {
-        const dbData = (await fallback.json()) as
-          | { code: number; message: string; data?: DoubanItem }
-          | DoubanItem;
-        const normalized =
-          (dbData as { data?: DoubanItem }).data || (dbData as DoubanItem);
-        setPreviewDouban(normalized);
-        // 3) 回写缓存（4小时）
-        try {
-          await ClientCache.set(keyRaw, normalized, 14400);
-        } catch (err) {
-          void err; // ignore cache write failure
-        }
-      } else {
+  useEffect(() => {
+    return () => {
+      previewReqIdRef.current += 1;
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+    };
+  }, []);
+
+  const fetchDoubanDetails = useCallback(
+    async (doubanId: number, signal: AbortSignal, isCurrent: () => boolean) => {
+      try {
+        setPreviewDoubanLoading(true);
         setPreviewDouban(null);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setPreviewDoubanLoading(false);
-    }
-  }, []);
+        const keyRaw = `douban-details-id=${doubanId}`;
+        // 1) 先查缓存（与全站一致的 ClientCache）
+        const cached = (await ClientCache.get(keyRaw)) as DoubanItem | null;
+        if (!isCurrent() || signal.aborted) return;
+        if (cached) {
+          setPreviewDouban(cached);
+          return;
+        }
 
-  const fetchBangumiDetails = useCallback(async (bangumiId: number) => {
-    try {
-      setPreviewBangumiLoading(true);
-      setPreviewBangumi(null);
-      const res = await fetch(`https://api.bgm.tv/v0/subjects/${bangumiId}`);
-      if (res.ok) {
-        const data = (await res.json()) as BangumiSubject;
-        setPreviewBangumi(data);
+        // 2) 缓存未命中，回源请求 /api/douban/details
+        const fallback = await fetch(
+          `/api/douban/details?id=${encodeURIComponent(String(doubanId))}`,
+          { signal },
+        );
+        if (!isCurrent() || signal.aborted) return;
+        if (fallback.ok) {
+          const dbData = (await fallback.json()) as
+            | { code: number; message: string; data?: DoubanItem }
+            | DoubanItem;
+          if (!isCurrent() || signal.aborted) return;
+          const normalized =
+            (dbData as { data?: DoubanItem }).data || (dbData as DoubanItem);
+          setPreviewDouban(normalized);
+          // 3) 回写缓存（4小时）
+          try {
+            await ClientCache.set(keyRaw, normalized, 14400);
+          } catch (err) {
+            void err; // ignore cache write failure
+          }
+        } else {
+          setPreviewDouban(null);
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (isCurrent()) {
+          setPreviewDoubanLoading(false);
+        }
       }
-    } catch {
-      // ignore
-    } finally {
-      setPreviewBangumiLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const fetchBangumiDetails = useCallback(
+    async (
+      bangumiId: number,
+      signal: AbortSignal,
+      isCurrent: () => boolean,
+    ) => {
+      try {
+        setPreviewBangumiLoading(true);
+        setPreviewBangumi(null);
+        const res = await fetch(`https://api.bgm.tv/v0/subjects/${bangumiId}`, {
+          signal,
+        });
+        if (!isCurrent() || signal.aborted) return;
+        if (res.ok) {
+          const data = (await res.json()) as BangumiSubject;
+          if (!isCurrent() || signal.aborted) return;
+          setPreviewBangumi(data);
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (isCurrent()) {
+          setPreviewBangumiLoading(false);
+        }
+      }
+    },
+    [],
+  );
 
   const openPreview = useCallback(
     async (item: Item) => {
+      previewAbortRef.current?.abort();
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
+      const reqId = ++previewReqIdRef.current;
+      const isCurrent = () =>
+        previewReqIdRef.current === reqId && !controller.signal.aborted;
+
       setPreviewItem(item);
       setPreviewOpen(true);
       setPreviewLoading(true);
@@ -106,9 +146,12 @@ export function useSourcePreview(activeSourceKey: string) {
           `/api/detail?source=${encodeURIComponent(
             activeSourceKey,
           )}&id=${encodeURIComponent(item.id)}`,
+          { signal: controller.signal },
         );
+        if (!isCurrent()) return;
         if (!res.ok) throw new Error('获取详情失败');
         const data = (await res.json()) as GlobalSearchResult;
+        if (!isCurrent()) return;
         setPreviewData(data);
         // 处理 douban_id：优先 /api/detail，其次通过 /api/search/one 指定站点精确匹配推断
         let dId: number | null = data?.douban_id
@@ -123,16 +166,20 @@ export function useSourcePreview(activeSourceKey: string) {
           ).filter(Boolean) as string[];
 
           for (const v of variants) {
+            if (!isCurrent()) return;
             try {
               const searchRes = await fetch(
                 `/api/search/one?resourceId=${encodeURIComponent(
                   activeSourceKey,
                 )}&q=${encodeURIComponent(v)}`,
+                { signal: controller.signal },
               );
+              if (!isCurrent()) return;
               if (!searchRes.ok) continue;
               const payload = (await searchRes.json()) as {
                 results?: GlobalSearchResult[];
               };
+              if (!isCurrent()) return;
               const list: GlobalSearchResult[] = payload.results || [];
               // 优先标题+年份匹配
               const tNorm = normalize(item.title);
@@ -159,24 +206,31 @@ export function useSourcePreview(activeSourceKey: string) {
             }
           }
         }
+        if (!isCurrent()) return;
         if (dId && dId > 0) {
           setPreviewDoubanId(dId);
           if (isBangumiId(dId)) {
-            await fetchBangumiDetails(dId);
+            await fetchBangumiDetails(dId, controller.signal, isCurrent);
           } else {
-            await fetchDoubanDetails(dId);
+            await fetchDoubanDetails(dId, controller.signal, isCurrent);
           }
         }
       } catch (e: unknown) {
+        if (!isCurrent()) return;
         setPreviewError(toErrorMessage(e, '获取详情失败'));
       } finally {
-        setPreviewLoading(false);
+        if (previewReqIdRef.current === reqId) {
+          setPreviewLoading(false);
+        }
       }
     },
     [activeSourceKey, fetchBangumiDetails, fetchDoubanDetails],
   );
 
   const closePreview = useCallback(() => {
+    previewReqIdRef.current += 1;
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
     setPreviewOpen(false);
   }, []);
 
@@ -197,19 +251,36 @@ export function useSourcePreview(activeSourceKey: string) {
     [activeSourceKey, previewData, previewDoubanId, router],
   );
 
-  return {
-    previewOpen,
-    previewLoading,
-    previewError,
-    previewData,
-    previewItem,
-    previewDouban,
-    previewDoubanLoading,
-    previewBangumi,
-    previewBangumiLoading,
-    previewSearchPick,
-    openPreview,
-    closePreview,
-    goPlay,
-  };
+  return useMemo(
+    () => ({
+      previewOpen,
+      previewLoading,
+      previewError,
+      previewData,
+      previewItem,
+      previewDouban,
+      previewDoubanLoading,
+      previewBangumi,
+      previewBangumiLoading,
+      previewSearchPick,
+      openPreview,
+      closePreview,
+      goPlay,
+    }),
+    [
+      previewOpen,
+      previewLoading,
+      previewError,
+      previewData,
+      previewItem,
+      previewDouban,
+      previewDoubanLoading,
+      previewBangumi,
+      previewBangumiLoading,
+      previewSearchPick,
+      openPreview,
+      closePreview,
+      goPlay,
+    ],
+  );
 }

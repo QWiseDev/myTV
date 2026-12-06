@@ -664,4 +664,81 @@ describe('useSourceInitialization', () => {
     expect(window.location.search).not.toContain('fid=');
     expect(window.location.search).toContain('source=mtzy.me');
   });
+
+  test('resets episode index and prior year/doubanId when navigating to a new route', async () => {
+    const secondDetail: SearchResult = {
+      id: 'video-2',
+      source: 'site-b',
+      source_name: '站点 B',
+      title: '第二部影片',
+      year: '',
+      poster: 'https://example.com/poster2.jpg',
+      episodes: ['https://example.com/ep2-1.m3u8'],
+      episodes_titles: ['第 1 集'],
+      type_name: '电影',
+      douban_id: 0,
+    };
+
+    mockedCachedGet.mockImplementation(async (url, q) => {
+      if (url === '/api/detail' && q?.id === 'video-1') {
+        return mockCachedResult(detail);
+      }
+      if (url === '/api/detail' && q?.id === 'video-2') {
+        return mockCachedResult(secondDetail);
+      }
+      if (url === '/api/search') {
+        return mockCachedResult({ results: [] });
+      }
+      throw new Error(`unexpected url: ${url}`);
+    });
+
+    const onRouteChangeReset = jest.fn();
+    const initialParams = createParams({
+      optimizationEnabled: false,
+      routeYear: '2024',
+      routeDoubanId: 123,
+      onRouteChangeReset,
+    });
+
+    const { rerender } = renderHook(
+      (props: UseSourceInitializationParams) => useSourceInitialization(props),
+      { initialProps: initialParams },
+    );
+
+    await waitFor(() => {
+      expect(initialParams.setDetail).toHaveBeenCalledWith(detail);
+    });
+
+    initialParams.currentEpisodeIndexRef.current = 3;
+    initialParams.videoYearRef.current = '2024';
+    initialParams.videoDoubanIdRef.current = 123;
+
+    const nextParams = createParams({
+      ...initialParams,
+      currentSource: 'site-b',
+      currentId: 'video-2',
+      videoTitle: '第二部影片',
+      searchTitle: '第二部影片',
+      routeYear: '',
+      routeDoubanId: null,
+      onRouteChangeReset,
+    });
+
+    rerender(nextParams);
+
+    await waitFor(() => {
+      expect(nextParams.setDetail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'video-2',
+          source: 'site-b',
+          year: '',
+        }),
+      );
+    });
+
+    expect(onRouteChangeReset).toHaveBeenCalledTimes(1);
+    expect(nextParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
+    expect(nextParams.setVideoYear).toHaveBeenLastCalledWith('');
+    expect(nextParams.setVideoDoubanId).toHaveBeenLastCalledWith(0);
+  });
 });

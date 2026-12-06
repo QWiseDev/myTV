@@ -406,4 +406,50 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
       uniqueUsers: 2,
     });
   });
+
+  it('Redis incrementRateLimit 在参数不支持 EXPIRE NX 且 INCR 已递增时自动回退并补设 TTL', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const redisMock = createRedisMock();
+    redisMock.multi.exec.mockRejectedValueOnce(
+      new Error("ERR wrong number of arguments for 'expire' command"),
+    );
+    redisMock.client.sendCommand.mockResolvedValueOnce(2);
+    redisMock.client.ttl.mockResolvedValueOnce(-1);
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+
+    const redis = new RedisStorage();
+    expect(await redis.incrementRateLimit('rate:compat', 60)).toBe(2);
+    expect(redisMock.client.ttl).toHaveBeenCalledWith('rate:compat');
+    expect(redisMock.client.expire).toHaveBeenCalledWith('rate:compat', 60);
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('Upstash 命令级 UpstashError 不触发重试，防止非幂等 Pipeline 重复执行', async () => {
+    const upstashMock = createUpstashMock();
+    const cmdErr = new Error('Command 2 [ EXPIRE ] failed: ERR syntax error');
+    cmdErr.name = 'UpstashError';
+    upstashMock.pipeline.exec.mockRejectedValueOnce(cmdErr);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const upstash = new UpstashRedisStorage();
+    await expect(upstash.incrementRateLimit('rate:cmderr', 60)).rejects.toThrow(
+      'Command 2 [ EXPIRE ] failed: ERR syntax error',
+    );
+    expect(upstashMock.pipeline.exec).toHaveBeenCalledTimes(1);
+  });
+
+  it('getAllPlayRecords 遇到单条损坏 JSON 时忽略脏记录而不影响正常数据', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const validRecord = makePlayRecord({ title: '正常记录' });
+    const redisMock = createRedisMock();
+    redisMock.client.hGetAll.mockResolvedValue({
+      'src+bad': '{broken-json',
+      'src+ok': JSON.stringify(validRecord),
+    });
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+
+    const records = await new RedisStorage().getAllPlayRecords('alice');
+    expect(records).toEqual({ 'src+ok': validRecord });
+    expect(warnSpy).toHaveBeenCalled();
+  });
 });

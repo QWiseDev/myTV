@@ -17,50 +17,77 @@ import type {
 export function useSourceBrowserState() {
   const searchParams = useSearchParams();
   const isAdultModule = searchParams.get('group') === 'adult';
+  const searchQueryString = searchParams.toString();
 
-  // 搜索面板携带源内分类 ID，访客首页携带源内分类名和聚合分区名。
-  const [preselect] = useState<SourceBrowserPreselect>(() => ({
-    source: searchParams.get('source') || '',
-    typeId: searchParams.get('type_id') || '',
-    typeName: searchParams.get('type_name') || '',
-    homeCategory: searchParams.get('home_category') || '',
-  }));
+  // 搜索面板携带源内分类 ID，访客首页携带源内分类名和聚合分区名（响应站内 URL 参数变化）。
+  const preselect = useMemo<SourceBrowserPreselect>(() => {
+    const params = new URLSearchParams(searchQueryString);
+    return {
+      source: params.get('source') || '',
+      typeId: params.get('type_id') || '',
+      typeName: params.get('type_name') || '',
+      homeCategory: params.get('home_category') || '',
+    };
+  }, [searchQueryString]);
+
+  const preselectSignature = useMemo(
+    () =>
+      [
+        preselect.source,
+        preselect.typeId,
+        preselect.typeName,
+        preselect.homeCategory,
+      ].join('\0'),
+    [preselect],
+  );
+
+  const preselectRef = useRef(preselect);
+  preselectRef.current = preselect;
   const preselectTypeAppliedRef = useRef(false);
+  const lastPreselectSignatureRef = useRef(preselectSignature);
+  if (lastPreselectSignatureRef.current !== preselectSignature) {
+    lastPreselectSignatureRef.current = preselectSignature;
+    preselectTypeAppliedRef.current = false;
+  }
 
   const resolveInitialCategory = useCallback(
     (source: string, cats: Category[], fallback: string | number) => {
       if (preselectTypeAppliedRef.current) return fallback;
       preselectTypeAppliedRef.current = true;
+      const currentPreselect = preselectRef.current;
 
-      if (preselect.typeName) {
-        const exact = cats.find((c) => c.type_name === preselect.typeName);
+      if (currentPreselect.typeName) {
+        const exact = cats.find(
+          (c) => c.type_name === currentPreselect.typeName,
+        );
         if (exact) return exact.type_id;
       }
-      if (preselect.homeCategory) {
+      if (currentPreselect.homeCategory) {
         const group = pickGuestHomeRowCategoryGroups(cats, cats.length).find(
-          (g) => g.typeName === preselect.homeCategory,
+          (g) => g.typeName === currentPreselect.homeCategory,
         );
         if (group) return group.candidates[0].type_id;
       }
       if (
-        preselect.typeId &&
-        (!preselect.source || preselect.source === source)
+        currentPreselect.typeId &&
+        (!currentPreselect.source || currentPreselect.source === source)
       ) {
         return (
-          cats.find((c) => String(c.type_id) === preselect.typeId)?.type_id ??
-          fallback
+          cats.find((c) => String(c.type_id) === currentPreselect.typeId)
+            ?.type_id ?? fallback
         );
       }
       return fallback;
     },
-    [preselect],
+    [],
   );
 
   // 源列表筛选
   const [sourceFilter, setSourceFilter] = useState('');
 
-  // 搜索与排序
+  // 搜索与排序（query 为输入草稿态，committedQuery 为防抖/回车提交后的单一请求源）
   const [query, setQuery] = useState('');
+  const [committedQuery, setCommittedQuery] = useState('');
   const [mode, setMode] = useState<BrowseMode>('category');
   const [sortBy, setSortBy] = useState<SortBy>('default');
 
@@ -68,8 +95,15 @@ export function useSourceBrowserState() {
   const [filterKeyword, setFilterKeyword] = useState('');
   const [filterYear, setFilterYear] = useState<string>('');
 
+  const commitQuery = useCallback((val: string) => {
+    const trimmed = val.trim();
+    setCommittedQuery(trimmed);
+    setMode(trimmed ? 'search' : 'category');
+  }, []);
+
   const resetSearchState = useCallback(() => {
     setQuery('');
+    setCommittedQuery('');
     setMode('category');
   }, []);
 
@@ -126,11 +160,14 @@ export function useSourceBrowserState() {
     () => ({
       isAdultModule,
       preselect,
+      preselectSignature,
       resolveInitialCategory,
       sourceFilter,
       setSourceFilter,
       query,
       setQuery,
+      committedQuery,
+      commitQuery,
       mode,
       setMode,
       sortBy,
@@ -146,9 +183,12 @@ export function useSourceBrowserState() {
     [
       isAdultModule,
       preselect,
+      preselectSignature,
       resolveInitialCategory,
       sourceFilter,
       query,
+      committedQuery,
+      commitQuery,
       mode,
       sortBy,
       filterKeyword,

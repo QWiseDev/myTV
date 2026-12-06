@@ -18,6 +18,9 @@ interface ErrorLike {
   name?: unknown;
 }
 
+const UPSTASH_COMMAND_ERROR_RE =
+  /Command \d+ \[.*\] failed:|\b(ERR|WRONGTYPE|NOSCRIPT|CROSSSLOT|NOPERM|BUSYKEY|READONLY)\b/i;
+
 export function isConnectionError(
   err: unknown,
   includeUpstash = false,
@@ -33,7 +36,9 @@ export function isConnectionError(
     msg.includes('ENOTFOUND') ||
     code === 'ECONNRESET' ||
     code === 'EPIPE' ||
-    (includeUpstash && name === 'UpstashError')
+    (includeUpstash &&
+      name === 'UpstashError' &&
+      !UPSTASH_COMMAND_ERROR_RE.test(msg))
   );
 }
 

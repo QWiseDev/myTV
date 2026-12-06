@@ -742,4 +742,36 @@ describe('createAdFilterHlsLoader prefetch integration', () => {
       global.fetch = originalFetch;
     }
   });
+
+  it('uses getSource dynamically on media-fragment loads after loader construction', () => {
+    let activeSource = 'other_source';
+    const LoaderClass = createAdFilterHlsLoader(createFakeHlsConstructor(), {
+      blockAdEnabledRef,
+      customAdFilterCodeRef,
+      source: 'other_source',
+      getSource: () => activeSource,
+      hedgeDelayMs: 0,
+      noProgressTimeoutMs: 0,
+    });
+
+    const loader = new LoaderClass({} as never) as unknown as FakeBaseLoader;
+    loader.load(
+      { type: 'media-fragment', url: 'https://cdn.example.com/a/seg-1.ts' },
+      { timeout: 10_000 },
+      {},
+    );
+    expect(loader.nativeLoadCalls[0].context.url).toBe(
+      'https://cdn.example.com/a/seg-1.ts',
+    );
+
+    activeSource = 'iqiyizyapi.com';
+    loader.load(
+      { type: 'media-fragment', url: 'https://cdn.example.com/b/seg-1.ts' },
+      { timeout: 10_000 },
+      {},
+    );
+    expect(loader.nativeLoadCalls[1].context.url).toBe(
+      'https://cdn.example.com/b/seg-1.ts?domianurl=klm-ai.com',
+    );
+  });
 });

@@ -25,7 +25,6 @@ interface SourceFilterToolbarProps {
   onQueryChange: (value: string) => void;
   onQueryCommit: (value: string) => void;
   onQueryClear: () => void;
-  onQueryEnter: () => void;
   onSelectCategory: (category: Category) => void;
   onFilterYearChange: (year: string) => void;
   onFilterKeywordChange: (keyword: string) => void;
@@ -46,7 +45,6 @@ export function SourceFilterToolbar({
   onQueryChange,
   onQueryCommit,
   onQueryClear,
-  onQueryEnter,
   onSelectCategory,
   onFilterYearChange,
   onFilterKeywordChange,
@@ -54,11 +52,16 @@ export function SourceFilterToolbar({
 }: SourceFilterToolbarProps) {
   const debounceIdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const clearDebounce = () => {
+    if (debounceIdRef.current) {
+      clearTimeout(debounceIdRef.current);
+      debounceIdRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
-      if (debounceIdRef.current) {
-        clearTimeout(debounceIdRef.current);
-      }
+      clearDebounce();
     };
   }, []);
 
@@ -71,16 +74,16 @@ export function SourceFilterToolbar({
           onChange={(e) => {
             const val = e.target.value;
             onQueryChange(val);
-            if (debounceIdRef.current) {
-              clearTimeout(debounceIdRef.current);
-            }
+            clearDebounce();
             debounceIdRef.current = setTimeout(() => {
+              debounceIdRef.current = null;
               onQueryCommit(val);
             }, 500);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
-              onQueryEnter();
+              clearDebounce();
+              onQueryCommit(query);
             }
           }}
           placeholder='输入关键词搜索当前源；清空回车恢复分类浏览'
@@ -88,7 +91,10 @@ export function SourceFilterToolbar({
         />
         {query && (
           <button
-            onClick={onQueryClear}
+            onClick={() => {
+              clearDebounce();
+              onQueryClear();
+            }}
             className='absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full text-[#868c96] hover:text-[#111214] dark:hover:text-[#f5f7fc] hover:bg-[#e5e8ee] dark:hover:bg-[#3a3d44] transition-colors'
             title='清除搜索'
             aria-label='清除搜索'

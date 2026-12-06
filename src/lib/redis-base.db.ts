@@ -382,6 +382,28 @@ export abstract class BaseRedisStorage extends KvStorageBase {
     }
   }
 
+  private async incrementRateLimitFallback(
+    key: string,
+    expireSeconds: number,
+    ensureMissingTtl: boolean,
+  ): Promise<number> {
+    const count = Number(
+      await this.withRetry(() => this.client.sendCommand(['INCR', key])),
+    );
+
+    if (count === 1) {
+      await this.withRetry(() => this.client.expire(key, expireSeconds));
+    } else if (ensureMissingTtl) {
+      // MULTI/EXEC 内 INCR 可能已执行但 EXPIRE NX 报错，若 key 无 TTL 则补设过期时间防永久残留
+      const ttl = await this.withRetry(() => this.client.ttl(key));
+      if (ttl === -1) {
+        await this.withRetry(() => this.client.expire(key, expireSeconds));
+      }
+    }
+
+    return count;
+  }
+
   override async incrementRateLimit(
     key: string,
     expireSeconds: number,
@@ -393,9 +415,13 @@ export abstract class BaseRedisStorage extends KvStorageBase {
         return count;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        // 仅在确认服务端不支持 NX（老版本返回 syntax error）时回退；
+        // 仅在确认服务端不支持 NX（老版本返回 syntax error / 参数数量或选项不支持）时回退；
         // 其他错误（含连接类）照常抛出，交由调用方/withRetry 处理
-        if (!/syntax error|unknown command/i.test(message)) {
+        if (
+          !/syntax error|unknown command|wrong number of arguments|unsupported/i.test(
+            message,
+          )
+        ) {
           throw error;
         }
         this.expireNxUsable = false;
@@ -403,17 +429,10 @@ export abstract class BaseRedisStorage extends KvStorageBase {
           `[${this.config.clientName}] EXPIRE NX 不可用，incrementRateLimit 回退两步逻辑:`,
           message,
         );
+        return this.incrementRateLimitFallback(key, expireSeconds, true);
       }
     }
 
-    const count = Number(
-      await this.withRetry(() => this.client.sendCommand(['INCR', key])),
-    );
-
-    if (count === 1) {
-      await this.withRetry(() => this.client.expire(key, expireSeconds));
-    }
-
-    return count;
+    return this.incrementRateLimitFallback(key, expireSeconds, false);
   }
 }

@@ -44,8 +44,10 @@ export function createAdFilterHlsLoader(
     blockAdEnabledRef,
     customAdFilterCodeRef,
     source,
+    getSource,
     fragmentPrefetcher,
   } = deps;
+  const resolveSource = () => getSource?.() ?? source;
   const perfNow =
     deps.perfNow ??
     (() =>
@@ -200,19 +202,20 @@ export function createAdFilterHlsLoader(
                 return onSuccess(response, stats, ctx, null);
               }
 
+              const activeSource = resolveSource();
               const resolvedBaseUrl =
                 cachedManifest?.url || response.url || ctx.url;
               const customCode = customAdFilterCodeRef.current.trim();
               if (!customCode) {
                 response.data = filterAdsFromM3U8(response.data, {
-                  type: source,
+                  type: activeSource,
                   baseUrl: resolvedBaseUrl,
                 });
                 return onSuccess(response, stats, ctx, null);
               }
 
               void filterAdsFromM3U8Async(response.data, {
-                type: source,
+                type: activeSource,
                 baseUrl: resolvedBaseUrl,
                 customCode,
                 onCustomError: (error) => {
@@ -261,7 +264,10 @@ export function createAdFilterHlsLoader(
             prefetchClaim = fragmentPrefetcher.claim(rawUrl);
           }
           if (typeof context.url === 'string') {
-            context.url = appendSourceFragmentParam(source, context.url);
+            context.url = appendSourceFragmentParam(
+              resolveSource(),
+              context.url,
+            );
           }
           if (!prefetchClaim && !context.rangeEnd) {
             const cachedSegment =

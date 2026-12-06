@@ -217,6 +217,31 @@ function PlayPageClient() {
 
   const deviceInfo = useMemo(() => detectDevice(), []);
 
+  const handleRouteChangeReset = useCallback(() => {
+    actions.setMovieDetails(null);
+    actions.setBangumiDetails(null);
+    actions.setLoadingMovie(false);
+    actions.setLoadingBangumi(false);
+    session.resumeTimeRef.current = null;
+    session.isRestoringFromRecordRef.current = false;
+    setVideoTitle(routeParams.title);
+    setVideoYear(routeParams.year);
+    setVideoCover(routeParams.poster);
+    setVideoDoubanId(routeParams.doubanId);
+  }, [
+    actions,
+    routeParams.doubanId,
+    routeParams.poster,
+    routeParams.title,
+    routeParams.year,
+    session.isRestoringFromRecordRef,
+    session.resumeTimeRef,
+    setVideoCover,
+    setVideoDoubanId,
+    setVideoTitle,
+    setVideoYear,
+  ]);
+
   const { loadAvailableSources } = useSourceInitialization({
     currentSource: routeParams.source,
     currentId: routeParams.id,
@@ -224,6 +249,9 @@ function PlayPageClient() {
     fallbackId: routeParams.fallbackId,
     videoTitle: routeParams.title,
     searchTitle: routeParams.searchTitle,
+    routeYear: routeParams.year,
+    routeDoubanId: routeParams.doubanId || null,
+    onRouteChangeReset: handleRouteChangeReset,
     fallbackTitle: routePlayRecord?.title,
     fallbackCover: selectUsableImageUrl(
       routeParams.poster,

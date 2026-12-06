@@ -29,7 +29,9 @@ export function useShortVideoFeed({
   const [error, setError] = useState<string | null>(null);
 
   const lastNavTime = useRef(0);
-  const isFetchingRef = useRef(false);
+  const categoryEpochRef = useRef(0);
+  const fetchSeqRef = useRef(0);
+  const activeFetchTokenRef = useRef<number | null>(null);
   const pendingAdvanceRef = useRef(false);
   const selectedCategoryRef = useRef(selectedCategory);
   const videosRef = useRef<VideoItem[]>([]);
@@ -73,10 +75,18 @@ export function useShortVideoFeed({
   // 追加式拉取：栏目切换后到达的过期结果直接丢弃
   const fetchMore = useCallback(async (): Promise<VideoItem | null> => {
     const categoryId = selectedCategoryRef.current;
-    if (isFetchingRef.current) return null;
-    isFetchingRef.current = true;
+    if (activeFetchTokenRef.current !== null) return null;
+    const epoch = categoryEpochRef.current;
+    const token = ++fetchSeqRef.current;
+    activeFetchTokenRef.current = token;
     try {
       const item = await fetchVideoItem(categoryId);
+      if (
+        epoch !== categoryEpochRef.current ||
+        categoryId !== selectedCategoryRef.current
+      ) {
+        return null;
+      }
       if (!item) {
         if (videosRef.current.length === 0) {
           setError('获取视频失败，请稍后重试');
@@ -84,7 +94,6 @@ export function useShortVideoFeed({
         }
         return null;
       }
-      if (categoryId !== selectedCategoryRef.current) return null;
       setError(null);
       setVideos((prev) => [...prev, item]);
       // 连播/跳过时若已到列表末尾，取回新视频后自动跳过去
@@ -97,15 +106,18 @@ export function useShortVideoFeed({
       }
       return item;
     } finally {
-      isFetchingRef.current = false;
+      if (activeFetchTokenRef.current === token) {
+        activeFetchTokenRef.current = null;
+      }
     }
   }, [fetchVideoItem]);
 
   // 初始化 / 栏目切换：清空列表重新拉取
   useEffect(() => {
+    categoryEpochRef.current += 1;
     selectedCategoryRef.current = selectedCategory;
     pendingAdvanceRef.current = false;
-    isFetchingRef.current = false;
+    activeFetchTokenRef.current = null;
     setVideos([]);
     setCurrentIndex(0);
     onCategoryResetRef.current?.();

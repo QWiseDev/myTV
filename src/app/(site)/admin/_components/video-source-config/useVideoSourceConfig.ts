@@ -182,10 +182,17 @@ export function useVideoSourceConfig(
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const oldIndex = sources.findIndex((s) => s.key === active.id);
-    const newIndex = sources.findIndex((s) => s.key === over.id);
-    setSources((prev) => arrayMove(prev, oldIndex, newIndex));
-    setOrderChanged(true);
+    let moved = false;
+    setSources((prev) => {
+      const oldIndex = prev.findIndex((s) => s.key === active.id);
+      const newIndex = prev.findIndex((s) => s.key === over.id);
+      if (oldIndex === -1 || newIndex === -1) return prev;
+      moved = true;
+      return arrayMove(prev, oldIndex, newIndex);
+    });
+    if (moved) {
+      setOrderChanged(true);
+    }
   };
 
   const handleSaveOrder = () => {
@@ -442,6 +449,7 @@ export function useVideoSourceConfig(
         api: source.api,
         detail: source.detail || '',
         disabled: source.disabled || false,
+        adult: Boolean(source.adult),
       }));
 
       const now = new Date();
@@ -498,6 +506,7 @@ export function useVideoSourceConfig(
       };
 
       const total = importData.length;
+      const seenKeys = new Set(sources.map((s) => s.key));
 
       for (let i = 0; i < importData.length; i++) {
         const item = importData[i] as Partial<DataSource>;
@@ -518,8 +527,7 @@ export function useVideoSourceConfig(
             continue;
           }
 
-          const exists = sources.find((s) => s.key === item.key);
-          if (exists) {
+          if (seenKeys.has(item.key)) {
             result.skipped++;
             result.details.push({
               name: item.name,
@@ -538,10 +546,13 @@ export function useVideoSourceConfig(
               name: item.name,
               api: item.api,
               detail: item.detail || '',
+              adult: Boolean(item.adult),
+              disabled: Boolean(item.disabled),
             },
             true,
           );
 
+          seenKeys.add(item.key);
           result.success++;
           result.details.push({
             name: item.name,
@@ -568,6 +579,7 @@ export function useVideoSourceConfig(
       if (result.success > 0) {
         await refreshConfig();
       }
+      return result;
     } catch (err) {
       showAlert({
         type: 'error',
@@ -575,14 +587,14 @@ export function useVideoSourceConfig(
         message: err instanceof Error ? err.message : '文件解析失败',
       });
       setImportExportModal({ isOpen: false, mode: 'import' });
-    }
 
-    return {
-      success: 0,
-      failed: 0,
-      skipped: 0,
-      details: [],
-    };
+      return {
+        success: 0,
+        failed: 0,
+        skipped: 0,
+        details: [],
+      };
+    }
   };
 
   return {

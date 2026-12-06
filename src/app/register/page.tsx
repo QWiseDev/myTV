@@ -43,13 +43,18 @@ function RegisterPageClient() {
   const { guestEnabled, allowRegister, storageType, loaded } =
     usePublicAuthConfig();
   const { siteName } = useSite();
+  const rawRedirect = searchParams.get('redirect');
+  const safeRedirect = rawRedirect ? sanitizeRedirectPath(rawRedirect, '') : '';
+  const loginHref = safeRedirect
+    ? `/login?redirect=${encodeURIComponent(safeRedirect)}`
+    : '/login';
 
   // localStorage 模式不支持注册，直接引导回登录页（不再发空 POST /api/register 探活消耗限速）
   useEffect(() => {
     if (loaded && storageType === 'localstorage') {
-      router.replace('/login');
+      router.replace(loginHref);
     }
-  }, [loaded, storageType, router]);
+  }, [loaded, storageType, router, loginHref]);
 
   useEffect(() => {
     return () => {
@@ -164,7 +169,7 @@ function RegisterPageClient() {
                 </p>
               </div>
               <Link
-                href='/login'
+                href={loginHref}
                 className='flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[#90ef38] py-2 text-base font-bold text-[#102006] transition-colors hover:bg-[#abff58]'
               >
                 返回登录
@@ -297,7 +302,7 @@ function RegisterPageClient() {
                 <div className='flex items-center justify-center gap-6 text-center text-xs text-[#ced8d1] md:block md:border-t md:border-white/10 md:pt-5 md:text-sm md:text-[#adbcb3]'>
                   <span className='hidden md:inline'>已有账户？ </span>
                   <Link
-                    href='/login'
+                    href={loginHref}
                     className='inline-flex min-h-11 items-center font-semibold text-[#a4f76a] hover:underline md:inline'
                   >
                     立即登录

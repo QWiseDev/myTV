@@ -48,6 +48,10 @@ export default function LoginModal() {
   // 登录页/注册页自身已有完整表单，弹窗不需要再叠加
   const shouldRender =
     isOpen && pathname !== '/login' && pathname !== '/register';
+  const isLocalStorageMode =
+    typeof window !== 'undefined' &&
+    window.RUNTIME_CONFIG?.STORAGE_TYPE === 'localstorage';
+  const effectiveTab: AuthTab = isLocalStorageMode ? 'login' : activeTab;
 
   const closeModal = useCallback(() => {
     if (reloadTimerRef.current) {
@@ -220,7 +224,7 @@ export default function LoginModal() {
           onClick={(e) => e.stopPropagation()}
           role='dialog'
           aria-modal='true'
-          aria-label={activeTab === 'login' ? '登录' : '注册'}
+          aria-label={effectiveTab === 'login' ? '登录' : '注册'}
         >
           {/* 关闭按钮 */}
           <button
@@ -231,7 +235,7 @@ export default function LoginModal() {
             <X className='w-5 h-5 text-[#9aa0ab]' />
           </button>
 
-          {/* 登录/注册 Tab（爱奇艺式弹窗双标签） */}
+          {/* 登录/注册 Tab（爱奇艺式弹窗双标签，localstorage 模式隐藏注册 Tab） */}
           <div className='mb-5 flex border-b border-[#2e3138]/80'>
             <button
               type='button'
@@ -241,31 +245,33 @@ export default function LoginModal() {
                 setSuccess(null);
               }}
               className={`flex-1 pb-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
-                activeTab === 'login'
+                effectiveTab === 'login'
                   ? 'border-[#00b84d] text-[#00b84d]'
                   : 'border-transparent text-[#9aa0ab] hover:text-[#f5f7fc]'
               }`}
             >
               登录
             </button>
-            <button
-              type='button'
-              onClick={() => {
-                setActiveTab('register');
-                setError(null);
-                setSuccess(null);
-              }}
-              className={`flex-1 pb-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
-                activeTab === 'register'
-                  ? 'border-[#00b84d] text-[#00b84d]'
-                  : 'border-transparent text-[#9aa0ab] hover:text-[#f5f7fc]'
-              }`}
-            >
-              注册
-            </button>
+            {!isLocalStorageMode && (
+              <button
+                type='button'
+                onClick={() => {
+                  setActiveTab('register');
+                  setError(null);
+                  setSuccess(null);
+                }}
+                className={`flex-1 pb-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
+                  effectiveTab === 'register'
+                    ? 'border-[#00b84d] text-[#00b84d]'
+                    : 'border-transparent text-[#9aa0ab] hover:text-[#f5f7fc]'
+                }`}
+              >
+                注册
+              </button>
+            )}
           </div>
 
-          {activeTab === 'login' ? (
+          {effectiveTab === 'login' ? (
             <form onSubmit={handleLoginSubmit} className='space-y-4'>
               <div className='relative'>
                 <div className='pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4'>

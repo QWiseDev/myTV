@@ -305,4 +305,108 @@ describe('SourceBrowserPage initial bundle & cache', () => {
     expect(parsed.searchParams.get('year')).toBe('2026');
     expect(parsed.searchParams.has('prefer')).toBe(false);
   });
+
+  it('搜索输入防抖与回车仅发一次请求，清空可取消待发防抖，站内 URL 变更同步切换分类而不重拉 sites', async () => {
+    jest.useFakeTimers();
+    try {
+      const fetchMock = jest.fn(async (url: string) => {
+        if (url.startsWith('/api/source-browser/sites')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              sources: [
+                { key: 's1', name: '源一', api: 'https://s1.test/api' },
+                { key: 's2', name: '源二', api: 'https://s2.test/api' },
+              ],
+              initialCategories: [
+                { type_id: 1, type_name: '电影' },
+                { type_id: 2, type_name: '剧集' },
+              ],
+              initialCategory: 1,
+              initialList: {
+                items: [
+                  { id: 'a1', title: '默认片', poster: '', year: '2026' },
+                ],
+                meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
+              },
+            }),
+          };
+        }
+        if (url.startsWith('/api/source-browser/search')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              items: [
+                { id: 'q1', title: '搜索结果', poster: '', year: '2025' },
+              ],
+              meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
+            }),
+          };
+        }
+        if (url.startsWith('/api/source-browser/list')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              items: [{ id: 'c2', title: '剧集片', poster: '', year: '2024' }],
+              meta: { page: 1, pagecount: 1, total: 1, limit: 20 },
+            }),
+          };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      });
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const { rerender } = render(<SourceBrowserPage />);
+      expect(await screen.findByText('默认片')).toBeInTheDocument();
+
+      const searchInput = screen.getByPlaceholderText(
+        '输入关键词搜索当前源；清空回车恢复分类浏览',
+      );
+
+      // 输入并直接回车：只应触发一次 /search
+      fireEvent.change(searchInput, { target: { value: '沙丘' } });
+      fireEvent.keyDown(searchInput, { key: 'Enter' });
+
+      expect(await screen.findByText('搜索结果')).toBeInTheDocument();
+      const searchCallsAfterEnter = fetchMock.mock.calls.filter(([u]) =>
+        String(u).startsWith('/api/source-browser/search'),
+      );
+      expect(searchCallsAfterEnter).toHaveLength(1);
+
+      // 已处于 search 模式时继续编辑输入：500ms 内不应逐字发请求
+      fireEvent.change(searchInput, { target: { value: '沙丘2' } });
+      expect(
+        fetchMock.mock.calls.filter(([u]) =>
+          String(u).startsWith('/api/source-browser/search'),
+        ),
+      ).toHaveLength(1);
+
+      // 500ms 防抖前点击清空：取消待发搜索，恢复分类列表
+      fireEvent.click(screen.getByRole('button', { name: '清除搜索' }));
+      jest.advanceTimersByTime(600);
+      await waitFor(() => {
+        expect(screen.getByText('默认片')).toBeInTheDocument();
+      });
+      expect(
+        fetchMock.mock.calls.filter(([u]) =>
+          String(u).startsWith('/api/source-browser/search'),
+        ),
+      ).toHaveLength(1);
+
+      // 模拟站内顶栏筛选面板跳转 URL 参数变化，仅切分类而不重拉 /sites
+      mockSearchParams = new URLSearchParams('group=adult&source=s1&type_id=2');
+      rerender(<SourceBrowserPage />);
+      expect(await screen.findByText('剧集片')).toBeInTheDocument();
+      expect(
+        fetchMock.mock.calls.filter(([u]) =>
+          String(u).startsWith('/api/source-browser/sites'),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

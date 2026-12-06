@@ -6,6 +6,8 @@ import {
   useState,
 } from 'react';
 
+import { useScrollLock } from '@/hooks/useScrollLock';
+
 import type { VideoItem, VideoProgress } from '../constants';
 
 export interface UseShortVideoPlayerOptions {
@@ -40,19 +42,18 @@ export function useShortVideoPlayer({
   const progressTrackRef = useRef<HTMLDivElement>(null);
   const seekingRef = useRef(false);
   const autoAdvanceRef = useRef(autoAdvance);
+  const rateRef = useRef(rate);
 
   useEffect(() => {
     autoAdvanceRef.current = autoAdvance;
   }, [autoAdvance]);
 
-  // 禁用页面滚动：滑动切换视频时整页（含顶部分类栏）保持固定，不被手势拖动
   useEffect(() => {
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = originalOverflow;
-    };
-  }, []);
+    rateRef.current = rate;
+  }, [rate]);
+
+  // 禁用页面滚动（与其他全局弹窗共用引用计数锁）
+  useScrollLock(true);
 
   // 卸载时暂停所有视频，释放占用
   useEffect(() => {
@@ -85,11 +86,14 @@ export function useShortVideoPlayer({
     });
   }, []);
 
-  // 切换后：按倍速自动播放新视频，并把两侧预览归位静音
+  const activeVideoId = videos[currentIndex]?.id ?? null;
+
+  // 仅当真正切换到一条新视频时才触发自动播放并复位两侧预览，避免后台预加载或切倍速强行恢复暂停状态
   useEffect(() => {
+    if (!activeVideoId) return;
     const video = centerVideoRef.current;
     if (!video) return;
-    video.playbackRate = rate;
+    video.playbackRate = rateRef.current;
     const request = video.play();
     if (request) request.catch(() => setPlaying(false));
     stageRef.current?.querySelectorAll('video').forEach((el) => {
@@ -98,7 +102,15 @@ export function useShortVideoPlayer({
         el.currentTime = 0;
       }
     });
-  }, [currentIndex, videos, rate, stageRef]);
+  }, [activeVideoId, stageRef]);
+
+  // 倍速变更仅同步 playbackRate，不干涉当前播放/暂停状态
+  useEffect(() => {
+    const video = centerVideoRef.current;
+    if (video) {
+      video.playbackRate = rate;
+    }
+  }, [rate]);
 
   // 播放期间用 rAF 平滑刷新进度条
   useEffect(() => {

@@ -158,6 +158,7 @@ export function useUserConfigActions({
       await refreshConfig();
     } catch (err) {
       showError(err instanceof Error ? err.message : '操作失败', showAlert);
+      throw err;
     }
   };
 
@@ -295,38 +296,60 @@ export function useUserConfigActions({
   };
 
   const handleBanUser = async (uname: string) => {
-    await withLoading(`banUser_${uname}`, () => handleUserAction('ban', uname));
+    await withLoading(`banUser_${uname}`, async () => {
+      try {
+        await handleUserAction('ban', uname);
+      } catch {
+        // 错误处理已在 handleUserAction 中弹窗提示
+      }
+    });
   };
 
   const handleUnbanUser = async (uname: string) => {
-    await withLoading(`unbanUser_${uname}`, () =>
-      handleUserAction('unban', uname),
-    );
+    await withLoading(`unbanUser_${uname}`, async () => {
+      try {
+        await handleUserAction('unban', uname);
+      } catch {
+        // 错误处理已在 handleUserAction 中弹窗提示
+      }
+    });
   };
 
   const handleSetAdmin = async (uname: string) => {
-    await withLoading(`setAdmin_${uname}`, () =>
-      handleUserAction('setAdmin', uname),
-    );
+    await withLoading(`setAdmin_${uname}`, async () => {
+      try {
+        await handleUserAction('setAdmin', uname);
+      } catch {
+        // 错误处理已在 handleUserAction 中弹窗提示
+      }
+    });
   };
 
   const handleRemoveAdmin = async (uname: string) => {
-    await withLoading(`removeAdmin_${uname}`, () =>
-      handleUserAction('cancelAdmin', uname),
-    );
+    await withLoading(`removeAdmin_${uname}`, async () => {
+      try {
+        await handleUserAction('cancelAdmin', uname);
+      } catch {
+        // 错误处理已在 handleUserAction 中弹窗提示
+      }
+    });
   };
 
   const handleAddUser = async () => {
     if (!newUser.username || !newUser.password) return;
     await withLoading('addUser', async () => {
-      await handleUserAction(
-        'add',
-        newUser.username,
-        newUser.password,
-        newUser.userGroup,
-      );
-      setNewUser({ username: '', password: '', userGroup: '' });
-      setShowAddUserForm(false);
+      try {
+        await handleUserAction(
+          'add',
+          newUser.username,
+          newUser.password,
+          newUser.userGroup,
+        );
+        setNewUser({ username: '', password: '', userGroup: '' });
+        setShowAddUserForm(false);
+      } catch {
+        // 失败时保留表单内容与弹窗状态，错误已由 handleUserAction 提示
+      }
     });
   };
 
@@ -343,13 +366,17 @@ export function useUserConfigActions({
     await withLoading(
       `changePassword_${changePasswordUser.username}`,
       async () => {
-        await handleUserAction(
-          'changePassword',
-          changePasswordUser.username,
-          changePasswordUser.password,
-        );
-        setChangePasswordUser({ username: '', password: '' });
-        setShowChangePasswordForm(false);
+        try {
+          await handleUserAction(
+            'changePassword',
+            changePasswordUser.username,
+            changePasswordUser.password,
+          );
+          setChangePasswordUser({ username: '', password: '' });
+          setShowChangePasswordForm(false);
+        } catch {
+          // 失败时保留输入便于用户重试，错误已由 handleUserAction 提示
+        }
       },
     );
   };

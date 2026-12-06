@@ -199,6 +199,9 @@ export interface SourceInitHost {
   fallbackCover?: string;
   fallbackDoubanId?: number;
   searchType: string;
+  routeYear?: string;
+  routeDoubanId?: number | null;
+  onRouteChangeReset?: () => void;
   optimizationEnabled: boolean;
   deviceInfo: BasicDeviceInfo;
   setCurrentSource: (source: string) => void;
@@ -456,6 +459,18 @@ export async function runSourceInitializationPipeline(
     ) {
       failInitialization(new Error('缺少必要参数'));
       return;
+    }
+
+    const isNavigatingToNewRoute =
+      appliedRouteSignatureRef.current !== null &&
+      appliedRouteSignatureRef.current !== routeSignature;
+    if (isNavigatingToNewRoute) {
+      host.onRouteChangeReset?.();
+      host.currentEpisodeIndexRef.current = 0;
+      host.setCurrentEpisodeIndex(0);
+      host.videoTitleRef.current = videoTitle || '';
+      host.videoYearRef.current = host.routeYear || '';
+      host.videoDoubanIdRef.current = host.routeDoubanId || null;
     }
 
     appliedRouteSignatureRef.current = routeSignature;

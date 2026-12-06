@@ -69,3 +69,23 @@ it('编辑时隐藏已分配的禁用源，直接保存保留原组限制', asyn
     }),
   );
 });
+
+it('添加用户失败时保留表单与输入内容而不静默清空', async () => {
+  jest.spyOn(global, 'fetch').mockResolvedValue(
+    new Response(JSON.stringify({ error: '用户名已存在' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '添加用户' }));
+  const usernameInput = screen.getByPlaceholderText('用户名');
+  const passwordInput = screen.getByPlaceholderText('密码');
+  fireEvent.change(usernameInput, { target: { value: 'alice' } });
+  fireEvent.change(passwordInput, { target: { value: 'pass123456' } });
+  fireEvent.click(screen.getByRole('button', { name: '添加' }));
+
+  expect(await screen.findByText('用户名已存在')).toBeInTheDocument();
+  expect(screen.getByPlaceholderText('用户名')).toHaveValue('alice');
+  expect(screen.getByPlaceholderText('密码')).toHaveValue('pass123456');
+});

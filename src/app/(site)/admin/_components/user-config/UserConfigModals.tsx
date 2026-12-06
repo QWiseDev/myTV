@@ -172,9 +172,10 @@ export function UserConfigModals({
             submitLabel='添加用户组'
             submittingLabel='添加中...'
             submitDisabled={
-              !newUserGroup.name.trim() || isLoading('userGroup_add_new')
+              !newUserGroup.name.trim() ||
+              isLoading(`userGroup_add_${newUserGroup.name}`)
             }
-            loading={isLoading('userGroup_add_new')}
+            loading={isLoading(`userGroup_add_${newUserGroup.name}`)}
             sourceConfig={config.SourceConfig}
             checkboxAccent='blue'
           />,
