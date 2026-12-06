@@ -6,9 +6,10 @@ import {
   generateAuthCookie,
   getAuthCookieOptions,
 } from '@/lib/auth';
-import { clearConfigCache, getConfig } from '@/lib/config';
+import { clearConfigCache, getConfig, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { UserAlreadyExistsError } from '@/lib/storage-shared';
 
 export const runtime = 'nodejs';
 
@@ -100,42 +101,51 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // 注册用户
-      await db.registerUser(username, password);
-
-      // 重新获取配置来添加用户
-      const config = await getConfig();
-      const newUser: AdminConfig['UserConfig']['Users'][number] = {
-        username: username,
-        role: 'user' as const,
-        createdAt: Date.now(), // 设置注册时间戳
-      };
-
-      if (DEFAULT_USER_GROUP) {
-        if (!config.UserConfig.Tags) {
-          config.UserConfig.Tags = [];
+      // 原子注册用户（SET NX 防止并发同名注册覆写密码）
+      try {
+        await db.registerUser(username, password);
+      } catch (registerErr) {
+        if (registerErr instanceof UserAlreadyExistsError) {
+          return NextResponse.json(
+            { error: '该用户名已被注册' },
+            { status: 400 },
+          );
         }
-
-        const defaultGroupExists = config.UserConfig.Tags.some(
-          (tag) => tag.name === DEFAULT_USER_GROUP,
-        );
-
-        if (!defaultGroupExists) {
-          config.UserConfig.Tags.push({
-            name: DEFAULT_USER_GROUP,
-            enabledApis: [],
-          });
-        }
-
-        newUser.tags = [DEFAULT_USER_GROUP];
+        throw registerErr;
       }
 
-      config.UserConfig.Users.push(newUser);
+      // 串行读改写最新配置，防止并发注册互相覆盖 admin:config
+      await mutateAdminConfig((config) => {
+        if (config.UserConfig.Users.some((u) => u.username === username)) {
+          return;
+        }
+        const newUser: AdminConfig['UserConfig']['Users'][number] = {
+          username: username,
+          role: 'user' as const,
+          createdAt: Date.now(), // 设置注册时间戳
+        };
 
-      // 保存更新后的配置
-      await db.saveAdminConfig(config);
+        if (DEFAULT_USER_GROUP) {
+          if (!config.UserConfig.Tags) {
+            config.UserConfig.Tags = [];
+          }
 
-      // 清除缓存，确保下次获取配置时是最新的
+          const defaultGroupExists = config.UserConfig.Tags.some(
+            (tag) => tag.name === DEFAULT_USER_GROUP,
+          );
+
+          if (!defaultGroupExists) {
+            config.UserConfig.Tags.push({
+              name: DEFAULT_USER_GROUP,
+              enabledApis: [],
+            });
+          }
+
+          newUser.tags = [DEFAULT_USER_GROUP];
+        }
+
+        config.UserConfig.Users.push(newUser);
+      });
       clearConfigCache();
 
       // 注册成功后自动登录（统一写入 user_auth）

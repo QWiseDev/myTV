@@ -1,6 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
+import {
+  type AuthInfoWithUsername,
+  getAuthInfoFromCookie,
+  getAuthInfoFromCookieHeader,
+  verifyAuthInfo,
+} from '@/lib/auth';
 import { clearConfigCache, getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 
@@ -60,6 +66,7 @@ export async function resolveUserAccess(
         throw error;
       }
       console.warn('resolveUserAccess: 检查用户存在失败', error);
+      throw error;
     }
   }
 
@@ -118,4 +125,49 @@ export async function ensureUserAccessOrResponse(
       ),
     };
   }
+}
+
+type ActiveUserResult =
+  | {
+      authInfo: AuthInfoWithUsername;
+      resolved: ResolvedUser;
+      response?: undefined;
+    }
+  | { authInfo?: undefined; resolved?: undefined; response: NextResponse };
+
+/**
+ * 统一的已登录用户 + 活跃态守卫：兼容 NextRequest 与标准 Request，
+ * 同时校验签名/有效期、用户存在性、封禁状态与改密吊销时间戳。
+ */
+export async function requireActiveUser(
+  request: Request | NextRequest,
+): Promise<ActiveUserResult> {
+  const authInfo =
+    'cookies' in request && typeof request.cookies?.get === 'function'
+      ? getAuthInfoFromCookie(request as NextRequest)
+      : getAuthInfoFromCookieHeader(request.headers.get('cookie'));
+
+  const verified = await verifyAuthInfo(authInfo, process.env.PASSWORD);
+  if (!verified || !authInfo) {
+    return {
+      response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+    };
+  }
+
+  const guardResult = await ensureUserAccessOrResponse(
+    verified.username,
+    verified.timestamp,
+  );
+  if ('response' in guardResult) {
+    return { response: guardResult.response };
+  }
+
+  return {
+    authInfo: {
+      ...authInfo,
+      username: verified.username,
+      timestamp: verified.timestamp,
+    },
+    resolved: guardResult.resolved,
+  };
 }

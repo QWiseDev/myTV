@@ -2,74 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAdminRoleFromRequest, requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
-import { db } from '@/lib/db';
+import {
+  createDefaultSlotUserData,
+  getUserSlotData,
+  saveUserSlotData,
+  SlotStorageError,
+  withSlotUserLock,
+} from '@/lib/slot-storage';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
-
-// 强制动态渲染，避免在构建时预生成
-// 用户数据接口
-interface SlotUserData {
-  coins: number; // 用户金币
-  totalSpins: number; // 总抽奖次数
-  totalWins: number; // 总获胜次数
-  biggestWin: number; // 最大单次赢取
-  isBanned: boolean; // 是否被封禁
-  banEndTime: number; // 封禁结束时间
-  lastSpinTime: number; // 上次抽奖时间
-  initialCoins: number; // 初始金币
-  createdTime: number; // 账户创建时间
-}
-
-function createDefaultSlotUserData(): SlotUserData {
-  const now = Date.now();
-  return {
-    coins: 1000, // 初始1000金币
-    totalSpins: 0,
-    totalWins: 0,
-    biggestWin: 0,
-    isBanned: false,
-    banEndTime: 0,
-    lastSpinTime: 0,
-    initialCoins: 1000,
-    createdTime: now,
-  };
-}
-
-function normalizeSlotUserData(
-  data: Partial<SlotUserData> | null,
-): SlotUserData {
-  return {
-    ...createDefaultSlotUserData(),
-    ...(data || {}),
-  };
-}
-
-// 获取用户数据
-async function getUserSlotData(userName: string): Promise<SlotUserData> {
-  try {
-    const data = await db.getSlotUserData(userName);
-    if (data) {
-      return normalizeSlotUserData(data);
-    }
-  } catch (error) {
-    console.error('获取用户老虎机数据失败:', error);
-  }
-
-  return createDefaultSlotUserData();
-}
-
-// 保存用户数据
-async function saveUserSlotData(
-  userName: string,
-  data: SlotUserData,
-): Promise<void> {
-  try {
-    await db.setSlotUserData(userName, data, 86400 * 30); // 30天过期
-  } catch (error) {
-    console.error('保存用户老虎机数据失败:', error);
-  }
-}
 
 // 用户认证：复用统一的签名 cookie + 账号状态校验
 async function authenticateUser(
@@ -122,6 +64,9 @@ export async function GET(req: NextRequest) {
       user: userData,
     });
   } catch (error) {
+    if (error instanceof SlotStorageError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('获取老虎机用户数据异常:', error);
     return NextResponse.json({ error: '服务器错误' }, { status: 500 });
   }
@@ -142,19 +87,6 @@ export async function DELETE(req: NextRequest) {
     const adminRole = await getAdminRoleFromRequest(req);
     const isAdmin = adminRole !== null;
 
-    // 防止被封禁账号通过重置清空封禁状态
-    const existingData = await getUserSlotData(auth.username);
-    if (
-      !isAdmin &&
-      existingData.isBanned &&
-      Date.now() < existingData.banEndTime
-    ) {
-      return NextResponse.json(
-        { error: '账号处于老虎机封禁期，无法重置' },
-        { status: 403 },
-      );
-    }
-
     // 获取请求参数
     const { initialCoins = 1000 } = await req.json().catch(() => ({}));
     const maxInitialCoins = isAdmin ? 100000 : 1000;
@@ -171,30 +103,37 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // 创建新的用户数据
-    const now = Date.now();
-    const normalizedCoins = Math.floor(initialCoins);
-    const newUserData: SlotUserData = {
-      coins: normalizedCoins,
-      totalSpins: 0,
-      totalWins: 0,
-      biggestWin: 0,
-      isBanned: false,
-      banEndTime: 0,
-      lastSpinTime: 0,
-      initialCoins: normalizedCoins,
-      createdTime: now,
-    };
+    const verifiedUsername = auth.username;
+    return await withSlotUserLock(verifiedUsername, async () => {
+      // 防止被封禁账号通过重置清空封禁状态
+      const existingData = await getUserSlotData(verifiedUsername);
+      if (
+        !isAdmin &&
+        existingData.isBanned &&
+        Date.now() < existingData.banEndTime
+      ) {
+        return NextResponse.json(
+          { error: '账号处于老虎机封禁期，无法重置' },
+          { status: 403 },
+        );
+      }
 
-    // 保存新数据
-    await saveUserSlotData(auth.username, newUserData);
+      const normalizedCoins = Math.floor(initialCoins);
+      const newUserData = createDefaultSlotUserData(normalizedCoins);
 
-    return NextResponse.json({
-      success: true,
-      message: '账户已重置',
-      user: newUserData,
+      // 保存新数据
+      await saveUserSlotData(verifiedUsername, newUserData);
+
+      return NextResponse.json({
+        success: true,
+        message: '账户已重置',
+        user: newUserData,
+      });
     });
   } catch (error) {
+    if (error instanceof SlotStorageError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('重置用户数据异常:', error);
     return NextResponse.json({ error: '服务器错误' }, { status: 500 });
   }
@@ -226,14 +165,12 @@ export async function PATCH(req: NextRequest) {
         ? username.trim()
         : admin.username;
 
-    // 获取当前用户数据
-    const userData = await getUserSlotData(targetUsername);
-
-    // 更新金币数量
-    userData.coins = Math.max(0, userData.coins + Math.floor(coins));
-
-    // 保存数据
-    await saveUserSlotData(targetUsername, userData);
+    const updatedCoins = await withSlotUserLock(targetUsername, async () => {
+      const userData = await getUserSlotData(targetUsername);
+      userData.coins = Math.max(0, userData.coins + Math.floor(coins));
+      await saveUserSlotData(targetUsername, userData);
+      return userData.coins;
+    });
 
     // 记录操作日志
     console.log(
@@ -243,10 +180,13 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({
       success: true,
       message: `已${coins > 0 ? '增加' : '减少'} ${Math.abs(Math.floor(coins))} 金币`,
-      coins: userData.coins,
+      coins: updatedCoins,
       changeAmount: Math.floor(coins),
     });
   } catch (error) {
+    if (error instanceof SlotStorageError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('修改用户金币异常:', error);
     return NextResponse.json({ error: '服务器错误' }, { status: 500 });
   }

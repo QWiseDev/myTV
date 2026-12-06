@@ -17,18 +17,4 @@ export const TMDB_CACHE_EXPIRE = {
 const { getCacheKey, getCache, setCache, cleanExpiredCache } =
   createPrefixedCache('tmdb', 'TMDB');
 
-// 初始化缓存系统
-async function initTMDBCache(): Promise<void> {
-  // 立即清理一次过期缓存
-  await cleanExpiredCache();
-
-  // 每10分钟清理一次过期缓存
-  setInterval(() => cleanExpiredCache(), 10 * 60 * 1000);
-}
-
-// 在模块加载时初始化缓存系统
-if (typeof window !== 'undefined') {
-  initTMDBCache().catch(console.error);
-}
-
 export { cleanExpiredCache, getCache, getCacheKey, setCache };

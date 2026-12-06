@@ -259,11 +259,10 @@ export function ChannelSidebar({
                             )}
                           </div>
                           <div className='flex-1 min-w-0'>
-                            <div
-                              className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate'
-                              dangerouslySetInnerHTML={{
-                                __html: searchQuery
-                                  ? channel.name.replace(
+                            <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate'>
+                              {searchQuery
+                                ? channel.name
+                                    .split(
                                       new RegExp(
                                         `(${searchQuery.replace(
                                           /[.*+?^${}()|[\]\\]/g,
@@ -271,11 +270,22 @@ export function ChannelSidebar({
                                         )})`,
                                         'gi',
                                       ),
-                                      '<mark class="bg-yellow-200 dark:bg-yellow-800 px-0.5 rounded">$1</mark>',
                                     )
-                                  : channel.name,
-                              }}
-                            />
+                                    .map((part, idx) =>
+                                      part.toLowerCase() ===
+                                      searchQuery.toLowerCase() ? (
+                                        <mark
+                                          key={idx}
+                                          className='bg-yellow-200 dark:bg-yellow-800 px-0.5 rounded'
+                                        >
+                                          {part}
+                                        </mark>
+                                      ) : (
+                                        part
+                                      ),
+                                    )
+                                : channel.name}
+                            </div>
                             <div className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
                               {channel.group}
                             </div>

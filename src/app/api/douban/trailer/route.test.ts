@@ -2,6 +2,13 @@
 
 const mockGetDoubanTrailerUrl = jest.fn();
 
+jest.mock('@/lib/user-access', () => ({
+  requireActiveUser: jest.fn().mockResolvedValue({
+    authInfo: { username: 'alice', timestamp: Date.now() },
+    resolved: { role: 'user', config: {} },
+  }),
+}));
+
 jest.mock('@/lib/douban-trailer.server', () => ({
   getDoubanTrailerUrl: (...args: unknown[]) => mockGetDoubanTrailerUrl(...args),
   invalidateDoubanTrailerUrl: jest.fn(),

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { clearConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
+import { UserAlreadyExistsError } from '@/lib/storage-shared';
 
 export const runtime = 'nodejs';
 
@@ -109,7 +110,7 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
-        if (targetEntry) {
+        if (targetEntry || (await db.checkUserExist(targetUsername))) {
           return NextResponse.json({ error: '用户已存在' }, { status: 400 });
         }
         if (
@@ -122,7 +123,14 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
-        await db.registerUser(targetUsername, targetPassword);
+        try {
+          await db.registerUser(targetUsername, targetPassword);
+        } catch (registerErr) {
+          if (registerErr instanceof UserAlreadyExistsError) {
+            return NextResponse.json({ error: '用户已存在' }, { status: 400 });
+          }
+          throw registerErr;
+        }
 
         // 获取用户组信息
         const { userGroup } = body as { userGroup?: string };

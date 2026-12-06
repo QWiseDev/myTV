@@ -30,6 +30,7 @@ import {
   SlotUserData,
   slotUserKey,
   slotUsersKey,
+  UserAlreadyExistsError,
 } from './storage-shared';
 import {
   ContentStat,
@@ -136,17 +137,11 @@ export function createRedisClient(
       console.error(`${config.clientName} client error:`, err);
     });
 
-    // 初始连接，带重试机制
-    const connectWithRetry = async () => {
-      try {
-        await client!.connect();
-      } catch (err) {
-        console.error(`${config.clientName} initial connection failed:`, err);
-        setTimeout(connectWithRetry, 5000);
-      }
-    };
-
-    connectWithRetry();
+    // 单次初始连接：后续断线重连交由 node-redis 内置 socket.reconnectStrategy 指数退避处理，
+    // 不再额外起无限 setTimeout 循环，避免故障期重连风暴或阻塞进程/测试退出
+    void client.connect().catch((err) => {
+      console.error(`${config.clientName} initial connection failed:`, err);
+    });
 
     (global as any)[globalSymbol] = client;
   }
@@ -334,11 +329,14 @@ export abstract class BaseRedisStorage implements IStorage {
     const storedPassword = isPasswordHash(password)
       ? password
       : await hashPassword(password);
-    await this.withPipeline((multi) => {
-      multi
-        .set(this.userPwdKey(userName), storedPassword)
-        .sAdd(this.usersSetKey(), userName);
-    });
+    // 原子 SET NX：防止并发注册同名账号静默覆写密码
+    const created = await this.withRetry(() =>
+      this.client.set(this.userPwdKey(userName), storedPassword, { NX: true }),
+    );
+    if (!created) {
+      throw new UserAlreadyExistsError(userName);
+    }
+    await this.withRetry(() => this.client.sAdd(this.usersSetKey(), userName));
   }
 
   async verifyUser(userName: string, password: string): Promise<boolean> {
@@ -994,6 +992,7 @@ export abstract class BaseRedisStorage implements IStorage {
     { data: UserPlayStat; timestamp: number }
   >();
   private static readonly USER_STATS_CACHE_TTL = 60 * 1000;
+  private static readonly USER_STATS_CACHE_MAX_SIZE = 500;
 
   private readUserStatsCache(userName: string): UserPlayStat | null {
     const entry = this.userStatsCache.get(userName);
@@ -1006,10 +1005,20 @@ export abstract class BaseRedisStorage implements IStorage {
   }
 
   private writeUserStatsCache(userName: string, stat: UserPlayStat): void {
+    if (this.userStatsCache.has(userName)) {
+      this.userStatsCache.delete(userName);
+    }
     this.userStatsCache.set(userName, {
       data: stat,
       timestamp: Date.now(),
     });
+    while (
+      this.userStatsCache.size > BaseRedisStorage.USER_STATS_CACHE_MAX_SIZE
+    ) {
+      const oldestKey = this.userStatsCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.userStatsCache.delete(oldestKey);
+    }
   }
 
   private invalidateUserStatsCache(userName: string): void {

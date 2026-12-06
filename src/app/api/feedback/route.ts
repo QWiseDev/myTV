@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { resolveRequestUser } from '@/lib/auth';
-import { clearConfigCache, getConfig } from '@/lib/config';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
 
@@ -65,9 +65,7 @@ export async function POST(req: NextRequest) {
         ? `[访客] ${rawGuestName}`
         : undefined;
 
-    const config = await getConfig();
-    const feedbacks = [...(config.Feedbacks || [])];
-
+    const MAX_FEEDBACKS = 200;
     // 生成唯一ID
     const newFeedback = {
       id: `fb_${Date.now()}_${randomUUID().slice(0, 8)}`,
@@ -77,10 +75,13 @@ export async function POST(req: NextRequest) {
       read: false,
     };
 
-    feedbacks.push(newFeedback);
-    config.Feedbacks = feedbacks;
-
-    await db.saveAdminConfig(config);
+    await mutateAdminConfig((config) => {
+      const feedbacks = [...(config.Feedbacks || []), newFeedback];
+      config.Feedbacks =
+        feedbacks.length > MAX_FEEDBACKS
+          ? feedbacks.slice(feedbacks.length - MAX_FEEDBACKS)
+          : feedbacks;
+    });
     clearConfigCache();
 
     return NextResponse.json({ ok: true, message: '留言提交成功' });

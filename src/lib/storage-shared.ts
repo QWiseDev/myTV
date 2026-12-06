@@ -7,6 +7,13 @@ import type { SlotUserData } from './types';
  * 只放无状态的数据整形与键名生成逻辑，不包含任何客户端连接细节。
  */
 
+export class UserAlreadyExistsError extends Error {
+  constructor(userName?: string) {
+    super(userName ? `用户已存在: ${userName}` : '用户已存在');
+    this.name = 'UserAlreadyExistsError';
+  }
+}
+
 export function ensureString(value: any): string {
   return String(value);
 }

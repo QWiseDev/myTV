@@ -6,7 +6,7 @@ import {
   LEGACY_AUTH_COOKIE_NAME,
   requireUser,
 } from '@/lib/auth';
-import { clearConfigCache, getConfig } from '@/lib/config';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
@@ -50,31 +50,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 若提供了原密码则强制验证
-    if (currentPassword !== undefined) {
-      if (typeof currentPassword !== 'string' || !currentPassword) {
-        return NextResponse.json(
-          { error: '当前密码不得为空' },
-          { status: 400 },
-        );
-      }
-      const valid = await db.verifyUser(username, currentPassword);
-      if (!valid) {
-        return NextResponse.json({ error: '当前密码不正确' }, { status: 400 });
-      }
+    // 自助改密强制校验当前密码（仅管理员在后台 /api/admin/user 可跳过原密码校验）
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+      return NextResponse.json({ error: '当前密码不得为空' }, { status: 400 });
+    }
+    const valid = await db.verifyUser(username, currentPassword);
+    if (!valid) {
+      return NextResponse.json({ error: '当前密码不正确' }, { status: 400 });
     }
 
-    // 修改密码并吊销改密前签发的所有历史会话 Cookie
+    // 修改密码并吊销改密前签发的所有历史会话 Cookie（串行读改写最新配置，避免覆盖并发变更）
     await db.changePassword(username, newPassword);
-    const config = await getConfig();
-    const targetUser = config.UserConfig.Users.find(
-      (u) => u.username === username,
-    );
-    if (targetUser) {
-      targetUser.tokenInvalidBefore = Date.now();
-      await db.saveAdminConfig(config);
-      clearConfigCache();
-    }
+    await mutateAdminConfig((config) => {
+      const targetUser = config.UserConfig.Users.find(
+        (u) => u.username === username,
+      );
+      if (targetUser) {
+        targetUser.tokenInvalidBefore = Date.now();
+      }
+    });
+    clearConfigCache();
 
     const response = NextResponse.json({ ok: true });
     const expiredOptions = getAuthCookieOptions(request, new Date(0));

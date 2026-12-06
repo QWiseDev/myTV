@@ -8,9 +8,22 @@ import {
   resolveAllowedSourceForRequest,
 } from '@/lib/guest-source';
 
-// 🔧 新增：基于参数的内存缓存
+// 🔧 新增：基于参数的内存缓存（固定容量 LRU，避免 10 分钟窗口内无限膨胀）
 const detailCache = new Map<string, { data: unknown; timestamp: number }>();
 const DETAIL_CACHE_DURATION = 10 * 60 * 1000; // 10分钟缓存
+const MAX_DETAIL_CACHE_ENTRIES = 1000;
+
+function setDetailCache(key: string, data: unknown, timestamp: number) {
+  if (detailCache.has(key)) {
+    detailCache.delete(key);
+  }
+  detailCache.set(key, { data, timestamp });
+  while (detailCache.size > MAX_DETAIL_CACHE_ENTRIES) {
+    const oldestKey = detailCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    detailCache.delete(oldestKey);
+  }
+}
 
 export const runtime = 'nodejs';
 
@@ -82,20 +95,8 @@ export async function GET(request: NextRequest) {
     // 🎯 缓存未命中或已过期，获取新数据
     const result = await getDetailFromApi(apiSite, id);
 
-    // 💾 更新缓存
-    detailCache.set(cacheKey, {
-      data: result,
-      timestamp: now,
-    });
-
-    // 定期清理过期缓存（避免内存泄漏）
-    if (detailCache.size > 1000) {
-      for (const [key, value] of Array.from(detailCache.entries())) {
-        if (now - value.timestamp > DETAIL_CACHE_DURATION) {
-          detailCache.delete(key);
-        }
-      }
-    }
+    // 💾 更新缓存（受 1000 条 LRU 上限约束）
+    setDetailCache(cacheKey, result, now);
 
     // 🎯 返回新数据，并设置浏览器和CDN缓存头
     return NextResponse.json(withAdultFlag(result, isAdult), {

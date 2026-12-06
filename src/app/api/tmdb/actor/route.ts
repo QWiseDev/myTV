@@ -7,6 +7,7 @@ import {
   searchTMDBActorWorks,
   TMDBFilterOptions,
 } from '@/lib/tmdb.client';
+import { requireActiveUser } from '@/lib/user-access';
 
 const TMDB_CACHE_TIME = 6 * 60 * 60; // 6小时
 
@@ -14,6 +15,9 @@ export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const { searchParams } = new URL(request.url);
 
   // 获取参数

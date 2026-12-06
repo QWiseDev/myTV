@@ -2,6 +2,12 @@ import { safeFetch } from '@/lib/url-safety';
 
 import { GET } from './route';
 
+jest.mock('@/lib/user-access', () => ({
+  requireActiveUser: jest.fn().mockResolvedValue({
+    authInfo: { username: 'alice', timestamp: Date.now() },
+    resolved: { role: 'user', config: { LiveConfig: [{ key: 'demo' }] } },
+  }),
+}));
 jest.mock('@/lib/config', () => ({
   getConfig: async () => ({ LiveConfig: [{ key: 'demo' }] }),
 }));

@@ -23,12 +23,12 @@ interface Category {
   apiUrl: string;
 }
 
-// 栏目配置（api.yujn.cn 随机视频源，经 /api/shortvideo/fetch 服务端代理解析真实地址）
+// 栏目配置（api.yujn.cn 随机视频源，由前端直接发 HEAD/GET 请求并追踪重定向获取最终视频直链）
 const CATEGORIES: Category[] = [
   {
     id: 'featured',
     name: '精选',
-    apiUrl: 'http://api.yujn.cn/api/zzxjj.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/zzxjj.php?type=video',
   },
   {
     id: 'selfie',
@@ -48,17 +48,17 @@ const CATEGORIES: Category[] = [
   {
     id: 'suspenders',
     name: '吊带',
-    apiUrl: 'http://api.yujn.cn/api/diaodai.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/diaodai.php?type=video',
   },
   {
     id: 'pure',
     name: '清纯',
-    apiUrl: 'http://api.yujn.cn/api/qingchun.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/qingchun.php?type=video',
   },
   {
     id: 'schoolgirl',
     name: '女高',
-    apiUrl: 'http://api.yujn.cn/api/nvgao.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/nvgao.php?type=video',
   },
   {
     id: 'sweet',
@@ -68,17 +68,17 @@ const CATEGORIES: Category[] = [
   {
     id: 'jade',
     name: '玉足',
-    apiUrl: 'http://api.yujn.cn/api/jpmt.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/jpmt.php?type=video',
   },
   {
     id: 'black',
     name: '黑丝',
-    apiUrl: 'http://api.yujn.cn/api/heisis.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/heisis.php?type=video',
   },
   {
     id: 'white',
     name: '白丝',
-    apiUrl: 'http://api.yujn.cn/api/baisis.php?type=video',
+    apiUrl: 'https://api.yujn.cn/api/baisis.php?type=video',
   },
   {
     id: 'cosplay',
@@ -86,6 +86,102 @@ const CATEGORIES: Category[] = [
     apiUrl: 'https://api.yujn.cn/api/manzhan.php?type=video',
   },
 ];
+
+const FETCH_TIMEOUT_MS = 10_000;
+const MAX_FETCH_ATTEMPTS = 3;
+const INVALID_URL_KEYWORDS = [
+  '404',
+  'error',
+  'notfound',
+  'not-found',
+  'undefined',
+];
+
+function buildRandomizedApiUrl(baseApiUrl: string): string {
+  const url = new URL(baseApiUrl);
+  url.searchParams.set('t', String(Date.now()));
+  url.searchParams.set('r', Math.random().toString(36).slice(2, 10));
+  return url.toString();
+}
+
+function isLikelyValidVideoUrl(videoUrl: string, requestUrl: string): boolean {
+  if (!videoUrl || !videoUrl.startsWith('http') || videoUrl === requestUrl) {
+    return false;
+  }
+  const lower = videoUrl.toLowerCase();
+  return !INVALID_URL_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveDirectVideoUrl(baseApiUrl: string): Promise<string> {
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < MAX_FETCH_ATTEMPTS; attempt += 1) {
+    const requestUrl = buildRandomizedApiUrl(baseApiUrl);
+    try {
+      let response: Response | null = null;
+      try {
+        response = await fetchWithTimeout(requestUrl, {
+          method: 'HEAD',
+          redirect: 'follow',
+          cache: 'no-store',
+        });
+      } catch (headErr) {
+        if (headErr instanceof DOMException && headErr.name === 'AbortError') {
+          throw headErr;
+        }
+        // HEAD 失败（如跨域预检或上游不支持 HEAD）时回退到带 Range 的 GET
+        response = null;
+      }
+
+      if (
+        !response ||
+        (!response.ok && response.status !== 206) ||
+        !isLikelyValidVideoUrl(response.url, requestUrl)
+      ) {
+        response = await fetchWithTimeout(requestUrl, {
+          method: 'GET',
+          redirect: 'follow',
+          cache: 'no-store',
+          headers: { Range: 'bytes=0-1023' },
+        });
+        await response.body?.cancel().catch(() => undefined);
+      }
+
+      if (
+        (response.ok || response.status === 206) &&
+        isLikelyValidVideoUrl(response.url, requestUrl)
+      ) {
+        return response.url;
+      }
+
+      lastError = new Error(
+        response.ok ? '无法解析有效视频直链' : `HTTP ${response.status}`,
+      );
+    } catch (err) {
+      lastError = err;
+      // 浏览器因上游未配置 CORS 拦截 fetch（TypeError）时，直接交给 <video> 跟随 302 重定向
+      if (err instanceof TypeError) {
+        return requestUrl;
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('获取视频失败');
+}
 
 // 当前视频之后至少缓冲的数量，不足时自动预取下一条
 const PRELOAD_AHEAD = 2;
@@ -170,32 +266,17 @@ export default function ShortVideoPage() {
     return () => clearTimeout(timer);
   }, []);
 
-  // 单次拉取：请求代理接口解析出真实视频地址
+  // 单次拉取：前端直接发 HEAD/GET 请求并追踪重定向获取最终视频直链
   const fetchVideoItem = useCallback(
     async (categoryId: string): Promise<VideoItem | null> => {
       const category = CATEGORIES.find((c) => c.id === categoryId);
       if (!category) return null;
       try {
-        const response = await fetch('/api/shortvideo/fetch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ apiUrl: category.apiUrl }),
-        });
-        const text = await response.text();
-        if (
-          text.trim().startsWith('<!DOCTYPE') ||
-          text.trim().startsWith('<html')
-        ) {
-          throw new Error('视频接口暂时不可用');
-        }
-        const data = JSON.parse(text);
-        if (!response.ok || !data?.success || !data?.url) {
-          throw new Error(data?.message || data?.error || '获取视频失败');
-        }
+        const videoUrl = await resolveDirectVideoUrl(category.apiUrl);
         return {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          url: data.url,
-          timestamp: data.timestamp ?? Date.now(),
+          url: videoUrl,
+          timestamp: Date.now(),
         };
       } catch (err) {
         console.error('获取短视频失败:', err);

@@ -16,6 +16,10 @@ import { OPEN_LOGIN_MODAL_EVENT } from '@/lib/login-modal';
 
 type AuthTab = 'login' | 'register';
 
+export const loginModalNavigation = {
+  reload: () => window.location.reload(),
+};
+
 /**
  * 全局登录弹窗（爱奇艺式）：站内触发登录时弹出，不跳转页面。
  * 登录/注册成功后整页刷新，让 SSR 登录态与客户端缓存一并重建。
@@ -104,10 +108,10 @@ export default function LoginModal() {
     if (message) {
       setSuccess(message);
       setTimeout(() => {
-        window.location.reload();
+        loginModalNavigation.reload();
       }, 1200);
     } else {
-      window.location.reload();
+      loginModalNavigation.reload();
     }
   };
 

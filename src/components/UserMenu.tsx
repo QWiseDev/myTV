@@ -120,6 +120,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
     useState(false);
 
   // 修改密码相关状态
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
@@ -282,6 +283,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
   };
 
   const resetPasswordForm = () => {
+    setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError('');
@@ -302,6 +304,11 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
     setPasswordError('');
 
     // 验证密码
+    if (!currentPassword) {
+      setPasswordError('当前密码不得为空');
+      return;
+    }
+
     if (!newPassword) {
       setPasswordError('新密码不得为空');
       return;
@@ -321,6 +328,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
+          currentPassword,
           newPassword,
         }),
       });
@@ -482,11 +490,13 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
         createPortal(
           <UserMenuChangePasswordPanel
             confirmPassword={confirmPassword}
+            currentPassword={currentPassword}
             error={passwordError}
             isLoading={passwordLoading}
             newPassword={newPassword}
             onClose={handleCloseChangePassword}
             onConfirmPasswordChange={setConfirmPassword}
+            onCurrentPasswordChange={setCurrentPassword}
             onNewPasswordChange={setNewPassword}
             onSubmit={handleSubmitChangePassword}
           />,

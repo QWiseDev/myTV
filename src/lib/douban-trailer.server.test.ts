@@ -60,7 +60,7 @@ it('电影端点抓取成功后落缓存', async () => {
     expect.objectContaining({ headers: expect.any(Object) }),
   );
   expect(mockSetCache).toHaveBeenCalledWith(
-    'douban-trailer_url:1003',
+    'srv:douban-trailer_url:1003',
     TRAILER_MP4,
     expect.any(Number),
   );
@@ -98,7 +98,7 @@ it('上游确认无预告片时写入 miss 缓存', async () => {
 
   await expect(getDoubanTrailerUrl(1005)).resolves.toBeNull();
   expect(mockSetCache).toHaveBeenCalledWith(
-    'douban-trailer_url:1005',
+    'srv:douban-trailer_url:1005',
     '',
     expect.any(Number),
   );
@@ -111,7 +111,7 @@ it('双端点均 404 视为确定性无预告片并落 miss 缓存', async () =>
   await expect(getDoubanTrailerUrl(1008)).resolves.toBeNull();
   expect(mockFetchDouban).toHaveBeenCalledTimes(2);
   expect(mockSetCache).toHaveBeenCalledWith(
-    'douban-trailer_url:1008',
+    'srv:douban-trailer_url:1008',
     '',
     expect.any(Number),
   );
@@ -127,7 +127,7 @@ it('上游异常不落缓存以便下次重试', async () => {
 
 it('invalidateDoubanTrailerUrl 清除对应缓存键', async () => {
   await invalidateDoubanTrailerUrl(1007);
-  expect(mockDeleteCache).toHaveBeenCalledWith('douban-trailer_url:1007');
+  expect(mockDeleteCache).toHaveBeenCalledWith('srv:douban-trailer_url:1007');
 });
 
 export {};

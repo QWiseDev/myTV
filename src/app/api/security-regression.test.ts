@@ -13,6 +13,17 @@ const mockConfigSelfCheck = jest.fn(async (cfg: unknown) => ({
   selfChecked: true,
 }));
 const mockSetCachedConfig = jest.fn(async () => undefined);
+const mockClearConfigCache = jest.fn();
+const mockResetConfig = jest.fn(async () => undefined);
+const mockMutateAdminConfig = jest.fn(
+  async (mutator: (cfg: unknown) => unknown) => {
+    const cfg = await mockGetConfig();
+    await mutator(cfg);
+    return cfg;
+  },
+);
+const mockVerifyUser = jest.fn();
+const mockChangePassword = jest.fn();
 const mockResolveAndValidateRemoteUrl = jest.fn(
   async (rawUrl: string) => new URL(rawUrl),
 );
@@ -22,6 +33,9 @@ jest.mock('@/lib/config', () => ({
   getConfig: mockGetConfig,
   configSelfCheck: mockConfigSelfCheck,
   setCachedConfig: mockSetCachedConfig,
+  clearConfigCache: mockClearConfigCache,
+  resetConfig: mockResetConfig,
+  mutateAdminConfig: mockMutateAdminConfig,
 }));
 
 jest.mock('@/lib/db', () => ({
@@ -34,6 +48,9 @@ jest.mock('@/lib/db', () => ({
     deleteCache: jest.fn(),
     restoreBackup: mockRestoreBackup,
     addSearchHistory: jest.fn(),
+    verifyUser: mockVerifyUser,
+    changePassword: mockChangePassword,
+    checkUserExist: jest.fn().mockResolvedValue(true),
   },
 }));
 
@@ -65,6 +82,8 @@ describe('API security and bug regression suite', () => {
   let cachePOST: typeof import('./cache/route').POST;
   let m3u8GET: typeof import('./proxy/m3u8/route').GET;
   let importPOST: typeof import('./admin/data_migration/import/route').POST;
+  let changePasswordPOST: typeof import('./change-password/route').POST;
+  let adminResetModule: typeof import('./admin/reset/route');
 
   const prevPassword = process.env.PASSWORD;
   const prevUsername = process.env.USERNAME;
@@ -82,6 +101,8 @@ describe('API security and bug regression suite', () => {
     ({ GET: m3u8GET } = await import('./proxy/m3u8/route'));
     ({ POST: importPOST } =
       await import('./admin/data_migration/import/route'));
+    ({ POST: changePasswordPOST } = await import('./change-password/route'));
+    adminResetModule = await import('./admin/reset/route');
   });
 
   beforeEach(() => {
@@ -196,14 +217,17 @@ describe('API security and bug regression suite', () => {
   });
 
   test('/api/proxy/m3u8 rejects disabled sources, preserves signed %2B queries, uses HTTPS proxy origin and UTF-8 byte Content-Length', async () => {
+    const aliceCookie = await generateAuthCookie('alice', 'user');
     const disabledRes = await m3u8GET(
       new Request(
         'http://internal:3000/api/proxy/m3u8?url=https%3A%2F%2Fcdn.example.com%2Flist.m3u8&klmtv-source=live-off',
+        { headers: { cookie: `user_auth=${aliceCookie}` } },
       ),
     );
     expect(disabledRes.status).toBe(404);
 
-    const playlist = '#EXTM3U\n#EXTINF:6,中文频道\nseg-1.ts\n';
+    const playlist =
+      '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="HD",URI="https://cdn.example.com/hunan/audio.m3u8"\n#EXTINF:6,中文频道\nseg-1.ts\n';
     mockSafeFetch.mockResolvedValueOnce(
       new Response(playlist, {
         status: 200,
@@ -220,6 +244,7 @@ describe('API security and bug regression suite', () => {
         )}&klmtv-source=live-ok`,
         {
           headers: {
+            cookie: `user_auth=${aliceCookie}`,
             'x-forwarded-proto': 'https',
             'x-forwarded-host': 'tv.example.com',
           },
@@ -232,9 +257,118 @@ describe('API security and bug regression suite', () => {
     });
     const text = await res.text();
     expect(text).toContain('https://tv.example.com/api/proxy/segment?');
+    expect(text).toContain('hunan%2Faudio.m3u8');
     expect(res.headers.get('Content-Length')).toBe(
       Buffer.byteLength(text, 'utf8').toString(),
     );
+  });
+
+  test('/api/proxy/m3u8 blocks banned users and preserves non-M3U8 passthrough body stream', async () => {
+    mockGetConfig.mockResolvedValueOnce({
+      SiteConfig: { CustomAdFilterCode: '' },
+      LiveConfig: [
+        {
+          key: 'live-ok',
+          name: 'OK',
+          url: 'https://live.example.com/a.m3u',
+          disabled: false,
+        },
+      ],
+      UserConfig: {
+        AllowRegister: true,
+        Users: [{ username: 'alice', role: 'user', banned: true }],
+      },
+    });
+    const aliceCookie = await generateAuthCookie('alice', 'user');
+    const bannedRes = await m3u8GET(
+      new Request(
+        'http://internal:3000/api/proxy/m3u8?url=https%3A%2F%2Fcdn.example.com%2Fstream.ts&klmtv-source=live-ok',
+        { headers: { cookie: `user_auth=${aliceCookie}` } },
+      ),
+    );
+    expect(bannedRes.status).toBe(401);
+
+    mockSafeFetch.mockResolvedValueOnce(
+      new Response('raw-video-bytes', {
+        status: 200,
+        headers: { 'Content-Type': 'video/mp2t' },
+      }),
+    );
+    const passthroughRes = await m3u8GET(
+      new Request(
+        'http://internal:3000/api/proxy/m3u8?url=https%3A%2F%2Fcdn.example.com%2Fstream.ts&klmtv-source=live-ok',
+        { headers: { cookie: `user_auth=${aliceCookie}` } },
+      ),
+    );
+    expect(passthroughRes.status).toBe(200);
+    expect(await passthroughRes.text()).toBe('raw-video-bytes');
+  });
+
+  test('POST /api/change-password requires currentPassword unconditionally', async () => {
+    const aliceCookie = await generateAuthCookie('alice', 'user');
+    const missingCurrentRes = await changePasswordPOST(
+      new NextRequest('http://localhost/api/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          cookie: `user_auth=${aliceCookie}`,
+        },
+        body: JSON.stringify({ newPassword: 'new-secure-password' }),
+      }),
+    );
+    expect(missingCurrentRes.status).toBe(400);
+    expect(mockChangePassword).not.toHaveBeenCalled();
+
+    mockVerifyUser.mockResolvedValueOnce(true);
+    const validRes = await changePasswordPOST(
+      new NextRequest('http://localhost/api/change-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          cookie: `user_auth=${aliceCookie}`,
+        },
+        body: JSON.stringify({
+          currentPassword: 'old-password',
+          newPassword: 'new-secure-password',
+        }),
+      }),
+    );
+    expect(validRes.status).toBe(200);
+    expect(mockVerifyUser).toHaveBeenCalledWith('alice', 'old-password');
+    expect(mockChangePassword).toHaveBeenCalledWith(
+      'alice',
+      'new-secure-password',
+    );
+  });
+
+  test('/api/admin/reset only supports POST and blocks cross-site requests', async () => {
+    expect((adminResetModule as Record<string, unknown>).GET).toBeUndefined();
+    const ownerCookie = await generateAuthCookie('owner-user', 'owner');
+    const csrfRes = await adminResetModule.POST(
+      new NextRequest('http://localhost/api/admin/reset', {
+        method: 'POST',
+        headers: {
+          cookie: `user_auth=${ownerCookie}`,
+          origin: 'https://evil.example.com',
+          'sec-fetch-site': 'cross-site',
+        },
+      }),
+    );
+    expect(csrfRes.status).toBe(403);
+    expect(mockResetConfig).not.toHaveBeenCalled();
+
+    const sameOriginRes = await adminResetModule.POST(
+      new NextRequest('http://localhost/api/admin/reset', {
+        method: 'POST',
+        headers: {
+          cookie: `user_auth=${ownerCookie}`,
+          origin: 'http://localhost',
+          'sec-fetch-site': 'same-origin',
+        },
+      }),
+    );
+    expect(sameOriginRes.status).toBe(200);
+    expect(mockResetConfig).toHaveBeenCalledTimes(1);
   });
 
   test('POST /api/admin/data_migration/import only publishes a validated backup', async () => {

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCacheTime } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
 import { DoubanResult } from '@/lib/types';
+import { requireActiveUser } from '@/lib/user-access';
 
 interface DoubanRecommendApiResponse {
   total: number;
@@ -27,12 +28,15 @@ export const runtime = 'nodejs';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const { searchParams } = new URL(request.url);
 
   // 获取参数
   const kind = searchParams.get('kind');
-  const pageLimit = parseInt(searchParams.get('limit') || '20');
-  const pageStart = parseInt(searchParams.get('start') || '0');
+  const pageLimit = parseInt(searchParams.get('limit') || '20', 10);
+  const pageStart = parseInt(searchParams.get('start') || '0', 10);
   const category =
     searchParams.get('category') === 'all' ? '' : searchParams.get('category');
   const format =
@@ -47,8 +51,20 @@ export async function GET(request: NextRequest) {
   const label =
     searchParams.get('label') === 'all' ? '' : searchParams.get('label');
 
-  if (!kind) {
-    return NextResponse.json({ error: '缺少必要参数: kind' }, { status: 400 });
+  if (!kind || !['movie', 'tv'].includes(kind)) {
+    return NextResponse.json(
+      { error: 'kind 参数必须是 movie 或 tv' },
+      { status: 400 },
+    );
+  }
+  if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 100) {
+    return NextResponse.json(
+      { error: 'limit 必须在 1-100 之间' },
+      { status: 400 },
+    );
+  }
+  if (!Number.isInteger(pageStart) || pageStart < 0) {
+    return NextResponse.json({ error: 'start 不能小于 0' }, { status: 400 });
   }
 
   const selectedCategories = { 类型: category } as any;

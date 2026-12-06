@@ -14,11 +14,16 @@ import {
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
   getRequestOrigin,
+  PayloadTooLargeError,
+  readResponseTextWithLimit,
   resolveAndValidateRemoteUrl,
   safeFetch,
 } from '@/lib/url-safety';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
+
+const MAX_M3U8_BYTES = 2 * 1024 * 1024; // 2MB 上限，防止异常大响应耗尽内存
 
 // 强制动态渲染，避免在构建时预生成
 // 性能统计
@@ -30,6 +35,9 @@ const stats = {
 };
 
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const startTime = Date.now();
   stats.requests++;
 
@@ -139,7 +147,10 @@ export async function GET(request: Request) {
       // 经独立代理代取时，最终地址由 X-Final-Url 头带回（response.url 是代理地址）
       const finalUrl =
         (segProxy && response.headers.get('X-Final-Url')) || response.url;
-      const m3u8Content = await response.text();
+      const m3u8Content = await readResponseTextWithLimit(
+        response,
+        MAX_M3U8_BYTES,
+      );
       responseUsed = true;
 
       // 更新统计信息
@@ -249,12 +260,20 @@ export async function GET(request: Request) {
       (stats.avgResponseTime * (stats.requests - 1) + responseTime) /
       stats.requests;
 
+    responseUsed = true;
     return new Response(response?.body, {
       status: 200,
       headers: responseHeaders,
     });
   } catch (error: any) {
     stats.errors++;
+
+    if (error instanceof PayloadTooLargeError) {
+      return NextResponse.json(
+        { error: 'M3U8 playlist too large' },
+        { status: 413 },
+      );
+    }
 
     // 处理不同类型的错误
     if (error.name === 'TimeoutError' || error.name === 'AbortError') {
@@ -548,7 +567,8 @@ function rewriteTagUri(
 
   const stripAttr = () => line.replace(new RegExp(`,?${attr}="[^"]*"`), '');
 
-  if (!originalUri || originalUri === 'nan' || originalUri.includes('nan')) {
+  const trimmedUri = originalUri.trim();
+  if (!trimmedUri || /^(?:nan|undefined|null)$/i.test(trimmedUri)) {
     if (process.env.NODE_ENV === 'development') {
       console.warn('检测到无效的URI:', originalUri, '原始行:', line);
     }

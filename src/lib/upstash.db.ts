@@ -29,6 +29,7 @@ import {
   SlotUserData,
   slotUserKey,
   slotUsersKey,
+  UserAlreadyExistsError,
 } from './storage-shared';
 import {
   ContentStat,
@@ -239,11 +240,14 @@ export class UpstashRedisStorage implements IStorage {
     const storedPassword = isPasswordHash(password)
       ? password
       : await hashPassword(password);
-    await this.withPipeline((pipeline) => {
-      pipeline
-        .set(this.userPwdKey(userName), storedPassword)
-        .sadd(this.usersSetKey(), userName);
-    });
+    // 原子 SET NX：防止并发注册同名账号静默覆写密码
+    const created = await withRetry(() =>
+      this.client.set(this.userPwdKey(userName), storedPassword, { nx: true }),
+    );
+    if (!created) {
+      throw new UserAlreadyExistsError(userName);
+    }
+    await withRetry(() => this.client.sadd(this.usersSetKey(), userName));
   }
 
   async verifyUser(userName: string, password: string): Promise<boolean> {
@@ -826,11 +830,19 @@ export class UpstashRedisStorage implements IStorage {
 
       const stat = this.buildUserPlayStat(userName, playRecords, loginStats);
 
-      // 存入缓存
+      // 存入缓存（上限 500 条 LRU，防止全量统计无限增长）
+      if (this.userStatsCache.has(userName)) {
+        this.userStatsCache.delete(userName);
+      }
       this.userStatsCache.set(userName, {
         data: stat,
         timestamp: Date.now(),
       });
+      while (this.userStatsCache.size > 500) {
+        const oldestKey = this.userStatsCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.userStatsCache.delete(oldestKey);
+      }
 
       return { stat, records: playRecords };
     } catch (error) {

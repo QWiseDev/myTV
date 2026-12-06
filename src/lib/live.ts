@@ -1,13 +1,16 @@
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
+import { safeFetch } from '@/lib/url-safety';
 
 import type { AdminConfig } from './admin.types';
 import { filterAliveChannels, runChannelSpeedTest } from './live-health';
-
-export { getBaseUrl, resolveUrl } from './url-resolve';
 import { buildFetchViaProxyUrl, resolveSegmentProxy } from './live-proxy';
 
+export { getBaseUrl, resolveUrl } from './url-resolve';
+
 const defaultUA = 'AptvPlayer/1.4.10';
+const LIVE_M3U_FETCH_TIMEOUT_MS = 15_000;
+const inFlightLiveRefreshes = new Map<string, Promise<number>>();
 
 export interface LiveChannels {
   channelNumber: number;
@@ -113,12 +116,19 @@ export async function getCachedLiveChannels(
     if (!liveInfo) {
       return null;
     }
-    const channelNum = await refreshLiveChannels(liveInfo);
+    let pending = inFlightLiveRefreshes.get(key);
+    if (!pending) {
+      pending = refreshLiveChannels(liveInfo).finally(() => {
+        if (inFlightLiveRefreshes.get(key) === pending) {
+          inFlightLiveRefreshes.delete(key);
+        }
+      });
+      inFlightLiveRefreshes.set(key, pending);
+    }
+    const channelNum = await pending;
     if (channelNum === 0) {
       return null;
     }
-    liveInfo.channelNumber = channelNum;
-    await db.saveAdminConfig(config);
   }
   return cachedLiveChannels[key] || null;
 }
@@ -137,11 +147,16 @@ export async function refreshLiveChannels(liveInfo: {
     delete cachedLiveChannels[liveInfo.key];
   }
   const ua = liveInfo.ua || defaultUA;
-  const response = await fetch(liveInfo.url, {
+  const response = await safeFetch(liveInfo.url, {
+    allowHttp: true,
     headers: {
       'User-Agent': ua,
     },
+    signal: AbortSignal.timeout(LIVE_M3U_FETCH_TIMEOUT_MS),
   });
+  if (!response.ok) {
+    throw new Error(`拉取直播源失败: HTTP ${response.status}`);
+  }
   const data = await response.text();
   const result = parseM3U(liveInfo.key, data);
 
@@ -320,7 +335,8 @@ async function parseEpg(
   const channelMapping = new Map<string, string>(); // EPG频道ID -> M3U tvg-id 的映射
 
   try {
-    const response = await fetch(epgUrl, {
+    const response = await safeFetch(epgUrl, {
+      allowHttp: true,
       headers: {
         'User-Agent': ua,
       },

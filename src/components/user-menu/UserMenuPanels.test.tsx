@@ -225,6 +225,7 @@ describe('UserMenu presentation panels', () => {
 
   it('keeps the password panel controlled and callback-only', () => {
     const onClose = jest.fn();
+    const onCurrentPasswordChange = jest.fn();
     const onNewPasswordChange = jest.fn();
     const onConfirmPasswordChange = jest.fn();
     const onSubmit = jest.fn();
@@ -232,17 +233,22 @@ describe('UserMenu presentation panels', () => {
     render(
       <UserMenuChangePasswordPanel
         confirmPassword='old-confirm'
+        currentPassword='current-password'
         error='服务端拒绝修改'
         isLoading={false}
         newPassword='old-password'
         onClose={onClose}
         onConfirmPasswordChange={onConfirmPasswordChange}
+        onCurrentPasswordChange={onCurrentPasswordChange}
         onNewPasswordChange={onNewPasswordChange}
         onSubmit={onSubmit}
       />,
     );
 
     expect(screen.getByText('服务端拒绝修改')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('请输入当前密码'), {
+      target: { value: 'updated-current' },
+    });
     fireEvent.change(screen.getByPlaceholderText('请输入新密码'), {
       target: { value: 'new-password' },
     });
@@ -252,6 +258,7 @@ describe('UserMenu presentation panels', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认修改' }));
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
 
+    expect(onCurrentPasswordChange).toHaveBeenCalledWith('updated-current');
     expect(onNewPasswordChange).toHaveBeenCalledWith('new-password');
     expect(onConfirmPasswordChange).toHaveBeenCalledWith('new-confirm');
     expect(onSubmit).toHaveBeenCalledTimes(1);

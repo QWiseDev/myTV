@@ -394,6 +394,9 @@ describe('UserMenu', () => {
     await openMenu();
     fireEvent.click(screen.getByRole('button', { name: '修改密码' }));
 
+    fireEvent.change(screen.getByPlaceholderText('请输入当前密码'), {
+      target: { value: 'old-password' },
+    });
     fireEvent.change(screen.getByPlaceholderText('请输入新密码'), {
       target: { value: 'new-password' },
     });
@@ -415,6 +418,9 @@ describe('UserMenu', () => {
     await openMenu();
     fireEvent.click(screen.getByRole('button', { name: '修改密码' }));
 
+    fireEvent.change(screen.getByPlaceholderText('请输入当前密码'), {
+      target: { value: 'old-password' },
+    });
     fireEvent.change(screen.getByPlaceholderText('请输入新密码'), {
       target: { value: 'new-password' },
     });
@@ -428,7 +434,10 @@ describe('UserMenu', () => {
       screen.getByRole('heading', { name: '修改密码' }),
     ).toBeInTheDocument();
     expect(mockFetch).toHaveBeenCalledWith('/api/change-password', {
-      body: JSON.stringify({ newPassword: 'new-password' }),
+      body: JSON.stringify({
+        currentPassword: 'old-password',
+        newPassword: 'new-password',
+      }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
     });

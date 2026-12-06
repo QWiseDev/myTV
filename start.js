@@ -1,8 +1,14 @@
 #!/usr/bin/env node
 
 /* eslint-disable no-console,@typescript-eslint/no-var-requires */
+const crypto = require('crypto');
 const http = require('http');
 const path = require('path');
+
+// 若未显式配置 CRON_SECRET，自动生成进程内随机密钥供内部定时调度与 /api/cron 鉴权共用
+if (!process.env.CRON_SECRET) {
+  process.env.CRON_SECRET = crypto.randomBytes(32).toString('hex');
+}
 
 // 调用 generate-manifest.js 生成 manifest.json
 function generateManifest() {
@@ -35,6 +41,7 @@ const intervalId = setInterval(() => {
   console.log(`Fetching ${TARGET_URL} ...`);
 
   const req = http.get(TARGET_URL, (res) => {
+    res.resume();
     // 当返回 2xx 状态码时认为成功，然后停止轮询
     if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
       console.log('Server is up, stop polling.');
@@ -53,6 +60,10 @@ const intervalId = setInterval(() => {
         60 * 60 * 1000,
       ); // 每小时执行一次
     }
+  });
+
+  req.on('error', () => {
+    // 服务尚未就绪时的 ECONNREFUSED 属于正常轮询阶段，等待下一次重试
   });
 
   req.setTimeout(2000, () => {

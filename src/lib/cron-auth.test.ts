@@ -64,6 +64,35 @@ describe('verifyCronAuth', () => {
       expect(result.ok).toBe(false);
       expect(result.status).toBe(403);
     });
+
+    it('携带反向代理头时即使 Host 为 localhost 也拒绝', () => {
+      const result = verifyCronAuth({
+        url: 'http://localhost:3000/api/cron',
+        headers: {
+          get: (name: string) => {
+            const lower = name.toLowerCase();
+            if (lower === 'host') return 'localhost:3000';
+            if (lower === 'x-forwarded-for') return '203.0.113.9';
+            return null;
+          },
+        },
+      });
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(403);
+    });
+
+    it('生产环境未配置 CRON_SECRET 时即使本机 Host 也拒绝', () => {
+      const env = process.env as Record<string, string | undefined>;
+      const prevNodeEnv = env.NODE_ENV;
+      env.NODE_ENV = 'production';
+      try {
+        const result = verifyCronAuth(buildRequest({ host: 'localhost:3000' }));
+        expect(result.ok).toBe(false);
+        expect(result.status).toBe(403);
+      } finally {
+        env.NODE_ENV = prevNodeEnv;
+      }
+    });
   });
 
   describe('配置了 CRON_SECRET', () => {

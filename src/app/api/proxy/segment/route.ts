@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +16,9 @@ const segmentStats = {
 };
 
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   segmentStats.requests++;
 
   const { searchParams } = new URL(request.url);

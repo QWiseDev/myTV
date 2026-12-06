@@ -2,8 +2,14 @@ import { randomInt } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
-import { db } from '@/lib/db';
 import { checkWin, getRandomSymbol, SLOT_SYMBOLS } from '@/lib/slot-config';
+import {
+  getUserSlotData,
+  saveUserSlotData,
+  SlotStorageError,
+  type UnifiedSlotUserData as SlotUserData,
+  withSlotUserLock,
+} from '@/lib/slot-storage';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
@@ -29,7 +35,6 @@ const penaltyStore = new Map<
   string,
   { violationCount: number; penaltyStartTime: number; penaltyEndTime: number }
 >();
-const hardBanStore = new Map<string, { endTime: number; reason: string }>(); // 硬封禁存储
 
 // 定期清理过期记录（unref 防止阻塞测试或进程退出）
 const slotCleanupTimer = setInterval(() => {
@@ -52,61 +57,11 @@ const slotCleanupTimer = setInterval(() => {
       penaltyStore.delete(key);
     }
   });
-  // 清理过期的硬封禁记录
-  Array.from(hardBanStore.entries()).forEach(([key, ban]) => {
-    if (now > ban.endTime) {
-      hardBanStore.delete(key);
-      console.log(`用户 ${key} 硬封禁已解除`);
-    }
-  });
 }, CLEANUP_INTERVAL_MS);
 slotCleanupTimer.unref?.();
 
-// 按用户串行化金币读-算-写，防止并发请求双花/覆写
-const userSpinLocks = new Map<string, Promise<void>>();
-
-async function withUserSpinLock<T>(
-  username: string,
-  task: () => Promise<T>,
-): Promise<T> {
-  const previous = userSpinLocks.get(username) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  userSpinLocks.set(username, current);
-
-  await previous;
-  try {
-    return await task();
-  } finally {
-    release();
-    if (userSpinLocks.get(username) === current) {
-      userSpinLocks.delete(username);
-    }
-  }
-}
-
 function secureRandomFloat(): number {
   return randomInt(0, 1_000_000_000) / 1_000_000_000;
-}
-
-/**
- * 检查是否被硬封禁
- */
-function checkHardBan(identifier: string): {
-  isBanned: boolean;
-  endTime: number;
-  reason: string;
-} {
-  const ban = hardBanStore.get(identifier);
-  const now = Date.now();
-
-  if (!ban || now > ban.endTime) {
-    return { isBanned: false, endTime: 0, reason: '' };
-  }
-
-  return { isBanned: true, endTime: ban.endTime, reason: ban.reason };
 }
 
 /**
@@ -116,9 +71,6 @@ function handleRateLimitViolation(identifier: string): {
   isPenaltyActive: boolean;
   multiplier: number;
   remainingPenaltyTime: number;
-  isHardBanned: boolean;
-  banEndTime?: number;
-  banReason?: string;
 } {
   const now = Date.now();
   const existingPenalty = penaltyStore.get(identifier);
@@ -136,7 +88,6 @@ function handleRateLimitViolation(identifier: string): {
       isPenaltyActive: true,
       multiplier: PENALTY_MULTIPLIER_INCREMENT + 1, // 2 + 1 = 3倍概率
       remainingPenaltyTime: PENALTY_DURATION_MS,
-      isHardBanned: false,
     };
   } else {
     // 惩罚期间再次违规，增加惩罚倍数
@@ -159,7 +110,6 @@ function handleRateLimitViolation(identifier: string): {
       isPenaltyActive: true,
       multiplier,
       remainingPenaltyTime: remainingTime,
-      isHardBanned: false,
     };
   }
 }
@@ -264,69 +214,7 @@ function checkRateLimit(identifier: string): {
 const SYMBOLS = SLOT_SYMBOLS;
 
 // 用户数据接口
-interface SlotUserData {
-  coins: number; // 用户金币
-  totalSpins: number; // 总抽奖次数
-  totalWins: number; // 总获胜次数
-  biggestWin: number; // 最大单次赢取
-  lastSpinTime: number; // 上次抽奖时间
-  loseStreak: number; // 连续未中奖次数
-  chestCount: number; // 宝箱数量
-  specialSymbols: string[]; // 特殊符号（wild, bomb, coin_rain）
-}
-
-function createDefaultSlotUserData(): SlotUserData {
-  return {
-    coins: 10000, // 初始10000金币
-    totalSpins: 0,
-    totalWins: 0,
-    biggestWin: 0,
-    lastSpinTime: 0,
-    loseStreak: 0,
-    chestCount: 0,
-    specialSymbols: [],
-  };
-}
-
-function normalizeSlotUserData(
-  data: Partial<SlotUserData> | null,
-): SlotUserData {
-  const specialSymbols = data?.specialSymbols;
-  return {
-    ...createDefaultSlotUserData(),
-    ...(data || {}),
-    specialSymbols: Array.isArray(specialSymbols) ? specialSymbols : [],
-  };
-}
-
-// 获取用户数据
-async function getUserSlotData(userName: string): Promise<SlotUserData> {
-  try {
-    const data = await db.getSlotUserData(userName);
-    if (data) {
-      return normalizeSlotUserData(data);
-    }
-  } catch (error) {
-    console.error('获取用户老虎机数据失败:', error);
-  }
-
-  return createDefaultSlotUserData();
-}
-
-// 保存用户数据
-async function saveUserSlotData(
-  userName: string,
-  data: SlotUserData,
-): Promise<void> {
-  try {
-    await db.setSlotUserData(userName, data, 86400 * 30); // 30天过期
-    console.log(`Saved slot data for user: ${userName}`);
-  } catch (error) {
-    console.error('保存用户老虎机数据失败:', error);
-  }
-}
-
-// 使用共享的动态权重计算函数和符号生成函数
+// 使用共享的动态权重计算函数、符号生成函数与统一老虎机存储（src/lib/slot-storage.ts）
 
 // 生成4个老虎机结果
 function generateSlotResults(
@@ -471,31 +359,6 @@ export async function POST(req: NextRequest) {
     // ===== 已认证用户的速率限制检查 =====
     const identifier = `user:${auth.username}`;
 
-    // 首先检查硬封禁
-    const hardBanResult = checkHardBan(identifier);
-    if (hardBanResult.isBanned) {
-      const retryAfter = Math.ceil((hardBanResult.endTime - Date.now()) / 1000);
-      return new NextResponse(
-        JSON.stringify({
-          error: '由于严重违规，您的访问已被暂时限制',
-          code: 'HARD_BAN',
-          reason: hardBanResult.reason,
-          retryAfter,
-          banEndTime: hardBanResult.endTime,
-          remainingTime: retryAfter,
-        }),
-        {
-          status: 403,
-          headers: {
-            'Retry-After': retryAfter.toString(),
-            'Content-Type': 'application/json',
-            'X-Ban-Reason': hardBanResult.reason,
-            'X-Ban-End-Time': new Date(hardBanResult.endTime).toISOString(),
-          },
-        },
-      );
-    }
-
     // 检查突发限制（10秒内最多5次请求）
     const burstResult = checkBurstLimit(identifier);
     if (!burstResult.allowed) {
@@ -540,32 +403,7 @@ export async function POST(req: NextRequest) {
         (rateLimitResult.resetTime - Date.now()) / 1000,
       );
 
-      // 如果触发硬封禁，返回硬封禁响应
-      if (penaltyResult.isHardBanned) {
-        return new NextResponse(
-          JSON.stringify({
-            error: '由于严重违规，您的访问已被暂时限制',
-            code: 'HARD_BAN',
-            reason: penaltyResult.banReason,
-            retryAfter,
-            banEndTime: penaltyResult.banEndTime,
-            remainingTime: retryAfter,
-          }),
-          {
-            status: 403,
-            headers: {
-              'Retry-After': retryAfter.toString(),
-              'Content-Type': 'application/json',
-              'X-Ban-Reason': penaltyResult.banReason || '',
-              'X-Ban-End-Time': penaltyResult.banEndTime
-                ? new Date(penaltyResult.banEndTime).toISOString()
-                : '',
-            },
-          },
-        );
-      }
-
-      // 否则返回普通惩罚响应
+      // 返回惩罚响应
       return new NextResponse(
         JSON.stringify({
           error: '请求过于频繁，请稍后再试',
@@ -643,9 +481,22 @@ export async function POST(req: NextRequest) {
     }
 
     const verifiedUsername = auth.username;
-    return await withUserSpinLock(verifiedUsername, async () => {
+    return await withSlotUserLock(verifiedUsername, async () => {
       // 获取用户数据
       const userData = await getUserSlotData(verifiedUsername);
+
+      // 校验老虎机封禁状态（与 /api/slot/user 保持一致）
+      if (userData.isBanned && Date.now() < userData.banEndTime) {
+        const retryAfter = Math.ceil((userData.banEndTime - Date.now()) / 1000);
+        return NextResponse.json(
+          {
+            error: '账号处于老虎机封禁期，暂时无法抽奖',
+            banEndTime: userData.banEndTime,
+            retryAfter,
+          },
+          { status: 403 },
+        );
+      }
 
       // 检查金币余额（使用实际投注金额）
       if (userData.coins < actualBetAmount) {
@@ -691,10 +542,10 @@ export async function POST(req: NextRequest) {
       // 更新用户数据
       userData.coins = Math.max(0, userData.coins + coinChange);
 
-      // 为了前端显示，计算等效的winAmount
+      // 为了前端显示，计算等效的winAmount（与 coinChange 一致基于实际投注 actualBetAmount）
       let winAmount = 0;
       if (result.type === 'win') {
-        winAmount = result.multiplier * betAmount;
+        winAmount = result.multiplier * actualBetAmount;
       } else if (result.type === 'punishment') {
         winAmount = 0; // 惩罚时winAmount设为0，实际扣除通过coinChange体现
       }
@@ -783,6 +634,9 @@ export async function POST(req: NextRequest) {
       );
     });
   } catch (error) {
+    if (error instanceof SlotStorageError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('老虎机抽奖异常:', error);
     return NextResponse.json({ error: '服务器错误' }, { status: 500 });
   }
@@ -844,6 +698,9 @@ export async function GET(req: NextRequest) {
       { headers },
     );
   } catch (error) {
+    if (error instanceof SlotStorageError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('获取老虎机用户数据异常:', error);
     return NextResponse.json({ error: '服务器错误' }, { status: 500 });
   }

@@ -84,10 +84,12 @@ async function fetchRexarTrailer(doubanId: number): Promise<string | null> {
  * 取豆瓣预告片 mp4 直链（带服务端缓存）。
  * 返回 null 表示「确认无预告片（已缓存）」或「瞬时失败（未缓存，下次重试）」。
  */
+const TRAILER_CACHE_KEY_PREFIX = 'srv:douban-trailer_url:';
+
 export async function getDoubanTrailerUrl(
   doubanId: number,
 ): Promise<string | null> {
-  const cacheKey = `douban-trailer_url:${doubanId}`;
+  const cacheKey = `${TRAILER_CACHE_KEY_PREFIX}${doubanId}`;
 
   try {
     const cached = await db.getCache(cacheKey);
@@ -132,7 +134,7 @@ export async function invalidateDoubanTrailerUrl(
   doubanId: number,
 ): Promise<void> {
   try {
-    await db.deleteCache(`douban-trailer_url:${doubanId}`);
+    await db.deleteCache(`${TRAILER_CACHE_KEY_PREFIX}${doubanId}`);
   } catch (cacheError) {
     console.warn('[豆瓣预告片] 缓存删除失败:', cacheError);
   }

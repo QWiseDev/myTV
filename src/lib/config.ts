@@ -395,14 +395,17 @@ function startConfigRefresh(): Promise<AdminConfig> {
       cachedConfigLoadedAt = Date.now();
     }
 
-    // 只在配置真正变化时异步回写规范化结果，避免阻塞读请求
-    if (isNewConfig || JSON.stringify(adminConfig) !== originalConfigSnapshot) {
+    // 只在配置真正变化且未被期间写操作失效时异步回写规范化结果，避免覆盖并发修改
+    if (
+      generation === configCacheGeneration &&
+      (isNewConfig || JSON.stringify(adminConfig) !== originalConfigSnapshot)
+    ) {
       void db.saveAdminConfig(adminConfig).catch((e) => {
         console.error('[CONFIG] 保存规范化配置失败:', e);
       });
     }
 
-    return adminConfig;
+    return structuredClone(adminConfig);
   })();
 
   configLoadPromise = loadPromise;
@@ -417,17 +420,43 @@ function startConfigRefresh(): Promise<AdminConfig> {
   return loadPromise;
 }
 
+let configMutationQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * 串行化修改 admin:config：每次均从存储层读取最新快照并深拷贝后执行变更，
+ * 避免调用方原地修改 cachedConfig 或用过期 SWR 快照覆盖并发写入。
+ */
+export async function mutateAdminConfig(
+  mutator: (config: AdminConfig) => void | Promise<void>,
+): Promise<AdminConfig> {
+  const run = async (): Promise<AdminConfig> => {
+    clearConfigCache();
+    const fresh = await getConfig();
+    await mutator(fresh);
+    await db.saveAdminConfig(fresh);
+    await setCachedConfig(fresh);
+    return structuredClone(fresh);
+  };
+
+  const resultPromise = configMutationQueue.then(run, run);
+  configMutationQueue = resultPromise.then(
+    () => undefined,
+    () => undefined,
+  );
+  return resultPromise;
+}
+
 export async function getConfig(): Promise<AdminConfig> {
   if (cachedConfig) {
     const age = Date.now() - cachedConfigLoadedAt;
-    // 直接使用有效期内内存缓存
+    // 返回深拷贝，防止调用方原地修改污染进程内共享缓存
     if (age < CONFIG_CACHE_TTL_MS) {
-      return cachedConfig;
+      return structuredClone(cachedConfig);
     }
     // SWR 窗口内立即返回上次成功配置并在后台单飞刷新，避免每 30s 阻塞 /play 等 RSC 导航
     if (age < CONFIG_STALE_MAX_AGE_MS) {
       void startConfigRefresh().catch(() => undefined);
-      return cachedConfig;
+      return structuredClone(cachedConfig);
     }
   }
 
@@ -736,7 +765,9 @@ export async function getAdultApiSites(user?: string): Promise<ApiSite[]> {
 }
 
 export async function setCachedConfig(config: AdminConfig) {
-  cachedConfig = config;
+  configCacheGeneration += 1;
+  configLoadPromise = null;
+  cachedConfig = structuredClone(config);
   cachedConfigLoadedAt = Date.now();
 }
 

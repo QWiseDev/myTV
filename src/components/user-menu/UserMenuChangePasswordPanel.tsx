@@ -8,22 +8,26 @@ import {
 
 interface UserMenuChangePasswordPanelProps {
   confirmPassword: string;
+  currentPassword: string;
   error: string;
   isLoading: boolean;
   newPassword: string;
   onClose: () => void;
   onConfirmPasswordChange: (value: string) => void;
+  onCurrentPasswordChange: (value: string) => void;
   onNewPasswordChange: (value: string) => void;
   onSubmit: () => void;
 }
 
 export function UserMenuChangePasswordPanel({
   confirmPassword,
+  currentPassword,
   error,
   isLoading,
   newPassword,
   onClose,
   onConfirmPasswordChange,
+  onCurrentPasswordChange,
   onNewPasswordChange,
   onSubmit,
 }: UserMenuChangePasswordPanelProps) {
@@ -52,6 +56,22 @@ export function UserMenuChangePasswordPanel({
           </div>
 
           <div className='space-y-4'>
+            <div>
+              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                当前密码
+              </label>
+              <input
+                type='password'
+                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400'
+                placeholder='请输入当前密码'
+                value={currentPassword}
+                onChange={(event) =>
+                  onCurrentPasswordChange(event.target.value)
+                }
+                disabled={isLoading}
+              />
+            </div>
+
             <div>
               <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
                 新密码
@@ -100,7 +120,12 @@ export function UserMenuChangePasswordPanel({
             <button
               onClick={onSubmit}
               className='flex-1 px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-600 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-              disabled={isLoading || !newPassword || !confirmPassword}
+              disabled={
+                isLoading ||
+                !currentPassword ||
+                !newPassword ||
+                !confirmPassword
+              }
             >
               {isLoading ? '修改中...' : '确认修改'}
             </button>

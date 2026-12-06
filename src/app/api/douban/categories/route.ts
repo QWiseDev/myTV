@@ -10,15 +10,32 @@ import {
 } from '@/lib/douban-shared';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { DoubanResult } from '@/lib/types';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
 const MEMORY_CACHE_TTL_MS = 60_000;
+const MEMORY_CACHE_MAX_ENTRIES = 200;
 const DB_CACHE_READ_TIMEOUT_MS = 600;
 const memoryCategoriesCache = new Map<
   string,
   { response: DoubanResult; expireAt: number }
 >();
+
+function setMemoryCategoryCache(cacheKey: string, response: DoubanResult) {
+  if (memoryCategoriesCache.has(cacheKey)) {
+    memoryCategoriesCache.delete(cacheKey);
+  }
+  memoryCategoriesCache.set(cacheKey, {
+    response,
+    expireAt: Date.now() + MEMORY_CACHE_TTL_MS,
+  });
+  while (memoryCategoriesCache.size > MEMORY_CACHE_MAX_ENTRIES) {
+    const oldestKey = memoryCategoriesCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    memoryCategoriesCache.delete(oldestKey);
+  }
+}
 
 function buildCacheKey(params: {
   kind: string;
@@ -53,10 +70,7 @@ async function readCachedCategoryResult(
       Array.isArray((dbCached as DoubanResult).list)
     ) {
       const result = dbCached as DoubanResult;
-      memoryCategoriesCache.set(cacheKey, {
-        response: result,
-        expireAt: Date.now() + MEMORY_CACHE_TTL_MS,
-      });
+      setMemoryCategoryCache(cacheKey, result);
       return result;
     }
   } catch {
@@ -68,6 +82,8 @@ async function readCachedCategoryResult(
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
   const { searchParams } = new URL(request.url);
 
   // 获取参数
@@ -150,10 +166,7 @@ export async function GET(request: Request) {
 
     const cacheTime = await getCacheTime();
     if (list.length > 0) {
-      memoryCategoriesCache.set(cacheKey, {
-        response,
-        expireAt: Date.now() + MEMORY_CACHE_TTL_MS,
-      });
+      setMemoryCategoryCache(cacheKey, response);
       void db.setCache(cacheKey, response, cacheTime).catch(() => undefined);
     }
 

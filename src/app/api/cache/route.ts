@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
@@ -148,6 +149,11 @@ export async function DELETE(request: NextRequest) {
     const prefix = searchParams.get('prefix');
 
     if (prefix) {
+      const admin = await requireAdmin(request, {
+        forbiddenMessage: '仅管理员可按前缀批量清理缓存',
+      });
+      if (admin.response) return admin.response;
+
       if (!isAllowedCacheKeyOrPrefix(prefix)) {
         return NextResponse.json(
           { error: 'Invalid cache prefix' },

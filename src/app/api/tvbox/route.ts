@@ -1,10 +1,19 @@
+import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
+import { getClientIp } from '@/lib/rate-limit';
 import { readAllCachedSourceCategories } from '@/lib/source-browser.server';
 import { getCandidates, getSpiderJar } from '@/lib/spiderJar';
 import { isIpInWhitelist, isPrivateOrReservedIp } from '@/lib/url-safety';
+
+function safeTokenEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 // Helper function to get base URL with SITE_BASE env support
 function getBaseUrl(request: NextRequest): string {
@@ -18,19 +27,8 @@ function getBaseUrl(request: NextRequest): string {
   return `${protocol}://${host}`;
 }
 
-// 获取客户端真实IP - 正确处理x-forwarded-for中的多个IP
-function getClientIP(request: NextRequest): string {
-  const forwardedFor = request.headers.get('x-forwarded-for');
-  if (forwardedFor) {
-    // x-forwarded-for可能包含多个IP，第一个通常是客户端真实IP
-    return forwardedFor.split(',')[0].trim();
-  }
-  return (
-    request.headers.get('x-real-ip') ||
-    request.headers.get('cf-connecting-ip') ||
-    'unknown'
-  );
-}
+// 复用统一的客户端 IP 解析（防左侧 X-Forwarded-For 伪造）
+const getClientIP = getClientIp;
 
 // 生产环境使用Redis/Upstash/Kvrocks的频率限制
 async function checkRateLimit(
@@ -165,10 +163,10 @@ export async function GET(request: NextRequest) {
       tvboxEnabledSources?: string[];
     } | null = null;
 
-    // 优先尝试用户专属 Token（禁止已封禁用户）
+    // 优先尝试用户专属 Token（禁止已封禁用户，常量时间比较防时序侧信道）
     if (token) {
       const user = config.UserConfig.Users.find(
-        (u) => !u.banned && u.tvboxToken === token,
+        (u) => !u.banned && u.tvboxToken && safeTokenEqual(u.tvboxToken, token),
       );
       if (user) {
         currentUser = {
@@ -182,7 +180,10 @@ export async function GET(request: NextRequest) {
     if (securityConfig?.enableAuth) {
       const validToken = securityConfig.token;
       // 如果不是有效用户专属 Token，则必须是全局 Token
-      if (!currentUser && (!token || token !== validToken)) {
+      if (
+        !currentUser &&
+        (!token || !validToken || !safeTokenEqual(token, validToken))
+      ) {
         return NextResponse.json(
           {
             error: 'Invalid token. Please add ?token=YOUR_TOKEN to the URL',

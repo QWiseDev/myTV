@@ -12,7 +12,16 @@ function formatBytes(bytes: number): string {
 }
 
 const CACHE_STATS_BATCH_SIZE = 20;
-const MAX_INSPECTED_CACHE_KEYS = 2000;
+const MAX_INSPECTED_CACHE_KEYS = 500;
+// Hash 类型缓存键不走 GET，避免触发 WRONGTYPE 异常与噪声日志
+const HASH_CACHE_KEY_PREFIXES = ['guest_watching', 'source-browser:'];
+
+function isHashBackedCacheKey(keyWithoutPrefix: string): boolean {
+  return HASH_CACHE_KEY_PREFIXES.some(
+    (prefix) =>
+      keyWithoutPrefix === prefix || keyWithoutPrefix.startsWith(prefix),
+  );
+}
 
 // 数据库缓存统计和管理模块
 export class DatabaseCacheManager {
@@ -28,10 +37,11 @@ export class DatabaseCacheManager {
     };
 
     try {
-      const allCacheKeys = (await db.keys('cache:*')).slice(
-        0,
-        MAX_INSPECTED_CACHE_KEYS,
-      );
+      const allCacheKeys = (await db.keys('cache:*'))
+        .filter(
+          (fullKey) => !isHashBackedCacheKey(fullKey.replace(/^cache:/, '')),
+        )
+        .slice(0, MAX_INSPECTED_CACHE_KEYS);
 
       if (allCacheKeys.length === 0) {
         return stats;

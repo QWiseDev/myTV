@@ -289,7 +289,7 @@ async function cleanupInactiveUsers() {
       return;
     }
 
-    const allUsers = config.UserConfig.Users;
+    const allUsers = [...config.UserConfig.Users];
 
     const envUsername = process.env.USERNAME;
 

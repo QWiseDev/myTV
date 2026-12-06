@@ -4,6 +4,8 @@ import {
   getDoubanTrailerUrl,
   invalidateDoubanTrailerUrl,
 } from '@/lib/douban-trailer.server';
+import { safeFetch } from '@/lib/url-safety';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -86,13 +88,28 @@ function createReleasingVideoBody(
   });
 }
 
+function isAllowedDoubanVideoUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host.endsWith('.doubanio.com') || host.endsWith('.douban.com');
+  } catch {
+    return false;
+  }
+}
+
 /** 拉一次上游；返回响应供调用方透传 */
 async function fetchUpstreamVideo(
   videoUrl: string,
   rangeHeader: string | null,
   clientSignal: AbortSignal | null,
 ): Promise<Response> {
-  return fetch(videoUrl, {
+  if (!isAllowedDoubanVideoUrl(videoUrl)) {
+    throw new Error('非法的预告片上游域名');
+  }
+  return safeFetch(videoUrl, {
+    allowHttp: false,
     headers: rangeHeader
       ? { ...VIDEO_PROXY_HEADERS, Range: rangeHeader }
       : VIDEO_PROXY_HEADERS,
@@ -102,6 +119,9 @@ async function fetchUpstreamVideo(
 }
 
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const doubanId = parseDoubanId(request);
   if (!doubanId) {
     return NextResponse.json(

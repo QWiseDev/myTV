@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { resolveRequestUser } from '@/lib/auth';
@@ -9,8 +10,16 @@ import {
   resolveAndValidateRemoteUrl,
   safeFetch,
 } from '@/lib/url-safety';
+import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
+
+function safeTokenEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 const MERGED_CACHE_TTL_MS = 60 * 1000;
 const LIVE_FETCH_TIMEOUT_MS = 10 * 1000;
@@ -90,16 +99,29 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const token = searchParams.get('token');
     const signedUser = await resolveRequestUser(request);
+    let activeSignedUser = false;
+    if (signedUser) {
+      const guard = await ensureUserAccessOrResponse(
+        signedUser.username,
+        signedUser.timestamp,
+      );
+      activeSignedUser = !('response' in guard);
+    }
 
     const matchedUser = token
-      ? config.UserConfig.Users.find((u) => !u.banned && u.tvboxToken === token)
+      ? config.UserConfig.Users.find(
+          (u) =>
+            !u.banned && u.tvboxToken && safeTokenEqual(u.tvboxToken, token),
+        )
       : undefined;
 
     if (securityConfig?.enableAuth) {
       const validGlobalToken = Boolean(
-        securityConfig.token && token === securityConfig.token,
+        securityConfig.token &&
+        token &&
+        safeTokenEqual(token, securityConfig.token),
       );
-      if (!signedUser && !matchedUser && !validGlobalToken) {
+      if (!activeSignedUser && !matchedUser && !validGlobalToken) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
       }
     }
@@ -107,7 +129,7 @@ export async function GET(request: NextRequest) {
     if (
       securityConfig?.enableIpWhitelist &&
       securityConfig.allowedIPs.length > 0 &&
-      !signedUser
+      !activeSignedUser
     ) {
       const clientIP = getClientIp(request);
       if (!isIpInWhitelist(clientIP, securityConfig.allowedIPs)) {

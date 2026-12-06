@@ -65,6 +65,29 @@ export function verifyCronAuth(request: CronRequestLike): CronAuthResult {
     return { ok: true, status: 200, message: 'ok' };
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    return {
+      ok: false,
+      status: 403,
+      message:
+        '生产环境必须配置 CRON_SECRET 后才能调用 /api/cron（start.js 会自动注入随机密钥）',
+    };
+  }
+
+  // 存在反向代理头说明请求来自外部入口，禁止仅凭 Host 头放行
+  if (
+    request.headers.get('x-forwarded-for') ||
+    request.headers.get('x-forwarded-host') ||
+    request.headers.get('x-real-ip') ||
+    request.headers.get('cf-connecting-ip')
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      message: '检测到代理转发头且未配置 CRON_SECRET，拒绝外部 cron 调用',
+    };
+  }
+
   const hostHeader = (request.headers.get('host') ?? '').toLowerCase();
   const host = hostHeader ? extractHostname(hostHeader) : '';
   if (!LOCAL_HOSTNAMES.has(host)) {

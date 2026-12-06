@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { db } from '@/lib/db';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -8,6 +9,9 @@ export const runtime = 'nodejs';
 // 获取排行榜
 export async function GET(req: NextRequest) {
   try {
+    const activeUser = await requireActiveUser(req);
+    if (activeUser.response) return activeUser.response;
+
     const { searchParams } = new URL(req.url);
     const type = searchParams.get('type') || 'coins'; // coins, biggestWin, totalWins
 

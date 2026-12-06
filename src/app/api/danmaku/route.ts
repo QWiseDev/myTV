@@ -4,7 +4,7 @@ import { getConfig } from '@/lib/config';
 import { normalizeDanmakuComments } from '@/lib/danmaku';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
-import { consumeRateLimit } from '@/lib/rate-limit';
+import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
 export const runtime = 'nodejs';
@@ -23,15 +23,6 @@ function identifier(value: unknown) {
     : '';
 }
 
-function extractClientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0].trim();
-    if (first) return first;
-  }
-  return request.headers.get('x-real-ip') || 'unknown';
-}
-
 // 只代理固定的 danmu_api 查询，不接受客户端传入目标地址或任意路径。
 export async function GET(request: Request) {
   const user = await resolveActiveRequestUser(request);
@@ -39,7 +30,7 @@ export async function GET(request: Request) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
     const rate = consumeRateLimit(
-      `guest:danmaku:${extractClientIp(request)}`,
+      `guest:danmaku:${getClientIp(request)}`,
       60,
       60_000,
     );

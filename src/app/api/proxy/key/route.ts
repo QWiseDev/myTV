@@ -3,7 +3,13 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
+import {
+  PayloadTooLargeError,
+  readResponseBytesWithLimit,
+  resolveAndValidateRemoteUrl,
+  safeFetch,
+} from '@/lib/url-safety';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +21,7 @@ const keyCache = new Map<
 >();
 const KEY_CACHE_TTL = 300000; // 5分钟
 const MAX_CACHE_SIZE = 200;
+const MAX_KEY_BYTES = 64 * 1024; // 64KB，HLS 密钥通常仅 16 字节
 
 // 性能统计
 const keyStats = {
@@ -48,6 +55,9 @@ function cleanupExpiredCache() {
 }
 
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const startTime = Date.now();
   keyStats.requests++;
 
@@ -157,7 +167,23 @@ export async function GET(request: Request) {
       );
     }
 
-    const keyData = await response.arrayBuffer();
+    let keyBytes: Uint8Array;
+    try {
+      keyBytes = await readResponseBytesWithLimit(response, MAX_KEY_BYTES);
+    } catch (sizeErr) {
+      if (sizeErr instanceof PayloadTooLargeError) {
+        keyStats.errors++;
+        return NextResponse.json(
+          { error: 'Key payload too large' },
+          { status: 413 },
+        );
+      }
+      throw sizeErr;
+    }
+    const keyData = keyBytes.buffer.slice(
+      keyBytes.byteOffset,
+      keyBytes.byteOffset + keyBytes.byteLength,
+    ) as ArrayBuffer;
     const etag = response.headers.get('ETag');
 
     // 缓存 key 数据

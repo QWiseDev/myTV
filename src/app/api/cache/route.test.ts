@@ -4,12 +4,17 @@ import type { NextRequest } from 'next/server';
 
 import { sharedSelectionCacheKey } from '@/lib/danmaku';
 
+const mockRequireAdmin = jest.fn();
 const mockRequireUser = jest.fn();
 const mockEnsureUserAccessOrResponse = jest.fn();
 const mockGetCache = jest.fn();
 const mockSetCache = jest.fn();
 const mockDeleteCache = jest.fn();
 const mockClearExpiredCache = jest.fn();
+
+jest.mock('@/lib/admin-auth', () => ({
+  requireAdmin: mockRequireAdmin,
+}));
 
 jest.mock('@/lib/auth', () => ({
   requireUser: mockRequireUser,
@@ -33,6 +38,7 @@ const primitives = jest.requireActual(
 );
 
 let POST: typeof import('./route').POST;
+let DELETE: typeof import('./route').DELETE;
 
 function createPostRequest(body: unknown): NextRequest {
   return new Request('http://localhost/api/cache', {
@@ -46,15 +52,17 @@ beforeAll(async () => {
   global.Headers = primitives.Headers;
   global.Request = primitives.Request;
   global.Response = primitives.Response;
-  ({ POST } = await import('./route'));
+  ({ POST, DELETE } = await import('./route'));
 });
 
 beforeEach(() => {
+  mockRequireAdmin.mockReset();
   mockRequireUser.mockReset().mockResolvedValue({
     authInfo: { username: 'alice', timestamp: 123 },
   });
   mockEnsureUserAccessOrResponse.mockReset().mockResolvedValue({ ok: true });
   mockSetCache.mockReset().mockResolvedValue(undefined);
+  mockClearExpiredCache.mockReset().mockResolvedValue(undefined);
 });
 
 it('接受经过编码的含空格/通配符/超长片名共享弹幕选集 key 并限制最大 TTL', async () => {
@@ -99,4 +107,20 @@ it('拒绝超过 512KB 的缓存载荷', async () => {
 
   expect(response.status).toBe(413);
   expect(mockSetCache).not.toHaveBeenCalled();
+});
+
+it('拒绝普通用户按前缀批量清空全站缓存（需管理员权限）', async () => {
+  const { NextResponse } = await import('next/server');
+  mockRequireAdmin.mockResolvedValue({
+    response: NextResponse.json({ error: '权限不足' }, { status: 403 }),
+  });
+
+  const response = await DELETE(
+    new Request('http://localhost/api/cache?prefix=douban-', {
+      method: 'DELETE',
+    }) as unknown as NextRequest,
+  );
+
+  expect(response.status).toBe(403);
+  expect(mockClearExpiredCache).not.toHaveBeenCalled();
 });

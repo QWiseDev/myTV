@@ -113,10 +113,7 @@ export function createPrefixedCache(
 
   async function cleanExpiredCache(): Promise<void> {
     try {
-      // 清理统一存储中的过期缓存
-      await ClientCache.clearExpired(keyPrefix);
-
-      // 清理localStorage中的过期缓存
+      // Redis 侧依赖自身 TTL 自动过期，客户端仅清理 localStorage 中已过期的本地缓存
       if (typeof localStorage !== 'undefined') {
         const keysToRemove: string[] = [];
         for (let i = 0; i < localStorage.length; i++) {

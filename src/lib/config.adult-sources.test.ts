@@ -187,7 +187,7 @@ it('配置刷新失败时沿用最后一次成功结果', async () => {
     await setCachedConfig(config);
     jest.advanceTimersByTime(31000);
     mockGetAdminConfig.mockRejectedValueOnce(new Error('连接中断'));
-    expect(await getConfig()).toBe(config);
+    expect(await getConfig()).toEqual(config);
   } finally {
     jest.useRealTimers();
     clearConfigCache();
@@ -197,6 +197,7 @@ it('配置刷新失败时沿用最后一次成功结果', async () => {
 it('超过 30s 软新鲜期后立即返回缓存并在后台单飞刷新（不阻塞当前请求）', async () => {
   const initialConfig = buildConfig();
   const refreshedConfig = buildConfig();
+  refreshedConfig.SiteConfig.SiteName = 'RefreshedSite';
   let resolveRefresh!: (value: AdminConfig) => void;
   const pendingRefresh = new Promise<AdminConfig>((resolve) => {
     resolveRefresh = resolve;
@@ -209,15 +210,15 @@ it('超过 30s 软新鲜期后立即返回缓存并在后台单飞刷新（不�
     jest.advanceTimersByTime(31000);
     mockGetAdminConfig.mockReturnValueOnce(pendingRefresh);
 
-    // 即使后台刷新尚未返回，getConfig 也会在 SWR 窗口内立即返回旧缓存
-    expect(await getConfig()).toBe(initialConfig);
+    // 即使后台刷新尚未返回，getConfig 也会在 SWR 窗口内立即返回旧缓存（深拷贝防调用方污染）
+    expect(await getConfig()).toEqual(initialConfig);
     expect(mockGetAdminConfig).toHaveBeenCalledTimes(1);
 
     resolveRefresh(refreshedConfig);
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
-    expect(await getConfig()).toBe(refreshedConfig);
+    expect(await getConfig()).toEqual(refreshedConfig);
   } finally {
     jest.useRealTimers();
     clearConfigCache();

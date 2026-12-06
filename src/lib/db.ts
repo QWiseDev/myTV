@@ -51,13 +51,15 @@ async function getStorage(): Promise<IStorage> {
 }
 
 export class DbManager {
-  private storagePromise: Promise<IStorage>;
-
-  constructor() {
-    this.storagePromise = getStorage();
-  }
+  private storagePromise: Promise<IStorage> | null = null;
 
   private async getStorage(): Promise<IStorage> {
+    if (!this.storagePromise) {
+      this.storagePromise = getStorage().catch((error) => {
+        this.storagePromise = null;
+        throw error;
+      });
+    }
     return this.storagePromise;
   }
 

@@ -7,6 +7,13 @@ const mockGetCacheTime = jest.fn();
 const mockDbGetCache = jest.fn();
 const mockDbSetCache = jest.fn();
 
+jest.mock('@/lib/user-access', () => ({
+  requireActiveUser: jest.fn().mockResolvedValue({
+    authInfo: { username: 'alice', timestamp: Date.now() },
+    resolved: { role: 'user', config: {} },
+  }),
+}));
+
 jest.mock('@/lib/config', () => ({
   getCacheTime: mockGetCacheTime,
 }));

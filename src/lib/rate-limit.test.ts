@@ -1,5 +1,6 @@
 import {
   consumeRateLimit,
+  getClientIp,
   peekRateLimit,
   recordRateLimitEvent,
   resetRateLimit,
@@ -60,5 +61,41 @@ describe('rate-limit', () => {
 
   it('resetRateLimit 忽略空键', () => {
     expect(() => resetRateLimit(null, undefined, '')).not.toThrow();
+  });
+
+  it('getClientIp 优先使用 cf-connecting-ip / x-real-ip 并忽略左侧伪造的 X-Forwarded-For', () => {
+    const makeReq = (headers: Record<string, string>) =>
+      ({
+        headers: {
+          get: (name: string) => headers[name.toLowerCase()] ?? null,
+        },
+      }) as unknown as Request;
+
+    expect(
+      getClientIp(
+        makeReq({
+          'x-forwarded-for': '1.2.3.4, 198.51.100.7',
+        }),
+      ),
+    ).toBe('198.51.100.7');
+
+    expect(
+      getClientIp(
+        makeReq({
+          'x-forwarded-for': '1.2.3.4',
+          'x-real-ip': '203.0.113.8',
+        }),
+      ),
+    ).toBe('203.0.113.8');
+
+    expect(
+      getClientIp(
+        makeReq({
+          'x-forwarded-for': '1.2.3.4',
+          'x-real-ip': '203.0.113.8',
+          'cf-connecting-ip': '192.0.2.9',
+        }),
+      ),
+    ).toBe('192.0.2.9');
   });
 });

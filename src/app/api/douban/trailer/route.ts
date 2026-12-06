@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getDoubanTrailerUrl } from '@/lib/douban-trailer.server';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -10,6 +11,9 @@ export const runtime = 'nodejs';
  * 返回 { videoUrl: 代理播放路径 | null }，客户端有值才挂 <video> 视频层。
  */
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const rawId = new URL(request.url).searchParams.get('id');
   const doubanId = Number(rawId);
 

@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
-import LoginModal from './LoginModal';
+import LoginModal, { loginModalNavigation } from './LoginModal';
 
 const mockUsePathname = jest.fn(() => '/');
 
@@ -47,17 +47,13 @@ function fillRegisterFields() {
 }
 
 describe('LoginModal', () => {
-  // jsdom 16 的 location.reload 是只读属性，整体替换 window.location 才能断言刷新
-  const reloadMock = jest.fn();
+  let reloadMock: jest.SpyInstance;
 
   beforeAll(() => {
     global.fetch = mockFetch as unknown as typeof fetch;
-    delete (window as unknown as { location?: Location }).location;
-    (
-      window as unknown as {
-        location: Partial<Location> & { reload: jest.Mock };
-      }
-    ).location = { reload: reloadMock };
+    reloadMock = jest
+      .spyOn(loginModalNavigation, 'reload')
+      .mockImplementation(() => undefined);
   });
 
   beforeEach(() => {
@@ -71,6 +67,7 @@ describe('LoginModal', () => {
   });
 
   afterAll(() => {
+    reloadMock.mockRestore();
     global.fetch = originalFetch;
   });
 

@@ -3,7 +3,13 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
+import {
+  PayloadTooLargeError,
+  readResponseBytesWithLimit,
+  resolveAndValidateRemoteUrl,
+  safeFetch,
+} from '@/lib/url-safety';
+import { requireActiveUser } from '@/lib/user-access';
 
 export const runtime = 'nodejs';
 
@@ -16,6 +22,44 @@ const logoCache = new Map<
 const LOGO_CACHE_TTL = 86400000; // 24小时
 const MAX_CACHE_SIZE = 500;
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
+const MAX_LOGO_CACHE_BYTES = 32 * 1024 * 1024; // 总内存缓存上限 32MB
+let logoCacheTotalBytes = 0;
+
+function deleteLogoCacheEntry(key: string) {
+  const existing = logoCache.get(key);
+  if (existing) {
+    logoCacheTotalBytes = Math.max(
+      0,
+      logoCacheTotalBytes - existing.data.byteLength,
+    );
+    logoCache.delete(key);
+  }
+}
+
+function setLogoCacheEntry(
+  key: string,
+  entry: {
+    data: ArrayBuffer;
+    contentType: string;
+    timestamp: number;
+    etag?: string;
+  },
+) {
+  deleteLogoCacheEntry(key);
+  if (entry.data.byteLength > MAX_LOGO_CACHE_BYTES) {
+    return;
+  }
+  logoCache.set(key, entry);
+  logoCacheTotalBytes += entry.data.byteLength;
+  while (
+    logoCache.size > MAX_CACHE_SIZE ||
+    logoCacheTotalBytes > MAX_LOGO_CACHE_BYTES
+  ) {
+    const oldestKey = logoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    deleteLogoCacheEntry(oldestKey);
+  }
+}
 
 function applySvgSecurityHeaders(headers: Headers, contentType: string): void {
   if (contentType.toLowerCase().includes('svg')) {
@@ -37,21 +81,20 @@ const logoStats = {
 function cleanupExpiredCache() {
   const now = Date.now();
 
-  // 使用 Array.from() 来避免迭代器问题
   const cacheEntries = Array.from(logoCache.entries());
   for (const [key, value] of cacheEntries) {
     if (now - value.timestamp > LOGO_CACHE_TTL) {
-      logoCache.delete(key);
+      deleteLogoCacheEntry(key);
     }
   }
 
-  // 如果缓存仍然过大，删除最老的条目
-  if (logoCache.size > MAX_CACHE_SIZE) {
-    const entries = Array.from(logoCache.entries()).sort(
-      (a, b) => a[1].timestamp - b[1].timestamp,
-    );
-    const toDelete = entries.slice(0, entries.length - MAX_CACHE_SIZE);
-    toDelete.forEach(([key]) => logoCache.delete(key));
+  while (
+    logoCache.size > MAX_CACHE_SIZE ||
+    logoCacheTotalBytes > MAX_LOGO_CACHE_BYTES
+  ) {
+    const oldestKey = logoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    deleteLogoCacheEntry(oldestKey);
   }
 }
 
@@ -93,6 +136,9 @@ function validateImageResponse(
 }
 
 export async function GET(request: Request) {
+  const activeUser = await requireActiveUser(request);
+  if (activeUser.response) return activeUser.response;
+
   const startTime = Date.now();
   logoStats.requests++;
 
@@ -234,18 +280,30 @@ export async function GET(request: Request) {
       );
     }
 
-    // 读取图片数据并二次校验实际字节大小（防止缺失 Content-Length 绕过）
-    const imageData = await imageResponse.arrayBuffer();
-    if (imageData.byteLength > MAX_LOGO_BYTES) {
-      logoStats.errors++;
-      return NextResponse.json(
-        { error: `Image too large: ${imageData.byteLength} bytes` },
-        { status: 400 },
+    // 流式读取图片数据并实时限制最大字节，防止缺失 Content-Length 导致 OOM
+    let imageBytes: Uint8Array;
+    try {
+      imageBytes = await readResponseBytesWithLimit(
+        imageResponse,
+        MAX_LOGO_BYTES,
       );
+    } catch (sizeErr) {
+      if (sizeErr instanceof PayloadTooLargeError) {
+        logoStats.errors++;
+        return NextResponse.json(
+          { error: `Image too large (max ${MAX_LOGO_BYTES} bytes)` },
+          { status: 413 },
+        );
+      }
+      throw sizeErr;
     }
+    const imageData = imageBytes.buffer.slice(
+      imageBytes.byteOffset,
+      imageBytes.byteOffset + imageBytes.byteLength,
+    ) as ArrayBuffer;
 
-    // 缓存图片数据
-    logoCache.set(cacheKey, {
+    // 缓存图片数据（受条目数与 32MB 总内存上限双重约束）
+    setLogoCacheEntry(cacheKey, {
       data: imageData,
       contentType,
       timestamp: Date.now(),

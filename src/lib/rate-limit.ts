@@ -6,12 +6,11 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
-// 滑动窗口：key -> 窗口内事件时间戳列表（进程内存级，适用于单实例 Docker 部署；
+// 滑动窗口：key -> { timestamps, windowMs }（进程内存级，适用于单实例 Docker 部署；
 // 多实例/Serverless 场景各实例独立计数，仅提供基础限速）
-const windows = new Map<string, number[]>();
+const windows = new Map<string, { timestamps: number[]; windowMs: number }>();
 
 const MAX_TRACKED_KEYS = 5000;
-const MAX_EVENT_AGE_MS = 24 * 60 * 60 * 1000;
 
 function pruneWindow(timestamps: number[], windowMs: number, now: number) {
   const valid = now - windowMs;
@@ -20,23 +19,31 @@ function pruneWindow(timestamps: number[], windowMs: number, now: number) {
   }
 }
 
-function sweepExpired(now: number) {
-  windows.forEach((timestamps, key) => {
-    const latest = timestamps[timestamps.length - 1];
-    if (timestamps.length === 0 || now - latest > MAX_EVENT_AGE_MS) {
+function sweepAndBound(now: number) {
+  windows.forEach((entry, key) => {
+    pruneWindow(entry.timestamps, entry.windowMs, now);
+    if (entry.timestamps.length === 0) {
       windows.delete(key);
     }
   });
+  // 若清理过期项后仍超过容量上限，按 FIFO 淘汰最早插入的键，避免后续每次请求全表扫描或 OOM
+  while (windows.size > MAX_TRACKED_KEYS) {
+    const oldestKey = windows.keys().next().value;
+    if (oldestKey === undefined) break;
+    windows.delete(oldestKey);
+  }
 }
 
 function getTimestamps(key: string, windowMs: number, now: number): number[] {
-  let timestamps = windows.get(key);
-  if (!timestamps) {
-    timestamps = [];
-    windows.set(key, timestamps);
+  let entry = windows.get(key);
+  if (!entry) {
+    entry = { timestamps: [], windowMs };
+    windows.set(key, entry);
+  } else {
+    entry.windowMs = windowMs;
   }
-  pruneWindow(timestamps, windowMs, now);
-  return timestamps;
+  pruneWindow(entry.timestamps, windowMs, now);
+  return entry.timestamps;
 }
 
 /** 检查并不记录事件：超过 limit 时返回 allowed=false 与建议重试秒数 */
@@ -71,19 +78,21 @@ export function consumeRateLimit(
   if (!result.allowed) {
     return result;
   }
-  windows.get(key)?.push(Date.now());
+  const now = Date.now();
+  windows.get(key)?.timestamps.push(now);
   if (windows.size > MAX_TRACKED_KEYS) {
-    sweepExpired(Date.now());
+    sweepAndBound(now);
   }
   return result;
 }
 
 /** 仅记录一次事件（如登录失败） */
 export function recordRateLimitEvent(key: string, windowMs: number): void {
-  const timestamps = getTimestamps(key, windowMs, Date.now());
-  timestamps.push(Date.now());
+  const now = Date.now();
+  const timestamps = getTimestamps(key, windowMs, now);
+  timestamps.push(now);
   if (windows.size > MAX_TRACKED_KEYS) {
-    sweepExpired(Date.now());
+    sweepAndBound(now);
   }
 }
 
@@ -96,14 +105,37 @@ export function resetRateLimit(...keys: (string | null | undefined)[]): void {
   }
 }
 
-/** 从代理头解析客户端 IP，取不到时返回 'unknown' */
-export function getClientIp(req: NextRequest): string {
+/**
+ * 从代理头解析客户端 IP：
+ * - 优先使用边缘/反代覆盖的 cf-connecting-ip 与 x-real-ip
+ * - 对于 x-forwarded-for，从右向左按 TRUSTED_PROXY_HOPS（默认 1）取最近可信代理追加的 IP，
+ *   防止客户端在左侧伪造 X-Forwarded-For 绕过限流或 IP 白名单
+ */
+export function getClientIp(req: Request | NextRequest): string {
+  const cfIp = req.headers.get('cf-connecting-ip')?.trim();
+  if (cfIp) {
+    return cfIp;
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) {
+    return realIp;
+  }
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
-    const first = forwarded.split(',')[0].trim();
-    if (first) {
-      return first;
+    const parts = forwarded
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (parts.length > 0) {
+      const parsedHops = Number.parseInt(
+        process.env.TRUSTED_PROXY_HOPS || '1',
+        10,
+      );
+      const trustedHops =
+        Number.isFinite(parsedHops) && parsedHops >= 1 ? parsedHops : 1;
+      const index = Math.max(0, parts.length - trustedHops);
+      return parts[index];
     }
   }
-  return req.headers.get('x-real-ip') || 'unknown';
+  return 'unknown';
 }
