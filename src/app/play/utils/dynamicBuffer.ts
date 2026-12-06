@@ -9,6 +9,16 @@
  * - 会话测速与卡顿数据按源持久化（sourceSpeedHistory），供选源排序与热启动使用。
  */
 
+import {
+  bindDynamicBufferHlsEvents,
+  type DynamicBufferHlsTelemetryState,
+} from './dynamicBufferHls';
+import { createRebufferHoldManager } from './dynamicBufferRebuffer';
+import {
+  bindDynamicBufferMediaListeners,
+  registerDynamicBufferSetting,
+  updateDynamicBufferSettingTooltip,
+} from './dynamicBufferUi';
 import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
 import {
   getSourceSpeedHistory,
@@ -161,23 +171,15 @@ export interface DynamicBufferController {
 }
 
 const BUFFER_STRATEGY_STORAGE_KEY = 'player_buffer_strategy_v1';
-const BUFFER_SETTING_NAME = 'dynamic-buffer';
 const STALL_WINDOW_MS = 120_000;
 const STALL_DEBOUNCE_MS = 1_500;
 const STALL_DECAY_GRACE_MS = 45_000;
 const STALL_DECAY_INTERVAL_MS = 15_000;
 const STALL_DECAY_STEP_SECONDS = 5;
 const MAX_STALL_BOOST_SECONDS = 90;
-const MIN_REAL_LOAD_SAMPLE_MS = 5;
 const IN_FLIGHT_WATCHDOG_INTERVAL_MS = 1_000;
-const BUFFERING_NOTICE_DELAY_MS = 1_500;
 const SOURCE_SPEED_HINT_TTL_MS = 10 * 60 * 1000;
 const MAX_SOURCE_SPEED_HINTS = 50;
-const REBUFFER_TRIGGER_FORWARD_THRESHOLD_SEC = 2;
-const REBUFFER_POLL_INTERVAL_MS = 500;
-const REBUFFER_MAX_HOLD_MS = 15_000;
-const REBUFFER_COOLDOWN_MS = 20_000;
-const REBUFFER_USER_OVERRIDE_COOLDOWN_MS = 45_000;
 
 interface SourceSpeedHintEntry {
   ewmaSpeedRatio: number;
@@ -232,22 +234,6 @@ function formatThroughput(bps: number | null): string | null {
   }
   return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
 }
-
-const HLS_EVENTS = {
-  FRAG_LOADING: 'hlsFragLoading',
-  FRAG_LOADED: 'hlsFragLoaded',
-  FRAG_LOAD_EMERGENCY_ABORTED: 'hlsFragLoadEmergencyAborted',
-  LEVEL_LOADED: 'hlsLevelLoaded',
-  ERROR: 'hlsError',
-  DESTROYING: 'hlsDestroying',
-} as const;
-
-const HLS_ERROR_DETAILS = {
-  BUFFER_FULL_ERROR: 'bufferFullError',
-  BUFFER_STALLED_ERROR: 'bufferStalledError',
-  FRAG_LOAD_ERROR: 'fragLoadError',
-  FRAG_LOAD_TIMEOUT: 'fragLoadTimeOut',
-} as const;
 
 type TierConfig = {
   maxBufferLength: number;
@@ -433,12 +419,6 @@ function getDeviceProfile(deviceInfo: BufferDeviceInfo): DeviceBufferProfile {
   }
   if (deviceInfo.isIOS) return IOS_PROFILE;
   return ANDROID_PROFILE;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object'
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 interface NetworkInformationLike {
@@ -939,36 +919,25 @@ export function installDynamicBuffer(
   let activeHls: DynamicBufferHlsLike | null = null;
   let unbindHlsEvents: (() => void) | null = null;
   let watchdogTimer: ReturnType<typeof setInterval> | null = null;
-  let bufferingNoticeTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastBufferingNoticeText = '';
-  let rebufferHoldActive = false;
-  let rebufferTargetSeconds = 0;
-  let rebufferStartedAt = 0;
-  let rebufferCooldownUntil = 0;
-  let rebufferTimer: ReturnType<typeof setInterval> | null = null;
-  let programmaticPauseInProgress = false;
-  let programmaticPlayInProgress = false;
 
-  // 每个 HLS 会话的实时网络与卡顿遥测
-  let sampleCount = 0;
-  // 仅统计本会话真实完成的分片样本，避免历史慢源热启动把死链误判为“有活跃进展”
-  let realSampleCount = 0;
-  let ewmaSpeedRatio: number | null = null;
-  let ewmaTtfbMs: number | null = null;
-  let ewmaBitrateBps: number | null = null;
-  let ewmaThroughputBps: number | null = null;
+  // 每个 HLS 会话的实时网络与卡顿遥测（供 HLS 事件绑定模块共享读写）
+  const telemetry: DynamicBufferHlsTelemetryState = {
+    sampleCount: 0,
+    realSampleCount: 0,
+    ewmaSpeedRatio: null,
+    ewmaTtfbMs: null,
+    ewmaBitrateBps: null,
+    ewmaThroughputBps: null,
+    stallBoostSeconds: 0,
+    inFlightFrag: null,
+    inFlightSlowRatio: null,
+    quotaCapSeconds: null,
+    isLive: false,
+    lastHistoryFlushAt: 0,
+  };
   let recentStallTimestamps: number[] = [];
-  let stallBoostSeconds = 0;
   let lastStallAt = 0;
   let lastDecayAt = 0;
-  let inFlightFrag: {
-    sn: string | number;
-    startedAt: number;
-    durationSec: number;
-  } | null = null;
-  let inFlightSlowRatio: number | null = null;
-  let quotaCapSeconds: number | null = null;
-  let isLive = false;
   let hasRenderedPlayback = (resolveArtVideo(art)?.readyState ?? 0) >= 2;
   let slowNoticeShown = false;
   let switchHintShown = false;
@@ -981,12 +950,11 @@ export function installDynamicBuffer(
   let flushedSampleCount = 0;
   let flushedStallCount = 0;
   let flushedPlayedSeconds = 0;
-  let lastHistoryFlushAt = 0;
   let lastObservedMediaTime: number | null = null;
 
   const flushSpeedHistory = () => {
-    if (!historySourceKey || isLive) return;
-    const newSamples = realSampleCount - flushedSampleCount;
+    if (!historySourceKey || telemetry.isLive) return;
+    const newSamples = telemetry.realSampleCount - flushedSampleCount;
     const newStalls = sessionStallCount - flushedStallCount;
     const newPlayedSeconds = sessionPlayedSeconds - flushedPlayedSeconds;
     if (newSamples <= 0 && newStalls <= 0 && newPlayedSeconds < 5) return;
@@ -994,203 +962,19 @@ export function installDynamicBuffer(
     recordSourceSpeedSession(
       historySourceKey,
       {
-        speedRatio: newSamples > 0 ? ewmaSpeedRatio : null,
-        ttfbMs: newSamples > 0 ? ewmaTtfbMs : null,
-        throughputBps: newSamples > 0 ? ewmaThroughputBps : null,
+        speedRatio: newSamples > 0 ? telemetry.ewmaSpeedRatio : null,
+        ttfbMs: newSamples > 0 ? telemetry.ewmaTtfbMs : null,
+        throughputBps: newSamples > 0 ? telemetry.ewmaThroughputBps : null,
         newSamples: Math.max(0, newSamples),
         newStalls: Math.max(0, newStalls),
         newPlayedSeconds: Math.max(0, newPlayedSeconds),
       },
       currentNow,
     );
-    flushedSampleCount = realSampleCount;
+    flushedSampleCount = telemetry.realSampleCount;
     flushedStallCount = sessionStallCount;
     flushedPlayedSeconds = sessionPlayedSeconds;
-    lastHistoryFlushAt = currentNow;
-  };
-
-  const clearBufferingNotice = () => {
-    if (bufferingNoticeTimer) {
-      clearTimeout(bufferingNoticeTimer);
-      bufferingNoticeTimer = null;
-    }
-    if (
-      lastBufferingNoticeText &&
-      art.notice?.show === lastBufferingNoticeText
-    ) {
-      art.notice.show = '';
-    }
-    lastBufferingNoticeText = '';
-  };
-
-  const cancelRebufferHold = (userOverride: boolean) => {
-    const wasActive = rebufferHoldActive;
-    rebufferHoldActive = false;
-    rebufferTargetSeconds = 0;
-    rebufferStartedAt = 0;
-    if (rebufferTimer) {
-      clearInterval(rebufferTimer);
-      rebufferTimer = null;
-    }
-    if (userOverride) {
-      rebufferCooldownUntil = now() + REBUFFER_USER_OVERRIDE_COOLDOWN_MS;
-    }
-    if (wasActive) {
-      clearBufferingNotice();
-    }
-  };
-
-  const updateRebufferNotice = (forwardSec: number) => {
-    if (!rebufferHoldActive || !art.notice) return;
-    const speedText = formatThroughput(ewmaThroughputBps);
-    const bufferedText = forwardSec.toFixed(1);
-    const msg = speedText
-      ? `网络较慢，正在缓冲至 ${rebufferTargetSeconds}s（已缓 ${bufferedText}s，约 ${speedText}），点击播放可立即继续`
-      : `网络较慢，正在缓冲至 ${rebufferTargetSeconds}s（已缓 ${bufferedText}s），点击播放可立即继续`;
-    if (!art.notice.show || art.notice.show === lastBufferingNoticeText) {
-      lastBufferingNoticeText = msg;
-      art.notice.show = msg;
-    }
-  };
-
-  const checkRebufferHoldProgress = () => {
-    if (!rebufferHoldActive || disposed) return;
-    const targetVideo = resolveArtVideo(art);
-    if (!targetVideo || targetVideo.ended || targetVideo.seeking) {
-      cancelRebufferHold(false);
-      return;
-    }
-    const forwardSec = getForwardBufferedSeconds(targetVideo);
-    const elapsedMs = now() - rebufferStartedAt;
-    const reachedTarget = forwardSec >= rebufferTargetSeconds;
-    const timedOut = elapsedMs >= REBUFFER_MAX_HOLD_MS;
-
-    if (reachedTarget || timedOut) {
-      cancelRebufferHold(false);
-      rebufferCooldownUntil = now() + REBUFFER_COOLDOWN_MS;
-      if (targetVideo.paused && typeof targetVideo.play === 'function') {
-        programmaticPlayInProgress = true;
-        Promise.resolve(targetVideo.play())
-          .catch(() => undefined)
-          .finally(() => {
-            programmaticPlayInProgress = false;
-          });
-      }
-      if (reachedTarget && art.notice) {
-        const msg = `已缓冲 ${Math.floor(forwardSec)}s，恢复播放`;
-        lastBufferingNoticeText = msg;
-        art.notice.show = msg;
-      }
-      return;
-    }
-
-    updateRebufferNotice(forwardSec);
-  };
-
-  const maybeStartRebufferHold = (
-    targetVideo: HTMLVideoElement | null | undefined,
-    plan: DynamicBufferPlan,
-  ): boolean => {
-    if (
-      disposed ||
-      rebufferHoldActive ||
-      !hasRenderedPlayback ||
-      !targetVideo ||
-      targetVideo.paused ||
-      targetVideo.seeking ||
-      targetVideo.ended ||
-      typeof targetVideo.pause !== 'function' ||
-      typeof targetVideo.play !== 'function'
-    ) {
-      return false;
-    }
-    const currentNow = now();
-    if (currentNow < rebufferCooldownUntil) {
-      return false;
-    }
-    const forwardSec = getForwardBufferedSeconds(targetVideo);
-    if (forwardSec >= REBUFFER_TRIGGER_FORWARD_THRESHOLD_SEC) {
-      return false;
-    }
-    const duration = targetVideo.duration;
-    const currentTime = targetVideo.currentTime;
-    const remainingDurationSeconds =
-      Number.isFinite(duration) &&
-      duration > 0 &&
-      Number.isFinite(currentTime) &&
-      currentTime >= 0
-        ? Math.max(0, duration - currentTime)
-        : null;
-    const target = computeRebufferTargetSeconds({
-      speedTier: plan.speedTier,
-      strategy,
-      playbackRate: targetVideo.playbackRate ?? 1,
-      memoryPressure,
-      isLive,
-      maxBufferLength: plan.maxBufferLength,
-      remainingDurationSeconds,
-    });
-    if (target <= 0) {
-      return false;
-    }
-
-    rebufferHoldActive = true;
-    rebufferTargetSeconds = target;
-    rebufferStartedAt = currentNow;
-    if (bufferingNoticeTimer) {
-      clearTimeout(bufferingNoticeTimer);
-      bufferingNoticeTimer = null;
-    }
-    programmaticPauseInProgress = true;
-    try {
-      targetVideo.pause();
-    } catch {
-      rebufferHoldActive = false;
-      rebufferTargetSeconds = 0;
-      rebufferStartedAt = 0;
-      programmaticPauseInProgress = false;
-      return false;
-    }
-    programmaticPauseInProgress = false;
-
-    updateRebufferNotice(forwardSec);
-    if (rebufferTimer) {
-      clearInterval(rebufferTimer);
-    }
-    rebufferTimer = setInterval(
-      checkRebufferHoldProgress,
-      REBUFFER_POLL_INTERVAL_MS,
-    );
-    recomputeAndApply();
-    return true;
-  };
-
-  const resetSessionTelemetry = () => {
-    cancelRebufferHold(false);
-    clearBufferingNotice();
-    sampleCount = 0;
-    realSampleCount = 0;
-    ewmaSpeedRatio = null;
-    ewmaTtfbMs = null;
-    ewmaBitrateBps = null;
-    ewmaThroughputBps = null;
-    recentStallTimestamps = [];
-    stallBoostSeconds = 0;
-    lastStallAt = 0;
-    lastDecayAt = 0;
-    inFlightFrag = null;
-    inFlightSlowRatio = null;
-    quotaCapSeconds = null;
-    isLive = false;
-    hasRenderedPlayback = (resolveArtVideo(art)?.readyState ?? 0) >= 2;
-    slowNoticeShown = false;
-    switchHintShown = false;
-    sessionStallCount = 0;
-    sessionPlayedSeconds = 0;
-    flushedSampleCount = 0;
-    flushedStallCount = 0;
-    flushedPlayedSeconds = 0;
-    lastObservedMediaTime = null;
+    telemetry.lastHistoryFlushAt = currentNow;
   };
 
   const pruneStalls = (currentNow: number) => {
@@ -1209,7 +993,7 @@ export function installDynamicBuffer(
     }
     const needsWatchdog =
       Boolean(activeHls && typeof activeHls.on === 'function') &&
-      (inFlightFrag !== null || stallBoostSeconds > 0);
+      (telemetry.inFlightFrag !== null || telemetry.stallBoostSeconds > 0);
     if (needsWatchdog && !watchdogTimer) {
       watchdogTimer = setInterval(
         runWatchdogTick,
@@ -1224,21 +1008,7 @@ export function installDynamicBuffer(
   const updateSettingTooltip = (tooltip: string) => {
     if (disposed || tooltip === lastTooltipText) return;
     lastTooltipText = tooltip;
-    const setting = art.setting;
-    if (!setting) return;
-    try {
-      const existing = setting.find?.(BUFFER_SETTING_NAME);
-      if (existing) {
-        existing.tooltip = tooltip;
-        return;
-      }
-      setting.update?.({
-        name: BUFFER_SETTING_NAME,
-        tooltip,
-      });
-    } catch {
-      /* 播放器正在销毁或模拟桩无此方法时忽略 */
-    }
+    updateDynamicBufferSettingTooltip(art, tooltip);
   };
 
   const buildPlan = (currentNow: number): DynamicBufferPlan => {
@@ -1248,16 +1018,16 @@ export function installDynamicBuffer(
     const isPaused = video?.paused ?? false;
     const networkHint = readNetworkHint();
     const speedTier = classifySourceSpeedTier({
-      ewmaSpeedRatio,
-      inFlightSlowRatio,
-      ewmaTtfbMs,
+      ewmaSpeedRatio: telemetry.ewmaSpeedRatio,
+      inFlightSlowRatio: telemetry.inFlightSlowRatio,
+      ewmaTtfbMs: telemetry.ewmaTtfbMs,
       recentStallsCount: recentStallTimestamps.length,
       playbackRate,
-      sampleCount,
+      sampleCount: telemetry.sampleCount,
       networkHint,
     });
     const estimatedBitrateBps =
-      ewmaBitrateBps ?? getActiveHlsBitrate(activeHls);
+      telemetry.ewmaBitrateBps ?? getActiveHlsBitrate(activeHls);
 
     return computeDynamicBufferTarget({
       strategy,
@@ -1266,17 +1036,64 @@ export function installDynamicBuffer(
       playbackRate,
       isPaused,
       hasRenderedPlayback,
-      sampleCount,
-      isLive,
-      stallBoostSeconds,
+      sampleCount: telemetry.sampleCount,
+      isLive: telemetry.isLive,
+      stallBoostSeconds: telemetry.stallBoostSeconds,
       estimatedBitrateBps,
       memoryPressure,
       saveData: networkHint.saveData,
-      quotaCapSeconds,
+      quotaCapSeconds: telemetry.quotaCapSeconds,
     });
   };
 
-  const recomputeAndApply = (options?: { allowNotice?: boolean }) => {
+  const rebuffer = createRebufferHoldManager({
+    art,
+    now,
+    isDisposed: () => disposed,
+    hasRenderedPlayback: () => hasRenderedPlayback,
+    getStrategy: () => strategy,
+    getMemoryPressure: () => memoryPressure,
+    isLive: () => telemetry.isLive,
+    getEwmaThroughputBps: () => telemetry.ewmaThroughputBps,
+    resolveArtVideo,
+    getForwardBufferedSeconds,
+    formatThroughput,
+    computeRebufferTargetSeconds,
+    buildPlan,
+    onRecompute: () => {
+      recomputeAndApply();
+    },
+  });
+
+  const resetSessionTelemetry = () => {
+    rebuffer.cancelRebufferHold(false);
+    rebuffer.clearBufferingNotice();
+    telemetry.sampleCount = 0;
+    telemetry.realSampleCount = 0;
+    telemetry.ewmaSpeedRatio = null;
+    telemetry.ewmaTtfbMs = null;
+    telemetry.ewmaBitrateBps = null;
+    telemetry.ewmaThroughputBps = null;
+    telemetry.stallBoostSeconds = 0;
+    telemetry.inFlightFrag = null;
+    telemetry.inFlightSlowRatio = null;
+    telemetry.quotaCapSeconds = null;
+    telemetry.isLive = false;
+    recentStallTimestamps = [];
+    lastStallAt = 0;
+    lastDecayAt = 0;
+    hasRenderedPlayback = (resolveArtVideo(art)?.readyState ?? 0) >= 2;
+    slowNoticeShown = false;
+    switchHintShown = false;
+    sessionStallCount = 0;
+    sessionPlayedSeconds = 0;
+    flushedSampleCount = 0;
+    flushedStallCount = 0;
+    flushedPlayedSeconds = 0;
+    lastObservedMediaTime = null;
+  };
+
+  function recomputeAndApply(applyOpts?: { allowNotice?: boolean }) {
     if (disposed) return buildPlan(now());
     const currentNow = now();
     const plan = buildPlan(currentNow);
@@ -1301,10 +1118,10 @@ export function installDynamicBuffer(
     }
 
     if (
-      options?.allowNotice &&
+      applyOpts?.allowNotice &&
       hasRenderedPlayback &&
       memoryPressure === 'low' &&
-      !isLive &&
+      !telemetry.isLive &&
       !switchHintShown &&
       recentStallTimestamps.length >= 2 &&
       plan.speedTier === 'very_slow' &&
@@ -1313,15 +1130,15 @@ export function installDynamicBuffer(
     ) {
       switchHintShown = true;
       slowNoticeShown = true;
-      lastBufferingNoticeText = '';
+      rebuffer.resetNoticeMarker();
       art.notice.show = '当前播放源持续卡顿，可点击右侧「换源」切换更流畅线路';
     } else if (
-      options?.allowNotice &&
+      applyOpts?.allowNotice &&
       strategy === 'auto' &&
       !slowNoticeShown &&
       hasRenderedPlayback &&
       memoryPressure === 'low' &&
-      !isLive &&
+      !telemetry.isLive &&
       (plan.speedTier === 'slow' || plan.speedTier === 'very_slow') &&
       art.notice &&
       !art.notice.show
@@ -1330,32 +1147,17 @@ export function installDynamicBuffer(
       art.notice.show = `检测到当前源较慢，已自动加大预缓冲至 ${plan.maxBufferLength}s`;
     }
 
-    if (
-      rebufferHoldActive &&
-      (memoryPressure !== 'low' || strategy === 'balanced' || isLive)
-    ) {
-      const targetVideo = resolveArtVideo(art);
-      cancelRebufferHold(false);
-      if (targetVideo?.paused && typeof targetVideo.play === 'function') {
-        programmaticPlayInProgress = true;
-        Promise.resolve(targetVideo.play())
-          .catch(() => undefined)
-          .finally(() => {
-            programmaticPlayInProgress = false;
-          });
-      }
-    }
-
+    rebuffer.releaseHoldIfDisallowed();
     syncWatchdog();
     return plan;
-  };
+  }
 
   const persistSpeedHint = (currentNow: number) => {
-    if (ewmaSpeedRatio === null) return;
+    if (telemetry.ewmaSpeedRatio === null) return;
     const hintKey = resolveSpeedHintKey(getSourceKey?.(), getStreamUrl?.());
     saveSourceSpeedHint(hintKey, {
-      ewmaSpeedRatio,
-      ewmaTtfbMs,
+      ewmaSpeedRatio: telemetry.ewmaSpeedRatio,
+      ewmaTtfbMs: telemetry.ewmaTtfbMs,
       updatedAt: currentNow,
     });
   };
@@ -1364,17 +1166,17 @@ export function installDynamicBuffer(
     const currentNow = now();
     if (currentNow - lastStallAt >= STALL_DEBOUNCE_MS) {
       recentStallTimestamps.push(currentNow);
-      stallBoostSeconds = Math.min(
+      telemetry.stallBoostSeconds = Math.min(
         MAX_STALL_BOOST_SECONDS,
-        stallBoostSeconds + boostSeconds,
+        telemetry.stallBoostSeconds + boostSeconds,
       );
       lastStallAt = currentNow;
       lastDecayAt = currentNow;
       if (hasRenderedPlayback) {
         sessionStallCount += 1;
       }
-      if (ewmaSpeedRatio === null) {
-        ewmaSpeedRatio = 1.2;
+      if (telemetry.ewmaSpeedRatio === null) {
+        telemetry.ewmaSpeedRatio = 1.2;
       }
       persistSpeedHint(currentNow);
     }
@@ -1386,37 +1188,37 @@ export function installDynamicBuffer(
     const currentNow = now();
     let changed = false;
 
-    if (inFlightFrag) {
-      const elapsedMs = currentNow - inFlightFrag.startedAt;
+    if (telemetry.inFlightFrag) {
+      const elapsedMs = currentNow - telemetry.inFlightFrag.startedAt;
       const thresholdMs = Math.max(
         2500,
-        inFlightFrag.durationSec * 1000 * 0.65,
+        telemetry.inFlightFrag.durationSec * 1000 * 0.65,
       );
       if (elapsedMs > thresholdMs) {
         const nextInFlightRatio = clamp(
-          (inFlightFrag.durationSec * 1000) / elapsedMs,
+          (telemetry.inFlightFrag.durationSec * 1000) / elapsedMs,
           0.1,
           2.5,
         );
         if (
-          inFlightSlowRatio === null ||
-          nextInFlightRatio < inFlightSlowRatio - 0.1
+          telemetry.inFlightSlowRatio === null ||
+          nextInFlightRatio < telemetry.inFlightSlowRatio - 0.1
         ) {
-          inFlightSlowRatio = nextInFlightRatio;
+          telemetry.inFlightSlowRatio = nextInFlightRatio;
           changed = true;
         }
       }
     }
 
     if (
-      stallBoostSeconds > 0 &&
+      telemetry.stallBoostSeconds > 0 &&
       lastStallAt > 0 &&
       currentNow - lastStallAt > STALL_DECAY_GRACE_MS &&
       currentNow - lastDecayAt >= STALL_DECAY_INTERVAL_MS
     ) {
-      stallBoostSeconds = Math.max(
+      telemetry.stallBoostSeconds = Math.max(
         0,
-        stallBoostSeconds - STALL_DECAY_STEP_SECONDS,
+        telemetry.stallBoostSeconds - STALL_DECAY_STEP_SECONDS,
       );
       lastDecayAt = currentNow;
       changed = true;
@@ -1431,14 +1233,43 @@ export function installDynamicBuffer(
 
   const detachHls = () => {
     flushSpeedHistory();
-    cancelRebufferHold(false);
-    clearBufferingNotice();
+    rebuffer.cancelRebufferHold(false);
+    rebuffer.clearBufferingNotice();
     unbindHlsEvents?.();
     unbindHlsEvents = null;
     activeHls = null;
-    inFlightFrag = null;
-    inFlightSlowRatio = null;
+    telemetry.inFlightFrag = null;
+    telemetry.inFlightSlowRatio = null;
     syncWatchdog();
+  };
+
+  const warmStartFromSpeedHistory = () => {
+    const hintKey = resolveSpeedHintKey(getSourceKey?.(), getStreamUrl?.());
+    const hint = hintKey ? sourceSpeedHints.get(hintKey) : undefined;
+    const historyNow = now();
+    if (
+      !(hint && historyNow - hint.updatedAt <= SOURCE_SPEED_HINT_TTL_MS) &&
+      isSourceHistoricallySlow(historySourceKey, historyNow)
+    ) {
+      const history = getSourceSpeedHistory(historySourceKey, historyNow);
+      telemetry.ewmaSpeedRatio = Math.min(history?.speedRatio ?? 2, 2);
+      telemetry.ewmaTtfbMs = history?.ttfbMs ?? null;
+      telemetry.sampleCount = 1;
+    } else if (hint && now() - hint.updatedAt <= SOURCE_SPEED_HINT_TTL_MS) {
+      const hintTier = classifySourceSpeedTier({
+        ewmaSpeedRatio: hint.ewmaSpeedRatio,
+        inFlightSlowRatio: null,
+        ewmaTtfbMs: hint.ewmaTtfbMs,
+        recentStallsCount: 0,
+        playbackRate: resolveArtVideo(art)?.playbackRate ?? 1,
+        sampleCount: 1,
+      });
+      if (hintTier === 'slow' || hintTier === 'very_slow') {
+        telemetry.ewmaSpeedRatio = hint.ewmaSpeedRatio;
+        telemetry.ewmaTtfbMs = hint.ewmaTtfbMs;
+        telemetry.sampleCount = 1;
+      }
+    }
   };
 
   const attachHls = (hls: DynamicBufferHlsLike | null | undefined) => {
@@ -1456,250 +1287,31 @@ export function installDynamicBuffer(
     resetSessionTelemetry();
     activeHls = hls;
     historySourceKey = getSourceKey?.()?.trim() || null;
+    warmStartFromSpeedHistory();
 
-    // 同源/同 CDN 换集热启动：若近期已测出慢源，首片即直接按慢源档位缓冲
-    const hintKey = resolveSpeedHintKey(getSourceKey?.(), getStreamUrl?.());
-    const hint = hintKey ? sourceSpeedHints.get(hintKey) : undefined;
-    const historyNow = now();
-    if (
-      !(hint && historyNow - hint.updatedAt <= SOURCE_SPEED_HINT_TTL_MS) &&
-      isSourceHistoricallySlow(historySourceKey, historyNow)
-    ) {
-      // 无近期内存测速时，参考跨会话持久化历史：已知慢/易卡源直接按慢源档位热启动
-      const history = getSourceSpeedHistory(historySourceKey, historyNow);
-      ewmaSpeedRatio = Math.min(history?.speedRatio ?? 2, 2);
-      ewmaTtfbMs = history?.ttfbMs ?? null;
-      sampleCount = 1;
-    } else if (hint && now() - hint.updatedAt <= SOURCE_SPEED_HINT_TTL_MS) {
-      const hintTier = classifySourceSpeedTier({
-        ewmaSpeedRatio: hint.ewmaSpeedRatio,
-        inFlightSlowRatio: null,
-        ewmaTtfbMs: hint.ewmaTtfbMs,
-        recentStallsCount: 0,
-        playbackRate: resolveArtVideo(art)?.playbackRate ?? 1,
-        sampleCount: 1,
-      });
-      if (hintTier === 'slow' || hintTier === 'very_slow') {
-        ewmaSpeedRatio = hint.ewmaSpeedRatio;
-        ewmaTtfbMs = hint.ewmaTtfbMs;
-        sampleCount = 1;
-      }
-    }
-
-    if (typeof hls.on === 'function') {
-      const onFragLoading = (_event: unknown, data: unknown) => {
-        if (disposed) return;
-        const record = asRecord(data);
-        const frag = asRecord(record?.frag);
-        if (!frag) return;
-        const sn = frag.sn;
-        if (sn === 'initSegment') return;
-        const fragType = frag.type;
-        if (typeof fragType === 'string' && fragType !== 'main') return;
-        const duration =
-          typeof frag.duration === 'number' && frag.duration > 0
-            ? frag.duration
-            : 4;
-        inFlightFrag = {
-          sn: typeof sn === 'number' || typeof sn === 'string' ? sn : 'unknown',
-          startedAt: now(),
-          durationSec: duration,
-        };
-        inFlightSlowRatio = null;
-        syncWatchdog();
-      };
-
-      const onFragLoaded = (_event: unknown, data: unknown) => {
-        if (disposed) return;
-        const record = asRecord(data);
-        const frag = asRecord(record?.frag);
-        const part = asRecord(record?.part);
-        const stats =
-          asRecord(part?.stats) ??
-          asRecord(frag?.stats) ??
-          asRecord(record?.stats);
-        const sn = frag?.sn;
-        const fragType = frag?.type;
-        if (
-          !frag ||
-          sn === 'initSegment' ||
-          (typeof fragType === 'string' && fragType !== 'main')
-        ) {
-          return;
+    unbindHlsEvents = bindDynamicBufferHlsEvents({
+      hls,
+      art,
+      state: telemetry,
+      now,
+      isDisposed: () => disposed,
+      isActiveHls: (target) => activeHls === target,
+      resolveArtVideo,
+      getForwardBufferedSeconds,
+      persistSpeedHint,
+      flushSpeedHistory,
+      recordStall,
+      recomputeAndApply,
+      buildPlan,
+      syncWatchdog,
+      onRebufferProgressCheck: () => {
+        if (rebuffer.isHoldActive()) {
+          rebuffer.checkRebufferHoldProgress();
         }
-
-        const fallbackStart = inFlightFrag?.startedAt;
-        inFlightFrag = null;
-        inFlightSlowRatio = null;
-
-        if (stats?.aborted === true) {
-          syncWatchdog();
-          return;
-        }
-
-        const durationSec =
-          typeof part?.duration === 'number' && part.duration > 0
-            ? part.duration
-            : typeof frag.duration === 'number' && frag.duration > 0
-              ? frag.duration
-              : 0;
-        if (durationSec <= 0) {
-          syncWatchdog();
-          return;
-        }
-
-        const loading = asRecord(stats?.loading);
-        const start =
-          typeof loading?.start === 'number' ? loading.start : fallbackStart;
-        const first = typeof loading?.first === 'number' ? loading.first : 0;
-        const end = typeof loading?.end === 'number' ? loading.end : undefined;
-        const totalLoadMs =
-          typeof start === 'number' && typeof end === 'number' && end > start
-            ? end - start
-            : 0;
-
-        // 小于 5ms 多为浏览器内存/磁盘缓存命中或同步桩，避免污染真实 CDN 测速
-        if (totalLoadMs < MIN_REAL_LOAD_SAMPLE_MS) {
-          syncWatchdog();
-          return;
-        }
-
-        sampleCount += 1;
-        realSampleCount += 1;
-        const rawRatio = clamp((durationSec * 1000) / totalLoadMs, 0.1, 20);
-        const alphaRatio =
-          ewmaSpeedRatio === null ? 1 : rawRatio < ewmaSpeedRatio ? 0.45 : 0.18;
-        ewmaSpeedRatio =
-          ewmaSpeedRatio === null
-            ? rawRatio
-            : ewmaSpeedRatio + alphaRatio * (rawRatio - ewmaSpeedRatio);
-
-        if (typeof start === 'number' && first >= start) {
-          const ttfbSample = clamp(first - start, 0, totalLoadMs);
-          const alphaTtfb =
-            ewmaTtfbMs === null ? 1 : ttfbSample > ewmaTtfbMs ? 0.4 : 0.2;
-          ewmaTtfbMs =
-            ewmaTtfbMs === null
-              ? ttfbSample
-              : ewmaTtfbMs + alphaTtfb * (ttfbSample - ewmaTtfbMs);
-        }
-
-        const loadedBytes =
-          typeof stats?.loaded === 'number' && stats.loaded > 0
-            ? stats.loaded
-            : 0;
-        if (loadedBytes > 0) {
-          const sampleBitrate = (loadedBytes * 8) / durationSec;
-          ewmaBitrateBps =
-            ewmaBitrateBps === null
-              ? sampleBitrate
-              : ewmaBitrateBps * 0.7 + sampleBitrate * 0.3;
-
-          const sampleThroughput = (loadedBytes * 8 * 1000) / totalLoadMs;
-          const alphaTp =
-            ewmaThroughputBps === null
-              ? 1
-              : sampleThroughput < ewmaThroughputBps
-                ? 0.45
-                : 0.2;
-          ewmaThroughputBps =
-            ewmaThroughputBps === null
-              ? sampleThroughput
-              : ewmaThroughputBps +
-                alphaTp * (sampleThroughput - ewmaThroughputBps);
-        }
-
-        persistSpeedHint(now());
-        if (now() - lastHistoryFlushAt >= 60_000) {
-          flushSpeedHistory();
-        }
-        recomputeAndApply({ allowNotice: true });
-        if (rebufferHoldActive) {
-          checkRebufferHoldProgress();
-        }
-      };
-
-      const onLevelLoaded = (_event: unknown, data: unknown) => {
-        if (disposed) return;
-        const record = asRecord(data);
-        const details = asRecord(record?.details);
-        if (typeof details?.live === 'boolean' && details.live !== isLive) {
-          isLive = details.live;
-          recomputeAndApply();
-        }
-      };
-
-      const onEmergencyAbort = () => {
-        if (disposed) return;
-        inFlightFrag = null;
-        inFlightSlowRatio = null;
-        recordStall(20, true);
-      };
-
-      const onHlsError = (_event: unknown, data: unknown) => {
-        if (disposed) return;
-        const record = asRecord(data);
-        const details = record?.details;
-        if (details === HLS_ERROR_DETAILS.BUFFER_FULL_ERROR) {
-          const forwardSec = getForwardBufferedSeconds(resolveArtVideo(art));
-          const configMaxMax =
-            typeof hls.config?.maxMaxBufferLength === 'number'
-              ? hls.config.maxMaxBufferLength
-              : 60;
-          const nextCap = Math.max(
-            15,
-            Math.floor(Math.min(configMaxMax, Math.max(20, forwardSec * 0.85))),
-          );
-          quotaCapSeconds =
-            quotaCapSeconds === null
-              ? nextCap
-              : Math.min(quotaCapSeconds, nextCap);
-          stallBoostSeconds = 0;
-          recomputeAndApply();
-          return;
-        }
-
-        if (details === HLS_ERROR_DETAILS.BUFFER_STALLED_ERROR) {
-          const video = resolveArtVideo(art);
-          if (video && !video.seeking && !video.paused) {
-            recordStall(30, true);
-            maybeStartRebufferHold(video, buildPlan(now()));
-          }
-          return;
-        }
-
-        if (
-          details === HLS_ERROR_DETAILS.FRAG_LOAD_TIMEOUT ||
-          details === HLS_ERROR_DETAILS.FRAG_LOAD_ERROR
-        ) {
-          inFlightFrag = null;
-          inFlightSlowRatio = null;
-          recordStall(20, true);
-        }
-      };
-
-      const onDestroying = () => {
-        if (activeHls === hls) {
-          detachHls();
-        }
-      };
-
-      hls.on(HLS_EVENTS.FRAG_LOADING, onFragLoading);
-      hls.on(HLS_EVENTS.FRAG_LOADED, onFragLoaded);
-      hls.on(HLS_EVENTS.LEVEL_LOADED, onLevelLoaded);
-      hls.on(HLS_EVENTS.FRAG_LOAD_EMERGENCY_ABORTED, onEmergencyAbort);
-      hls.on(HLS_EVENTS.ERROR, onHlsError);
-      hls.on(HLS_EVENTS.DESTROYING, onDestroying);
-
-      unbindHlsEvents = () => {
-        hls.off?.(HLS_EVENTS.FRAG_LOADING, onFragLoading);
-        hls.off?.(HLS_EVENTS.FRAG_LOADED, onFragLoaded);
-        hls.off?.(HLS_EVENTS.LEVEL_LOADED, onLevelLoaded);
-        hls.off?.(HLS_EVENTS.FRAG_LOAD_EMERGENCY_ABORTED, onEmergencyAbort);
-        hls.off?.(HLS_EVENTS.ERROR, onHlsError);
-        hls.off?.(HLS_EVENTS.DESTROYING, onDestroying);
-      };
-    }
+      },
+      maybeStartRebufferHold: rebuffer.maybeStartRebufferHold,
+      detachHls,
+    });
 
     recomputeAndApply();
   };
@@ -1707,220 +1319,134 @@ export function installDynamicBuffer(
   // 注册 Artplayer 设置项（默认智能动态）
   const initialPlan = buildPlan(now());
   lastTooltipText = initialPlan.tooltip;
-  art.setting?.add?.({
-    name: BUFFER_SETTING_NAME,
-    html: '动态缓冲',
-    tooltip: initialPlan.tooltip,
-    width: 240,
-    selector: (['auto', 'aggressive', 'balanced'] as const).map((value) => ({
-      html:
-        value === 'auto'
-          ? '智能动态（推荐）'
-          : value === 'aggressive'
-            ? '强力预缓'
-            : '标准省流',
-      value,
-      default: strategy === value,
-    })),
-    onSelect(item) {
-      const next = item?.value;
-      if (next !== 'auto' && next !== 'aggressive' && next !== 'balanced') {
-        return lastTooltipText;
-      }
+  registerDynamicBufferSetting({
+    art,
+    initialStrategy: strategy,
+    initialTooltip: initialPlan.tooltip,
+    getLastTooltip: () => lastTooltipText,
+    getStrategyLabel,
+    onSelectStrategy: (next) => {
       strategy = next;
       saveBufferStrategyPreference(next);
-      const updated = recomputeAndApply();
-      if (art.notice) {
-        art.notice.show = `缓冲模式已切换为${getStrategyLabel(next)}（目标 ${updated.maxBufferLength}s，上限 ${updated.maxMaxBufferLength}s）`;
-      }
-      return updated.tooltip;
+      return recomputeAndApply();
     },
   });
   recomputeAndApply();
 
-  // 监听播放器视频状态变化
-  const video = resolveArtVideo(art);
-  const onPlaying = () => {
-    hasRenderedPlayback = true;
-    clearBufferingNotice();
-    recomputeAndApply();
-  };
-  const onCanPlay = () => {
-    hasRenderedPlayback = true;
-    clearBufferingNotice();
-    recomputeAndApply();
-  };
-  const onPlay = () => {
-    if (rebufferHoldActive && !programmaticPlayInProgress) {
-      cancelRebufferHold(true);
-    }
-  };
-  const onProgress = () => {
-    if (rebufferHoldActive) {
-      checkRebufferHoldProgress();
-    }
-  };
-  const onPause = () => {
-    if (!programmaticPauseInProgress && !rebufferHoldActive) {
-      clearBufferingNotice();
-    }
-    recomputeAndApply();
-  };
-  const onRateChange = () => {
-    recomputeAndApply();
-  };
-  const onTimeUpdate = () => {
-    const targetVideo = resolveArtVideo(art);
-    if (!targetVideo || targetVideo.seeking) {
-      lastObservedMediaTime = null;
-      return;
-    }
-    const current = targetVideo.currentTime;
-    if (!Number.isFinite(current)) return;
-    if (lastObservedMediaTime !== null && !targetVideo.paused) {
-      const delta = current - lastObservedMediaTime;
-      // 只累计连续正常播放的增量，跳转/回退不计入
-      if (delta > 0 && delta <= 3) {
-        sessionPlayedSeconds += delta;
-      }
-    }
-    lastObservedMediaTime = current;
-  };
-  const onPageHide = () => {
-    flushSpeedHistory();
-  };
-  const onVisibilityChange = () => {
-    if (typeof document !== 'undefined' && document.hidden) {
-      flushSpeedHistory();
-    }
-  };
-  const onSeeking = () => {
-    lastObservedMediaTime = null;
-    cancelRebufferHold(false);
-    clearBufferingNotice();
-    inFlightFrag = null;
-    inFlightSlowRatio = null;
-    syncWatchdog();
-  };
-  const onWaiting = () => {
-    const targetVideo = resolveArtVideo(art);
-    if (
-      !targetVideo ||
-      targetVideo.paused ||
-      targetVideo.seeking ||
-      targetVideo.ended ||
-      !hasRenderedPlayback
-    ) {
-      return;
-    }
-    recordStall(30, true);
-    if (maybeStartRebufferHold(targetVideo, buildPlan(now()))) {
-      return;
-    }
-    if (!bufferingNoticeTimer && !disposed) {
-      bufferingNoticeTimer = setTimeout(() => {
-        bufferingNoticeTimer = null;
-        if (disposed) return;
-        const currentVideo = resolveArtVideo(art);
-        if (
-          !currentVideo ||
-          currentVideo.paused ||
-          currentVideo.seeking ||
-          currentVideo.ended ||
-          currentVideo.readyState >= 3
-        ) {
-          return;
-        }
-        const plan = buildPlan(now());
-        const bufferedSec = getForwardBufferedSeconds(currentVideo).toFixed(1);
-        const speedText = formatThroughput(ewmaThroughputBps);
-        const speedSuffix = speedText ? `，约 ${speedText}` : '';
-        const msg = `正在缓冲（已缓 ${bufferedSec}s${speedSuffix}），预缓冲目标 ${plan.maxBufferLength}s`;
-        if (
-          art.notice &&
-          (!art.notice.show || art.notice.show === lastBufferingNoticeText)
-        ) {
-          lastBufferingNoticeText = msg;
-          art.notice.show = msg;
-        }
-      }, BUFFERING_NOTICE_DELAY_MS);
-    }
-  };
-
-  video?.addEventListener('playing', onPlaying);
-  video?.addEventListener('play', onPlay);
-  video?.addEventListener('progress', onProgress);
-  video?.addEventListener('canplay', onCanPlay);
-  video?.addEventListener('pause', onPause);
-  video?.addEventListener('ratechange', onRateChange);
-  video?.addEventListener('seeking', onSeeking);
-  video?.addEventListener('waiting', onWaiting);
-  video?.addEventListener('timeupdate', onTimeUpdate);
-  if (typeof window !== 'undefined') {
-    window.addEventListener('pagehide', onPageHide);
-  }
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onVisibilityChange);
-  }
-
-  const connection = getNavigatorConnection();
-  const onConnectionChange = () => {
-    recomputeAndApply();
-  };
-  connection?.addEventListener?.('change', onConnectionChange);
-
-  const onArtRestart = () => {
-    const currentVideo = resolveArtVideo(art) as
-      | (HTMLVideoElement & { hls?: DynamicBufferHlsLike | null })
-      | null
-      | undefined;
-    if (currentVideo?.hls && currentVideo.hls !== activeHls) {
-      attachHls(currentVideo.hls);
-    } else {
-      recomputeAndApply();
-    }
-  };
-
+  let unbindMediaListeners: (() => void) | null = null;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    cancelRebufferHold(false);
-    clearBufferingNotice();
+    rebuffer.cancelRebufferHold(false);
+    rebuffer.clearBufferingNotice();
     if (watchdogTimer) {
       clearInterval(watchdogTimer);
       watchdogTimer = null;
     }
     detachHls();
-    video?.removeEventListener('playing', onPlaying);
-    video?.removeEventListener('play', onPlay);
-    video?.removeEventListener('progress', onProgress);
-    video?.removeEventListener('canplay', onCanPlay);
-    video?.removeEventListener('pause', onPause);
-    video?.removeEventListener('ratechange', onRateChange);
-    video?.removeEventListener('seeking', onSeeking);
-    video?.removeEventListener('waiting', onWaiting);
-    video?.removeEventListener('timeupdate', onTimeUpdate);
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('pagehide', onPageHide);
-    }
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    }
-    connection?.removeEventListener?.('change', onConnectionChange);
-    art.off?.('restart', onArtRestart);
-    art.off?.('destroy', dispose);
+    unbindMediaListeners?.();
+    unbindMediaListeners = null;
   };
 
-  art.on?.('restart', onArtRestart);
-  art.on?.('destroy', dispose);
-
-  // 若创建播放器时 video.hls 已经挂载，立即接管
-  const existingHls = (
-    video as (HTMLVideoElement & { hls?: DynamicBufferHlsLike | null }) | null
-  )?.hls;
-  if (existingHls) {
-    attachHls(existingHls);
-  }
+  unbindMediaListeners = bindDynamicBufferMediaListeners({
+    art,
+    video: resolveArtVideo(art),
+    connection: getNavigatorConnection(),
+    onPlaying: () => {
+      hasRenderedPlayback = true;
+      rebuffer.clearBufferingNotice();
+      recomputeAndApply();
+    },
+    onCanPlay: () => {
+      hasRenderedPlayback = true;
+      rebuffer.clearBufferingNotice();
+      recomputeAndApply();
+    },
+    onPlay: () => {
+      if (rebuffer.isHoldActive() && !rebuffer.isProgrammaticPlay()) {
+        rebuffer.cancelRebufferHold(true);
+      }
+    },
+    onProgress: () => {
+      if (rebuffer.isHoldActive()) {
+        rebuffer.checkRebufferHoldProgress();
+      }
+    },
+    onPause: () => {
+      if (!rebuffer.isProgrammaticPause() && !rebuffer.isHoldActive()) {
+        rebuffer.clearBufferingNotice();
+      }
+      recomputeAndApply();
+    },
+    onRateChange: () => {
+      recomputeAndApply();
+    },
+    onTimeUpdate: () => {
+      const targetVideo = resolveArtVideo(art);
+      if (!targetVideo || targetVideo.seeking) {
+        lastObservedMediaTime = null;
+        return;
+      }
+      const current = targetVideo.currentTime;
+      if (!Number.isFinite(current)) return;
+      if (lastObservedMediaTime !== null && !targetVideo.paused) {
+        const delta = current - lastObservedMediaTime;
+        if (delta > 0 && delta <= 3) {
+          sessionPlayedSeconds += delta;
+        }
+      }
+      lastObservedMediaTime = current;
+    },
+    onPageHide: () => {
+      flushSpeedHistory();
+    },
+    onVisibilityChange: () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        flushSpeedHistory();
+      }
+    },
+    onSeeking: () => {
+      lastObservedMediaTime = null;
+      rebuffer.cancelRebufferHold(false);
+      rebuffer.clearBufferingNotice();
+      telemetry.inFlightFrag = null;
+      telemetry.inFlightSlowRatio = null;
+      syncWatchdog();
+    },
+    onWaiting: () => {
+      const targetVideo = resolveArtVideo(art);
+      if (
+        !targetVideo ||
+        targetVideo.paused ||
+        targetVideo.seeking ||
+        targetVideo.ended ||
+        !hasRenderedPlayback
+      ) {
+        return;
+      }
+      recordStall(30, true);
+      if (rebuffer.maybeStartRebufferHold(targetVideo, buildPlan(now()))) {
+        return;
+      }
+      rebuffer.scheduleBufferingNotice();
+    },
+    onConnectionChange: () => {
+      recomputeAndApply();
+    },
+    onArtRestart: () => {
+      const currentVideo = resolveArtVideo(art) as
+        | (HTMLVideoElement & { hls?: DynamicBufferHlsLike | null })
+        | null
+        | undefined;
+      if (currentVideo?.hls && currentVideo.hls !== activeHls) {
+        attachHls(currentVideo.hls);
+      } else {
+        recomputeAndApply();
+      }
+    },
+    onDispose: dispose,
+    attachExistingHls: attachHls,
+  });
 
   return {
     attachHls,
@@ -1941,22 +1467,22 @@ export function installDynamicBuffer(
       return {
         strategy,
         speedTier: plan.speedTier,
-        sampleCount,
-        ewmaSpeedRatio,
-        ewmaTtfbMs,
-        ewmaBitrateBps,
-        ewmaThroughputBps,
+        sampleCount: telemetry.sampleCount,
+        ewmaSpeedRatio: telemetry.ewmaSpeedRatio,
+        ewmaTtfbMs: telemetry.ewmaTtfbMs,
+        ewmaBitrateBps: telemetry.ewmaBitrateBps,
+        ewmaThroughputBps: telemetry.ewmaThroughputBps,
         recentStallsCount: recentStallTimestamps.length,
-        stallBoostSeconds,
+        stallBoostSeconds: telemetry.stallBoostSeconds,
         isPaused: resolveArtVideo(art)?.paused ?? false,
-        isLive,
+        isLive: telemetry.isLive,
         memoryPressure,
-        quotaCapSeconds,
+        quotaCapSeconds: telemetry.quotaCapSeconds,
         hasActiveProgress:
-          realSampleCount > 0 ||
-          inFlightFrag !== null ||
+          telemetry.realSampleCount > 0 ||
+          telemetry.inFlightFrag !== null ||
           (activeHls?.levels?.length ?? 0) > 0,
-        rebufferHoldActive,
+        rebufferHoldActive: rebuffer.isHoldActive(),
         plan,
       };
     },

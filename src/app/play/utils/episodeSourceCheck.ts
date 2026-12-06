@@ -1,12 +1,17 @@
 import { getHlsPlaybackMode, supportsNativeHls } from '@/lib/hls-playback';
 import type { SearchResult } from '@/lib/types';
 
-import { appendSourceFragmentParam } from './fragmentUrlParams';
 import {
-  filterAdsFromM3U8,
-  filterAdsFromM3U8Async,
-  parseSpeedToKBps,
-} from './helpers';
+  attachHlsProbeSession,
+  createOffscreenProbeVideo,
+  evaluateProbeSpeedVerdict,
+  getProbeMediaErrorMessage,
+  type ProbeHlsConstructorLike,
+  runIsolatedSegmentSpeedProbe,
+  teardownOffscreenProbeVideo,
+} from './episodeProbeRuntime';
+import { appendSourceFragmentParam } from './fragmentUrlParams';
+import { filterAdsFromM3U8Async, parseSpeedToKBps } from './helpers';
 
 /** 低于该速度（KB/s）的分片在 10s 起播窗口内极易超时失败，探测阶段直接判慢源异常 */
 export const UNPLAYABLE_SLOW_SPEED_KBPS = 50;
@@ -48,39 +53,6 @@ export function readLocalAdFilterSettings(): {
   }
   return { enabled, customCode };
 }
-
-type HlsLoaderContext = {
-  type?: string;
-  url?: string;
-};
-
-type HlsLoaderResponse = {
-  data?: unknown;
-  url?: string;
-};
-
-type HlsLoaderCallbacks = {
-  onSuccess?: (
-    response: HlsLoaderResponse,
-    stats: unknown,
-    ctx: HlsLoaderContext,
-    networkDetails: unknown,
-  ) => void;
-};
-
-type HlsLoaderInstance = {
-  load: (
-    context: HlsLoaderContext,
-    conf: unknown,
-    callbacks: HlsLoaderCallbacks,
-  ) => void;
-};
-
-type HlsLoaderConstructor = new (config: unknown) => HlsLoaderInstance;
-
-type HlsPlaybackCheckConfig = Record<string, unknown> & {
-  loader?: HlsLoaderConstructor;
-};
 
 export type EpisodeSourceCheckStatus =
   | 'pending'
@@ -673,41 +645,23 @@ export async function probePlayableMediaUrl(
     throw new EpisodeSourceProbeError('播放地址格式无效');
   }
 
-  // 离屏 video：避免影响当前页面播放器
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'metadata';
-  video.crossOrigin = 'anonymous';
-  video.style.position = 'absolute';
-  video.style.left = '-9999px';
-  video.style.top = '-9999px';
-  video.style.width = '1px';
-  video.style.height = '1px';
-  video.style.opacity = '0';
-
-  document.body.appendChild(video);
+  const video = createOffscreenProbeVideo();
 
   let done = false;
   let hasMetadata = false;
   let hasFirstFrag = false;
   let capturedSegmentUrl: string | null = null;
-  // 等待分辨率而延后结算的一次性定时器
   let pendingResolveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let quality = '未知';
   let loadSpeed = '未知';
-  // 0 表示未知：HLS 取 manifest TTFB，直链用串行 HEAD 探活
   let pingTimeMs = 0;
   let speedMeasurement: SegmentSpeedMeasurement | null = null;
 
   const probeDeadline = Date.now() + options.timeoutMs;
-
-  // 读取本地去广告开关（与 Play 页一致，默认开启）
   const { enabled: blockAdEnabled, customCode: customAdFilterCode } =
     readLocalAdFilterSettings();
 
-  // 旁路测速专用中止开关：仅在探测彻底取消/退出时触发，避免后台继续下载
   const speedController = new AbortController();
   const abortSpeedProbe = () => {
     try {
@@ -718,7 +672,6 @@ export async function probePlayableMediaUrl(
   };
   options.signal.addEventListener('abort', abortSpeedProbe, { once: true });
 
-  // 动态导入 hls.js，避免在测试/SSR 环境下引入副作用
   let hlsInstance: { destroy: () => void } | null = null;
 
   const cleanup = (opts: { clearSrc?: boolean } = {}) => {
@@ -728,29 +681,12 @@ export async function probePlayableMediaUrl(
     }
     options.signal.removeEventListener('abort', abortSpeedProbe);
     try {
-      if (hlsInstance) {
-        hlsInstance.destroy();
-      }
+      hlsInstance?.destroy();
     } catch {
       // ignore
     }
     hlsInstance = null;
-
-    try {
-      video.pause();
-      if (opts.clearSrc !== false) {
-        video.removeAttribute('src');
-        video.load();
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      video.remove();
-    } catch {
-      // ignore
-    }
+    teardownOffscreenProbeVideo(video, opts.clearSrc !== false);
   };
 
   if (options.signal.aborted) {
@@ -760,102 +696,54 @@ export async function probePlayableMediaUrl(
 
   return new Promise((resolve, reject) => {
     void (async () => {
-      const runIsolatedSpeedProbe = async (): Promise<void> => {
-        if (options.signal.aborted || speedController.signal.aborted) return;
-        const remainingMs = Math.max(0, probeDeadline - Date.now());
-        if (remainingMs < 250) return;
-        const speedTimeoutMs = Math.min(4500, remainingMs);
-        const speedTimer = setTimeout(abortSpeedProbe, speedTimeoutMs);
-        try {
-          let targetSegmentUrl = capturedSegmentUrl;
-          if (isLikelyHlsUrl(url) && !targetSegmentUrl) {
-            const manifestResponse = await fetch(url, {
-              signal: speedController.signal,
-              cache: 'no-store',
-            });
-            if (manifestResponse.ok) {
-              const manifestText = await manifestResponse.text();
-              const manifestBase = manifestResponse.url || url;
-              const followed = await followManifestToSegment(
-                manifestText,
-                manifestBase,
-                {
-                  signal: speedController.signal,
-                  filterAds: blockAdEnabled,
-                  adFilterType: options.adFilterType,
-                  customAdFilterCode,
-                },
-              );
-              if (followed.declaredHeight > 0 && quality === '未知') {
-                quality = qualityFromHeight(followed.declaredHeight);
-              }
-              targetSegmentUrl = followed.segmentUrl;
-            }
-          } else if (!isLikelyHlsUrl(url) && !targetSegmentUrl) {
-            targetSegmentUrl = url;
-          }
-
-          if (
-            !targetSegmentUrl ||
-            (isLikelyHlsUrl(url) && isLikelyHlsUrl(targetSegmentUrl)) ||
-            options.signal.aborted ||
-            speedController.signal.aborted
-          ) {
-            return;
-          }
-
-          const remainingForSegMs = Math.max(
-            200,
-            Math.min(
-              isLikelyHlsUrl(url)
-                ? speedTimeoutMs
-                : Math.min(3000, speedTimeoutMs),
-              probeDeadline - Date.now(),
-            ),
-          );
-          const measurement = await measureSegmentLoadSpeedDetailed(
-            targetSegmentUrl,
-            {
-              signal: speedController.signal,
-              timeoutMs: remainingForSegMs,
-              maxBytes: isLikelyHlsUrl(url) ? 512 * 1024 : 384 * 1024,
-              partialOnAbort: true,
-              sourceKey: options.sourceKey,
-            },
-          );
-          speedMeasurement = measurement;
-          if (measurement.speed !== '未知') {
-            loadSpeed = measurement.speed;
-          }
-        } catch {
-          // CORS 受限或直链测速失败时保留「未知」，不影响已确认的可播结果
-        } finally {
-          clearTimeout(speedTimer);
-        }
-      };
-
-      const safeResolve = async () => {
-        if (done) return;
-        done = true;
+      const detachListeners = () => {
         clearTimeout(timeoutId);
         options.signal.removeEventListener('abort', onAbort);
         video.removeEventListener('loadedmetadata', onLoadedMetadata);
         video.removeEventListener('playing', onPlaying);
         video.removeEventListener('error', onVideoError);
+      };
 
-        // 必须在 cleanup() 之前读分辨率：cleanup 会 removeAttribute('src') +
-        // load()，使 videoWidth/videoHeight 归零。
+      const safeResolve = async () => {
+        if (done) return;
+        done = true;
+        detachListeners();
+
+        // 必须在 cleanup() 之前读分辨率：cleanup 会清空 src 使 videoHeight 归零
         if (quality === '未知' && video.videoHeight > 0) {
           quality = qualityFromHeight(video.videoHeight);
         }
-        // 先销毁 hls.js / video 停止预加载，再以单路流式测速，消除自相抢带宽与 1200ms 截断
         cleanup();
 
         options.signal.addEventListener('abort', abortSpeedProbe, {
           once: true,
         });
         try {
-          await runIsolatedSpeedProbe();
+          const speedResult = await runIsolatedSegmentSpeedProbe({
+            url,
+            capturedSegmentUrl,
+            probeDeadline,
+            parentSignal: options.signal,
+            speedController,
+            abortSpeedProbe,
+            blockAdEnabled,
+            adFilterType: options.adFilterType,
+            customAdFilterCode,
+            sourceKey: options.sourceKey,
+            isLikelyHlsUrl,
+            followManifestToSegment,
+            measureSegmentLoadSpeedDetailed,
+          });
+          if (speedResult.declaredHeight > 0 && quality === '未知') {
+            quality = qualityFromHeight(speedResult.declaredHeight);
+          }
+          if (speedResult.measurement) {
+            speedMeasurement =
+              speedResult.measurement as SegmentSpeedMeasurement;
+            if (speedResult.measurement.speed !== '未知') {
+              loadSpeed = speedResult.measurement.speed;
+            }
+          }
         } finally {
           options.signal.removeEventListener('abort', abortSpeedProbe);
         }
@@ -865,34 +753,23 @@ export async function probePlayableMediaUrl(
           return;
         }
 
-        // 分片独立测速明显超时无字节，或实测速率低于最低可播门槛（如跨境限速 14 KB/s）：
-        // 直接判异常而非误标绿色「可播」，避免用户点进去必撞 10 秒起播超时。
-        if (
-          speedMeasurement?.timedOut &&
-          (!speedMeasurement.reachable || speedMeasurement.bytes === 0)
-        ) {
-          reject(
-            new EpisodeSourceProbeError('分片测速超时（当前源过慢或不可用）'),
-          );
+        const verdict = evaluateProbeSpeedVerdict({
+          speedMeasurement,
+          loadSpeed,
+          unplayableSlowKbps: UNPLAYABLE_SLOW_SPEED_KBPS,
+          slowSourceKbps: SLOW_SOURCE_SPEED_KBPS,
+        });
+        if (verdict.rejectReason) {
+          reject(new EpisodeSourceProbeError(verdict.rejectReason));
           return;
         }
-        const speedKbps = parseSpeedToKBps(loadSpeed);
-        if (speedKbps > 0 && speedKbps < UNPLAYABLE_SLOW_SPEED_KBPS) {
-          reject(new EpisodeSourceProbeError(`源速度过慢 (${loadSpeed})`));
-          return;
-        }
-        const slow = speedKbps > 0 && speedKbps < SLOW_SOURCE_SPEED_KBPS;
-        resolve({ quality, loadSpeed, pingTimeMs, slow });
+        resolve({ quality, loadSpeed, pingTimeMs, slow: verdict.slow });
       };
 
       const safeReject = (message: string, details?: string) => {
         if (done) return;
         done = true;
-        clearTimeout(timeoutId);
-        options.signal.removeEventListener('abort', onAbort);
-        video.removeEventListener('loadedmetadata', onLoadedMetadata);
-        video.removeEventListener('playing', onPlaying);
-        video.removeEventListener('error', onVideoError);
+        detachListeners();
         abortSpeedProbe();
         cleanup();
         reject(new EpisodeSourceProbeError(message, details));
@@ -900,14 +777,11 @@ export async function probePlayableMediaUrl(
 
       const maybeResolve = () => {
         if (done) return;
-        // ✅ 判定策略：优先 playing；退化为 metadata + 首分片
         if (video.readyState >= 3) {
           void safeResolve();
           return;
         }
         if (hasMetadata && (hasFirstFrag || !isLikelyHlsUrl(url))) {
-          // HLS 源若尚未确认分辨率，短暂等待解码/多码率声明：
-          // videoHeight 与 levels 声明都要等这一步，提前结算会永远拿不到分辨率。
           if (isLikelyHlsUrl(url) && quality === '未知') {
             if (!pendingResolveTimer) {
               pendingResolveTimer = setTimeout(() => {
@@ -931,8 +805,6 @@ export async function probePlayableMediaUrl(
 
       const onLoadedMetadata = () => {
         hasMetadata = true;
-        // 直链直接读真实分辨率；HLS 先等 MANIFEST_PARSED 的 levels 声明，
-        // 未拿到时再由下方 FRAG_LOADED 用 videoHeight 兜底（单码率 m3u8 无 height 声明）
         if (!isLikelyHlsUrl(url)) {
           quality = qualityFromHeight(video.videoHeight);
         }
@@ -944,17 +816,9 @@ export async function probePlayableMediaUrl(
       };
 
       const onVideoError = () => {
-        const mediaError = video.error;
-        const code = mediaError?.code || 0;
-        const messageMap: Record<number, string> = {
-          1: '加载被用户中止',
-          2: '网络错误（可能受地区/代理或跨域限制）',
-          3: '解码失败，可能格式不受支持',
-          4: '资源不可用（可能受地区/代理或跨域限制）',
-        };
         void safeReject(
-          messageMap[code] || '播放失败（可能受地区/代理或跨域限制）',
-          mediaError?.message,
+          getProbeMediaErrorMessage(video.error),
+          video.error?.message,
         );
       };
 
@@ -967,216 +831,41 @@ export async function probePlayableMediaUrl(
         const HlsCtor = await getProbeHls(video, url);
         if (done) return;
         if (HlsCtor) {
-          const BaseLoader = HlsCtor.DefaultConfig
-            .loader as HlsLoaderConstructor;
-
-          class CustomHlsJsLoader extends BaseLoader {
-            constructor(config: unknown) {
-              super(config);
-              const originalLoad = this.load.bind(this);
-              this.load = (
-                context: HlsLoaderContext,
-                conf: unknown,
-                callbacks: HlsLoaderCallbacks,
-              ) => {
-                // 部分 CDN（如爱奇艺源）要求 ts 分片请求携带防盗链参数；
-                // 同时在追加签名参数前记录原始首分片地址供单路测速复用，避免重复拉清单。
-                if (
-                  (context.type === 'media-fragment' ||
-                    context.type === 'fragment') &&
-                  typeof context.url === 'string'
-                ) {
-                  if (!capturedSegmentUrl) {
-                    capturedSegmentUrl = context.url;
-                  }
-                  context.url = appendSourceFragmentParam(
-                    options.sourceKey,
-                    context.url,
-                  );
-                }
-                const originalOnSuccess = callbacks.onSuccess;
-                if (typeof originalOnSuccess === 'function') {
-                  callbacks.onSuccess = (
-                    response,
-                    stats,
-                    ctx,
-                    networkDetails,
-                  ) => {
-                    if (
-                      (context.type === 'manifest' ||
-                        context.type === 'level') &&
-                      typeof response?.data === 'string'
-                    ) {
-                      const recordFirstSegment = (manifestText: string) => {
-                        response.data = manifestText;
-                        const manifestBase =
-                          response.url ||
-                          (typeof context.url === 'string' ? context.url : url);
-                        const firstSeg = pickFirstMediaSegment(
-                          manifestText,
-                          manifestBase,
-                        );
-                        if (firstSeg && !isLikelyHlsUrl(firstSeg)) {
-                          capturedSegmentUrl = firstSeg;
-                        }
-                      };
-
-                      if (!blockAdEnabled) {
-                        recordFirstSegment(response.data);
-                        return originalOnSuccess(
-                          response,
-                          stats,
-                          ctx,
-                          networkDetails,
-                        );
-                      }
-
-                      const resolvedBaseUrl = response.url || ctx.url;
-                      const trimmedCustom = customAdFilterCode.trim();
-                      if (!trimmedCustom) {
-                        recordFirstSegment(
-                          filterAdsFromM3U8(response.data, {
-                            type: options.adFilterType,
-                            baseUrl: resolvedBaseUrl,
-                          }),
-                        );
-                        return originalOnSuccess(
-                          response,
-                          stats,
-                          ctx,
-                          networkDetails,
-                        );
-                      }
-
-                      void filterAdsFromM3U8Async(response.data, {
-                        type: options.adFilterType,
-                        baseUrl: resolvedBaseUrl,
-                        customCode: trimmedCustom,
-                      }).then((filtered) => {
-                        if (done || options.signal.aborted) return;
-                        recordFirstSegment(filtered);
-                        originalOnSuccess(response, stats, ctx, networkDetails);
-                      });
-                      return;
-                    }
-                    return originalOnSuccess(
-                      response,
-                      stats,
-                      ctx,
-                      networkDetails,
-                    );
-                  };
-                }
-
-                return originalLoad(context, conf, callbacks);
-              };
-            }
-          }
-
-          const hlsConfig: HlsPlaybackCheckConfig = {
-            debug: false,
-            enableWorker: false,
-            lowLatencyMode: false,
-            startLevel: -1,
-            maxBufferLength: 2,
-            backBufferLength: 0,
-            maxBufferSize: 2 * 1024 * 1024,
-            loader: CustomHlsJsLoader,
-          };
-
-          const instance = new HlsCtor(hlsConfig);
-          hlsInstance = instance;
-
-          instance.on(
-            HlsCtor.Events.MANIFEST_LOADED,
-            (_evt: unknown, data: unknown) => {
-              // ping 取 manifest 请求的 TTFB（hls.js 统计）：
-              // 位于真实媒体路径上，且早于分片下载、不受其并发干扰
-              if (!data || typeof data !== 'object' || !('stats' in data))
-                return;
-              const loading = (
-                data as {
-                  stats?: { loading?: { start?: number; first?: number } };
-                }
-              ).stats?.loading;
-              const start = loading?.start;
-              const first = loading?.first;
-              if (
-                typeof start === 'number' &&
-                typeof first === 'number' &&
-                start > 0 &&
-                first >= start
-              ) {
-                pingTimeMs = Math.round(first - start);
+          hlsInstance = attachHlsProbeSession({
+            HlsCtor: HlsCtor as unknown as ProbeHlsConstructorLike,
+            video,
+            url,
+            sourceKey: options.sourceKey,
+            adFilterType: options.adFilterType,
+            blockAdEnabled,
+            customAdFilterCode,
+            isAborted: () => done || options.signal.aborted,
+            isLikelyHlsUrl,
+            pickFirstMediaSegment,
+            qualityFromHeight,
+            getHlsErrorReason,
+            onSegmentUrlCaptured: (segUrl, overwrite) => {
+              if (overwrite || !capturedSegmentUrl) {
+                capturedSegmentUrl = segUrl;
               }
             },
-          );
-
-          instance.on(
-            HlsCtor.Events.MANIFEST_PARSED,
-            (_evt: unknown, data: unknown) => {
-              if (!data || typeof data !== 'object' || !('levels' in data))
-                return;
-              const levels = Array.isArray(
-                (data as { levels?: unknown }).levels,
-              )
-                ? ((data as { levels: Array<{ height?: number }> })
-                    .levels as Array<{
-                    height?: number;
-                  }>)
-                : [];
-              const heights = levels
-                .map((l) => (typeof l.height === 'number' ? l.height : 0))
-                .filter((h) => h > 0);
-              const maxHeight = heights.length > 0 ? Math.max(...heights) : 0;
-              quality = qualityFromHeight(maxHeight);
+            onPingMeasured: (ms) => {
+              pingTimeMs = ms;
             },
-          );
-
-          instance.on(
-            HlsCtor.Events.FRAG_LOADED,
-            (_evt: unknown, data: unknown) => {
-              if (hasFirstFrag) return;
-              if (!data || typeof data !== 'object') return;
-              const fragUrl = (data as { frag?: { url?: unknown } }).frag?.url;
-              if (
-                typeof fragUrl === 'string' &&
-                !capturedSegmentUrl &&
-                !isLikelyHlsUrl(fragUrl)
-              ) {
-                capturedSegmentUrl = fragUrl;
-              }
-              // 分片到达即可判定可播；速度在 cleanup 后独立单路测速提供
-              // （hls.js 并发预加载下其内部计时不可靠，见 measureSegmentLoadSpeed 注释）
+            onQualityDetected: (detected) => {
+              quality = detected;
+            },
+            onFirstFragmentLoaded: () => {
               hasFirstFrag = true;
-              // 分辨率兜底：单码率 m3u8 的 levels[].height 常为 0，
-              // 此时读离屏 video 解码出的真实高度（最可靠）
               if (quality === '未知' && video.videoHeight > 0) {
                 quality = qualityFromHeight(video.videoHeight);
               }
               maybeResolve();
             },
-          );
-
-          instance.on(HlsCtor.Events.ERROR, (_evt: unknown, data: unknown) => {
-            const fatal =
-              !!data &&
-              typeof data === 'object' &&
-              'fatal' in data &&
-              Boolean((data as { fatal?: unknown }).fatal);
-            if (fatal) {
-              void safeReject(`HLS 错误：${getHlsErrorReason(data)}`);
-            }
+            onFatalError: (reason) => {
+              void safeReject(reason);
+            },
           });
-
-          instance.loadSource(url);
-          instance.attachMedia(video);
-          // autoStartLoad 兼容：手动启动
-          try {
-            instance.startLoad(0);
-          } catch {
-            // ignore
-          }
         } else {
           pingTimeMs = await measurePingTimeMs(url, {
             signal: options.signal,
@@ -1198,7 +887,6 @@ export async function probePlayableMediaUrl(
                   ? err.message
                   : '浏览器拒绝播放该流';
 
-            // autoplay 被拦截不应直接判失败：让 maybeResolve 通过 metadata+分片兜底
             if (message.includes('自动播放')) {
               return;
             }
@@ -1210,7 +898,6 @@ export async function probePlayableMediaUrl(
         void safeReject(message);
       }
     })().catch((e) => {
-      // 兜底：不应走到这里（内部已处理 safeReject）
       const message = e instanceof Error ? e.message : '检测失败';
       reject(new EpisodeSourceProbeError(message));
     });
