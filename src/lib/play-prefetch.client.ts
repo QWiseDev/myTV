@@ -1,10 +1,9 @@
 'use client';
 
 import { cachedGet } from '@/lib/api-cache.client';
+import { preloadPlayerModules } from '@/lib/media/artplayer-loader';
+import { generateSearchVariants } from '@/lib/media/search-variants';
 import { normalizeSearchYear } from '@/lib/search-match';
-
-import { preloadPlayerModules } from '@/app/play/utils/artplayerLoader';
-import { generateSearchVariants } from '@/app/play/utils/helpers';
 
 type NetworkNavigator = Navigator & {
   connection?: {

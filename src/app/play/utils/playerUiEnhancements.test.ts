@@ -153,5 +153,27 @@ describe('playerUiEnhancements', () => {
     expect(typeof artPlayerRef.current.__uiEnhancementsCleanup).toBe(
       'function',
     );
+    cleanup();
+  });
+
+  test('attaches progress conflict fix immediately via MutationObserver when DOM mounts later', async () => {
+    document.body.innerHTML = '<div class="art-video-player"></div>';
+    const cleanup = fixDanmakuProgressConflict();
+    expect(document.getElementById('danmaku-drag-fix')).toBeNull();
+
+    const playerRoot = document.querySelector(
+      '.art-video-player',
+    ) as HTMLElement;
+    const progress = document.createElement('div');
+    progress.className = 'art-control-progress';
+    playerRoot.appendChild(progress);
+
+    // 仅等待微任务（无需 1500ms 盲等定时器）即可完成绑定
+    await Promise.resolve();
+    expect(document.getElementById('danmaku-drag-fix')).not.toBeNull();
+
+    cleanup();
+    expect(document.getElementById('danmaku-drag-fix')).toBeNull();
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

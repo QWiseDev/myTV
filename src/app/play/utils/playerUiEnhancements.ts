@@ -6,6 +6,20 @@
 import type { MutableRefObject } from 'react';
 
 import type { ArtPlayerLike } from './danmakuRuntime';
+import {
+  CAST_CORNER_CSS,
+  CAST_CORNER_STYLE_ID,
+  COMPACT_CONTROLS_MAX_WIDTH,
+  CONTROL_SELECTOR_INTERACTION_CSS,
+  CONTROL_SELECTOR_INTERACTION_STYLE_ID,
+  DANMAKU_DRAG_FIX_CSS,
+  DANMAKU_DRAG_FIX_STYLE_ID,
+  DANMUKU_CONTROLS_OPTIMIZE_CSS,
+  DANMUKU_CONTROLS_OPTIMIZE_STYLE_ID,
+  MOBILE_CONTROLS_SLIM_CSS,
+  MOBILE_CONTROLS_SLIM_STYLE_ID,
+  mountManagedStyle,
+} from './playerUiStyles';
 
 type Cleanup = () => void;
 const noop: Cleanup = () => undefined;
@@ -36,6 +50,59 @@ function getPlayerRoot(refOrArt?: ArtPlayerRefLike): HTMLElement | null {
 }
 
 /**
+ * 确定性 DOM 挂载等待器：
+ * 优先同步检测，若目标节点尚未渲染则监听 `art.on('ready')` 与 `MutationObserver`，
+ * 节点一出现即刻绑定并自动断开观察；超过 maxWaitMs 自动停止，取代硬编码毫秒数盲等。
+ */
+function observePlayerDom(
+  artPlayerRef: ArtPlayerRefLike,
+  tryAttach: () => boolean,
+  maxWaitMs = 6000,
+): Cleanup {
+  if (tryAttach()) return noop;
+
+  let stopped = false;
+  let observer: MutationObserver | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    observer?.disconnect();
+    observer = null;
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+    getArtPlayer(artPlayerRef)?.off?.('ready', handleReady);
+  };
+
+  const check = () => {
+    if (stopped) return;
+    if (tryAttach()) {
+      stop();
+    }
+  };
+
+  const handleReady = () => {
+    check();
+  };
+
+  getArtPlayer(artPlayerRef)?.on?.('ready', handleReady);
+
+  const observeTarget =
+    getPlayerRoot(artPlayerRef) ||
+    (typeof document !== 'undefined' ? document.body : null);
+  if (typeof MutationObserver !== 'undefined' && observeTarget) {
+    observer = new MutationObserver(check);
+    observer.observe(observeTarget, { childList: true, subtree: true });
+  }
+
+  timeoutId = setTimeout(stop, maxWaitMs);
+  return stop;
+}
+
+/**
  * 修复控制栏选择面板（画质/倍速）无法点选的问题。
  *
  * 根因：面板从 .art-bottom 内部向上溢出，而 .art-bottom 有 overflow:hidden，
@@ -43,56 +110,11 @@ function getPlayerRoot(refOrArt?: ArtPlayerRefLike): HTMLElement | null {
  * hover 失效后面板立即关闭，选项点不到。
  */
 export function fixControlSelectorInteraction(): Cleanup {
-  const styleId = 'art-selector-interaction-fix';
-  if (document.getElementById(styleId)) return noop;
-
-  const style = document.createElement('style');
-  style.id = styleId;
-  style.textContent = `
-    /* 1) 面板从 .art-bottom 内部向上溢出，而它有 overflow:hidden，
-       会让面板可见却无法命中——仅在底栏可见且未锁屏时解除裁剪，避免隐藏态 translateY 溢出播放器底边。 */
-    .art-video-player.art-control-show:not(.art-lock) .art-bottom,
-    .art-video-player.art-hover:not(.art-lock) .art-bottom {
-      overflow: visible !important;
-    }
-
-    /* 底栏自动隐藏或锁屏时彻底禁用整行控制栏与选择器面板，防止透明底栏下误触切画质/倍速 */
-    .art-video-player:not(.art-control-show):not(.art-hover) .art-controls,
-    .art-video-player:not(.art-control-show):not(.art-hover) .art-controls *,
-    .art-video-player.art-lock .art-controls,
-    .art-video-player.art-lock .art-controls * {
-      pointer-events: none !important;
-    }
-
-    .art-video-player:not(.art-control-show):not(.art-hover) .art-selector-list,
-    .art-video-player.art-lock .art-selector-list {
-      opacity: 0 !important;
-      visibility: hidden !important;
-      pointer-events: none !important;
-    }
-
-    /* 2) 层叠：进度条 .art-progress 自带 z-index:1000，
-       且 .art-controls(z-index:10) 形成层叠上下文封顶了子元素。
-       面板必须盖过进度条，否则鼠标上移到进度条区域时被抢走 hover，面板立即关闭。 */
-    .art-video-player .art-controls,
-    .art-video-player .art-control-selector,
-    .art-video-player .art-selector-list {
-      z-index: 1001 !important;
-    }
-  `;
-  document.head.appendChild(style);
-
-  return () => {
-    style.remove();
-  };
+  return mountManagedStyle(
+    CONTROL_SELECTOR_INTERACTION_STYLE_ID,
+    CONTROL_SELECTOR_INTERACTION_CSS,
+  );
 }
-
-/**
- * 窄屏控制栏阈值：与 CSS 媒体查询保持一致。
- * 不依赖 UA——手机、平板竖屏、桌面窄窗口都按同一套精简布局处理，
- * 避免「窗口缩到手机宽度但 UA 仍是桌面」时底栏溢出、按钮被挤出画面。
- */
-const COMPACT_CONTROLS_MAX_WIDTH = 767;
 
 function isCompactViewport(): boolean {
   return (
@@ -102,108 +124,25 @@ function isCompactViewport(): boolean {
 }
 
 /**
- * 移动端控制栏精简。
- *
- * 小屏放不下全部控件：控制栏溢出时整行会被引擎推出可视区，最左边的
- * 播放按钮反而先消失。音量在移动端用设备键调节；画质在移动端意义不大
- * （小屏 + 自动码率），两者直接隐藏，把空间留给播放/时间/倍速/全屏。
- * 同时按视口宽度（而非 UA）生效，窄窗口调试/平板竖屏同样精简。
- * PiP / 网页全屏已在配置层关闭（artplayerConfig.ts）。
+ * 移动端控制栏精简（按视口宽度与 .art-mobile 生效）。
  */
 export function hideRedundantControlsOnMobile(): Cleanup {
-  const styleId = 'art-mobile-controls-slim';
-  if (document.getElementById(styleId)) return noop;
-
-  const style = document.createElement('style');
-  style.id = styleId;
-  style.textContent = `
-    .art-video-player.art-mobile .art-control-volume,
-    .art-video-player.art-mobile .art-control-quality {
-      display: none !important;
-    }
-
-    @media (max-width: ${COMPACT_CONTROLS_MAX_WIDTH}px) {
-      /* 与 Artplayer 的 .art-mobile 变量保持一致：控件从 46px 收窄到 38px，
-         底栏 6 个控件在 320px 小屏也放得下 */
-      .art-video-player {
-        --art-bottom-gap: 10px;
-        --art-control-height: 38px;
-        --art-control-icon-scale: 1;
-        --art-state-size: 60px;
-        --art-settings-max-height: 180px;
-        --art-selector-max-height: 180px;
-        --art-control-opacity: 1;
-      }
-      .art-video-player .art-controls-left {
-        margin-left: calc(var(--art-padding) / -1);
-      }
-      .art-video-player .art-controls-right {
-        margin-right: calc(var(--art-padding) / -1);
-      }
-      .art-video-player .art-control-volume,
-      .art-video-player .art-control-quality {
-        display: none !important;
-      }
-    }
-  `;
-  document.head.appendChild(style);
-
-  return () => {
-    style.remove();
-  };
+  return mountManagedStyle(
+    MOBILE_CONTROLS_SLIM_STYLE_ID,
+    MOBILE_CONTROLS_SLIM_CSS,
+  );
 }
 
 /**
  * 窄屏把投屏（Chromecast）与画中画（PiP）按钮挪到播放器右上角。
- *
- * 两个按钮在窄屏仍有用，但底栏空间寸土寸金，留在控制栏会把倍速/全屏
- * 挤出可视区。挂载后把它们移出 .art-controls、锚定到播放器右上角，
- * 随控制栏一起淡入淡出；窗口变宽时自动归位到底栏。
  */
 export function relocateCornerControlsOnMobile(
   artPlayerRef?: ArtPlayerRefLike,
 ): Cleanup {
-  const styleId = 'art-cast-corner-style';
-  let createdStyle: HTMLStyleElement | null = null;
-  if (!document.getElementById(styleId)) {
-    createdStyle = document.createElement('style');
-    createdStyle.id = styleId;
-    createdStyle.textContent = `
-      .art-video-player .art-control-chromecast.art-cast-corner,
-      .art-video-player .art-control-pip.art-cast-corner {
-        position: absolute;
-        /* 顶部 12~44px 是跳过设置按钮（PlayerContainer top-3 right-3），
-           投屏/画中画排在它下方，留 8px 间距 */
-        top: 52px;
-        right: 10px;
-        z-index: 55; /* 高于 video(10)/字幕(20)/弹幕(30)/layer(40)/mask(50)，低于 bottom(60)/loading(70) */
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 36px;
-        height: 36px;
-        cursor: pointer;
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity var(--art-transition-duration) ease;
-      }
-      /* 画中画排在投屏左侧 */
-      .art-video-player .art-control-pip.art-cast-corner {
-        right: 52px;
-      }
-      .art-video-player .art-control-chromecast.art-cast-corner svg,
-      .art-video-player .art-control-pip.art-cast-corner svg {
-        width: 22px;
-        height: 22px;
-      }
-      .art-video-player.art-control-show .art-control-chromecast.art-cast-corner,
-      .art-video-player.art-control-show .art-control-pip.art-cast-corner {
-        opacity: 1;
-        pointer-events: auto;
-      }
-    `;
-    document.head.appendChild(createdStyle);
-  }
+  const unmountCornerStyle = mountManagedStyle(
+    CAST_CORNER_STYLE_ID,
+    CAST_CORNER_CSS,
+  );
 
   interface MovedButton {
     btn: HTMLElement;
@@ -243,14 +182,19 @@ export function relocateCornerControlsOnMobile(
     }
   };
 
-  // 等待 chromecast 插件/画中画控件挂载（与其他 UI 增强的延迟策略一致）
-  let attempts = 0;
-  const setupTimer = setInterval(() => {
-    sync();
-    if (movedButtons.length >= 2 || ++attempts > 20) {
-      clearInterval(setupTimer);
-    }
-  }, 300);
+  const stopObserving = observePlayerDom(
+    artPlayerRef,
+    () => {
+      sync();
+      const player = getPlayerRoot(artPlayerRef);
+      if (!player) return false;
+      const foundBoth =
+        Boolean(player.querySelector('.art-control-chromecast')) &&
+        Boolean(player.querySelector('.art-control-pip'));
+      return movedButtons.length >= 2 || foundBoth;
+    },
+    6000,
+  );
 
   const onResize = () => {
     cancelAnimationFrame(resizeRaf);
@@ -260,7 +204,7 @@ export function relocateCornerControlsOnMobile(
 
   return () => {
     disposed = true;
-    clearInterval(setupTimer);
+    stopObserving();
     window.removeEventListener('resize', onResize);
     cancelAnimationFrame(resizeRaf);
     movedButtons.splice(0).forEach(({ btn, parent, next }) => {
@@ -269,7 +213,7 @@ export function relocateCornerControlsOnMobile(
         parent.insertBefore(btn, next);
       }
     });
-    createdStyle?.remove();
+    unmountCornerStyle();
   };
 }
 
@@ -278,85 +222,10 @@ export function relocateCornerControlsOnMobile(
  * 隐藏弹幕开关按钮和发射器，优化配置面板显示
  */
 export function optimizeDanmukuControlsCSS(): Cleanup {
-  const styleId = 'danmuku-controls-optimize';
-  if (document.getElementById(styleId)) return noop;
-
-  const style = document.createElement('style');
-  style.id = styleId;
-  style.textContent = `
-    /* 隐藏弹幕开关按钮和发射器（移动端也不显示，控制栏空间留给
-       播放/时间/倍速/全屏；弹幕显隐入口放设置面板与弹幕管理弹窗） */
-    .artplayer-plugin-danmuku .apd-toggle {
-      display: none !important;
-    }
-
-    .artplayer-plugin-danmuku .apd-emitter {
-      display: none !important;
-    }
-
-    /* 弹幕配置面板优化：默认严格不可见且禁止事件穿透，防止隐形面板劫持画面点击 */
-    .artplayer-plugin-danmuku .apd-config {
-      position: relative;
-    }
-
-    .artplayer-plugin-danmuku .apd-config-panel,
-    .artplayer-plugin-danmuku .apd-style-panel {
-      position: absolute !important;
-      z-index: 2147483647 !important;
-      pointer-events: none !important;
-      visibility: hidden !important;
-      background: rgba(0, 0, 0, 0.8);
-      border-radius: 6px;
-      backdrop-filter: blur(10px);
-    }
-
-    .artplayer-plugin-danmuku .apd-config-panel *,
-    .artplayer-plugin-danmuku .apd-style-panel * {
-      pointer-events: none !important;
-    }
-
-    /* 底栏自动隐藏或锁屏时禁用配置与音量按钮事件，避免透明底栏下误触展开隐形面板 */
-    .art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-config,
-    .art-video-player:not(.art-control-show):not(.art-hover) .artplayer-plugin-danmuku .apd-style,
-    .art-video-player:not(.art-control-show):not(.art-hover) .art-control-volume,
-    .art-video-player.art-lock .artplayer-plugin-danmuku .apd-config,
-    .art-video-player.art-lock .artplayer-plugin-danmuku .apd-style,
-    .art-video-player.art-lock .art-control-volume {
-      pointer-events: none !important;
-    }
-
-    /* 仅在底栏可见、未拖拽进度条、且 hover 展开时才允许面板及内部控件交互 */
-    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel,
-    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover,
-    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel,
-    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover {
-      opacity: 1 !important;
-      visibility: visible !important;
-      pointer-events: auto !important;
-    }
-
-    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel *,
-    .art-video-player.art-control-show:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover *,
-    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config:hover .apd-config-panel *,
-    .art-video-player.art-hover:not([data-dragging='true']):not(.art-lock) .artplayer-plugin-danmuku .apd-config .apd-config-panel:hover * {
-      pointer-events: auto !important;
-    }
-
-    /* 全屏 / 网页全屏模式下的定位优化（Artplayer 实际使用 .art-fullscreen / .art-fullscreen-web） */
-    .art-video-player.art-fullscreen .artplayer-plugin-danmuku .apd-config-panel,
-    .art-video-player.art-fullscreen-web .artplayer-plugin-danmuku .apd-config-panel {
-      position: fixed !important;
-      top: auto !important;
-      bottom: 80px !important;
-      right: 20px !important;
-      left: auto !important;
-      z-index: 2147483647 !important;
-    }
-  `;
-  document.head.appendChild(style);
-  return () => {
-    style.remove();
-  };
+  return mountManagedStyle(
+    DANMUKU_CONTROLS_OPTIMIZE_STYLE_ID,
+    DANMUKU_CONTROLS_OPTIMIZE_CSS,
+  );
 }
 
 /**
@@ -369,7 +238,7 @@ export function fixDanmakuProgressConflict(
   let isDraggingProgress = false;
   let progressControl: HTMLElement | null = null;
   let playerRoot: HTMLElement | null = null;
-  let injectedStyle: HTMLStyleElement | null = null;
+  let unmountDragStyle: Cleanup | null = null;
   let resetInterval: NodeJS.Timeout | null = null;
 
   const resolveRoot = () => playerRoot || getPlayerRoot(artPlayerRef);
@@ -423,47 +292,20 @@ export function fixDanmakuProgressConflict(
     clearInlinePanelSuppression();
   };
 
-  const setupTimer = setTimeout(() => {
+  const stopObserving = observePlayerDom(artPlayerRef, () => {
     playerRoot = getPlayerRoot(artPlayerRef);
     progressControl = (playerRoot?.querySelector('.art-control-progress') ||
       document.querySelector('.art-control-progress')) as HTMLElement | null;
-    if (!progressControl) return;
-
-    const addPrecisionCSS = () => {
-      if (document.getElementById('danmaku-drag-fix')) return;
-
-      const style = document.createElement('style');
-      style.id = 'danmaku-drag-fix';
-      style.textContent = `
-        /* 确保进度条层级足够高，避免被弹幕面板遮挡 */
-        .art-progress {
-          position: relative;
-          z-index: 1000 !important;
-        }
-
-        /* 拖拽进度条期间彻底屏蔽弹幕配置面板、音量面板与画质/倍速选择面板，避免误触 */
-        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel,
-        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-config-panel *,
-        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel,
-        .art-video-player[data-dragging='true'] .artplayer-plugin-danmuku .apd-style-panel *,
-        .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel,
-        .art-video-player[data-dragging='true'] .art-control-volume .art-volume-panel *,
-        .art-video-player[data-dragging='true'] .art-control-selector .art-selector-list,
-        .art-video-player[data-dragging='true'] .art-control-selector .art-selector-list * {
-          opacity: 0 !important;
-          pointer-events: none !important;
-          visibility: hidden !important;
-        }
-      `;
-      document.head.appendChild(style);
-      injectedStyle = style;
-    };
+    if (!progressControl) return false;
 
     progressControl.addEventListener('mousedown', handleProgressMouseDown);
     document.addEventListener('mousemove', handleDocumentMouseMove);
     document.addEventListener('mouseup', handleDocumentMouseUp);
 
-    addPrecisionCSS();
+    unmountDragStyle = mountManagedStyle(
+      DANMAKU_DRAG_FIX_STYLE_ID,
+      DANMAKU_DRAG_FIX_CSS,
+    );
 
     resetInterval = setInterval(() => {
       try {
@@ -474,10 +316,11 @@ export function fixDanmakuProgressConflict(
         console.warn('弹幕状态重置失败:', error);
       }
     }, 300000);
-  }, 1500);
+    return true;
+  });
 
   return () => {
-    clearTimeout(setupTimer);
+    stopObserving();
     if (resetInterval) clearInterval(resetInterval);
 
     progressControl?.removeEventListener('mousedown', handleProgressMouseDown);
@@ -486,7 +329,8 @@ export function fixDanmakuProgressConflict(
 
     resolveRoot()?.removeAttribute('data-dragging');
     clearInlinePanelSuppression();
-    injectedStyle?.remove();
+    unmountDragStyle?.();
+    unmountDragStyle = null;
   };
 }
 
@@ -573,7 +417,7 @@ export function addMobileDanmakuToggle(
     }
   };
 
-  const setupTimer = setTimeout(() => {
+  const stopObserving = observePlayerDom(artPlayerRef, () => {
     playerRoot = getPlayerRoot(artPlayerRef);
     const scope = playerRoot || document;
     configButton = scope.querySelector('.artplayer-plugin-danmuku .apd-config');
@@ -582,7 +426,7 @@ export function addMobileDanmakuToggle(
     );
 
     if (!configButton || !configPanel) {
-      return;
+      return false;
     }
 
     configButton.addEventListener('click', handleConfigClick);
@@ -595,10 +439,11 @@ export function addMobileDanmakuToggle(
     window.addEventListener('orientationchange', handleOrientationChange);
     window.addEventListener('resize', handleOrientationChange);
     document.addEventListener('click', handleDocumentClick);
-  }, 2000);
+    return true;
+  });
 
   return () => {
-    clearTimeout(setupTimer);
+    stopObserving();
     if (resizeTimer) clearTimeout(resizeTimer);
 
     configButton?.removeEventListener('click', handleConfigClick);
@@ -662,18 +507,19 @@ export function enablePictureInPictureControl(
     await tryTogglePip();
   };
 
-  const setupTimer = setTimeout(() => {
+  const stopObserving = observePlayerDom(artPlayerRef, () => {
     const root = getPlayerRoot(artPlayerRef) || document;
     pipControl = root.querySelector('.art-control-pip') as HTMLElement | null;
-    if (!pipControl) return;
-    if (pipControl.dataset.pipEnhanced === 'true') return;
+    if (!pipControl) return false;
+    if (pipControl.dataset.pipEnhanced === 'true') return true;
     pipControl.dataset.pipEnhanced = 'true';
 
     pipControl.addEventListener('click', handlePipClick, true);
-  }, 1200);
+    return true;
+  });
 
   return () => {
-    clearTimeout(setupTimer);
+    stopObserving();
     pipControl?.removeEventListener('click', handlePipClick, true);
     if (pipControl?.dataset.pipEnhanced === 'true') {
       delete pipControl.dataset.pipEnhanced;

@@ -24,8 +24,6 @@ function createOptions() {
     onBlockAdToggle: jest.fn(),
     onDanmuToggle: jest.fn(),
     onNextEpisode: jest.fn(),
-    danmuEpisodeNum: 1,
-    onDanmuEpisodeChange: jest.fn(),
     artPlayerRef: {
       current: {
         currentTime: 30,

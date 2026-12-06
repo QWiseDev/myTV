@@ -2,6 +2,7 @@ import type { MutableRefObject } from 'react';
 
 import artplayerPluginChromecast from '@/lib/artplayer-plugin-chromecast';
 
+import type { DisposableBag } from './disposableBag';
 import {
   type DynamicBufferController,
   installDynamicBuffer,
@@ -21,10 +22,9 @@ import {
   isPlaybackAtEpisodeEnd,
   type SourceFailureCoordinator,
 } from './playerSessionLifecycle';
-import type { PlayArtplayer } from './playerTypes';
+import type { PlayArtplayer, PlayerRuntimeHost } from './playerTypes';
 import { isSourceHistoricallySlow } from './sourceSpeedHistory';
 import { installSuperResolution } from './superResolution';
-import type { UsePlayerInitializerParams } from '../hooks/usePlayerInitializer';
 
 export type HlsConstructor = typeof import('hls.js').default;
 export type HlsConfigRuntime = typeof import('./hlsConfig');
@@ -43,7 +43,7 @@ export function createAdaptiveHlsRuntime(deps: {
   mediaSessionRef: MutableRefObject<number>;
   dynamicBufferRef: MutableRefObject<DynamicBufferController | null>;
   fragmentPrefetcherRef: MutableRefObject<FragmentPrefetcher | null>;
-  latestParamsRef: MutableRefObject<UsePlayerInitializerParams>;
+  latestParamsRef: MutableRefObject<PlayerRuntimeHost>;
   coordinator: SourceFailureCoordinator;
 }) {
   const {
@@ -165,9 +165,10 @@ export function createChromecastPluginConfig(
   });
 }
 
-/** 挂载超分、动态缓冲、播放质量监控，并在 artPlayer.destroy 时统一释放资源 */
+/** 挂载超分、动态缓冲、播放质量监控，并通过统一 DisposableBag 注册资源释放 */
 export function installPlayerRuntimeControllers(deps: {
   artPlayer: PlayArtplayer;
+  disposables: DisposableBag;
   supportsHlsJs: boolean;
   deviceInfo: { isMobile: boolean; isIOS: boolean; isIOS13: boolean };
   fragmentPrefetcher: FragmentPrefetcher;
@@ -176,12 +177,12 @@ export function installPlayerRuntimeControllers(deps: {
   playbackQualityMonitorRef: MutableRefObject<PlaybackQualityMonitor | null>;
   superResolutionEnabledRef: MutableRefObject<boolean>;
   nextEpisodePrefetchControllerRef: MutableRefObject<AbortController | null>;
-  latestParamsRef: MutableRefObject<UsePlayerInitializerParams>;
+  latestParamsRef: MutableRefObject<PlayerRuntimeHost>;
   hasUnfailedAlternativeSource: () => boolean;
-  onCleanupTimers: () => void;
 }): void {
   const {
     artPlayer,
+    disposables,
     supportsHlsJs,
     deviceInfo,
     fragmentPrefetcher,
@@ -192,7 +193,6 @@ export function installPlayerRuntimeControllers(deps: {
     nextEpisodePrefetchControllerRef,
     latestParamsRef,
     hasUnfailedAlternativeSource,
-    onCleanupTimers,
   } = deps;
 
   installSuperResolution(artPlayer, {
@@ -227,9 +227,7 @@ export function installPlayerRuntimeControllers(deps: {
   });
   playbackQualityMonitorRef.current = playbackQualityMonitor;
 
-  const originalDestroyForBuffer = artPlayer.destroy;
-  artPlayer.destroy = function (removeHtml?: boolean) {
-    onCleanupTimers();
+  disposables.add(() => {
     nextEpisodePrefetchControllerRef.current?.abort();
     nextEpisodePrefetchControllerRef.current = null;
     dynamicBuffer?.dispose();
@@ -244,6 +242,5 @@ export function installPlayerRuntimeControllers(deps: {
     if (playbackQualityMonitorRef.current === playbackQualityMonitor) {
       playbackQualityMonitorRef.current = null;
     }
-    return originalDestroyForBuffer.call(this, removeHtml);
-  };
+  });
 }

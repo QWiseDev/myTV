@@ -6,3 +6,16 @@ export const MEDIA_LOADING_GRACE_TIMEOUT_MS = 10000;
 
 /** 外部弹幕延迟加载：等待弹幕插件完成初始化后再拉取弹幕数据 */
 export const EXTERNAL_DANMU_LOAD_DELAY_MS = 1000;
+
+/** 片尾最后这段时间内不保存进度，避免记录停在片尾字幕处 */
+export const NEAR_END_SKIP_SAVE_SECONDS = 180;
+
+/** 只有足够长的视频才启用片尾跳过；短剧等短视频整片都不足阈值，必须照常保存 */
+export const NEAR_END_MIN_DURATION_SECONDS = NEAR_END_SKIP_SAVE_SECONDS * 2;
+
+export function isNearVideoEnd(currentTime: number, duration: number): boolean {
+  return (
+    duration >= NEAR_END_MIN_DURATION_SECONDS &&
+    duration - currentTime < NEAR_END_SKIP_SAVE_SECONDS
+  );
+}

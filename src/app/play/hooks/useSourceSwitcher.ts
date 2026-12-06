@@ -12,17 +12,19 @@ import {
 
 import { analytics } from '@/lib/analytics';
 import { cachedGet } from '@/lib/api-cache.client';
-import { replacePlayPageUrl } from '@/lib/play-navigation';
 import type { SearchResult } from '@/lib/types';
 
 import {
   ArtPlayerLike,
   clearDanmakuDisplay,
   DanmakuItemLike,
-  isDanmakuAbortError,
-  renderDanmakuList,
-  showDanmakuErrorNotice,
 } from '../utils/danmakuRuntime';
+import { scheduleDanmakuLoadTask } from '../utils/danmakuScheduler';
+import type {
+  SourceChangeOptions,
+  SourceChangeOwner,
+} from '../utils/playerTypes';
+import { syncPlayRouteUrl } from '../utils/playRouteUrl';
 import {
   findSourceByIdentity,
   hydrateSourceDetail,
@@ -30,18 +32,11 @@ import {
   resolveDoubanId,
 } from '../utils/sourceDetails';
 
-export type SourceChangeInitiator = 'user' | 'auto';
-
-export interface SourceChangeOptions {
-  /** 发起方：用户手动点击换源，或当前源播放失败后的自动换源 */
-  initiatedBy?: SourceChangeInitiator;
-}
-
-export interface SourceChangeOwner {
-  by: SourceChangeInitiator;
-  source: string;
-  id: string;
-}
+export type {
+  SourceChangeInitiator,
+  SourceChangeOptions,
+  SourceChangeOwner,
+} from '../utils/playerTypes';
 
 interface UseSourceSwitcherParams {
   setVideoLoadingStage: (stage: 'initing' | 'sourceChanging') => void;
@@ -334,74 +329,39 @@ export function useSourceSwitcher({
         });
         setCurrentEpisodeIndex(targetIndex);
 
-        const newUrl = new URL(sourcePageUrl.toString());
-        newUrl.searchParams.set('source', newSource);
-        newUrl.searchParams.set('id', newId);
-        newUrl.searchParams.set('title', resolvedTitle);
-        if (resolvedDetail.year) {
-          newUrl.searchParams.set('year', resolvedDetail.year);
-        } else {
-          newUrl.searchParams.delete('year');
-        }
-        // 封面不再进地址栏：由详情接口回填；旧的 poster 参数在此被清掉
-        newUrl.searchParams.delete('poster');
-        if (resolvedDoubanId > 0) {
-          newUrl.searchParams.set('douban_id', String(resolvedDoubanId));
-        } else {
-          newUrl.searchParams.delete('douban_id');
-        }
-        newUrl.searchParams.delete('prefer');
         if (!canCommitOperation()) {
           abandonOperation();
           return;
         }
-        replacePlayPageUrl(newUrl.toString());
+        syncPlayRouteUrl({
+          baseUrl: sourcePageUrl.toString(),
+          source: newSource,
+          id: newId,
+          title: resolvedTitle,
+          year: resolvedDetail.year,
+          doubanId: resolvedDoubanId,
+        });
         setSwitchingSourceKey(null);
 
-        deferredDanmuTimeoutRef.current = setTimeout(async () => {
-          deferredDanmuTimeoutRef.current = null;
-          if (!canCommitOperation()) return;
-          const art = artPlayerRef.current;
-          // 换源若已重建新播放器实例，则由新实例的 ready 钩子负责加载弹幕，避免双发竞争
-          if (!artBeforeSwitch || art !== artBeforeSwitch) {
-            return;
-          }
-
-          if (
-            art?.plugins?.artplayerPluginDanmuku &&
-            externalDanmuEnabledRef.current
-          ) {
-            lastDanmuLoadKeyRef.current = '';
-            danmuLoadingRef.current = false;
-
-            try {
-              const danmaku = await loadExternalDanmu();
-              if (
-                !canCommitOperation() ||
-                artPlayerRef.current !== art ||
-                !externalDanmuEnabledRef.current
-              ) {
-                return;
-              }
-
-              renderDanmakuList(art, danmaku, {
-                preserveHidden: true,
-                showNotice: true,
-              });
-            } catch (error) {
-              if (
-                !canCommitOperation() ||
-                artPlayerRef.current !== art ||
-                !externalDanmuEnabledRef.current
-              ) {
-                return;
-              }
-              if (isDanmakuAbortError(error)) return;
-              console.error('换源后弹幕加载失败:', error);
-              showDanmakuErrorNotice(art, error);
-            }
-          }
-        }, 1000);
+        // 换源若复用了同一播放器实例（非重建路径），延迟重拉当前源弹幕
+        if (artBeforeSwitch) {
+          scheduleDanmakuLoadTask({
+            delayMs: 1000,
+            timerRef: deferredDanmuTimeoutRef,
+            getArt: () => artPlayerRef.current,
+            expectedArt: artBeforeSwitch,
+            isEnabled: () => externalDanmuEnabledRef.current,
+            isStillValid: canCommitOperation,
+            beforeLoad: () => {
+              lastDanmuLoadKeyRef.current = '';
+              danmuLoadingRef.current = false;
+            },
+            loadDanmaku: loadExternalDanmu,
+            preserveHidden: true,
+            showNotice: true,
+            errorLogPrefix: '换源后弹幕加载失败:',
+          });
+        }
       } catch (err) {
         if (!isCurrentOperation()) return;
         isSourceChangingRef.current = false;

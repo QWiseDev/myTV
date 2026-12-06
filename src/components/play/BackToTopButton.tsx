@@ -1,4 +1,9 @@
+'use client';
+
 import { ChevronUp } from 'lucide-react';
+import { useState } from 'react';
+
+import { useBackToTopController } from '@/hooks/useBackToTopController';
 
 interface BackToTopButtonProps {
   show: boolean;
@@ -25,4 +30,17 @@ export default function BackToTopButton({
       <ChevronUp className='w-6 h-6 text-white relative z-10 transition-all duration-300 group-hover:scale-110 group-hover:-translate-y-1' />
     </button>
   );
+}
+
+/**
+ * 自治返回顶部按钮：将高频滚动可见状态隔离在叶子组件内，
+ * 避免窗口滚动触发整个 PlayPageClient 整树重渲染。
+ */
+export function PlayBackToTop() {
+  const [show, setShow] = useState(false);
+  const { scrollToTop } = useBackToTopController({
+    setShowBackToTop: setShow,
+  });
+
+  return <BackToTopButton show={show} onClick={scrollToTop} />;
 }

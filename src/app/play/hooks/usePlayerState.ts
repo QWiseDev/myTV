@@ -1,9 +1,12 @@
 /**
  * 统一状态管理 Hook
- * 使用 useReducer 管理播放页面的所有状态
+ * 使用单一 useReducer 收口播放页的全部页面级状态（视频信息、媒体源列表、播放器加载态、弹幕开关、详情面板与 UI 开关），
+ * 消除原先 reducer 与 PlayPageClient 散装 useState 割裂的问题。
  */
 
-import { Dispatch, useMemo, useReducer } from 'react';
+import { type Dispatch, type SetStateAction, useMemo, useReducer } from 'react';
+
+import type { SearchResult } from '@/lib/types';
 
 import type {
   BangumiDetails,
@@ -15,30 +18,42 @@ import type {
   VideoInfo,
 } from '../types';
 
+export type VideoLoadingStage = 'initing' | 'sourceChanging';
+
 // ==================== State 定义 ====================
 
 export interface PlayPageState {
-  // 视频信息
+  /** 视频信息 */
   video: VideoInfo;
 
-  // 播放状态（仅保留页面层真实消费的集数与总时长，高频 currentTime 等由播放器实例自身承载）
+  /** 播放状态（仅保留页面层真实消费的集数与总时长，高频 currentTime 由播放器实例承载） */
   playback: Pick<PlaybackInfo, 'currentEpisode' | 'duration'>;
 
-  // 播放器 UI 状态
+  /** 页面级加载与错误状态 */
   player: PlayerState & {
     speedTestProgress: SpeedTestProgress | null;
   };
 
-  // 弹幕状态
-  danmaku: Pick<DanmakuConfig, 'enabled'>;
-
-  // UI 状态
-  ui: {
-    isSkipSettingOpen: boolean;
-    showBackToTop: boolean;
+  /** 当前剧集详情、多源列表与视频级加载状态 */
+  media: {
+    detail: SearchResult | null;
+    availableSources: SearchResult[];
+    isVideoLoading: boolean;
+    videoLoadingStage: VideoLoadingStage;
+    sourceSearchLoading: boolean;
+    sourceSearchError: string | null;
   };
 
-  // 详情数据
+  /** 弹幕开关状态 */
+  danmaku: Pick<DanmakuConfig, 'enabled'>;
+
+  /** 页面级 UI 开关（高频滚动状态已隔离到 PlayBackToTop 叶子组件） */
+  ui: {
+    isSkipSettingOpen: boolean;
+    hasOpenedInfoOverlay: boolean;
+  };
+
+  /** 豆瓣 / Bangumi 扩展详情 */
   details: {
     movie: MovieDetails | null;
     bangumi: BangumiDetails | null;
@@ -50,48 +65,34 @@ export interface PlayPageState {
 // ==================== Action 定义 ====================
 
 export type PlayPageAction =
-  // 视频信息更新
   | { type: 'SET_VIDEO_INFO'; payload: Partial<VideoInfo> }
   | { type: 'SET_VIDEO_URL'; payload: string }
-
-  // 播放状态更新
   | {
       type: 'SET_PLAYBACK_INFO';
       payload: Partial<Pick<PlaybackInfo, 'currentEpisode' | 'duration'>>;
     }
   | { type: 'SET_EPISODE'; payload: number }
-
-  // 播放器状态更新
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'SET_ERROR'; payload: string | null }
-  | {
-      type: 'SET_LOADING_STAGE';
-      payload: PlayerState['loadingStage'];
-    }
+  | { type: 'SET_LOADING_STAGE'; payload: PlayerState['loadingStage'] }
   | { type: 'SET_LOADING_MESSAGE'; payload: string }
   | { type: 'SET_SPEED_TEST_PROGRESS'; payload: SpeedTestProgress | null }
-
-  // 弹幕状态更新
+  | { type: 'SET_DETAIL'; payload: SearchResult | null }
+  | { type: 'SET_AVAILABLE_SOURCES'; payload: SetStateAction<SearchResult[]> }
+  | { type: 'SET_IS_VIDEO_LOADING'; payload: boolean }
+  | { type: 'SET_VIDEO_LOADING_STAGE'; payload: VideoLoadingStage }
+  | { type: 'SET_SOURCE_SEARCH_LOADING'; payload: boolean }
+  | { type: 'SET_SOURCE_SEARCH_ERROR'; payload: string | null }
   | {
       type: 'SET_DANMAKU_CONFIG';
       payload: Partial<Pick<DanmakuConfig, 'enabled'>>;
     }
-
-  // UI 状态更新
-  | { type: 'TOGGLE_SKIP_SETTING' }
-  | { type: 'TOGGLE_BACK_TO_TOP'; payload: boolean }
-
-  // 详情数据更新
+  | { type: 'SET_SKIP_SETTING_OPEN'; payload: boolean }
+  | { type: 'MARK_INFO_OVERLAY_OPENED' }
   | { type: 'SET_MOVIE_DETAILS'; payload: MovieDetails | null }
   | { type: 'SET_BANGUMI_DETAILS'; payload: BangumiDetails | null }
   | { type: 'SET_LOADING_MOVIE'; payload: boolean }
-  | { type: 'SET_LOADING_BANGUMI'; payload: boolean }
-
-  // 批量更新
-  | { type: 'BATCH_UPDATE'; payload: Partial<PlayPageState> }
-
-  // 重置状态
-  | { type: 'RESET_STATE' };
+  | { type: 'SET_LOADING_BANGUMI'; payload: boolean };
 
 // ==================== 默认初始状态 ====================
 
@@ -117,12 +118,20 @@ const defaultInitialState: PlayPageState = {
     loadingMessage: undefined,
     speedTestProgress: null,
   },
+  media: {
+    detail: null,
+    availableSources: [],
+    isVideoLoading: true,
+    videoLoadingStage: 'initing',
+    sourceSearchLoading: false,
+    sourceSearchError: null,
+  },
   danmaku: {
     enabled: true,
   },
   ui: {
     isSkipSettingOpen: false,
-    showBackToTop: false,
+    hasOpenedInfoOverlay: false,
   },
   details: {
     movie: null,
@@ -139,7 +148,6 @@ function playPageReducer(
   action: PlayPageAction,
 ): PlayPageState {
   switch (action.type) {
-    // 视频信息
     case 'SET_VIDEO_INFO':
       return {
         ...state,
@@ -147,12 +155,12 @@ function playPageReducer(
       };
 
     case 'SET_VIDEO_URL':
+      if (state.video.url === action.payload) return state;
       return {
         ...state,
         video: { ...state.video, url: action.payload },
       };
 
-    // 播放状态
     case 'SET_PLAYBACK_INFO':
       return {
         ...state,
@@ -160,31 +168,35 @@ function playPageReducer(
       };
 
     case 'SET_EPISODE':
+      if (state.playback.currentEpisode === action.payload) return state;
       return {
         ...state,
         playback: { ...state.playback, currentEpisode: action.payload },
       };
 
-    // 播放器状态
     case 'SET_LOADING':
+      if (state.player.loading === action.payload) return state;
       return {
         ...state,
         player: { ...state.player, loading: action.payload },
       };
 
     case 'SET_ERROR':
+      if (state.player.error === action.payload) return state;
       return {
         ...state,
         player: { ...state.player, error: action.payload },
       };
 
     case 'SET_LOADING_STAGE':
+      if (state.player.loadingStage === action.payload) return state;
       return {
         ...state,
         player: { ...state.player, loadingStage: action.payload },
       };
 
     case 'SET_LOADING_MESSAGE':
+      if (state.player.loadingMessage === action.payload) return state;
       return {
         ...state,
         player: { ...state.player, loadingMessage: action.payload },
@@ -196,31 +208,73 @@ function playPageReducer(
         player: { ...state.player, speedTestProgress: action.payload },
       };
 
-    // 弹幕状态
+    case 'SET_DETAIL':
+      if (state.media.detail === action.payload) return state;
+      return {
+        ...state,
+        media: { ...state.media, detail: action.payload },
+      };
+
+    case 'SET_AVAILABLE_SOURCES': {
+      const next =
+        typeof action.payload === 'function'
+          ? action.payload(state.media.availableSources)
+          : action.payload;
+      if (state.media.availableSources === next) return state;
+      return {
+        ...state,
+        media: { ...state.media, availableSources: next },
+      };
+    }
+
+    case 'SET_IS_VIDEO_LOADING':
+      if (state.media.isVideoLoading === action.payload) return state;
+      return {
+        ...state,
+        media: { ...state.media, isVideoLoading: action.payload },
+      };
+
+    case 'SET_VIDEO_LOADING_STAGE':
+      if (state.media.videoLoadingStage === action.payload) return state;
+      return {
+        ...state,
+        media: { ...state.media, videoLoadingStage: action.payload },
+      };
+
+    case 'SET_SOURCE_SEARCH_LOADING':
+      if (state.media.sourceSearchLoading === action.payload) return state;
+      return {
+        ...state,
+        media: { ...state.media, sourceSearchLoading: action.payload },
+      };
+
+    case 'SET_SOURCE_SEARCH_ERROR':
+      if (state.media.sourceSearchError === action.payload) return state;
+      return {
+        ...state,
+        media: { ...state.media, sourceSearchError: action.payload },
+      };
+
     case 'SET_DANMAKU_CONFIG':
       return {
         ...state,
         danmaku: { ...state.danmaku, ...action.payload },
       };
 
-    // UI 状态
-    case 'TOGGLE_SKIP_SETTING':
+    case 'SET_SKIP_SETTING_OPEN':
+      if (state.ui.isSkipSettingOpen === action.payload) return state;
       return {
         ...state,
-        ui: {
-          ...state.ui,
-          isSkipSettingOpen: !state.ui.isSkipSettingOpen,
-        },
+        ui: { ...state.ui, isSkipSettingOpen: action.payload },
       };
 
-    case 'TOGGLE_BACK_TO_TOP':
-      if (state.ui.showBackToTop === action.payload) return state;
+    case 'MARK_INFO_OVERLAY_OPENED':
+      if (state.ui.hasOpenedInfoOverlay) return state;
       return {
         ...state,
-        ui: { ...state.ui, showBackToTop: action.payload },
+        ui: { ...state.ui, hasOpenedInfoOverlay: true },
       };
 
-    // 详情数据
     case 'SET_MOVIE_DETAILS':
       return {
         ...state,
@@ -234,24 +288,18 @@ function playPageReducer(
       };
 
     case 'SET_LOADING_MOVIE':
+      if (state.details.loadingMovie === action.payload) return state;
       return {
         ...state,
         details: { ...state.details, loadingMovie: action.payload },
       };
 
     case 'SET_LOADING_BANGUMI':
+      if (state.details.loadingBangumi === action.payload) return state;
       return {
         ...state,
         details: { ...state.details, loadingBangumi: action.payload },
       };
-
-    // 批量更新
-    case 'BATCH_UPDATE':
-      return { ...state, ...action.payload };
-
-    // 重置状态
-    case 'RESET_STATE':
-      return defaultInitialState;
 
     default:
       return state;
@@ -264,41 +312,30 @@ export interface UsePlayerStateReturn {
   state: PlayPageState;
   dispatch: Dispatch<PlayPageAction>;
   actions: {
-    // 视频相关
     setVideoInfo: (info: Partial<VideoInfo>) => void;
     setVideoUrl: (url: string) => void;
-
-    // 播放相关
     setPlaybackInfo: (
       info: Partial<Pick<PlaybackInfo, 'currentEpisode' | 'duration'>>,
     ) => void;
     setEpisode: (index: number) => void;
-
-    // 播放器状态
     setLoading: (loading: boolean) => void;
     setError: (error: string | null) => void;
     setLoadingStage: (stage: PlayerState['loadingStage']) => void;
     setLoadingMessage: (message: string) => void;
     setSpeedTestProgress: (progress: SpeedTestProgress | null) => void;
-
-    // 弹幕
+    setDetail: (detail: SearchResult | null) => void;
+    setAvailableSources: Dispatch<SetStateAction<SearchResult[]>>;
+    setIsVideoLoading: (loading: boolean) => void;
+    setVideoLoadingStage: (stage: VideoLoadingStage) => void;
+    setSourceSearchLoading: (loading: boolean) => void;
+    setSourceSearchError: (error: string | null) => void;
     setDanmakuConfig: (config: Partial<Pick<DanmakuConfig, 'enabled'>>) => void;
-
-    // UI
-    toggleSkipSetting: () => void;
-    toggleBackToTop: (show: boolean) => void;
-
-    // 详情
+    setSkipSettingOpen: (open: boolean) => void;
+    markInfoOverlayOpened: () => void;
     setMovieDetails: (details: MovieDetails | null) => void;
     setBangumiDetails: (details: BangumiDetails | null) => void;
     setLoadingMovie: (loading: boolean) => void;
     setLoadingBangumi: (loading: boolean) => void;
-
-    // 批量更新
-    batchUpdate: (updates: Partial<PlayPageState>) => void;
-
-    // 重置
-    reset: () => void;
   };
 }
 
@@ -310,23 +347,17 @@ export const usePlayerState = (
     ...initialState,
   });
 
-  // 提供便捷的 actions
   const actions = useMemo(
     () => ({
-      // 视频相关
       setVideoInfo: (info: Partial<VideoInfo>) =>
         dispatch({ type: 'SET_VIDEO_INFO', payload: info }),
       setVideoUrl: (url: string) =>
         dispatch({ type: 'SET_VIDEO_URL', payload: url }),
-
-      // 播放相关
       setPlaybackInfo: (
         info: Partial<Pick<PlaybackInfo, 'currentEpisode' | 'duration'>>,
       ) => dispatch({ type: 'SET_PLAYBACK_INFO', payload: info }),
       setEpisode: (index: number) =>
         dispatch({ type: 'SET_EPISODE', payload: index }),
-
-      // 播放器状态
       setLoading: (loading: boolean) =>
         dispatch({ type: 'SET_LOADING', payload: loading }),
       setError: (error: string | null) =>
@@ -337,17 +368,24 @@ export const usePlayerState = (
         dispatch({ type: 'SET_LOADING_MESSAGE', payload: message }),
       setSpeedTestProgress: (progress: SpeedTestProgress | null) =>
         dispatch({ type: 'SET_SPEED_TEST_PROGRESS', payload: progress }),
-
-      // 弹幕
+      setDetail: (detail: SearchResult | null) =>
+        dispatch({ type: 'SET_DETAIL', payload: detail }),
+      setAvailableSources: (sources: SetStateAction<SearchResult[]>) =>
+        dispatch({ type: 'SET_AVAILABLE_SOURCES', payload: sources }),
+      setIsVideoLoading: (loading: boolean) =>
+        dispatch({ type: 'SET_IS_VIDEO_LOADING', payload: loading }),
+      setVideoLoadingStage: (stage: VideoLoadingStage) =>
+        dispatch({ type: 'SET_VIDEO_LOADING_STAGE', payload: stage }),
+      setSourceSearchLoading: (loading: boolean) =>
+        dispatch({ type: 'SET_SOURCE_SEARCH_LOADING', payload: loading }),
+      setSourceSearchError: (error: string | null) =>
+        dispatch({ type: 'SET_SOURCE_SEARCH_ERROR', payload: error }),
       setDanmakuConfig: (config: Partial<Pick<DanmakuConfig, 'enabled'>>) =>
         dispatch({ type: 'SET_DANMAKU_CONFIG', payload: config }),
-
-      // UI
-      toggleSkipSetting: () => dispatch({ type: 'TOGGLE_SKIP_SETTING' }),
-      toggleBackToTop: (show: boolean) =>
-        dispatch({ type: 'TOGGLE_BACK_TO_TOP', payload: show }),
-
-      // 详情
+      setSkipSettingOpen: (open: boolean) =>
+        dispatch({ type: 'SET_SKIP_SETTING_OPEN', payload: open }),
+      markInfoOverlayOpened: () =>
+        dispatch({ type: 'MARK_INFO_OVERLAY_OPENED' }),
       setMovieDetails: (details: MovieDetails | null) =>
         dispatch({ type: 'SET_MOVIE_DETAILS', payload: details }),
       setBangumiDetails: (details: BangumiDetails | null) =>
@@ -356,13 +394,6 @@ export const usePlayerState = (
         dispatch({ type: 'SET_LOADING_MOVIE', payload: loading }),
       setLoadingBangumi: (loading: boolean) =>
         dispatch({ type: 'SET_LOADING_BANGUMI', payload: loading }),
-
-      // 批量更新
-      batchUpdate: (updates: Partial<PlayPageState>) =>
-        dispatch({ type: 'BATCH_UPDATE', payload: updates }),
-
-      // 重置
-      reset: () => dispatch({ type: 'RESET_STATE' }),
     }),
     [dispatch],
   );

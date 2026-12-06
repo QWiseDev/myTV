@@ -1,4 +1,18 @@
 import { getHlsPlaybackMode, supportsNativeHls } from '@/lib/hls-playback';
+import {
+  followManifestToSegment,
+  formatSpeed,
+  getOptimalProbeConcurrency,
+  isLikelyHlsUrl,
+  measurePingTimeMs,
+  measureSegmentLoadSpeed,
+  measureSegmentLoadSpeedDetailed,
+  pickDeclaredResolutionHeight,
+  pickFirstMediaSegment,
+  qualityFromHeight,
+  readLocalAdFilterSettings,
+  type SegmentSpeedMeasurement,
+} from '@/lib/media/m3u8-probe';
 import type { SearchResult } from '@/lib/types';
 
 import {
@@ -10,8 +24,22 @@ import {
   runIsolatedSegmentSpeedProbe,
   teardownOffscreenProbeVideo,
 } from './episodeProbeRuntime';
-import { appendSourceFragmentParam } from './fragmentUrlParams';
-import { filterAdsFromM3U8Async, parseSpeedToKBps } from './helpers';
+import { parseSpeedToKBps } from './helpers';
+
+export {
+  followManifestToSegment,
+  formatSpeed,
+  getOptimalProbeConcurrency,
+  isLikelyHlsUrl,
+  measurePingTimeMs,
+  measureSegmentLoadSpeed,
+  measureSegmentLoadSpeedDetailed,
+  pickDeclaredResolutionHeight,
+  pickFirstMediaSegment,
+  qualityFromHeight,
+  readLocalAdFilterSettings,
+  type SegmentSpeedMeasurement,
+};
 
 /** 低于该速度（KB/s）的分片在 10s 起播窗口内极易超时失败，探测阶段直接判慢源异常 */
 export const UNPLAYABLE_SLOW_SPEED_KBPS = 50;
@@ -29,29 +57,6 @@ export function classifyEpisodeProbeSpeed(
   const kbps = parseSpeedToKBps(loadSpeed);
   if (kbps <= 0) return 'unknown';
   return kbps < SLOW_SOURCE_SPEED_KBPS ? 'slow' : 'normal';
-}
-
-const CUSTOM_AD_FILTER_CODE_CACHE_KEY = 'custom_ad_filter_code_cache';
-
-/**
- * 读取本地去广告开关与自定义去广告代码（与 Play 页保持一致，默认开启）。
- */
-export function readLocalAdFilterSettings(): {
-  enabled: boolean;
-  customCode: string;
-} {
-  let enabled = true;
-  let customCode = '';
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const v = localStorage.getItem('enable_blockad');
-      if (v !== null) enabled = v === 'true';
-      customCode = localStorage.getItem(CUSTOM_AD_FILTER_CODE_CACHE_KEY) || '';
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { enabled, customCode };
 }
 
 export type EpisodeSourceCheckStatus =
@@ -125,445 +130,6 @@ export function isEpisodeProbeResultFresh(
   if (now - result.checkedAt > EPISODE_PROBE_CACHE_TTL_MS) return false;
   if (currentUrl && result.url && result.url !== currentUrl) return false;
   return true;
-}
-
-interface NetworkInformationLike {
-  downlink?: number;
-  effectiveType?: string;
-}
-
-type NavigatorWithConnection = Navigator & {
-  connection?: NetworkInformationLike;
-  mozConnection?: NetworkInformationLike;
-  webkitConnection?: NetworkInformationLike;
-};
-
-/**
- * 探测并发数（基于 Network Information API 动态调整，默认 2）。
- * 与播放源优选（sourcePreference）保持同一策略，避免大批量并发探测
- * 挤占正在播放的视频带宽并导致测速数字失真。
- */
-export function getOptimalProbeConcurrency(): number {
-  if (typeof navigator === 'undefined') return 2;
-  const networkNavigator = navigator as NavigatorWithConnection;
-  const connection =
-    networkNavigator.connection ||
-    networkNavigator.mozConnection ||
-    networkNavigator.webkitConnection;
-  if (connection) {
-    const downlink = connection.downlink ?? 0;
-    const effectiveType = connection.effectiveType;
-
-    if (downlink > 10) return 4;
-    if (downlink > 5) return 3;
-    if (downlink > 2) return 2;
-    if (effectiveType === '4g') return 3;
-    if (effectiveType === '3g') return 2;
-    return 1;
-  }
-  return 2;
-}
-
-export function isLikelyHlsUrl(url: string): boolean {
-  return /\.m3u8(?:$|[?#])/i.test(url);
-}
-
-export function qualityFromHeight(height: number): string {
-  if (!height || height <= 0) return '未知';
-  if (height >= 2160) return '4K';
-  if (height >= 1440) return '2K';
-  if (height >= 1080) return '1080p';
-  if (height >= 720) return '720p';
-  if (height >= 480) return '480p';
-  return 'SD';
-}
-
-export function formatSpeed(bytes: number, durationMs: number): string {
-  if (!bytes || bytes <= 0 || !durationMs || durationMs <= 0) return '未知';
-  const seconds = durationMs / 1000;
-  const kbps = bytes / 1024 / seconds;
-  if (kbps >= 1024) {
-    return `${(kbps / 1024).toFixed(2)} MB/s`;
-  }
-  return `${kbps.toFixed(2)} KB/s`;
-}
-
-/**
- * 串行 HEAD 探活：仅在拿不到 hls.js 统计的直链场景使用。
- * 失败/超时/中止统一返回 0（表示未知），避免把超时伪装成真实延迟。
- */
-export async function measurePingTimeMs(
-  url: string,
-  options: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-  } = {},
-): Promise<number> {
-  const timeoutMs =
-    typeof options.timeoutMs === 'number' ? options.timeoutMs : 2000;
-
-  if (options.signal?.aborted) return 0;
-
-  const start = performance.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  const onAbort = () => controller.abort();
-  options.signal?.addEventListener('abort', onAbort, { once: true });
-
-  try {
-    await fetch(url, {
-      method: 'HEAD',
-      mode: 'no-cors',
-      signal: controller.signal,
-    });
-  } catch {
-    return 0;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener('abort', onAbort);
-  }
-
-  return Math.round(performance.now() - start);
-}
-
-/**
- * 从 m3u8 文本中取首个可用的媒体分片相对地址（忽略注释、EXT-X-KEY 等标签）。
- * 返回绝对 URL；找不到返回 null。
- */
-export function pickFirstMediaSegment(
-  manifestText: string,
-  baseUrl: string,
-): string | null {
-  if (!manifestText) return null;
-  for (const rawLine of manifestText.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    try {
-      return new URL(line, baseUrl).toString();
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
-/**
- * 从 m3u8 文本中读取声明的最大分辨率高度。
- * 支持两种写法：
- * - 主播放列表的 EXT-X-STREAM-INF 属性 `RESOLUTION=1920x1080`
- * - 媒体列表的 EXT-X-... 中单独的 `#EXT-X-RESOLUTION` 变体（少数源站自定义）
- * 多个候选时取最大高度；没有任何声明返回 0。
- */
-export function pickDeclaredResolutionHeight(manifestText: string): number {
-  if (!manifestText) return 0;
-
-  let maxHeight = 0;
-  const patterns = [
-    /RESOLUTION\s*=\s*(\d{2,5})\s*[xX]\s*(\d{2,5})/g,
-    /#EXT-X-RESOLUTION\s*[:=]\s*(\d{2,5})\s*[xX]\s*(\d{2,5})/g,
-  ];
-
-  for (const pattern of patterns) {
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(manifestText)) !== null) {
-      const height = Number.parseInt(match[2], 10);
-      if (Number.isFinite(height) && height > maxHeight) {
-        maxHeight = height;
-      }
-    }
-  }
-
-  return maxHeight;
-}
-
-export interface SegmentSpeedMeasurement {
-  speed: string;
-  reachable: boolean;
-  status?: number;
-  bytes: number;
-  durationMs: number;
-  ttfbMs?: number;
-  timedOut?: boolean;
-}
-
-/**
- * 顺着 manifest 走到真正的媒体分片。
- *
- * 多码率主列表的首项往往是子 m3u8，直接对子列表测速只能读到几 KB 文本，
- * 因此只要首项仍是 m3u8 就再下钻一层，且不再要求外层缺少 RESOLUTION 声明。
- * 分辨率声明仍以外层（最大档）为准，仅在外层未声明时用子列表补。
- */
-export async function followManifestToSegment(
-  manifestText: string,
-  baseUrl: string,
-  options: {
-    signal?: AbortSignal;
-    cache?: RequestCache;
-    filterAds?: boolean;
-    adFilterType?: string;
-    customAdFilterCode?: string;
-  } = {},
-): Promise<{ segmentUrl: string | null; declaredHeight: number }> {
-  const applyFilter = async (text: string, manifestBaseUrl: string) =>
-    options.filterAds
-      ? filterAdsFromM3U8Async(text, {
-          type: options.adFilterType,
-          customCode: options.customAdFilterCode,
-          baseUrl: manifestBaseUrl,
-        })
-      : text;
-
-  const declaredHeightOuter = pickDeclaredResolutionHeight(manifestText);
-  let declaredHeight = declaredHeightOuter;
-  let segmentUrl = pickFirstMediaSegment(
-    await applyFilter(manifestText, baseUrl),
-    baseUrl,
-  );
-
-  if (!segmentUrl || !isLikelyHlsUrl(segmentUrl)) {
-    return { segmentUrl, declaredHeight };
-  }
-
-  try {
-    const response = await fetch(segmentUrl, {
-      signal: options.signal,
-      cache: options.cache ?? 'no-store',
-    });
-    if (!response.ok) return { segmentUrl, declaredHeight };
-    const childText = await response.text();
-    if (!/#EXT(?:M3U|-X-|INF)/i.test(childText)) {
-      return { segmentUrl: null, declaredHeight };
-    }
-
-    if (declaredHeight === 0) {
-      const childHeight = pickDeclaredResolutionHeight(childText);
-      if (childHeight > 0) declaredHeight = childHeight;
-    }
-
-    // 重定向后的相对路径要基于最终地址解析
-    const childBase = response.url || segmentUrl;
-    const childSegment = pickFirstMediaSegment(
-      await applyFilter(childText, childBase),
-      childBase,
-    );
-    if (childSegment) segmentUrl = childSegment;
-  } catch {
-    // 子列表读取失败时保留外层信息
-  }
-
-  return { segmentUrl, declaredHeight };
-}
-
-/**
- * 以独立请求精确测量首个分片下载速度，并暴露明确的可达性信息供选源复用。
- */
-export async function measureSegmentLoadSpeedDetailed(
-  segmentUrl: string,
-  options: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-    /** 读够该字节数即可停止，避免为测速白下载整个分片 */
-    maxBytes?: number;
-    /** 被中止时也按已读字节给结论（慢源因此能显示低速而不是「未知」） */
-    partialOnAbort?: boolean;
-    /** 源 key：部分 CDN（如爱奇艺源）的分片请求须携带防盗链参数 */
-    sourceKey?: string;
-  } = {},
-): Promise<SegmentSpeedMeasurement> {
-  const timeoutMs =
-    typeof options.timeoutMs === 'number' ? options.timeoutMs : 5000;
-  const maxBytes =
-    typeof options.maxBytes === 'number' ? options.maxBytes : 512 * 1024;
-  const partialOnAbort = options.partialOnAbort === true;
-
-  if (options.signal?.aborted) {
-    return { speed: '未知', reachable: false, bytes: 0, durationMs: 0 };
-  }
-
-  // 样本下限：读取量太小或时间窗太短时，速度没有统计意义；
-  // 若片段本身较小（>=16KB）但已稳定经历一段网络耗时，也允许结算真实低速/小分片速度。
-  const MIN_SAMPLE_BYTES = 64 * 1024;
-  const RELAXED_SAMPLE_BYTES = 16 * 1024;
-  const MIN_SAMPLE_MS = 20;
-
-  const isSampleValid = (
-    sampleBytes: number,
-    sampleDuration: number,
-    isPartial: boolean,
-    isTimedOut: boolean,
-  ): boolean => {
-    if (sampleBytes >= MIN_SAMPLE_BYTES && sampleDuration >= MIN_SAMPLE_MS) {
-      return true;
-    }
-    if (sampleBytes >= RELAXED_SAMPLE_BYTES) {
-      return isPartial ? sampleDuration >= 500 : sampleDuration >= 150;
-    }
-    // 完整跑完测速超时窗口仍只收到极少字节（如跨境限速 14 KB/s）：
-    // 按实测字节算出真实极低速，避免丢弃为「未知」导致误判为可播源
-    if (isTimedOut && sampleBytes > 0 && sampleDuration >= 1000) {
-      return true;
-    }
-    return false;
-  };
-
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const onAbort = () => controller.abort();
-  options.signal?.addEventListener('abort', onAbort, { once: true });
-
-  let bytes = 0;
-  let headersOk = false;
-  let status: number | undefined;
-  let ttfbMs: number | undefined;
-  // 从请求发出即开始计时：TTFB 与首个 chunk 的合并缓冲都计入窗口，
-  // 否则慢首包会被算成高速，或快源因窗口过短被判成「未知」。
-  const startedAt = performance.now();
-
-  const reportPartial = (): SegmentSpeedMeasurement => {
-    const duration = performance.now() - startedAt;
-    if (options.signal?.aborted && !partialOnAbort) {
-      return {
-        speed: '未知',
-        reachable: headersOk,
-        status,
-        bytes,
-        durationMs: duration,
-        ttfbMs,
-        timedOut,
-      };
-    }
-    if (!isSampleValid(bytes, duration, true, timedOut)) {
-      return {
-        speed: '未知',
-        reachable: headersOk,
-        status,
-        bytes,
-        durationMs: duration,
-        ttfbMs,
-        timedOut,
-      };
-    }
-    return {
-      speed: formatSpeed(bytes, duration),
-      reachable: headersOk,
-      status,
-      bytes,
-      durationMs: duration,
-      ttfbMs,
-      timedOut,
-    };
-  };
-
-  try {
-    const response = await fetch(
-      appendSourceFragmentParam(options.sourceKey, segmentUrl),
-      {
-        signal: controller.signal,
-        // 命中浏览器缓存时读到的是本地数据，测出来会是假高速，因此显式绕过缓存
-        cache: 'no-store',
-      },
-    );
-    ttfbMs = Math.max(1, Math.round(performance.now() - startedAt));
-    status = response.status;
-    if (!response.ok) {
-      return {
-        speed: '未知',
-        reachable: false,
-        status,
-        bytes: 0,
-        durationMs: performance.now() - startedAt,
-        ttfbMs,
-      };
-    }
-    headersOk = true;
-    if (!response.body) {
-      return {
-        speed: '未知',
-        reachable: true,
-        status,
-        bytes: 0,
-        durationMs: performance.now() - startedAt,
-        ttfbMs,
-      };
-    }
-
-    const reader = response.body.getReader();
-
-    while (bytes < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) bytes += value.byteLength;
-    }
-    const duration = performance.now() - startedAt;
-    void reader.cancel().catch(() => undefined);
-
-    if (!isSampleValid(bytes, duration, false, false)) {
-      return {
-        speed: '未知',
-        reachable: true,
-        status,
-        bytes,
-        durationMs: duration,
-        ttfbMs,
-        timedOut: false,
-      };
-    }
-    return {
-      speed: formatSpeed(bytes, duration),
-      reachable: true,
-      status,
-      bytes,
-      durationMs: duration,
-      ttfbMs,
-      timedOut: false,
-    };
-  } catch {
-    if (headersOk && (timedOut || partialOnAbort)) {
-      return reportPartial();
-    }
-    return {
-      speed: '未知',
-      reachable: false,
-      status,
-      bytes,
-      durationMs: performance.now() - startedAt,
-      ttfbMs,
-      timedOut,
-    };
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener('abort', onAbort);
-  }
-}
-
-/**
- * 以独立请求精确测量首个分片下载速度。
- *
- * 为什么不复用 hls.js 的 stats：hls.js 会并发预加载多个分片，且其
- * loading.start 在跨域/自定义 loader 下不保证等于本次请求发出的时刻，
- * 实测会得出上百 MB/s 的假速度。这里用自建请求自己圈定窗口，
- * 只统计真正读到的字节，结论可重复。失败返回 '未知' 而非编造数值。
- */
-export async function measureSegmentLoadSpeed(
-  segmentUrl: string,
-  options: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-    /** 读够该字节数即可停止，避免为测速白下载整个分片 */
-    maxBytes?: number;
-    /** 被中止时也按已读字节给结论（慢源因此能显示低速而不是「未知」） */
-    partialOnAbort?: boolean;
-    /** 源 key：部分 CDN（如爱奇艺源）的分片请求须携带防盗链参数 */
-    sourceKey?: string;
-  } = {},
-): Promise<string> {
-  const result = await measureSegmentLoadSpeedDetailed(segmentUrl, options);
-  return result.speed;
 }
 
 export class EpisodeSourceProbeError extends Error {

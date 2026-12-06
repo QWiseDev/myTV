@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- hls.js loader 与错误事件回调的类型宽松写法，与原直播页实现逐字一致 */
 
 import { getHlsPlaybackMode } from '@/lib/hls-playback';
+import type { LiveHlsRecoveryRuntime } from '@/lib/media/hls-runtime-types';
 import { devicePerformance, isMobile, isSafari } from '@/lib/utils';
 
 type HlsConstructor = typeof import('hls.js').default;
-type HlsConfigRuntime = typeof import('@/app/play/utils/hlsConfig');
+type HlsConfigRuntime = LiveHlsRecoveryRuntime;
 
 /**
  * keyLoadError 计数容器。

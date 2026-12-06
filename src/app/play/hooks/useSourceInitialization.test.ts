@@ -42,7 +42,6 @@ function createParams(
     videoTitle: '测试影片',
     searchTitle: '测试影片',
     searchType: 'tv',
-    needPreferRef: { current: false },
     optimizationEnabled: true,
     deviceInfo: {
       userAgent: 'jest',
@@ -50,7 +49,6 @@ function createParams(
       isIOS13: false,
       isMobile: false,
     },
-    setNeedPrefer: jest.fn(),
     setCurrentSource: jest.fn(),
     setCurrentId: jest.fn(),
     setVideoTitle: jest.fn(),
@@ -312,7 +310,6 @@ describe('useSourceInitialization', () => {
     const params = createParams({
       currentSource: 'site-requested',
       currentId: '39394',
-      needPreferRef: { current: true },
       optimizationEnabled: true,
     });
 
@@ -374,7 +371,6 @@ describe('useSourceInitialization', () => {
       searchTitle: '',
       videoTitleRef: { current: '《裙下之臣：逃出魔窟》' },
       videoYearRef: { current: '2026' },
-      needPreferRef: { current: true },
     });
 
     renderHook(() => useSourceInitialization(params));

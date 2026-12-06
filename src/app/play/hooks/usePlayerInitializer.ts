@@ -8,7 +8,6 @@ import { SearchResult } from '@/lib/types';
 
 import { useCustomAdFilterCode } from './useCustomAdFilterCode';
 import type { MemoryPressure } from './useMemoryMonitor';
-import type { SourceChangeOwner } from './useSourceSwitcher';
 import {
   createArtplayerConfig,
   setupArtplayerGlobals,
@@ -17,6 +16,7 @@ import type { ArtplayerRuntimeModules } from '../utils/artplayerLoader';
 import { loadArtplayerModules } from '../utils/artplayerLoader';
 import { getOptimizedDanmakuConfig } from '../utils/danmakuConfig';
 import type { DanmakuItemLike } from '../utils/danmakuRuntime';
+import { attachPlayerDisposableBag } from '../utils/disposableBag';
 import type { DynamicBufferController } from '../utils/dynamicBuffer';
 import { isLikelyHlsUrl } from '../utils/episodeSourceCheck';
 import type { FragmentPrefetcher } from '../utils/fragmentPrefetcher';
@@ -39,48 +39,16 @@ import {
   buildDisplayTitle,
   type PlayerMediaSwitchResult,
 } from '../utils/playerSwitch';
-import type { PlayArtplayer } from '../utils/playerTypes';
+import { isNearVideoEnd } from '../utils/playerTimings';
+import type {
+  DanmakuPluginSnapshot,
+  PlayArtplayer,
+  PlayerAnalyticsHandlers,
+  SourceChangeOwner,
+} from '../utils/playerTypes';
 
+export { isNearVideoEnd } from '../utils/playerTimings';
 export type { PlayArtplayer } from '../utils/playerTypes';
-
-/** 片尾最后这段时间内不保存进度，避免记录停在片尾字幕处 */
-const NEAR_END_SKIP_SAVE_SECONDS = 180;
-/** 只有足够长的视频才启用片尾跳过；短剧等短视频整片都不足阈值，必须照常保存 */
-const NEAR_END_MIN_DURATION_SECONDS = NEAR_END_SKIP_SAVE_SECONDS * 2;
-
-export function isNearVideoEnd(currentTime: number, duration: number): boolean {
-  return (
-    duration >= NEAR_END_MIN_DURATION_SECONDS &&
-    duration - currentTime < NEAR_END_SKIP_SAVE_SECONDS
-  );
-}
-
-type AnalyticsHandlers = {
-  handlePlay: (position?: number, quality?: string) => void;
-  handlePause: (
-    position?: number,
-    reason?: 'user' | 'buffering' | 'error',
-  ) => void;
-  trackProgress: (value: number) => void;
-  handleVolumeChange: (volume: number) => void;
-  handleSpeedChange: (speed: number) => void;
-  handleBufferStart: () => void;
-  handleBufferEnd: (duration: number) => void;
-  handleSeek: (fromPosition: number, toPosition: number) => void;
-  handleFullscreenToggle: (isFullscreen: boolean) => void;
-  handleQualityChange: (fromQuality: string, toQuality: string) => void;
-  handlePlayerError: (
-    errorType: string,
-    errorMessage: string,
-    context?: Record<string, unknown>,
-  ) => void;
-};
-
-type DanmakuPluginSnapshot = {
-  isHide?: boolean;
-  isStop?: boolean;
-  option?: unknown;
-};
 
 export interface UsePlayerInitializerParams {
   videoUrl: string;
@@ -127,7 +95,7 @@ export interface UsePlayerInitializerParams {
   lastPlaybackRateRef: MutableRefObject<number>;
   requestWakeLock: () => Promise<void> | void;
   releaseWakeLock: () => Promise<void> | void;
-  analytics: AnalyticsHandlers;
+  analytics: PlayerAnalyticsHandlers;
   ensureVideoSource: (video: HTMLVideoElement | null, url: string) => void;
   loadExternalDanmuRef: MutableRefObject<
     (() => Promise<DanmakuItemLike[]>) | null
@@ -142,8 +110,6 @@ export interface UsePlayerInitializerParams {
   isRestoringFromRecordRef: MutableRefObject<boolean>;
   videoErrorHandlerRef: MutableRefObject<((e: Event) => void) | null>;
   cleanupPlayer: () => void;
-  danmuEpisodeNum?: number;
-  onDanmuEpisodeChange?: (offset: number) => void;
 }
 
 export function usePlayerInitializer(params: UsePlayerInitializerParams) {
@@ -334,8 +300,6 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
             browser.isChrome,
             browser.isIOS,
           ),
-          danmuEpisodeNum: snapshot.danmuEpisodeNum,
-          onDanmuEpisodeChange: snapshot.onDanmuEpisodeChange,
         });
 
         snapshot.artPlayerRef.current = new Artplayer(
@@ -350,11 +314,10 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           snapshot.detail?.episodes_titles?.[currentEpisodeIndex],
         );
 
-        let clearReadyDanmuTimer = () => {
-          /* bound below */
-        };
+        const disposables = attachPlayerDisposableBag(artPlayer);
         installPlayerRuntimeControllers({
           artPlayer,
+          disposables,
           supportsHlsJs,
           deviceInfo,
           fragmentPrefetcher,
@@ -366,13 +329,13 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           latestParamsRef,
           hasUnfailedAlternativeSource:
             coordinator.hasUnfailedAlternativeSource,
-          onCleanupTimers: () => clearReadyDanmuTimer(),
         });
 
         const isActivePlayer = () =>
           latestParamsRef.current.artPlayerRef.current === artPlayer;
-        ({ clearReadyDanmuTimer } = bindPlayerEvents({
+        bindPlayerEvents({
           artPlayer,
+          disposables,
           videoUrl,
           browser,
           isActivePlayer,
@@ -386,7 +349,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           prefetchedEpisodeUrlRef,
           nextEpisodePrefetchControllerRef,
           latestParamsRef,
-        }));
+        });
       } catch (err) {
         if (!isCurrentInitialization()) return;
         console.error('创建播放器失败:', err);

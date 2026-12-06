@@ -4,10 +4,13 @@ import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { generateStorageKey } from '@/lib/db.client';
+import {
+  PLAY_STORAGE_KEYS,
+  readStorageBoolean,
+  readStorageJson,
+} from '@/lib/media/play-storage';
 import type { PlayRecord } from '@/lib/types';
 import { isUsableImageUrl, selectUsableImageUrl } from '@/lib/utils';
-import { useBackToTopController } from '@/hooks/useBackToTopController';
-import { useSyncedRef } from '@/hooks/useSyncedRef';
 
 import { useSite } from '@/components/SiteProvider';
 
@@ -37,7 +40,6 @@ export function usePlayRouteAndState(
       searchType: params.get('stype') || '',
       fallbackSource: params.get('fsource') || '',
       fallbackId: params.get('fid') || '',
-      needPrefer: params.get('prefer') === 'true',
     };
   }, [routeQuery]);
 
@@ -75,7 +77,7 @@ export function usePlayRouteAndState(
     },
     ui: {
       isSkipSettingOpen: false,
-      showBackToTop: false,
+      hasOpenedInfoOverlay: false,
     },
     details: {
       movie: null,
@@ -117,16 +119,7 @@ export function usePlayRouteAndState(
     [actions],
   );
 
-  const { showBackToTop, isSkipSettingOpen } = state.ui;
-  const setIsSkipSettingOpen = useCallback(
-    (open: boolean) => {
-      if (open !== isSkipSettingOpen) actions.toggleSkipSetting();
-    },
-    [actions, isSkipSettingOpen],
-  );
-  const { scrollToTop } = useBackToTopController({
-    setShowBackToTop: actions.toggleBackToTop,
-  });
+  const { isSkipSettingOpen, hasOpenedInfoOverlay } = state.ui;
 
   const setExternalDanmuEnabled = useCallback(
     (enabled: boolean) => actions.setDanmakuConfig({ enabled }),
@@ -134,28 +127,14 @@ export function usePlayRouteAndState(
   );
 
   // 去广告开关（从 localStorage 继承，默认 true）
-  const [blockAdEnabled, setBlockAdEnabled] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const v = localStorage.getItem('enable_blockad');
-      if (v !== null) return v === 'true';
-    }
-    return true;
-  });
+  const [blockAdEnabled, setBlockAdEnabled] = useState<boolean>(
+    () => readStorageBoolean(PLAY_STORAGE_KEYS.blockAdEnabled, true) !== false,
+  );
 
   // 优选和测速开关（默认关闭以加速首屏加载）
-  const [optimizationEnabled] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('enableOptimization');
-      if (saved !== null) {
-        try {
-          return JSON.parse(saved);
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-    return false;
-  });
+  const [optimizationEnabled] = useState<boolean>(() =>
+    Boolean(readStorageJson(PLAY_STORAGE_KEYS.optimizationEnabled, false)),
+  );
 
   const routePlayRecord = useMemo(() => {
     if (!routeParams.source || !routeParams.id) return null;
@@ -174,18 +153,6 @@ export function usePlayRouteAndState(
     }
   }, [routePlayRecord?.cover, videoCover, setVideoCover]);
 
-  const [needPrefer, setNeedPrefer] = useState(routeParams.needPrefer);
-  const needPreferRef = useSyncedRef(needPrefer);
-  useEffect(() => {
-    setNeedPrefer(routeParams.needPrefer);
-  }, [
-    routeParams.id,
-    routeParams.needPrefer,
-    routeParams.searchTitle,
-    routeParams.source,
-    routeParams.title,
-  ]);
-
   return {
     routeParams,
     routePlayRecord,
@@ -198,16 +165,14 @@ export function usePlayRouteAndState(
     setCurrentSource,
     setCurrentId,
     setVideoDuration,
-    showBackToTop,
     isSkipSettingOpen,
-    setIsSkipSettingOpen,
-    scrollToTop,
+    setIsSkipSettingOpen: actions.setSkipSettingOpen,
+    hasOpenedInfoOverlay,
+    markInfoOverlayOpened: actions.markInfoOverlayOpened,
     setExternalDanmuEnabled,
     blockAdEnabled,
     setBlockAdEnabled,
     optimizationEnabled,
-    needPreferRef,
-    setNeedPrefer,
   };
 }
 

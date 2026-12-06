@@ -4,7 +4,7 @@ import { prefetchPlayTarget } from './play-prefetch.client';
 
 const mockPreloadPlayerModules = jest.fn();
 
-jest.mock('@/app/play/utils/artplayerLoader', () => ({
+jest.mock('@/lib/media/artplayer-loader', () => ({
   preloadPlayerModules: () => mockPreloadPlayerModules(),
 }));
 

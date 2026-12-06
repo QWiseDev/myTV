@@ -16,10 +16,9 @@ import {
   createDanmakuRequest,
   DanmakuItemLike,
   isDanmakuAbortError,
-  renderDanmakuList,
   resetDanmakuDisplaySettings,
-  showDanmakuErrorNotice,
 } from '../utils/danmakuRuntime';
+import { runDanmakuLoadAndRender } from '../utils/danmakuScheduler';
 import { writeExternalDanmuPref } from '../utils/danmuPreference';
 
 interface UseDanmuControllerParams {
@@ -222,39 +221,25 @@ export function useDanmuController({
         const plugin = art?.plugins?.artplayerPluginDanmuku;
         if (!plugin) return;
 
-        try {
-          if (!nextState) {
-            resetDanmuLoadState();
-            clearDanmakuDisplay(art, { hide: true });
-            if (art.notice) {
-              art.notice.show = '外部弹幕已关闭';
-            }
-            return;
+        if (!nextState) {
+          resetDanmuLoadState();
+          clearDanmakuDisplay(art, { hide: true });
+          if (art.notice) {
+            art.notice.show = '外部弹幕已关闭';
           }
-
-          const danmaku = await loadExternalDanmu();
-          if (
-            !externalDanmuEnabledRef.current ||
-            artPlayerRef.current !== art
-          ) {
-            return;
-          }
-
-          renderDanmakuList(art, danmaku, {
-            preserveHidden: wasEnabled,
-            showNotice: true,
-          });
-        } catch (error) {
-          if (
-            !externalDanmuEnabledRef.current ||
-            artPlayerRef.current !== art
-          ) {
-            return;
-          }
-          if (isDanmakuAbortError(error)) return;
-          console.error('弹幕开关操作失败:', error);
-          showDanmakuErrorNotice(art, error);
+          return;
         }
+
+        await runDanmakuLoadAndRender({
+          getArt: () => artPlayerRef.current,
+          expectedArt: art,
+          isEnabled: () => externalDanmuEnabledRef.current,
+          isStillValid: () => true,
+          loadDanmaku: loadExternalDanmu,
+          preserveHidden: wasEnabled,
+          showNotice: true,
+          errorLogPrefix: '弹幕开关操作失败:',
+        });
       }, 300);
     },
     [

@@ -160,8 +160,6 @@ function createParams(videoUrl: string) {
     isRestoringFromRecordRef: { current: false },
     videoErrorHandlerRef: { current: null },
     cleanupPlayer: jest.fn(),
-    danmuEpisodeNum: 0,
-    onDanmuEpisodeChange: jest.fn(),
   } as Parameters<typeof usePlayerInitializer>[0];
 }
 

@@ -6,6 +6,11 @@
 import type Artplayer from 'artplayer';
 import type { MutableRefObject } from 'react';
 
+import {
+  PLAY_STORAGE_KEYS,
+  writeStorageBoolean,
+} from '@/lib/media/play-storage';
+
 import type { ArtPlayerLike } from './danmakuRuntime';
 
 type ArtplayerControlConfig = {
@@ -44,8 +49,6 @@ interface ArtplayerConfigOptions {
   onBlockAdToggle: (enabled: boolean) => void;
   onDanmuToggle: (enabled: boolean) => void;
   onNextEpisode: () => void;
-  danmuEpisodeNum?: number; // 兼容旧参数：当前弹幕对应的集数
-  onDanmuEpisodeChange?: (offset: number) => void; // 兼容旧参数：调整偏移量
 
   // Refs (用于在配置中访问播放器实例)
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
@@ -144,7 +147,7 @@ export function getSettingsConfig(options: ArtplayerConfigOptions) {
       onClick() {
         const newVal = !blockAdEnabledRef.current;
         try {
-          localStorage.setItem('enable_blockad', String(newVal));
+          writeStorageBoolean(PLAY_STORAGE_KEYS.blockAdEnabled, newVal);
           blockAdEnabledRef.current = newVal;
           onBlockAdToggle(newVal);
           if (artPlayerRef.current?.notice) {

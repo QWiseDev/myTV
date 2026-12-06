@@ -2,8 +2,12 @@
 
 import { useEffect, useRef } from 'react';
 
-const CUSTOM_AD_FILTER_CODE_CACHE_KEY = 'custom_ad_filter_code_cache';
-const CUSTOM_AD_FILTER_VERSION_CACHE_KEY = 'custom_ad_filter_version_cache';
+import {
+  PLAY_STORAGE_KEYS,
+  readStorageString,
+  removeStorageKey,
+  writeStorageString,
+} from '@/lib/media/play-storage';
 
 /**
  * 加载自定义去广告规则代码：
@@ -18,11 +22,11 @@ export function useCustomAdFilterCode() {
 
     const loadCustomAdFilterCode = async () => {
       try {
-        const cachedCode = localStorage.getItem(
-          CUSTOM_AD_FILTER_CODE_CACHE_KEY,
+        const cachedCode = readStorageString(
+          PLAY_STORAGE_KEYS.customAdFilterCode,
         );
-        const cachedVersion = localStorage.getItem(
-          CUSTOM_AD_FILTER_VERSION_CACHE_KEY,
+        const cachedVersion = readStorageString(
+          PLAY_STORAGE_KEYS.customAdFilterVersion,
         );
 
         if (cachedCode) {
@@ -45,8 +49,8 @@ export function useCustomAdFilterCode() {
         if (cancelled) return;
 
         if (version <= 0) {
-          localStorage.removeItem(CUSTOM_AD_FILTER_CODE_CACHE_KEY);
-          localStorage.removeItem(CUSTOM_AD_FILTER_VERSION_CACHE_KEY);
+          removeStorageKey(PLAY_STORAGE_KEYS.customAdFilterCode);
+          removeStorageKey(PLAY_STORAGE_KEYS.customAdFilterVersion);
           customAdFilterCodeRef.current = '';
           return;
         }
@@ -69,15 +73,15 @@ export function useCustomAdFilterCode() {
         if (cancelled) return;
 
         if (code) {
-          localStorage.setItem(CUSTOM_AD_FILTER_CODE_CACHE_KEY, code);
-          localStorage.setItem(
-            CUSTOM_AD_FILTER_VERSION_CACHE_KEY,
+          writeStorageString(PLAY_STORAGE_KEYS.customAdFilterCode, code);
+          writeStorageString(
+            PLAY_STORAGE_KEYS.customAdFilterVersion,
             String(version),
           );
           customAdFilterCodeRef.current = code;
         } else {
-          localStorage.removeItem(CUSTOM_AD_FILTER_CODE_CACHE_KEY);
-          localStorage.removeItem(CUSTOM_AD_FILTER_VERSION_CACHE_KEY);
+          removeStorageKey(PLAY_STORAGE_KEYS.customAdFilterCode);
+          removeStorageKey(PLAY_STORAGE_KEYS.customAdFilterVersion);
           customAdFilterCodeRef.current = '';
         }
       } catch (error) {

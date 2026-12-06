@@ -3,14 +3,15 @@
  * 管理播放源的智能选择、测速和评分逻辑
  */
 
+import { getOptimalProbeConcurrency } from '@/lib/media/m3u8-probe';
 import { SearchResult } from '@/lib/types';
 import {
   getVideoResolutionFromM3u8,
   type VideoResolutionProbeResult,
 } from '@/lib/utils';
 
-import { getOptimalProbeConcurrency } from './episodeSourceCheck';
 import { calculateSourceScore, parseSpeedToKBps } from './helpers';
+import type { BasicDeviceInfo } from './playbackPrimitives';
 import { createSourceHistoryLookup } from './sourceSpeedHistory';
 
 /** 历史评分在测速综合分中的权重（无历史按中性 50 分计，保证同一尺度可比） */
@@ -20,14 +21,6 @@ const NEUTRAL_HISTORY_SCORE = 50;
 const BAD_HISTORY_PING_PENALTY_MS = 1500;
 const GOOD_HISTORY_PING_BONUS_MS = 100;
 
-interface DeviceInfo {
-  userAgent: string;
-  isIOS: boolean;
-  isIOS13: boolean;
-  isMobile: boolean;
-  isTablet?: boolean;
-}
-
 interface SpeedTestProgress {
   current: number;
   total: number;
@@ -36,17 +29,16 @@ interface SpeedTestProgress {
 }
 
 interface PreferenceOptions {
-  deviceInfo: DeviceInfo;
+  deviceInfo: BasicDeviceInfo;
   setSpeedTestProgress: (progress: SpeedTestProgress | null) => void;
   /** 当前目标/续播集数索引（默认 0），避免硬编码第 2 集导致测速目标偏差 */
   episodeIndex?: number;
 }
 
-type IPadPreferenceResult = {
+type ReachabilityProbeItem = {
   source: SearchResult;
   pingTime: number;
   available: boolean;
-  score: number;
 };
 
 function createTimeoutSignal(timeoutMs: number): {
@@ -105,7 +97,7 @@ function pickProbeEpisodeUrl(
   return null;
 }
 
-function detectIPadDevice(deviceInfo: DeviceInfo): boolean {
+function detectIPadDevice(deviceInfo: BasicDeviceInfo): boolean {
   if (deviceInfo.isIOS && deviceInfo.isTablet) return true;
   const ua = deviceInfo.userAgent || '';
   if (/iPad/i.test(ua)) return true;
@@ -222,7 +214,7 @@ async function probeReachableCandidatesForBest(
   // 保持调用方已确定的优先级顺序（移动端按 ping、iPad 按综合评分），
   // 并限制移动端/iPad 并发度，避免 4 路同下分片互抢带宽导致测速失真或集体超时。
   const topCandidates = candidates.slice(0, 4);
-  const concurrency = Math.max(1, Math.min(2, getOptimalConcurrency()));
+  const concurrency = Math.max(1, Math.min(2, getOptimalProbeConcurrency()));
   const tested: Array<SpeedBatchResultItem | null> = [];
 
   for (let i = 0; i < topCandidates.length; i += concurrency) {
@@ -343,42 +335,39 @@ const LIGHTWEIGHT_BATCH_SIZE = 5;
 const LIGHTWEIGHT_MAX_BATCHES = 3;
 
 /**
- * 分批探测源连通性。
- * 优先源排在列表前部，但坏源（CORS 禁区 / 已挂）也常成片出现：
- * 首批挑不出可用源时继续往后探测，而不是直接拿第一个源去播放。
+ * 统一的 CORS HEAD 连通性分批探测管道（移动端分批探测与 iPad 单批轻量探测共用）。
  */
-async function probeSourcesInBatches(
+async function runReachabilityProbeBatches(
   sources: SearchResult[],
   setSpeedTestProgress: (progress: SpeedTestProgress | null) => void,
-  episodeIndex = 0,
-): Promise<
-  Array<{ source: SearchResult; pingTime: number; available: boolean }>
-> {
-  const all: Array<{
-    source: SearchResult;
-    pingTime: number;
-    available: boolean;
-  }> = [];
-  const plannedTotal = Math.min(
-    sources.length,
-    LIGHTWEIGHT_BATCH_SIZE * LIGHTWEIGHT_MAX_BATCHES,
-  );
+  options: {
+    episodeIndex: number;
+    batchSize: number;
+    maxBatches: number;
+    timeoutMs: number;
+    stopOnFirstAvailableBatch: boolean;
+    logLabel: string;
+  },
+): Promise<ReachabilityProbeItem[]> {
+  const {
+    episodeIndex,
+    batchSize,
+    maxBatches,
+    timeoutMs,
+    stopOnFirstAvailableBatch,
+    logLabel,
+  } = options;
+  const all: ReachabilityProbeItem[] = [];
+  const plannedTotal = Math.min(sources.length, batchSize * maxBatches);
   let completed = 0;
 
-  for (
-    let batchIndex = 0;
-    batchIndex < LIGHTWEIGHT_MAX_BATCHES;
-    batchIndex += 1
-  ) {
-    const batchStart = batchIndex * LIGHTWEIGHT_BATCH_SIZE;
-    const batch = sources.slice(
-      batchStart,
-      batchStart + LIGHTWEIGHT_BATCH_SIZE,
-    );
+  for (let batchIndex = 0; batchIndex < maxBatches; batchIndex += 1) {
+    const batchStart = batchIndex * batchSize;
+    const batch = sources.slice(batchStart, batchStart + batchSize);
     if (batch.length === 0) break;
 
     const batchResults = await Promise.all(
-      batch.map(async (source) => {
+      batch.map(async (source): Promise<ReachabilityProbeItem> => {
         const episodeUrl = pickProbeEpisodeUrl(source, episodeIndex);
         if (!episodeUrl) {
           completed += 1;
@@ -394,7 +383,7 @@ async function probeSourcesInBatches(
         try {
           const { available, pingTime } = await probeSourceReachability(
             episodeUrl,
-            2000,
+            timeoutMs,
           );
           completed += 1;
           setSpeedTestProgress({
@@ -403,9 +392,9 @@ async function probeSourcesInBatches(
             currentSource: source.source_name,
             result: available ? `${Math.round(pingTime)}ms` : '连接失败',
           });
-          return { source, pingTime, available };
+          return { source, pingTime: Math.round(pingTime), available };
         } catch (error) {
-          console.warn(`轻量级测速失败: ${source.source_name}`, error);
+          console.warn(`${logLabel}失败: ${source.source_name}`, error);
           completed += 1;
           setSpeedTestProgress({
             current: completed,
@@ -413,7 +402,6 @@ async function probeSourcesInBatches(
             currentSource: source.source_name,
             result: '连接失败',
           });
-
           return { source, pingTime: 9999, available: false };
         }
       }),
@@ -421,19 +409,27 @@ async function probeSourcesInBatches(
 
     all.push(...batchResults);
 
-    // 本批已有可用源即停止；否则继续下一批
-    if (all.some((r) => r.available)) break;
+    if (stopOnFirstAvailableBatch && all.some((r) => r.available)) {
+      break;
+    }
   }
 
   return all;
 }
 
-/**
- * 获取最优并发数量（基于网络状况动态调整），策略统一收敛在
- * episodeSourceCheck.getOptimalProbeConcurrency
- */
-function getOptimalConcurrency(): number {
-  return getOptimalProbeConcurrency();
+async function probeSourcesInBatches(
+  sources: SearchResult[],
+  setSpeedTestProgress: (progress: SpeedTestProgress | null) => void,
+  episodeIndex = 0,
+): Promise<ReachabilityProbeItem[]> {
+  return runReachabilityProbeBatches(sources, setSpeedTestProgress, {
+    episodeIndex,
+    batchSize: LIGHTWEIGHT_BATCH_SIZE,
+    maxBatches: LIGHTWEIGHT_MAX_BATCHES,
+    timeoutMs: 2000,
+    stopOnFirstAvailableBatch: true,
+    logLabel: '轻量级测速',
+  });
 }
 
 /**
@@ -522,7 +518,7 @@ async function testSourceBatch(
   episodeIndex = 0,
   completedOffset = 0,
 ): Promise<Array<SpeedBatchResultItem | null>> {
-  const concurrency = getOptimalConcurrency();
+  const concurrency = getOptimalProbeConcurrency();
   const results: Array<SpeedBatchResultItem | null> = [];
   let completed = completedOffset;
 
@@ -641,87 +637,33 @@ function selectBestSource(
 }
 
 /**
- * iPad轻量级优选：不创建 video 和 HLS 实例，先筛连通性再在多可用源间进行轻量分片测速
+ * iPad轻量级优选：不创建 video 和 HLS 实例，复用统一连通性探测管道再对多候选做轻量分片测速
  */
 async function iPadLightweightPreference(
   sources: SearchResult[],
   setSpeedTestProgress: (progress: SpeedTestProgress | null) => void,
   episodeIndex = 0,
 ): Promise<SearchResult> {
-  const maxTestCount = 6; // 测试前6个源，平衡速度和可靠性
-  const sourcesToTest = sources.slice(0, maxTestCount);
-  let completed = 0;
-
   try {
-    const results = await Promise.allSettled(
-      sourcesToTest.map(async (source) => {
-        try {
-          const episodeUrl = pickProbeEpisodeUrl(source, episodeIndex);
-          if (!episodeUrl) {
-            completed += 1;
-            setSpeedTestProgress({
-              current: completed,
-              total: sourcesToTest.length,
-              currentSource: source.source_name,
-              result: '无有效地址',
-            });
-            return { source, pingTime: 9999, available: false, score: 0 };
-          }
-
-          // 仅测试连通性和响应时间；
-          // cors 模式才能识别跨域禁区，避免把浏览器里播不了的源排到最前
-          const { available, pingTime } = await probeSourceReachability(
-            episodeUrl,
-            2500,
-          );
-          completed += 1;
-          if (!available) {
-            setSpeedTestProgress({
-              current: completed,
-              total: sourcesToTest.length,
-              currentSource: source.source_name,
-              result: '连接失败',
-            });
-            return { source, pingTime, available: false, score: 0 };
-          }
-
-          setSpeedTestProgress({
-            current: completed,
-            total: sourcesToTest.length,
-            currentSource: source.source_name,
-            result: `${Math.round(pingTime)}ms`,
-          });
-
-          const score = calculateIPadScore(source, pingTime);
-
-          return {
-            source,
-            pingTime: Math.round(pingTime),
-            available: true,
-            score,
-          };
-        } catch (error) {
-          console.warn(`iPad轻量级测速失败: ${source.source_name}`, error);
-          completed += 1;
-          setSpeedTestProgress({
-            current: completed,
-            total: sourcesToTest.length,
-            currentSource: source.source_name,
-            result: '连接失败',
-          });
-
-          return { source, pingTime: 9999, available: false, score: 0 };
-        }
-      }),
+    const results = await runReachabilityProbeBatches(
+      sources,
+      setSpeedTestProgress,
+      {
+        episodeIndex,
+        batchSize: 6,
+        maxBatches: 1,
+        timeoutMs: 2500,
+        stopOnFirstAvailableBatch: false,
+        logLabel: 'iPad轻量级测速',
+      },
     );
 
     const validResults = results
-      .filter(
-        (result): result is PromiseFulfilledResult<IPadPreferenceResult> =>
-          result.status === 'fulfilled',
-      )
-      .map((result) => result.value)
       .filter((result) => result.available)
+      .map((result) => ({
+        ...result,
+        score: calculateIPadScore(result.source, result.pingTime),
+      }))
       .sort((a, b) => b.score - a.score);
 
     if (validResults.length === 0) {

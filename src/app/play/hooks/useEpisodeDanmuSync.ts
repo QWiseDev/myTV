@@ -9,10 +9,8 @@ import {
   clearDanmakuDisplay,
   DanmakuItemLike,
   DanmakuPluginLike,
-  isDanmakuAbortError,
-  renderDanmakuList,
-  showDanmakuErrorNotice,
 } from '../utils/danmakuRuntime';
+import { scheduleDanmakuLoadTask } from '../utils/danmakuScheduler';
 
 type DanmakuPluginStateSnapshot = Pick<
   DanmakuPluginLike,
@@ -127,48 +125,17 @@ export function useEpisodeDanmuSync({
       };
       clearDanmakuDisplay(artPlayerRef.current);
 
-      const timeoutId = setTimeout(async () => {
-        const art = artPlayerRef.current;
-
-        try {
-          if (
-            !externalDanmuEnabledRef.current ||
-            !art?.plugins?.artplayerPluginDanmuku
-          ) {
-            return;
-          }
-
-          const danmaku = await loadExternalDanmu();
-          if (
-            !isCurrentGeneration() ||
-            artPlayerRef.current !== art ||
-            !externalDanmuEnabledRef.current
-          ) {
-            return;
-          }
-
-          renderDanmakuList(art, danmaku, {
-            preserveHidden: true,
-            showNotice: true,
-          });
-        } catch (error) {
-          if (
-            !isCurrentGeneration() ||
-            artPlayerRef.current !== art ||
-            !externalDanmuEnabledRef.current
-          ) {
-            return;
-          }
-          if (isDanmakuAbortError(error)) return;
-          console.error('集数变化后加载外部弹幕失败:', error);
-          showDanmakuErrorNotice(art, error);
-        } finally {
-          if (episodeSwitchTimeoutRef.current === timeoutId) {
-            episodeSwitchTimeoutRef.current = null;
-          }
-        }
-      }, 800);
-      episodeSwitchTimeoutRef.current = timeoutId;
+      scheduleDanmakuLoadTask({
+        delayMs: 800,
+        timerRef: episodeSwitchTimeoutRef,
+        getArt: () => artPlayerRef.current,
+        isEnabled: () => externalDanmuEnabledRef.current,
+        isStillValid: isCurrentGeneration,
+        loadDanmaku: loadExternalDanmu,
+        preserveHidden: true,
+        showNotice: true,
+        errorLogPrefix: '集数变化后加载外部弹幕失败:',
+      });
     }
   }, [
     artPlayerRef,

@@ -3,6 +3,7 @@ import type {
   DynamicBufferHlsLike,
   DynamicBufferPlan,
 } from './dynamicBuffer';
+import { asRecord } from './playbackPrimitives';
 
 const MIN_REAL_LOAD_SAMPLE_MS = 5;
 
@@ -41,12 +42,6 @@ export interface DynamicBufferHlsTelemetryState {
   quotaCapSeconds: number | null;
   isLive: boolean;
   lastHistoryFlushAt: number;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object'
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function clamp(value: number, min: number, max: number): number {

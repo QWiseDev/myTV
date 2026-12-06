@@ -7,6 +7,7 @@ import type Hls from 'hls.js';
 import type { HlsConfig } from 'hls.js';
 
 import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
+import { asRecord } from './playbackPrimitives';
 
 type HlsConstructor = typeof Hls;
 
@@ -92,12 +93,6 @@ function getFatalRetryState(hls: HlsRuntimeInstance) {
     hlsFatalRetryCounts.set(hls, state);
   }
   return state;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object'
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 export function extractHlsHttpStatus(errorData: unknown): number | null {

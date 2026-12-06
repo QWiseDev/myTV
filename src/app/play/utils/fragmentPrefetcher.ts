@@ -11,21 +11,32 @@
  * - 下载失败时 loader 回退到 hls.js 原生加载，不影响原有重试/切源逻辑。
  */
 
-import { getForwardBufferedSeconds, readNetworkHint } from './dynamicBuffer';
 import {
   fetchFragmentWithStallWatchdog,
   isFragmentStallError,
 } from './fragmentFetch';
+import {
+  createAdaptiveConcurrencyController,
+  findCurrentFragmentIndex,
+  hasByteRange,
+  isRangeBuffered,
+  type PrefetchFragmentLike,
+  type PrefetchMemoryPressure,
+  type PrefetchSignals,
+  type PrefetchSpeedTier,
+  type PrefetchStrategy,
+  resolvePrefetchConcurrency,
+} from './fragmentPrefetchPolicy';
+import { asRecord, getForwardBufferedSeconds } from './playbackPrimitives';
 
-export type PrefetchSpeedTier = 'fast' | 'normal' | 'slow' | 'very_slow';
-export type PrefetchMemoryPressure = 'low' | 'medium' | 'high' | 'critical';
-export type PrefetchStrategy = 'auto' | 'aggressive' | 'balanced';
-
-export interface PrefetchSignals {
-  speedTier: PrefetchSpeedTier;
-  memoryPressure: PrefetchMemoryPressure;
-  strategy?: PrefetchStrategy;
-}
+export { resolvePrefetchConcurrency };
+export type {
+  PrefetchFragmentLike,
+  PrefetchMemoryPressure,
+  PrefetchSignals,
+  PrefetchSpeedTier,
+  PrefetchStrategy,
+};
 
 export interface PrefetchedFragment {
   url: string;
@@ -51,16 +62,6 @@ export interface PrefetchClaim {
   cancel: () => void;
   /** 可选：读取在途预取进度，用于 loader 决定是否发起对冲请求 */
   getProgress?: () => PrefetchClaimProgress;
-}
-
-export interface PrefetchFragmentLike {
-  sn?: number | string;
-  level?: number;
-  url?: string;
-  start?: number;
-  duration?: number;
-  type?: string;
-  byteRange?: number[];
 }
 
 export interface PrefetchHlsLike {
@@ -128,7 +129,6 @@ const MOBILE_BYTE_BUDGET = 40 * 1000 * 1000;
 const DEFAULT_PREFETCH_TIMEOUT_MS = 45_000;
 const NORMAL_NO_PROGRESS_TIMEOUT_MS = 6_000;
 const SLOW_NO_PROGRESS_TIMEOUT_MS = 8_000;
-const ADAPTIVE_CAP_COOLDOWN_MS = 60_000;
 /** 超出 hls 前向缓冲目标的额外预取余量（秒） */
 const HORIZON_SLACK_SECONDS = 10;
 /** 起播或拖动后，前向缓冲达到该阈值即视为安全，无需再让路 */
@@ -153,73 +153,6 @@ interface PrefetchEntry {
   settled: Promise<void>;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object'
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function hasByteRange(frag: PrefetchFragmentLike): boolean {
-  const range = frag.byteRange;
-  return Array.isArray(range) && range.length === 2 && range[1] > range[0];
-}
-
-function isRangeBuffered(
-  media: HTMLMediaElement | null | undefined,
-  start: number,
-  end: number,
-): boolean {
-  if (!media?.buffered) return false;
-  try {
-    for (let i = 0; i < media.buffered.length; i += 1) {
-      if (
-        media.buffered.start(i) <= start + 0.05 &&
-        media.buffered.end(i) >= end - 0.05
-      ) {
-        return true;
-      }
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
-
-/**
- * 根据测速档位与环境决定预取并发数；0 表示关闭。
- * - 省流/内存压力/系统省流 -> 0
- * - 快源/普通源 -> 1（流水线预取下一片）
- * - 慢源/历史慢源 -> 2
- * - 极慢源/强力模式 -> 桌面最高 4（受自适应拥塞上限约束）、移动 2
- */
-export function resolvePrefetchConcurrency(
-  signals: PrefetchSignals | null | undefined,
-  options: {
-    isMobile: boolean;
-    historicallySlow?: boolean;
-    saveData?: boolean;
-    adaptiveCap?: number;
-  },
-): number {
-  if (options.saveData) return 0;
-  if (!signals) return options.historicallySlow ? 2 : 1;
-  if (signals.memoryPressure !== 'low') return 0;
-  if (signals.strategy === 'balanced') return 0;
-
-  const baseCap = options.isMobile ? 2 : 4;
-  const cap =
-    typeof options.adaptiveCap === 'number' && options.adaptiveCap >= 1
-      ? Math.min(baseCap, Math.floor(options.adaptiveCap))
-      : baseCap;
-  if (signals.strategy === 'aggressive' || signals.speedTier === 'very_slow') {
-    return cap;
-  }
-  if (signals.speedTier === 'slow' || options.historicallySlow) {
-    return Math.min(2, cap);
-  }
-  return 1;
-}
-
 export function createFragmentPrefetcher(
   options: FragmentPrefetcherOptions,
 ): FragmentPrefetcher {
@@ -233,29 +166,26 @@ export function createFragmentPrefetcher(
   const byteBudget = options.isMobile
     ? MOBILE_BYTE_BUDGET
     : DESKTOP_BYTE_BUDGET;
-  const maxDesktopOrMobileCap = options.isMobile ? 2 : 4;
 
   const entries = new Map<string, PrefetchEntry>();
   let hls: PrefetchHlsLike | null = null;
   let media: HTMLMediaElement | null = null;
   let unbind: (() => void) | null = null;
   let disposed = false;
-  let activated = false;
   let historicallySlow = false;
-  let concurrency = 0;
-  let slowFloor = 0;
-  let adaptiveCap = maxDesktopOrMobileCap;
-  let adaptiveCapResetAt = 0;
-  let consecutiveHighConcurrencyStalls = 0;
-  const throughputByConcurrency = new Map<
-    number,
-    { ewmaAggBps: number; samples: number }
-  >();
   let yieldingForUrgentFrag = true;
   let activeDownloads = 0;
   let currentSn: number | null = null;
   let currentLevel: number | null = null;
   const stats = { started: 0, hits: 0, failed: 0, stalls: 0, discarded: 0 };
+
+  const concurrencyCtrl = createAdaptiveConcurrencyController({
+    isMobile: options.isMobile,
+    perfNow,
+    getSignals: options.getSignals,
+    isHistoricallySlow: () => historicallySlow,
+    onActivate: options.onActivate,
+  });
 
   const hasHealthyForwardBuffer = () =>
     Boolean(
@@ -292,73 +222,6 @@ export function createFragmentPrefetcher(
     return total;
   };
 
-  const stepDownAdaptiveCap = (targetCap: number) => {
-    const nextCap = Math.max(2, Math.min(maxDesktopOrMobileCap, targetCap));
-    if (nextCap < adaptiveCap) {
-      adaptiveCap = nextCap;
-      slowFloor = Math.min(slowFloor, adaptiveCap);
-      adaptiveCapResetAt = perfNow() + ADAPTIVE_CAP_COOLDOWN_MS;
-    }
-  };
-
-  const recordThroughputSample = (entry: PrefetchEntry) => {
-    const durationMs = Math.max(1, entry.endAt - entry.startedAt);
-    if (entry.bytes <= 0) return;
-    const level = Math.max(1, entry.concurrencyAtStart);
-    // 估算当前并发度下的等效总吞吐（单分片速率 × 同时在途并发数）
-    const aggBps = (entry.bytes * 8000 * level) / durationMs;
-    const prev = throughputByConcurrency.get(level);
-    const nextEwma = prev ? prev.ewmaAggBps * 0.65 + aggBps * 0.35 : aggBps;
-    const nextSamples = (prev?.samples ?? 0) + 1;
-    throughputByConcurrency.set(level, {
-      ewmaAggBps: nextEwma,
-      samples: nextSamples,
-    });
-
-    // 拥塞回退：当高并发（>=3）累计 >=3 个样本且等效总吞吐反比低一档低 >15%，自动降档
-    if (level >= 3 && nextSamples >= 3) {
-      const lower = throughputByConcurrency.get(level - 1);
-      if (lower && lower.samples >= 2 && nextEwma < lower.ewmaAggBps * 0.85) {
-        stepDownAdaptiveCap(level - 1);
-      }
-    }
-  };
-
-  const refreshConcurrency = () => {
-    const currentNow = perfNow();
-    if (adaptiveCapResetAt > 0 && currentNow >= adaptiveCapResetAt) {
-      adaptiveCap = maxDesktopOrMobileCap;
-      adaptiveCapResetAt = 0;
-    }
-    const signals = options.getSignals();
-    const next = resolvePrefetchConcurrency(signals, {
-      isMobile: options.isMobile,
-      historicallySlow,
-      saveData: readNetworkHint().saveData,
-      adaptiveCap,
-    });
-    if (next <= 0) {
-      concurrency = 0;
-      return 0;
-    }
-
-    const isSlowSignal =
-      historicallySlow ||
-      signals?.speedTier === 'slow' ||
-      signals?.speedTier === 'very_slow';
-    if (isSlowSignal) {
-      // 慢源提档后保留并发下限，避免并发期间单片测速波动引起档位来回振荡
-      slowFloor = Math.min(adaptiveCap, Math.max(slowFloor, next));
-    }
-    const target = Math.min(adaptiveCap, Math.max(next, slowFloor));
-    if (!activated) {
-      activated = true;
-      options.onActivate?.(target);
-    }
-    concurrency = target;
-    return concurrency;
-  };
-
   const startDownload = (
     frag: PrefetchFragmentLike & { url: string; sn: number },
   ) => {
@@ -386,7 +249,7 @@ export function createFragmentPrefetcher(
       url: frag.url,
       sn: frag.sn,
       level: typeof frag.level === 'number' ? frag.level : 0,
-      concurrencyAtStart: Math.max(1, concurrency),
+      concurrencyAtStart: Math.max(1, concurrencyCtrl.concurrency),
       controller,
       status: 'loading',
       slotReleased: false,
@@ -433,27 +296,22 @@ export function createFragmentPrefetcher(
         entry.endAt = result.endAt;
         entry.lastProgressAt = result.endAt;
         entry.status = 'done';
-        consecutiveHighConcurrencyStalls = 0;
-        recordThroughputSample(entry);
+        concurrencyCtrl.recordSuccess(
+          entry.bytes,
+          entry.endAt - entry.startedAt,
+          entry.concurrencyAtStart,
+        );
       })
       .catch((error: unknown) => {
         entry.status = 'error';
         entry.error = error;
         entry.data = null;
         entry.bytes = 0;
-        const stalled = isFragmentStallError(error);
-        if (stalled) {
+        if (isFragmentStallError(error)) {
           stats.stalls += 1;
-          if (entry.concurrencyAtStart >= 3) {
-            consecutiveHighConcurrencyStalls += 1;
-            if (consecutiveHighConcurrencyStalls >= 2) {
-              consecutiveHighConcurrencyStalls = 0;
-              stepDownAdaptiveCap(entry.concurrencyAtStart - 1);
-            }
-          }
+          concurrencyCtrl.recordStall(entry.concurrencyAtStart);
         }
         if (entries.get(entry.url) === entry) {
-          // 失败条目随预取窗口淘汰，避免空出的下载槽立即重试同一分片。
           stats.failed += 1;
         }
       })
@@ -475,22 +333,14 @@ export function createFragmentPrefetcher(
     ) {
       return;
     }
-    if (refreshConcurrency() <= 0) return;
+    if (concurrencyCtrl.refresh() <= 0) return;
 
     const details = hls.levels?.[currentLevel]?.details;
     const fragments = details?.fragments;
     if (!details || details.live || !fragments || fragments.length === 0) {
       return;
     }
-    const firstSn = fragments[0]?.sn;
-    let currentIndex = typeof firstSn === 'number' ? currentSn - firstSn : -1;
-    if (
-      currentIndex < 0 ||
-      currentIndex >= fragments.length ||
-      fragments[currentIndex]?.sn !== currentSn
-    ) {
-      currentIndex = fragments.findIndex((f) => f?.sn === currentSn);
-    }
+    const currentIndex = findCurrentFragmentIndex(fragments, currentSn);
     if (currentIndex < 0) return;
 
     const maxBufferLength =
@@ -500,14 +350,14 @@ export function createFragmentPrefetcher(
     const position =
       media && Number.isFinite(media.currentTime) ? media.currentTime : 0;
     const horizon = position + maxBufferLength + HORIZON_SLACK_SECONDS;
-    const lookahead = concurrency + 1;
+    const lookahead = concurrencyCtrl.concurrency + 1;
 
     for (
       let i = currentIndex + 1;
       i <= currentIndex + lookahead && i < fragments.length;
       i += 1
     ) {
-      if (activeDownloads >= concurrency) break;
+      if (activeDownloads >= concurrencyCtrl.concurrency) break;
       if (cachedBytes() >= byteBudget) break;
       const frag = fragments[i];
       if (
@@ -547,7 +397,7 @@ export function createFragmentPrefetcher(
     currentLevel = typeof frag.level === 'number' ? frag.level : 0;
 
     // 丢弃已越过、跨码率或因跳转远离当前位置的预取
-    const upperSn = currentSn + Math.max(6, concurrency + 3);
+    const upperSn = currentSn + Math.max(6, concurrencyCtrl.concurrency + 3);
     for (const entry of Array.from(entries.values())) {
       if (
         entry.level !== currentLevel ||
@@ -597,11 +447,7 @@ export function createFragmentPrefetcher(
     media = null;
     currentSn = null;
     currentLevel = null;
-    slowFloor = 0;
-    adaptiveCap = maxDesktopOrMobileCap;
-    adaptiveCapResetAt = 0;
-    consecutiveHighConcurrencyStalls = 0;
-    throughputByConcurrency.clear();
+    concurrencyCtrl.reset(false);
     yieldingForUrgentFrag = true;
   };
 
@@ -614,13 +460,7 @@ export function createFragmentPrefetcher(
     if (!nextHls) return;
     hls = nextHls;
     media = nextMedia ?? null;
-    activated = false;
-    concurrency = 0;
-    slowFloor = 0;
-    adaptiveCap = maxDesktopOrMobileCap;
-    adaptiveCapResetAt = 0;
-    consecutiveHighConcurrencyStalls = 0;
-    throughputByConcurrency.clear();
+    concurrencyCtrl.reset(true);
     yieldingForUrgentFrag = !hasHealthyForwardBuffer();
     try {
       historicallySlow = options.isHistoricallySlow?.() === true;
@@ -722,10 +562,13 @@ export function createFragmentPrefetcher(
     claim,
     notifyUrgentProgress,
     getStats: () => ({
-      active: activated && concurrency > 0 && !yieldingForUrgentFrag,
+      active:
+        concurrencyCtrl.activated &&
+        concurrencyCtrl.concurrency > 0 &&
+        !yieldingForUrgentFrag,
       yielding: yieldingForUrgentFrag,
-      concurrency,
-      adaptiveCap,
+      concurrency: concurrencyCtrl.concurrency,
+      adaptiveCap: concurrencyCtrl.adaptiveCap,
       ...stats,
       cachedBytes: cachedBytes(),
       pending: activeDownloads,

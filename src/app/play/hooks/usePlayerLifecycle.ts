@@ -3,18 +3,18 @@
 import type { MutableRefObject } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 
-import type { PlayArtplayer } from './usePlayerInitializer';
-import type { SourceChangeOwner } from './useSourceSwitcher';
 import { preloadPlayerModules } from '../utils/artplayerLoader';
-import type { DanmakuPluginLike } from '../utils/danmakuRuntime';
+import { disposePlayerResources } from '../utils/disposableBag';
 import type { PlayerMediaSwitchResult } from '../utils/playerSwitch';
+import type {
+  DanmakuPluginSnapshot,
+  PlayArtplayer,
+  SourceChangeOwner,
+} from '../utils/playerTypes';
 
 const VIDEO_HAVE_CURRENT_DATA = 2;
 
-export type DanmakuPluginStateSnapshot = Pick<
-  DanmakuPluginLike,
-  'isHide' | 'isStop' | 'option'
->;
+export type DanmakuPluginStateSnapshot = DanmakuPluginSnapshot;
 
 /**
  * 播放器生命周期与硬件资源管理：
@@ -32,6 +32,8 @@ export function usePlayerLifecycle(deps: {
   isVideoLoading: boolean;
   setIsVideoLoading: (loading: boolean) => void;
   resetDanmuLoadState: () => void;
+  /** 卸载销毁播放器前同步执行的回调（用于确保进度补存早于 artPlayerRef 置空） */
+  onBeforeUnmountRef?: MutableRefObject<(() => void) | null>;
 }) {
   const {
     artPlayerRef,
@@ -45,6 +47,7 @@ export function usePlayerLifecycle(deps: {
     isVideoLoading,
     setIsVideoLoading,
     resetDanmuLoadState,
+    onBeforeUnmountRef,
   } = deps;
 
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -101,6 +104,7 @@ export function usePlayerLifecycle(deps: {
 
     if (artPlayerRef.current) {
       try {
+        disposePlayerResources(artPlayerRef.current);
         if (
           typeof artPlayerRef.current.__uiEnhancementsCleanup === 'function'
         ) {
@@ -174,9 +178,13 @@ export function usePlayerLifecycle(deps: {
     preloadPlayerModules();
   }, []);
 
-  // 组件卸载时清理定时任务、换源状态、Wake Lock 与播放器实例
+  // 组件卸载时先同步执行补存回调，再清理定时任务、换源状态、Wake Lock 与播放器实例
   useEffect(() => {
+    const runBeforeUnmount = () => {
+      onBeforeUnmountRef?.current?.();
+    };
     return () => {
+      runBeforeUnmount();
       clearPendingSwitchTimers();
       isSourceChangingRef.current = false;
       sourceChangeOwnerRef.current = null;
@@ -188,6 +196,7 @@ export function usePlayerLifecycle(deps: {
     cleanupPlayer,
     clearPendingSwitchTimers,
     isSourceChangingRef,
+    onBeforeUnmountRef,
     releaseWakeLock,
     sourceChangeOwnerRef,
     switchPromiseRef,

@@ -1,15 +1,17 @@
 import type { MutableRefObject } from 'react';
 
-import { saveDanmakuConfigToStorage } from './danmakuConfig';
 import {
-  isDanmakuAbortError,
-  recoverStoppedDanmaku,
-  renderDanmakuList,
-  resetDanmakuTimeline,
-  showDanmakuErrorNotice,
-} from './danmakuRuntime';
+  PLAY_STORAGE_KEYS,
+  writeStorageBoolean,
+} from '@/lib/media/play-storage';
+
+import { saveDanmakuConfigToStorage } from './danmakuConfig';
+import { recoverStoppedDanmaku, resetDanmakuTimeline } from './danmakuRuntime';
+import { scheduleDanmakuLoadTask } from './danmakuScheduler';
+import type { DisposableBag } from './disposableBag';
 import type { DynamicBufferController } from './dynamicBuffer';
 import { prefetchNextEpisodeMedia } from './episodePrefetch';
+import { getForwardBufferedSeconds } from './playbackPrimitives';
 import {
   restoreMutedVolumeOnFirstPlay,
   scheduleAutoPlayWithFallback,
@@ -18,8 +20,9 @@ import {
   isPlaybackAtEpisodeEnd,
   type SourceFailureCoordinator,
 } from './playerSessionLifecycle';
+import { clampRestoreTime } from './playerSwitch';
 import { EXTERNAL_DANMU_LOAD_DELAY_MS } from './playerTimings';
-import type { PlayArtplayer } from './playerTypes';
+import type { PlayArtplayer, PlayerEventHost } from './playerTypes';
 import { applyAllUiEnhancements } from './playerUiEnhancements';
 import {
   addSpeedControl,
@@ -27,7 +30,6 @@ import {
   type QualityControls,
 } from './qualitySelector';
 import { getVideoErrorMessage } from './videoErrorMessage';
-import type { UsePlayerInitializerParams } from '../hooks/usePlayerInitializer';
 
 const VIDEO_HAVE_CURRENT_DATA = 2;
 
@@ -38,33 +40,13 @@ type DanmakuConfigChange = {
   speed?: unknown;
 };
 
-function computeForwardBufferedSeconds(
-  videoEl: HTMLVideoElement | null | undefined,
-  currentTime: number,
-): number {
-  let forwardBuffered = 0;
-  if (!videoEl?.buffered) return forwardBuffered;
-  for (let i = 0; i < videoEl.buffered.length; i += 1) {
-    if (
-      videoEl.buffered.start(i) <= currentTime + 0.5 &&
-      videoEl.buffered.end(i) >= currentTime
-    ) {
-      forwardBuffered = Math.max(
-        forwardBuffered,
-        videoEl.buffered.end(i) - currentTime,
-      );
-    }
-  }
-  return forwardBuffered;
-}
-
 /** 临近片尾（或慢源在当前集已基本缓冲完毕的空闲窗口）提前预热下一集清单与前 1~2 个分片 */
 function maybePrefetchNextEpisode(deps: {
   artPlayer: PlayArtplayer;
   currentTime: number;
   duration: number;
   isMobile: boolean;
-  latestParamsRef: MutableRefObject<UsePlayerInitializerParams>;
+  latestParamsRef: MutableRefObject<PlayerEventHost>;
   dynamicBufferRef: MutableRefObject<DynamicBufferController | null>;
   prefetchedEpisodeUrlRef: MutableRefObject<string>;
   nextEpisodePrefetchControllerRef: MutableRefObject<AbortController | null>;
@@ -92,7 +74,7 @@ function maybePrefetchNextEpisode(deps: {
     | HTMLVideoElement
     | null
     | undefined;
-  const forwardBuffered = computeForwardBufferedSeconds(videoEl, currentTime);
+  const forwardBuffered = getForwardBufferedSeconds(videoEl, currentTime);
 
   const shouldPrefetchNextEpisode = isSlowSpeedTier
     ? remainingSeconds <= 60 &&
@@ -131,6 +113,7 @@ function maybePrefetchNextEpisode(deps: {
  */
 export function bindPlayerEvents(deps: {
   artPlayer: PlayArtplayer;
+  disposables: DisposableBag;
   videoUrl: string;
   browser: {
     isIOS: boolean;
@@ -148,10 +131,11 @@ export function bindPlayerEvents(deps: {
   dynamicBufferRef: MutableRefObject<DynamicBufferController | null>;
   prefetchedEpisodeUrlRef: MutableRefObject<string>;
   nextEpisodePrefetchControllerRef: MutableRefObject<AbortController | null>;
-  latestParamsRef: MutableRefObject<UsePlayerInitializerParams>;
-}): { clearReadyDanmuTimer: () => void } {
+  latestParamsRef: MutableRefObject<PlayerEventHost>;
+}): void {
   const {
     artPlayer,
+    disposables,
     videoUrl,
     browser,
     isActivePlayer,
@@ -167,15 +151,14 @@ export function bindPlayerEvents(deps: {
     latestParamsRef,
   } = deps;
 
-  let readyDanmuTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelReadyDanmu: (() => void) | null = null;
   let lastDanmakuRecoverAt = 0;
 
   const clearReadyDanmuTimer = () => {
-    if (readyDanmuTimer) {
-      clearTimeout(readyDanmuTimer);
-      readyDanmuTimer = null;
-    }
+    cancelReadyDanmu?.();
+    cancelReadyDanmu = null;
   };
+  disposables.add(clearReadyDanmuTimer);
 
   coordinator.scheduleMediaLoadingTimeout(artPlayer);
 
@@ -240,8 +223,16 @@ export function bindPlayerEvents(deps: {
 
   latestParamsRef.current.videoErrorHandlerRef.current = videoErrorHandler;
   videoElement.addEventListener('error', videoErrorHandler);
+  disposables.add(() => {
+    videoElement.removeEventListener('error', videoErrorHandler);
+    if (
+      latestParamsRef.current.videoErrorHandlerRef.current === videoErrorHandler
+    ) {
+      latestParamsRef.current.videoErrorHandlerRef.current = null;
+    }
+  });
 
-  applyAllUiEnhancements(latestParamsRef.current.artPlayerRef);
+  disposables.add(applyAllUiEnhancements(latestParamsRef.current.artPlayerRef));
 
   artPlayer.on('ready', async () => {
     if (!isActivePlayer()) return;
@@ -266,12 +257,10 @@ export function bindPlayerEvents(deps: {
         qualityArt.__qualityControls = qualityControls;
         const cleanupSpeed = addSpeedControl(artPlayer);
 
-        const originalDestroy = artPlayer.destroy;
-        artPlayer.destroy = function (removeHtml?: boolean) {
+        disposables.add(() => {
           qualityControls.dispose();
           cleanupSpeed?.();
-          return originalDestroy.call(this, removeHtml);
-        };
+        });
       }
 
       qualityArt.__qualityControls.sync();
@@ -288,64 +277,47 @@ export function bindPlayerEvents(deps: {
 
     if (activeParams.externalDanmuEnabledRef.current) {
       clearReadyDanmuTimer();
-      readyDanmuTimer = setTimeout(async () => {
-        readyDanmuTimer = null;
-        const currentParams = latestParamsRef.current;
-        if (!isActivePlayer() || !currentParams.externalDanmuEnabledRef.current)
-          return;
-
-        try {
-          const loadDanmuFn = currentParams.loadExternalDanmuRef.current;
+      cancelReadyDanmu = scheduleDanmakuLoadTask({
+        delayMs: EXTERNAL_DANMU_LOAD_DELAY_MS,
+        getArt: () => latestParamsRef.current.artPlayerRef.current,
+        expectedArt: artPlayer,
+        isEnabled: () =>
+          latestParamsRef.current.externalDanmuEnabledRef.current,
+        isStillValid: isActivePlayer,
+        loadDanmaku: async () => {
+          const loadDanmuFn =
+            latestParamsRef.current.loadExternalDanmuRef.current;
           if (!loadDanmuFn) {
             console.warn('⚠️ loadExternalDanmu 函数未初始化');
-            return;
+            throw new DOMException('弹幕加载器未初始化', 'AbortError');
           }
-          if (!artPlayer.plugins?.artplayerPluginDanmuku) return;
-
-          const danmaku = await loadDanmuFn();
-          if (
-            !isActivePlayer() ||
-            !latestParamsRef.current.externalDanmuEnabledRef.current
-          ) {
-            return;
-          }
-
-          renderDanmakuList(artPlayer, danmaku, {
-            preserveHidden: true,
-            showNotice: true,
-          });
-        } catch (error) {
-          if (
-            !isActivePlayer() ||
-            !latestParamsRef.current.externalDanmuEnabledRef.current
-          ) {
-            return;
-          }
-          if (isDanmakuAbortError(error)) return;
-          console.error('加载外部弹幕失败:', error);
-          showDanmakuErrorNotice(artPlayer, error);
-        }
-      }, EXTERNAL_DANMU_LOAD_DELAY_MS);
+          return loadDanmuFn();
+        },
+        preserveHidden: true,
+        showNotice: true,
+        errorLogPrefix: '加载外部弹幕失败:',
+      });
     }
-
-    artPlayer.on('artplayerPluginDanmuku:show', () => {
-      if (!isActivePlayer()) return;
-      localStorage.setItem('danmaku_visible', 'true');
-    });
-
-    artPlayer.on('artplayerPluginDanmuku:hide', () => {
-      if (!isActivePlayer()) return;
-      localStorage.setItem('danmaku_visible', 'false');
-    });
-
-    artPlayer.on(
-      'artplayerPluginDanmuku:config',
-      (option: DanmakuConfigChange) => {
-        if (!isActivePlayer()) return;
-        saveDanmakuConfigToStorage(option);
-      },
-    );
   });
+
+  // 弹幕显隐与配置持久化监听在实例级只绑定一次，避免复用播放器重复触发 ready 时叠加监听
+  artPlayer.on('artplayerPluginDanmuku:show', () => {
+    if (!isActivePlayer()) return;
+    writeStorageBoolean(PLAY_STORAGE_KEYS.danmakuVisible, true);
+  });
+
+  artPlayer.on('artplayerPluginDanmuku:hide', () => {
+    if (!isActivePlayer()) return;
+    writeStorageBoolean(PLAY_STORAGE_KEYS.danmakuVisible, false);
+  });
+
+  artPlayer.on(
+    'artplayerPluginDanmuku:config',
+    (option: DanmakuConfigChange) => {
+      if (!isActivePlayer()) return;
+      saveDanmakuConfigToStorage(option);
+    },
+  );
 
   artPlayer.on('play', () => {
     if (!isActivePlayer()) return;
@@ -462,14 +434,10 @@ export function bindPlayerEvents(deps: {
       activeParams.resumeTimeRef.current > 0
     ) {
       try {
-        const duration = artPlayer.duration || 0;
-        let target = activeParams.resumeTimeRef.current;
-
-        if (duration && !Number.isNaN(duration) && duration > 0) {
-          if (target >= duration - 2) {
-            target = Math.max(0, duration - 5);
-          }
-        }
+        const target = clampRestoreTime(
+          activeParams.resumeTimeRef.current,
+          artPlayer.duration || 0,
+        );
 
         const targetVideo = artPlayer.video || artPlayer.$video;
         if (targetVideo) {
@@ -596,6 +564,4 @@ export function bindPlayerEvents(deps: {
       videoUrl,
     );
   }
-
-  return { clearReadyDanmuTimer };
 }

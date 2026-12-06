@@ -12,9 +12,9 @@ import { resolvePlayRecordOriginalEpisodes } from '@/lib/play-record-original-ep
 import type { PlayRecord, SearchResult } from '@/lib/types';
 import { selectUsableImageUrl } from '@/lib/utils';
 
-import { isNearVideoEnd } from './usePlayerInitializer';
 import type { BangumiDetails, MovieDetails } from '../types';
 import type { ArtPlayerLike } from '../utils/danmakuRuntime';
+import { isNearVideoEnd } from '../utils/playerTimings';
 
 interface UsePlayProgressOptions {
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;

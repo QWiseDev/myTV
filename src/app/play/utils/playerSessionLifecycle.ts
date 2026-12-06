@@ -10,9 +10,8 @@ import {
   MEDIA_LOADING_GRACE_TIMEOUT_MS,
   MEDIA_LOADING_TIMEOUT_MS,
 } from './playerTimings';
-import type { PlayArtplayer } from './playerTypes';
+import type { PlayArtplayer, PlayerSessionHost } from './playerTypes';
 import { markSourceFailedAndFindNext } from './sourceFailover';
-import type { UsePlayerInitializerParams } from '../hooks/usePlayerInitializer';
 
 const VIDEO_HAVE_CURRENT_DATA = 2;
 
@@ -53,7 +52,7 @@ export function createSourceFailureCoordinator(deps: {
     typeof setTimeout
   > | null>;
   dynamicBufferRef: MutableRefObject<DynamicBufferController | null>;
-  latestParamsRef: MutableRefObject<UsePlayerInitializerParams>;
+  latestParamsRef: MutableRefObject<PlayerSessionHost>;
 }): SourceFailureCoordinator {
   const {
     mediaSession,
@@ -232,7 +231,7 @@ export async function tryReuseExistingPlayer(params: {
   supportsHlsJs: boolean;
   isCurrentInitialization: () => boolean;
   coordinator: SourceFailureCoordinator;
-  activeParams: UsePlayerInitializerParams;
+  activeParams: PlayerSessionHost;
 }): Promise<'handled' | 'rebuild'> {
   const {
     existingArt,

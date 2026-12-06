@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useMemo, useRef } from 'react';
 
 import { danmakuMediaKey } from '@/lib/danmaku';
 import { computeVariantOrdinal } from '@/lib/danmu/episode-match';
@@ -15,7 +15,7 @@ import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 import { usePlayPageAnalytics } from '@/hooks/usePlayPageAnalytics';
 import { useSyncedRef } from '@/hooks/useSyncedRef';
 
-import BackToTopButton from '@/components/play/BackToTopButton';
+import { PlayBackToTop } from '@/components/play/BackToTopButton';
 import ErrorScreen from '@/components/play/ErrorScreen';
 import LoadingScreen from '@/components/play/LoadingScreen';
 import PlayerAndEpisodeSection from '@/components/play/PlayerAndEpisodeSection';
@@ -34,28 +34,18 @@ import { useFavorite } from './hooks/useFavorite';
 import { MemoryPressure, useMemoryMonitor } from './hooks/useMemoryMonitor';
 import { useNetdiskSearch } from './hooks/useNetdiskSearch';
 import { useThrottle } from './hooks/usePerformance';
-import {
-  type PlayArtplayer,
-  usePlayerInitializer,
-} from './hooks/usePlayerInitializer';
-import {
-  type DanmakuPluginStateSnapshot,
-  usePlayerLifecycle,
-} from './hooks/usePlayerLifecycle';
+import { usePlayerInitializer } from './hooks/usePlayerInitializer';
+import { usePlayerLifecycle } from './hooks/usePlayerLifecycle';
 import { usePlayProgress } from './hooks/usePlayProgress';
 import { usePlayRecordSync } from './hooks/usePlayRecordSync';
 import {
   usePlayDocumentTitle,
   usePlayRouteAndState,
 } from './hooks/usePlayRouteAndState';
+import { usePlaySessionCoordinator } from './hooks/usePlaySessionCoordinator';
 import { useSourceInitialization } from './hooks/useSourceInitialization';
-import {
-  type SourceChangeOwner,
-  useSourceSwitcher,
-} from './hooks/useSourceSwitcher';
-import type { DanmakuItemLike } from './utils/danmakuRuntime';
+import { useSourceSwitcher } from './hooks/useSourceSwitcher';
 import { detectDevice } from './utils/deviceDetection';
-import type { PlayerMediaSwitchResult } from './utils/playerSwitch';
 
 function PlayPageClient() {
   const { playRecords } = usePlaybackData();
@@ -84,16 +74,14 @@ function PlayPageClient() {
     setCurrentSource,
     setCurrentId,
     setVideoDuration,
-    showBackToTop,
     isSkipSettingOpen,
     setIsSkipSettingOpen,
-    scrollToTop,
+    hasOpenedInfoOverlay,
+    markInfoOverlayOpened,
     setExternalDanmuEnabled,
     blockAdEnabled,
     setBlockAdEnabled,
     optimizationEnabled,
-    needPreferRef,
-    setNeedPrefer,
   } = usePlayRouteAndState(playRecords);
 
   const { loading, error, loadingStage, loadingMessage, speedTestProgress } =
@@ -110,6 +98,14 @@ function PlayPageClient() {
   const { currentEpisode: currentEpisodeIndex, duration: videoDuration } =
     state.playback;
   const {
+    detail,
+    availableSources,
+    isVideoLoading,
+    videoLoadingStage,
+    sourceSearchLoading,
+    sourceSearchError,
+  } = state.media;
+  const {
     movie: movieDetails,
     bangumi: bangumiDetails,
     loadingMovie: loadingMovieDetails,
@@ -125,24 +121,12 @@ function PlayPageClient() {
   }, 1000);
 
   const errorHandler = useErrorHandler();
-  const [detail, setDetail] = useState<SearchResult | null>(null);
-  const [availableSources, setAvailableSources] = useState<SearchResult[]>([]);
-  const [isVideoLoading, setIsVideoLoading] = useState(true);
-  const [videoLoadingStage, setVideoLoadingStage] = useState<
-    'initing' | 'sourceChanging'
-  >('initing');
-  const [hasOpenedInfoOverlay, setHasOpenedInfoOverlay] = useState(false);
-  const [sourceSearchLoading, setSourceSearchLoading] = useState(false);
-  const [sourceSearchError, setSourceSearchError] = useState<string | null>(
-    null,
-  );
-
   const analytics = usePlayPageAnalytics({
     videoId: currentId,
     videoTitle,
     videoType: (detail?.episodes?.length || 0) > 1 ? 'tv' : 'movie',
     source: currentSource,
-    duration: state.playback.duration,
+    duration: videoDuration,
   });
 
   const blockAdEnabledRef = useSyncedRef(blockAdEnabled);
@@ -214,55 +198,19 @@ function PlayPageClient() {
     }
   }, [handleToggleFavorite, analytics]);
 
-  // 跨 hook 共享的可变协调引用
-  const videoUrlRequestIdRef = useRef(0);
-  const resumeTimeRef = useRef<number | null>(null);
-  const lastVolumeRef = useRef<number>(0.7);
-  const lastPlaybackRateRef = useRef<number>(1.0);
-  const isRestoringFromRecordRef = useRef(false);
-  const playRecordKeyRef = useRef<string | null>(null);
-  const playRecordAppliedRef = useRef(false);
-  const lastSaveTimeRef = useRef<number>(0);
-  const danmuLoadingRef = useRef<boolean>(false);
-  const lastDanmuLoadKeyRef = useRef<string>('');
-  const loadExternalDanmuRef = useRef<
-    (() => Promise<DanmakuItemLike[]>) | null
-  >(null);
-  const danmuOperationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const episodeSwitchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const danmuPluginStateRef = useRef<DanmakuPluginStateSnapshot | null>(null);
-  const isSourceChangingRef = useRef<boolean>(false);
-  const sourceChangeOwnerRef = useRef<SourceChangeOwner | null>(null);
-  const isEpisodeChangingRef = useRef<boolean>(false);
-  const isSkipControllerTriggeredRef = useRef<boolean>(false);
-  const videoEndedHandledRef = useRef<boolean>(false);
-  const switchPromiseRef = useRef<Promise<PlayerMediaSwitchResult> | null>(
-    null,
-  );
-  const artPlayerRef = useRef<PlayArtplayer | null>(null);
-  const artRef = useRef<HTMLDivElement | null>(null);
-  const videoErrorHandlerRef = useRef<((e: Event) => void) | null>(null);
+  const { refs: session } = usePlaySessionCoordinator();
 
   const updateVideoUrl = useCallback(
-    async (detailData: SearchResult | null, episodeIndex: number) => {
-      const requestId = ++videoUrlRequestIdRef.current;
-      const commitVideoUrl = (url: string) => {
-        if (requestId !== videoUrlRequestIdRef.current) return;
-        if (url !== videoUrlRef.current) {
-          actions.setVideoUrl(url);
-        }
-      };
-
-      if (
-        !detailData ||
-        !detailData.episodes ||
-        episodeIndex >= detailData.episodes.length
-      ) {
-        commitVideoUrl('');
-        return;
+    (detailData: SearchResult | null, episodeIndex: number) => {
+      const nextUrl =
+        detailData?.episodes &&
+        episodeIndex >= 0 &&
+        episodeIndex < detailData.episodes.length
+          ? detailData.episodes[episodeIndex] || ''
+          : '';
+      if (nextUrl !== videoUrlRef.current) {
+        actions.setVideoUrl(nextUrl);
       }
-
-      commitVideoUrl(detailData.episodes[episodeIndex] || '');
     },
     [actions, videoUrlRef],
   );
@@ -283,10 +231,8 @@ function PlayPageClient() {
     ),
     fallbackDoubanId: routePlayRecord?.douban_id,
     searchType: routeParams.searchType,
-    needPreferRef,
     optimizationEnabled,
     deviceInfo,
-    setNeedPrefer,
     setCurrentSource,
     setCurrentId,
     setVideoTitle,
@@ -300,16 +246,16 @@ function PlayPageClient() {
     currentIdRef,
     detailRef,
     availableSourcesRef,
-    setDetail,
-    setAvailableSources,
+    setDetail: actions.setDetail,
+    setAvailableSources: actions.setAvailableSources,
     setCurrentEpisodeIndex: actions.setEpisode,
     currentEpisodeIndexRef,
     setLoading: actions.setLoading,
     setError: actions.setError,
     setLoadingStage: actions.setLoadingStage,
     setLoadingMessage: actions.setLoadingMessage,
-    setSourceSearchLoading,
-    setSourceSearchError,
+    setSourceSearchLoading: actions.setSourceSearchLoading,
+    setSourceSearchError: actions.setSourceSearchError,
     setSpeedTestProgress: actions.setSpeedTestProgress,
     errorHandler,
   });
@@ -320,8 +266,8 @@ function PlayPageClient() {
     resetDanmuLoadState,
     resetDanmakuSettings,
   } = useDanmuController({
-    artPlayerRef,
-    danmuOperationTimeoutRef,
+    artPlayerRef: session.artPlayerRef,
+    danmuOperationTimeoutRef: session.danmuOperationTimeoutRef,
     externalDanmuEnabledRef,
     setExternalDanmuEnabled,
     videoTitleRef,
@@ -330,42 +276,43 @@ function PlayPageClient() {
     videoUrlRef,
     episodeTitleRef,
     variantEpisodeRef,
-    danmuLoadingRef,
-    lastDanmuLoadKeyRef,
+    danmuLoadingRef: session.danmuLoadingRef,
+    lastDanmuLoadKeyRef: session.lastDanmuLoadKeyRef,
     currentSourceRef,
     currentEpisodeIndexRef,
     canUseSharedCacheRef: isLoggedInRef,
   });
-  loadExternalDanmuRef.current = loadExternalDanmu;
+  session.loadExternalDanmuRef.current = loadExternalDanmu;
 
   const { requestWakeLock, releaseWakeLock, cleanupPlayer } =
     usePlayerLifecycle({
-      artPlayerRef,
-      danmuOperationTimeoutRef,
-      episodeSwitchTimeoutRef,
-      danmuPluginStateRef,
-      videoErrorHandlerRef,
-      isSourceChangingRef,
-      sourceChangeOwnerRef,
-      switchPromiseRef,
+      artPlayerRef: session.artPlayerRef,
+      danmuOperationTimeoutRef: session.danmuOperationTimeoutRef,
+      episodeSwitchTimeoutRef: session.episodeSwitchTimeoutRef,
+      danmuPluginStateRef: session.danmuPluginStateRef,
+      videoErrorHandlerRef: session.videoErrorHandlerRef,
+      isSourceChangingRef: session.isSourceChangingRef,
+      sourceChangeOwnerRef: session.sourceChangeOwnerRef,
+      switchPromiseRef: session.switchPromiseRef,
       isVideoLoading,
-      setIsVideoLoading,
+      setIsVideoLoading: actions.setIsVideoLoading,
       resetDanmuLoadState,
+      onBeforeUnmountRef: session.beforeUnmountProgressSaveRef,
     });
 
   useEpisodeDanmuSync({
     detail,
     currentEpisodeIndex,
     updateVideoUrl,
-    isSourceChangingRef,
-    isEpisodeChangingRef,
-    isSkipControllerTriggeredRef,
-    videoEndedHandledRef,
-    lastDanmuLoadKeyRef,
-    danmuLoadingRef,
-    episodeSwitchTimeoutRef,
-    artPlayerRef,
-    danmuPluginStateRef,
+    isSourceChangingRef: session.isSourceChangingRef,
+    isEpisodeChangingRef: session.isEpisodeChangingRef,
+    isSkipControllerTriggeredRef: session.isSkipControllerTriggeredRef,
+    videoEndedHandledRef: session.videoEndedHandledRef,
+    lastDanmuLoadKeyRef: session.lastDanmuLoadKeyRef,
+    danmuLoadingRef: session.danmuLoadingRef,
+    episodeSwitchTimeoutRef: session.episodeSwitchTimeoutRef,
+    artPlayerRef: session.artPlayerRef,
+    danmuPluginStateRef: session.danmuPluginStateRef,
     externalDanmuEnabledRef,
     loadExternalDanmu,
     resetDanmuLoadState,
@@ -377,29 +324,29 @@ function PlayPageClient() {
     totalEpisodes,
     playRecords,
     currentEpisodeIndexRef,
-    isEpisodeChangingRef,
-    isSourceChangingRef,
+    isEpisodeChangingRef: session.isEpisodeChangingRef,
+    isSourceChangingRef: session.isSourceChangingRef,
     setCurrentEpisodeIndex: actions.setEpisode,
-    resumeTimeRef,
-    playRecordKeyRef,
-    playRecordAppliedRef,
-    artPlayerRef,
-    isRestoringFromRecordRef,
+    resumeTimeRef: session.resumeTimeRef,
+    playRecordKeyRef: session.playRecordKeyRef,
+    playRecordAppliedRef: session.playRecordAppliedRef,
+    artPlayerRef: session.artPlayerRef,
+    isRestoringFromRecordRef: session.isRestoringFromRecordRef,
   });
 
   const { handleSourceChange, switchingSourceKey } = useSourceSwitcher({
-    setVideoLoadingStage,
-    setIsVideoLoading,
-    lastDanmuLoadKeyRef,
-    danmuLoadingRef,
-    danmuOperationTimeoutRef,
-    episodeSwitchTimeoutRef,
-    artPlayerRef,
+    setVideoLoadingStage: actions.setVideoLoadingStage,
+    setIsVideoLoading: actions.setIsVideoLoading,
+    lastDanmuLoadKeyRef: session.lastDanmuLoadKeyRef,
+    danmuLoadingRef: session.danmuLoadingRef,
+    danmuOperationTimeoutRef: session.danmuOperationTimeoutRef,
+    episodeSwitchTimeoutRef: session.episodeSwitchTimeoutRef,
+    artPlayerRef: session.artPlayerRef,
     currentSourceRef,
     currentIdRef,
     availableSources,
     currentEpisodeIndex,
-    resumeTimeRef,
+    resumeTimeRef: session.resumeTimeRef,
     setVideoTitle,
     setVideoYear,
     setVideoCover,
@@ -407,18 +354,18 @@ function PlayPageClient() {
     videoDoubanIdRef,
     setCurrentSource,
     setCurrentId,
-    setDetail,
-    setAvailableSources,
+    setDetail: actions.setDetail,
+    setAvailableSources: actions.setAvailableSources,
     setCurrentEpisodeIndex: actions.setEpisode,
-    isSourceChangingRef,
-    sourceChangeOwnerRef,
+    isSourceChangingRef: session.isSourceChangingRef,
+    sourceChangeOwnerRef: session.sourceChangeOwnerRef,
     externalDanmuEnabledRef,
     loadExternalDanmu,
     resetDanmuLoadState,
   });
 
   const { saveCurrentPlayProgress } = usePlayProgress({
-    artPlayerRef,
+    artPlayerRef: session.artPlayerRef,
     currentSourceRef,
     currentIdRef,
     videoTitleRef,
@@ -431,27 +378,30 @@ function PlayPageClient() {
     bangumiDetails,
     currentEpisodeIndexRef,
     searchTitle: routeParams.searchTitle,
-    lastSaveTimeRef,
+    lastSaveTimeRef: session.lastSaveTimeRef,
     releaseWakeLock,
     cleanupPlayer,
     requestWakeLock,
   });
+  session.beforeUnmountProgressSaveRef.current = () => {
+    void saveCurrentPlayProgress();
+  };
 
   const { handleEpisodeChange, handleNextEpisode } = useEpisodeControls({
     totalEpisodes,
-    artPlayerRef,
+    artPlayerRef: session.artPlayerRef,
     saveCurrentPlayProgress,
     setCurrentEpisodeIndex: actions.setEpisode,
     detailRef,
     currentEpisodeIndexRef,
-    isSkipControllerTriggeredRef,
+    isSkipControllerTriggeredRef: session.isSkipControllerTriggeredRef,
   });
 
   const { playerInstanceId } = usePlayerInitializer({
     videoUrl,
     loading,
     currentEpisodeIndex,
-    artRef,
+    artRef: session.artRef,
     detail,
     totalEpisodes,
     setError: actions.setError,
@@ -459,7 +409,7 @@ function PlayPageClient() {
     isIOSGlobal: deviceInfo.isIOS,
     isIOS13Global: deviceInfo.isIOS13,
     isMobileGlobal: deviceInfo.isMobile,
-    artPlayerRef,
+    artPlayerRef: session.artPlayerRef,
     blockAdEnabled,
     blockAdEnabledRef,
     setBlockAdEnabled,
@@ -469,56 +419,62 @@ function PlayPageClient() {
     handleSourceChange,
     currentSource,
     currentId,
-    setAvailableSources,
+    setAvailableSources: actions.setAvailableSources,
     availableSourcesRef,
-    setIsVideoLoading,
+    setIsVideoLoading: actions.setIsVideoLoading,
     setLoading: actions.setLoading,
     videoTitle,
     videoCover,
     detailRef,
     currentEpisodeIndexRef,
-    resumeTimeRef,
+    resumeTimeRef: session.resumeTimeRef,
     memoryPressure,
     externalDanmuEnabledRef,
     throttledTimeUpdate,
     saveCurrentPlayProgress,
-    lastSaveTimeRef,
-    lastVolumeRef,
-    lastPlaybackRateRef,
+    lastSaveTimeRef: session.lastSaveTimeRef,
+    lastVolumeRef: session.lastVolumeRef,
+    lastPlaybackRateRef: session.lastPlaybackRateRef,
     requestWakeLock,
     releaseWakeLock,
     analytics,
     ensureVideoSource,
-    loadExternalDanmuRef,
-    switchPromiseRef,
-    danmuPluginStateRef,
-    isSourceChangingRef,
-    sourceChangeOwnerRef,
-    isEpisodeChangingRef,
-    isSkipControllerTriggeredRef,
-    videoEndedHandledRef,
-    isRestoringFromRecordRef,
-    videoErrorHandlerRef,
+    loadExternalDanmuRef: session.loadExternalDanmuRef,
+    switchPromiseRef: session.switchPromiseRef,
+    danmuPluginStateRef: session.danmuPluginStateRef,
+    isSourceChangingRef: session.isSourceChangingRef,
+    sourceChangeOwnerRef: session.sourceChangeOwnerRef,
+    isEpisodeChangingRef: session.isEpisodeChangingRef,
+    isSkipControllerTriggeredRef: session.isSkipControllerTriggeredRef,
+    videoEndedHandledRef: session.videoEndedHandledRef,
+    isRestoringFromRecordRef: session.isRestoringFromRecordRef,
+    videoErrorHandlerRef: session.videoErrorHandlerRef,
     cleanupPlayer,
   });
 
-  return loading ? (
-    <LoadingScreen
-      loadingStage={loadingStage}
-      loadingMessage={loadingMessage}
-      speedTestProgress={speedTestProgress}
-      videoTitle={videoTitle || routeParams.searchTitle}
-      videoYear={videoYear}
-    />
-  ) : error ? (
-    <ErrorScreen error={error} />
-  ) : (
+  if (loading) {
+    return (
+      <LoadingScreen
+        loadingStage={loadingStage}
+        loadingMessage={loadingMessage}
+        speedTestProgress={speedTestProgress}
+        videoTitle={videoTitle || routeParams.searchTitle}
+        videoYear={videoYear}
+      />
+    );
+  }
+
+  if (error) {
+    return <ErrorScreen error={error} />;
+  }
+
+  return (
     <>
       <div className='px-0 md:h-full'>
         <div className='mx-auto flex max-w-full flex-col md:h-full'>
           <PlayerAndEpisodeSection
-            playerRef={artRef}
-            onOpenInfoOverlay={() => setHasOpenedInfoOverlay(true)}
+            playerRef={session.artRef}
+            onOpenInfoOverlay={markInfoOverlayOpened}
             playerProps={{
               isVideoLoading,
               videoLoadingStage,
@@ -528,7 +484,7 @@ function PlayPageClient() {
               detailTitle: detail?.title,
               episodeName: detail?.episodes_titles?.[currentEpisodeIndex],
               episodeIndex: currentEpisodeIndex,
-              artPlayerRef,
+              artPlayerRef: session.artPlayerRef,
               duration: videoDuration,
               isSkipSettingOpen,
               onSkipSettingChange: setIsSkipSettingOpen,
@@ -599,14 +555,14 @@ function PlayPageClient() {
                 availableSources,
                 favorited,
                 playRecords,
-                artPlayerRef,
+                artPlayerRef: session.artPlayerRef,
               },
             }}
           />
         </div>
       </div>
 
-      <BackToTopButton show={showBackToTop} onClick={scrollToTop} />
+      <PlayBackToTop />
     </>
   );
 }

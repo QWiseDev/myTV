@@ -333,8 +333,8 @@ export async function getVideoResolutionFromM3u8(
   }
 
   const [{ smartCache }, episodeCheck] = await Promise.all([
-    import('@/app/play/utils/smartCache'),
-    import('@/app/play/utils/episodeSourceCheck'),
+    import('@/lib/media/smart-cache'),
+    import('@/lib/media/m3u8-probe'),
   ]);
 
   const cached = smartCache.get(normalizedUrl);

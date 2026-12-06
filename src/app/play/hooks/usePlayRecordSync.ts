@@ -4,6 +4,7 @@ import { generateStorageKey } from '@/lib/db.client';
 import type { PlayRecord } from '@/lib/types';
 
 import type { ArtPlayerLike } from '../utils/danmakuRuntime';
+import { clampRestoreTime } from '../utils/playerSwitch';
 
 interface UsePlayRecordSyncOptions {
   currentSource: string | null;
@@ -142,13 +143,7 @@ export const usePlayRecordSync = ({
             0;
 
           if (player.video || player.$video) {
-            let target = targetTime;
-
-            if (duration && !Number.isNaN(duration) && duration > 0) {
-              if (target >= duration - 2) {
-                target = Math.max(0, duration - 5);
-              }
-            }
+            const target = clampRestoreTime(targetTime, duration);
 
             try {
               const videoElement = player.video || player.$video;
