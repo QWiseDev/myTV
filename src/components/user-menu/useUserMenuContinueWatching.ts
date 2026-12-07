@@ -70,8 +70,14 @@ export function useUserMenuContinueWatching({
 
     loadPlayRecords();
 
-    const handlePlayRecordsUpdate = () => {
-      debug.log('UserMenu: 播放记录更新，重新加载继续观看列表');
+    const handlePlayRecordsUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<Record<string, PlayRecord>>).detail;
+      if (detail && typeof detail === 'object') {
+        debug.log('UserMenu: 直接消费 playRecordsUpdated 快照更新继续观看列表');
+        updateContinueWatchingRecords(detail);
+        return;
+      }
+      debug.log('UserMenu: 播放记录更新事件未携带快照，回退加载');
       loadPlayRecords();
     };
 

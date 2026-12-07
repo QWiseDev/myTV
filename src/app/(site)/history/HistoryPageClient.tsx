@@ -8,8 +8,13 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
   clearAllPlayRecords,
-  deletePlayRecord,
+  deleteFavorite,
+  deletePlayRecordsBatch,
+  type Favorite,
+  getAllFavorites,
+  getAllPlayRecords,
   parseStorageKey,
+  type PlayRecord,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import {
@@ -23,7 +28,6 @@ import {
   type HistoryEntry,
 } from '@/lib/history-entries';
 import { openLoginModal } from '@/lib/login-modal';
-import type { Favorite, PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
@@ -59,22 +63,11 @@ function HistoryPageClient() {
       return;
     }
 
-    if (typeof fetch === 'undefined') {
-      setLoading(false);
-      return;
-    }
-
     try {
-      const [playRes, favRes] = await Promise.all([
-        fetch('/api/playrecords'),
-        fetch('/api/favorites'),
+      const [records, favoritesData] = await Promise.all([
+        getAllPlayRecords(),
+        getAllFavorites(),
       ]);
-      const records = playRes.ok
-        ? ((await playRes.json()) as Record<string, PlayRecord>)
-        : {};
-      const favoritesData = favRes.ok
-        ? ((await favRes.json()) as Record<string, Favorite>)
-        : {};
       setHistoryEntries(buildHistoryEntries(records));
       setFavoriteEntries(buildWatchingEntries(favoritesData));
     } catch {
@@ -89,15 +82,26 @@ function HistoryPageClient() {
     void loadAll();
   }, [loadAll, isLoggedIn]);
 
-  // 访客态监听本地播放记录跨 tab 或即时变动
+  // 监听播放记录与收藏夹变更（涵盖同页操作与跨事件同步）
   useEffect(() => {
-    if (isLoggedIn) return undefined;
-    return subscribeToDataUpdates<Record<string, PlayRecord>>(
+    const unsubRecords = subscribeToDataUpdates<Record<string, PlayRecord>>(
       'playRecordsUpdated',
       (records) => {
         setHistoryEntries(buildHistoryEntries(records));
       },
     );
+    const unsubFavorites = subscribeToDataUpdates<Record<string, Favorite>>(
+      'favoritesUpdated',
+      (favoritesData) => {
+        if (isLoggedIn) {
+          setFavoriteEntries(buildWatchingEntries(favoritesData));
+        }
+      },
+    );
+    return () => {
+      unsubRecords();
+      unsubFavorites();
+    };
   }, [isLoggedIn]);
 
   // ?tab=favorites 预选在追 tab（下拉面板「查看更多」带参跳转）
@@ -134,35 +138,21 @@ function HistoryPageClient() {
     if (selectedKeys.size === 0) return;
     setBusy(true);
     try {
-      const authed = Boolean(getAuthInfoFromBrowserCookie()?.username);
-      if (!authed) {
-        for (const key of Array.from(selectedKeys)) {
-          const parsed = parseStorageKey(key);
-          if (parsed) {
-            await deletePlayRecord(parsed.source, parsed.id);
-          }
-        }
-        setHistoryEntries((prev) =>
-          prev.filter((entry) => !selectedKeys.has(entry.key)),
-        );
-        exitManageMode();
-        return;
-      }
-
-      await Promise.all(
-        Array.from(selectedKeys).map(async (key) => {
-          const response = await fetch(
-            `/api/playrecords?key=${encodeURIComponent(key)}`,
-            { method: 'DELETE' },
-          );
-          if (!response.ok) throw new Error(String(response.status));
-        }),
-      );
+      const keysToDelete = Array.from(selectedKeys);
       if (activeTab === 'history') {
+        await deletePlayRecordsBatch(keysToDelete);
         setHistoryEntries((prev) =>
           prev.filter((entry) => !selectedKeys.has(entry.key)),
         );
       } else {
+        await Promise.all(
+          keysToDelete.map(async (key) => {
+            const parsed = parseStorageKey(key);
+            if (parsed) {
+              await deleteFavorite(parsed.source, parsed.id);
+            }
+          }),
+        );
         setFavoriteEntries((prev) =>
           prev.filter((entry) => !selectedKeys.has(entry.key)),
         );
@@ -180,17 +170,7 @@ function HistoryPageClient() {
   const clearHistory = async () => {
     setBusy(true);
     try {
-      const authed = Boolean(getAuthInfoFromBrowserCookie()?.username);
-      if (!authed) {
-        await clearAllPlayRecords();
-        setHistoryEntries([]);
-        setConfirmingClear(false);
-        exitManageMode();
-        return;
-      }
-
-      const response = await fetch('/api/playrecords', { method: 'DELETE' });
-      if (!response.ok) throw new Error(String(response.status));
+      await clearAllPlayRecords();
       setHistoryEntries([]);
       setConfirmingClear(false);
       exitManageMode();
@@ -343,6 +323,7 @@ function HistoryPageClient() {
             </p>
             <Link
               href='/'
+              prefetch={false}
               className='mt-3 rounded-lg bg-[#00b84d] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#009940]'
             >
               去首页看看
@@ -480,7 +461,7 @@ function HistoryCard({
   }
 
   return (
-    <Link href={entry.href} className='group block'>
+    <Link href={entry.href} prefetch={false} className='group block'>
       {image}
       <p className='mt-2 truncate text-[15px] font-medium text-[#111214] transition-colors group-hover:text-[#009940] dark:text-[#f5f7fc] dark:group-hover:text-[#00d157]'>
         {entry.title}

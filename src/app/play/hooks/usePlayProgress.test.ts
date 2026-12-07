@@ -92,6 +92,71 @@ describe('usePlayProgress', () => {
     });
     expect(cleanupPlayer).toHaveBeenCalledTimes(1);
   });
+
+  test('dedupes identical progress across pause, visibilitychange, and beforeunload', async () => {
+    const sendBeacon = jest.fn().mockReturnValue(true);
+    Object.defineProperty(navigator, 'sendBeacon', {
+      configurable: true,
+      value: sendBeacon,
+    });
+    const player = {
+      currentTime: 120,
+      duration: 1200,
+    } as ArtPlayerLike;
+    const episodeRef = { current: 0 };
+
+    const { result } = renderHook(() =>
+      usePlayProgress({
+        artPlayerRef: { current: player },
+        currentSourceRef: { current: 'source' },
+        currentIdRef: { current: 'id' },
+        videoTitleRef: { current: 'Title' },
+        videoCover: '',
+        videoDoubanIdRef: { current: 123 },
+        detailRef: { current: createDetail() },
+        playRecords: null,
+        availableSourcesRef: { current: [createDetail()] },
+        movieDetails: null,
+        bangumiDetails: null,
+        currentEpisodeIndexRef: episodeRef,
+        searchTitle: 'Title',
+        lastSaveTimeRef: { current: 0 },
+        releaseWakeLock: jest.fn(),
+        cleanupPlayer: jest.fn(),
+        requestWakeLock: jest.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.saveCurrentPlayProgress({ reason: 'pause' });
+    });
+    expect(savePlayRecord).toHaveBeenCalledTimes(1);
+
+    // 紧随其后的切后台与卸载时进度未变，不应重复请求或发 beacon
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('beforeunload'));
+    });
+    expect(savePlayRecord).toHaveBeenCalledTimes(1);
+    expect(sendBeacon).not.toHaveBeenCalled();
+
+    // 进度前进 >= 3s 或切换集数时允许再次保存
+    player.currentTime = 125;
+    await act(async () => {
+      await result.current.saveCurrentPlayProgress({ reason: 'interval' });
+    });
+    expect(savePlayRecord).toHaveBeenCalledTimes(2);
+
+    episodeRef.current = 1;
+    await act(async () => {
+      await result.current.saveCurrentPlayProgress({ reason: 'episode' });
+    });
+    expect(savePlayRecord).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('buildPlayProgressPayload', () => {

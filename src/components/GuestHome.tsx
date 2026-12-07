@@ -119,6 +119,7 @@ function CategoryRowHeader({
       </h2>
       <Link
         href={moreHref}
+        prefetch={false}
         className='inline-flex shrink-0 items-center gap-0.5 text-sm text-[#868c96] transition-colors hover:text-[#009940] dark:hover:text-[#57e07a]'
       >
         更多

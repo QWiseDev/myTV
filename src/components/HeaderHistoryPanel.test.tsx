@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
+import { clearUserCache } from '@/lib/db.client';
+
 import HeaderHistoryPanel from './HeaderHistoryPanel';
 
 const mockPlayRecords = {
@@ -44,6 +46,10 @@ const mockFavorites = {
 
 // jsdom 无 fetch：按接口返回构造好的播放记录与收藏
 beforeEach(() => {
+  document.cookie = `user_auth=${encodeURIComponent(
+    JSON.stringify({ username: 'history-tester' }),
+  )}; path=/`;
+  clearUserCache();
   global.fetch = jest.fn((input: unknown) => {
     const url = String(input);
     if (url.includes('/api/playrecords')) {
@@ -63,6 +69,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearUserCache();
+  document.cookie = 'user_auth=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
   jest.restoreAllMocks();
 });
 
@@ -170,6 +178,19 @@ it('访客态 hover 打开面板直接读取浏览器本地缓存且不发请求
   expect(screen.getByText('登录后可收藏追剧')).toBeInTheDocument();
   expect(global.fetch).not.toHaveBeenCalled();
   localStorage.clear();
+});
+
+it('登录态 30s 软新鲜期内重复 hover 不重发 /api/playrecords 与 /api/favorites', async () => {
+  const { container } = render(<HeaderHistoryPanel />);
+  fireEvent.mouseEnter(container.firstElementChild as Element);
+
+  await screen.findByText('历史剧一');
+  expect(global.fetch).toHaveBeenCalledTimes(2);
+
+  fireEvent.mouseLeave(container.firstElementChild as Element);
+  fireEvent.mouseEnter(container.firstElementChild as Element);
+  await screen.findByTestId('header-history-panel');
+  expect(global.fetch).toHaveBeenCalledTimes(2);
 });
 
 export {};

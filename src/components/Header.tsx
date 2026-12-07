@@ -6,6 +6,10 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import React, { useCallback, useEffect, useState } from 'react';
 
 import { SIDEBAR_OFFSET_CLASS } from '@/lib/constants/layout';
+import {
+  SEARCH_QUERY_CHANGE_EVENT,
+  type SearchQueryChangeDetail,
+} from '@/lib/search-navigation';
 import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import type { NavMenuItem } from '@/hooks/useNavMenus';
 
@@ -78,6 +82,32 @@ const Header = ({
 
   const routeKey = `${pathname}?${queryString}`;
   const urlSearchQuery = new URLSearchParams(queryString).get('q') ?? '';
+  const [inPageSearchQuery, setInPageSearchQuery] = useState(urlSearchQuery);
+
+  useEffect(() => {
+    setInPageSearchQuery(urlSearchQuery);
+  }, [urlSearchQuery]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleInPageSearch = (event: Event) => {
+      const next =
+        (event as CustomEvent<SearchQueryChangeDetail>).detail?.query ?? '';
+      setInPageSearchQuery(next);
+    };
+    const handlePopState = () => {
+      if (window.location.pathname !== '/search') return;
+      setInPageSearchQuery(
+        new URLSearchParams(window.location.search).get('q') ?? '',
+      );
+    };
+    window.addEventListener(SEARCH_QUERY_CHANGE_EVENT, handleInPageSearch);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener(SEARCH_QUERY_CHANGE_EVENT, handleInPageSearch);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   // 路由变化时收起搜索面板与 AI 弹窗
   useEffect(() => {
@@ -153,7 +183,9 @@ const Header = ({
               <HeaderSearchBar
                 theater={theater}
                 guest={guest}
-                initialQuery={urlSearchQuery}
+                initialQuery={
+                  pathname === '/search' ? inPageSearchQuery : urlSearchQuery
+                }
                 isSearchPanelOpen={isSearchPanelOpen}
                 onSearchPanelOpenChange={setIsSearchPanelOpen}
               />

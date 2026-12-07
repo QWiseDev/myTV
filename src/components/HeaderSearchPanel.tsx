@@ -9,6 +9,7 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { navigateToSearchQuery } from '@/lib/search-navigation';
 
 interface SourceSite {
   key: string;
@@ -282,7 +283,7 @@ export default function HeaderSearchPanel({
                   type='button'
                   onClick={() => {
                     onClose();
-                    router.push(`/search?q=${encodeURIComponent(word)}`);
+                    navigateToSearchQuery(word, router);
                   }}
                   className='max-w-[220px] truncate rounded-md bg-[#eef0f4] px-3 py-1.5 text-sm text-[#5c626c] transition-colors hover:bg-[#e6f9ef] hover:text-[#009940] dark:bg-[#232426] dark:text-[#9aa0ab] dark:hover:bg-[#172e25] dark:hover:text-[#57e07a]'
                 >

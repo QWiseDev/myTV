@@ -93,10 +93,10 @@ describe('useSourceInitialization', () => {
     jest.clearAllMocks();
   });
 
-  test('loads explicit source detail and starts background source search', async () => {
+  test('loads explicit source detail without eager background search until loadAvailableSources is invoked', async () => {
     const params = createParams();
 
-    renderHook(() => useSourceInitialization(params));
+    const { result } = renderHook(() => useSourceInitialization(params));
 
     await waitFor(() => {
       expect(params.setDetail).toHaveBeenCalledWith(detail);
@@ -106,19 +106,25 @@ describe('useSourceInitialization', () => {
       source: 'site-a',
       id: 'video-1',
     });
+    expect(mockedCachedGet).not.toHaveBeenCalledWith(
+      '/api/search',
+      expect.anything(),
+    );
 
-    await waitFor(() => {
-      expect(mockedCachedGet).toHaveBeenCalledWith('/api/search', {
-        q: '测试影片',
-        mode: 'exact',
-        title: '测试影片',
-        year: '2024',
-        type: 'tv',
-      });
+    await act(async () => {
+      await result.current.loadAvailableSources();
+    });
+
+    expect(mockedCachedGet).toHaveBeenCalledWith('/api/search', {
+      q: '测试影片',
+      mode: 'exact',
+      title: '测试影片',
+      year: '2024',
+      type: 'tv',
     });
   });
 
-  test('background source search merges other sites after explicit detail init', async () => {
+  test('lazy loadAvailableSources merges other sites after explicit detail init', async () => {
     const otherSource: SearchResult = {
       ...detail,
       id: 'video-2',
@@ -136,10 +142,18 @@ describe('useSourceInitialization', () => {
     });
     const params = createParams();
 
-    renderHook(() => useSourceInitialization(params));
+    const { result } = renderHook(() => useSourceInitialization(params));
 
     await waitFor(() => {
       expect(params.setDetail).toHaveBeenCalledWith(detail);
+    });
+    expect(mockedCachedGet).not.toHaveBeenCalledWith(
+      '/api/search',
+      expect.anything(),
+    );
+
+    await act(async () => {
+      await result.current.loadAvailableSources();
     });
 
     expect(mockedCachedGet).toHaveBeenCalledWith('/api/search', {
@@ -172,7 +186,7 @@ describe('useSourceInitialization', () => {
       detailRef: { current: switchedDetail },
     });
 
-    renderHook(() => useSourceInitialization(params));
+    const { result } = renderHook(() => useSourceInitialization(params));
 
     await act(async () => {
       await Promise.resolve();
@@ -180,15 +194,18 @@ describe('useSourceInitialization', () => {
 
     expect(params.setLoading).toHaveBeenCalledWith(false);
     expect(params.setAvailableSources).not.toHaveBeenCalled();
+    expect(mockedCachedGet).not.toHaveBeenCalled();
 
-    await waitFor(() => {
-      expect(mockedCachedGet).toHaveBeenCalledWith('/api/search', {
-        q: '测试影片',
-        mode: 'exact',
-        title: '测试影片',
-        year: '2024',
-        type: 'tv',
-      });
+    await act(async () => {
+      await result.current.loadAvailableSources();
+    });
+
+    expect(mockedCachedGet).toHaveBeenCalledWith('/api/search', {
+      q: '测试影片',
+      mode: 'exact',
+      title: '测试影片',
+      year: '2024',
+      type: 'tv',
     });
   });
 
@@ -373,17 +390,24 @@ describe('useSourceInitialization', () => {
       videoYearRef: { current: '2026' },
     });
 
-    renderHook(() => useSourceInitialization(params));
+    const { result } = renderHook(() => useSourceInitialization(params));
 
     await waitFor(() => {
       expect(params.setDetail).toHaveBeenCalledWith(adultDetail);
     });
-    await waitFor(() => {
-      expect(mockedCachedGet).toHaveBeenCalledWith(
-        '/api/search',
-        expect.objectContaining({ group: 'adult', forSource: 'jp98.vip' }),
-      );
+    expect(mockedCachedGet).not.toHaveBeenCalledWith(
+      '/api/search',
+      expect.anything(),
+    );
+
+    await act(async () => {
+      await result.current.loadAvailableSources();
     });
+
+    expect(mockedCachedGet).toHaveBeenCalledWith(
+      '/api/search',
+      expect.objectContaining({ group: 'adult', forSource: 'jp98.vip' }),
+    );
     expect(params.setAvailableSources).toHaveBeenCalledTimes(1);
     expect(params.setAvailableSources).toHaveBeenCalledWith([adultDetail]);
     expect(params.setAvailableSources).not.toHaveBeenCalledWith(
@@ -740,5 +764,49 @@ describe('useSourceInitialization', () => {
     expect(nextParams.setCurrentEpisodeIndex).toHaveBeenCalledWith(0);
     expect(nextParams.setVideoYear).toHaveBeenLastCalledWith('');
     expect(nextParams.setVideoDoubanId).toHaveBeenLastCalledWith(0);
+  });
+
+  test('consumes play handoff cache on title navigation without firing /api/search or /api/detail', async () => {
+    const { clearPlayHandoffForTests, seedPlayHandoff } =
+      await import('@/lib/play-handoff.client');
+    clearPlayHandoffForTests();
+    const handoffSource: SearchResult = {
+      ...detail,
+      id: 'handoff-1',
+      source: 'handoff-site',
+      source_name: '交接源',
+      title: '交接影片',
+      year: '2026',
+    };
+    seedPlayHandoff({
+      title: '交接影片',
+      year: '2026',
+      detail: handoffSource,
+      sources: [handoffSource],
+    });
+
+    const params = createParams({
+      currentSource: '',
+      currentId: '',
+      videoTitle: '交接影片',
+      searchTitle: '交接影片',
+      routeYear: '2026',
+      videoTitleRef: { current: '交接影片' },
+      videoYearRef: { current: '2026' },
+      videoDoubanIdRef: { current: 123 },
+    });
+
+    renderHook(() => useSourceInitialization(params));
+
+    await waitFor(() => {
+      expect(params.setDetail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'handoff-1',
+          source: 'handoff-site',
+        }),
+      );
+    });
+    expect(mockedCachedGet).not.toHaveBeenCalled();
+    clearPlayHandoffForTests();
   });
 });

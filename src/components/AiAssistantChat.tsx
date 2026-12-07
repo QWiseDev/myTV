@@ -234,6 +234,7 @@ function SiteVideoMiniCard({
   return (
     <Link
       href={video.playPath}
+      prefetch={false}
       onClick={onNavigate}
       className='group flex items-stretch gap-2.5 rounded-lg border border-gray-200/80 bg-white p-2 transition-all hover:border-[#00b84d]/60 hover:shadow-sm dark:border-[#2e323b] dark:bg-[#111214] dark:hover:border-[#57e07a]/50'
     >

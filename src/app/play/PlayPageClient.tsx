@@ -1,11 +1,17 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useMemo, useRef } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { danmakuMediaKey } from '@/lib/danmaku';
 import { computeVariantOrdinal } from '@/lib/danmu/episode-match';
-import { generateStorageKey } from '@/lib/db.client';
 import { ensureVideoSource } from '@/lib/hls-playback';
 import { isInternalPlayUrlSync } from '@/lib/play-navigation';
 import type { SearchResult } from '@/lib/types';
@@ -19,11 +25,6 @@ import { PlayBackToTop } from '@/components/play/BackToTopButton';
 import ErrorScreen from '@/components/play/ErrorScreen';
 import LoadingScreen from '@/components/play/LoadingScreen';
 import PlayerAndEpisodeSection from '@/components/play/PlayerAndEpisodeSection';
-
-import {
-  PlaybackDataProvider,
-  usePlaybackData,
-} from '@/contexts/PlayPageContext';
 
 import { useBangumiDetails } from './hooks/useBangumiDetails';
 import { useDanmuController } from './hooks/useDanmuController';
@@ -43,12 +44,21 @@ import {
   usePlayRouteAndState,
 } from './hooks/usePlayRouteAndState';
 import { usePlaySessionCoordinator } from './hooks/usePlaySessionCoordinator';
+import { usePlaySingleRecord } from './hooks/usePlaySingleRecord';
 import { useSourceInitialization } from './hooks/useSourceInitialization';
 import { useSourceSwitcher } from './hooks/useSourceSwitcher';
 import { detectDevice } from './utils/deviceDetection';
 
 function PlayPageClient() {
-  const { playRecords } = usePlaybackData();
+  const searchParams = useSearchParams();
+  const [resolvedRecordTarget, setResolvedRecordTarget] = useState<{
+    source: string;
+    id: string;
+  } | null>(null);
+  const recordSource =
+    resolvedRecordTarget?.source || searchParams.get('source') || '';
+  const recordId = resolvedRecordTarget?.id || searchParams.get('id') || '';
+  const playRecords = usePlaySingleRecord(recordSource, recordId);
   const isLoggedIn = useIsLoggedIn();
   const isLoggedInRef = useSyncedRef(isLoggedIn);
   const aiAssistantEnabled = useAiRecommendStatus({
@@ -95,6 +105,22 @@ function PlayPageClient() {
     id: currentId,
     url: videoUrl,
   } = state.video;
+
+  useEffect(() => {
+    if (
+      currentSource &&
+      currentId &&
+      (resolvedRecordTarget?.source !== currentSource ||
+        resolvedRecordTarget?.id !== currentId)
+    ) {
+      setResolvedRecordTarget({ source: currentSource, id: currentId });
+    }
+  }, [
+    currentId,
+    currentSource,
+    resolvedRecordTarget?.id,
+    resolvedRecordTarget?.source,
+  ]);
   const { currentEpisode: currentEpisodeIndex, duration: videoDuration } =
     state.playback;
   const {
@@ -412,7 +438,7 @@ function PlayPageClient() {
     requestWakeLock,
   });
   session.beforeUnmountProgressSaveRef.current = () => {
-    void saveCurrentPlayProgress();
+    void saveCurrentPlayProgress({ reason: 'unmount' });
   };
 
   const { handleEpisodeChange, handleNextEpisode } = useEpisodeControls({
@@ -445,6 +471,7 @@ function PlayPageClient() {
     handleDanmuOperationOptimized,
     handleNextEpisode,
     handleSourceChange,
+    loadAvailableSources,
     currentSource,
     currentId,
     setAvailableSources: actions.setAvailableSources,
@@ -619,17 +646,5 @@ function PlayPageDataBoundary() {
     }
   }
 
-  const includePlayRecordKeys = useMemo(() => {
-    const params = new URLSearchParams(routeQuery);
-    const source = params.get('source');
-    const id = params.get('id');
-
-    return source && id ? [generateStorageKey(source, id)] : [];
-  }, [routeQuery]);
-
-  return (
-    <PlaybackDataProvider includePlayRecordKeys={includePlayRecordKeys} eager>
-      <PlayPageClient key={sessionKeyRef.current} />
-    </PlaybackDataProvider>
-  );
+  return <PlayPageClient key={sessionKeyRef.current} />;
 }

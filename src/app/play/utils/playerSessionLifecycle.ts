@@ -53,6 +53,7 @@ export function createSourceFailureCoordinator(deps: {
   > | null>;
   dynamicBufferRef: MutableRefObject<DynamicBufferController | null>;
   latestParamsRef: MutableRefObject<PlayerSessionHost>;
+  lazyFailoverSearchAttemptedRef?: MutableRefObject<boolean>;
 }): SourceFailureCoordinator {
   const {
     mediaSession,
@@ -61,6 +62,7 @@ export function createSourceFailureCoordinator(deps: {
     mediaLoadingTimeoutRef,
     dynamicBufferRef,
     latestParamsRef,
+    lazyFailoverSearchAttemptedRef,
   } = deps;
 
   const clearMediaLoadingTimeout = () => {
@@ -140,6 +142,62 @@ export function createSourceFailureCoordinator(deps: {
           initiatedBy: 'auto',
         },
       );
+      return;
+    }
+
+    // 按需搜源容灾：当初始仅直连单源且本地暂无备源时，失败才按需拉取其他播放源
+    if (
+      allowAutoSwitch &&
+      !nextSource &&
+      activeParams.loadAvailableSources &&
+      lazyFailoverSearchAttemptedRef &&
+      !lazyFailoverSearchAttemptedRef.current
+    ) {
+      lazyFailoverSearchAttemptedRef.current = true;
+      showPlayerNotice('当前源不可用，正在搜索其他播放源...');
+      void Promise.resolve(activeParams.loadAvailableSources())
+        .then(() => {
+          if (mediaSessionRef.current !== mediaSession) return;
+          const latest = latestParamsRef.current;
+          const latestOwner = latest.sourceChangeOwnerRef.current;
+          if (
+            latest.isSourceChangingRef.current &&
+            latestOwner?.by === 'user'
+          ) {
+            return;
+          }
+          const { sources: updatedSources, nextSource: lazyNext } =
+            markSourceFailedAndFindNext(
+              latest.availableSourcesRef.current,
+              {
+                source: activeSource,
+                id: activeId,
+              },
+              {
+                failedUrl: latest.videoUrl,
+                episodeIndex: latest.currentEpisodeIndexRef.current,
+              },
+            );
+          latest.availableSourcesRef.current = updatedSources;
+          latest.setAvailableSources(updatedSources);
+          if (lazyNext) {
+            latest.handleSourceChange(
+              lazyNext.source,
+              lazyNext.id,
+              lazyNext.title,
+              {
+                initiatedBy: 'auto',
+              },
+            );
+            return;
+          }
+          showPlayerNotice(finalNotice);
+        })
+        .catch(() => {
+          if (mediaSessionRef.current === mediaSession) {
+            showPlayerNotice(finalNotice);
+          }
+        });
       return;
     }
 

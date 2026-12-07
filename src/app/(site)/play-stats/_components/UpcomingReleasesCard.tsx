@@ -76,6 +76,7 @@ export default function UpcomingReleasesCard({
         </div>
         <Link
           href='/release-calendar'
+          prefetch={false}
           className='flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-sm text-[#90ef38] hover:bg-white/10'
         >
           查看全部 <ChevronRight aria-hidden className='h-4 w-4' />

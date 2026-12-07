@@ -1,9 +1,10 @@
 import {
   buildUserMenuFavoriteRecords,
+  type FavoriteRecord,
   type UserMenuFavoriteRecord,
 } from './favorite-items';
 import { parseStorageKey } from './storage-key';
-import type { Favorite, PlayRecord } from './types';
+import type { PlayRecord } from './types';
 import {
   buildUserMenuContinueWatchingRecords,
   calculatePlayRecordProgress,
@@ -108,7 +109,7 @@ export function buildHistoryEntries(
 
 /** 收藏 → 「在追」条目 */
 export function buildWatchingEntries(
-  favoritesData: Record<string, Favorite>,
+  favoritesData: Record<string, FavoriteRecord>,
   limit?: number,
 ): HistoryEntry[] {
   const favorites: UserMenuFavoriteRecord[] =

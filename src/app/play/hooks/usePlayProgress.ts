@@ -14,7 +14,59 @@ import { selectUsableImageUrl } from '@/lib/utils';
 
 import type { BangumiDetails, MovieDetails } from '../types';
 import type { ArtPlayerLike } from '../utils/danmakuRuntime';
-import { isNearVideoEnd } from '../utils/playerTimings';
+import {
+  isNearVideoEnd,
+  PLAY_PROGRESS_MIN_DELTA_SECONDS,
+} from '../utils/playerTimings';
+
+export type PlayProgressSaveReason =
+  | 'interval'
+  | 'pause'
+  | 'episode'
+  | 'visibility'
+  | 'unload'
+  | 'unmount'
+  | 'manual';
+
+export interface SavePlayProgressOptions {
+  reason?: PlayProgressSaveReason;
+  force?: boolean;
+}
+
+export interface CommittedPlayProgress {
+  key: string;
+  index: number;
+  playTime: number;
+  at: number;
+}
+
+export function shouldSkipProgressSave(
+  lastCommitted: CommittedPlayProgress | null,
+  payload: PlayProgressPayload,
+  options: SavePlayProgressOptions = {},
+): boolean {
+  if (options.force || !lastCommitted) {
+    return false;
+  }
+
+  // 换片或换集时必须立即写入
+  if (
+    lastCommitted.key !== payload.key ||
+    lastCommitted.index !== payload.record.index
+  ) {
+    return false;
+  }
+
+  const deltaSeconds = Math.abs(
+    payload.record.play_time - lastCommitted.playTime,
+  );
+  if (options.reason === 'interval') {
+    return deltaSeconds < PLAY_PROGRESS_MIN_DELTA_SECONDS;
+  }
+
+  // pause / visibility / unload / unmount：进度未明显变化（< 2s）不重复落库
+  return deltaSeconds < 2;
+}
 
 interface UsePlayProgressOptions {
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
@@ -261,78 +313,87 @@ export function usePlayProgress({
     signature: string;
     at: number;
   } | null>(null);
+  // 脏检查基线：记录最近一次已提交（或已发起 sendBeacon）的进度，防止暂停→切后台→离页重复落库
+  const lastCommittedRef = useRef<CommittedPlayProgress | null>(null);
 
-  const saveCurrentPlayProgress = useCallback(async () => {
-    const payload = buildPlayProgressPayload({
-      player: artPlayerRef.current,
-      currentSource: currentSourceRef.current,
-      currentId: currentIdRef.current,
-      videoTitle: videoTitleRef.current,
-      videoCover: videoCoverRef.current,
-      videoDoubanId: videoDoubanIdRef.current,
-      detail: detailRef.current,
-      playRecords: playRecordsRef.current,
-      availableSources: availableSourcesRef.current,
-      movieDetails: movieDetailsRef.current,
-      bangumiDetails: bangumiDetailsRef.current,
-      currentEpisodeIndex: currentEpisodeIndexRef.current,
-      searchTitle,
-    });
+  const saveCurrentPlayProgress = useCallback(
+    async (options: SavePlayProgressOptions = {}) => {
+      const payload = buildPlayProgressPayload({
+        player: artPlayerRef.current,
+        currentSource: currentSourceRef.current,
+        currentId: currentIdRef.current,
+        videoTitle: videoTitleRef.current,
+        videoCover: videoCoverRef.current,
+        videoDoubanId: videoDoubanIdRef.current,
+        detail: detailRef.current,
+        playRecords: playRecordsRef.current,
+        availableSources: availableSourcesRef.current,
+        movieDetails: movieDetailsRef.current,
+        bangumiDetails: bangumiDetailsRef.current,
+        currentEpisodeIndex: currentEpisodeIndexRef.current,
+        searchTitle,
+      });
 
-    if (!payload) return;
+      if (!payload) return;
 
-    try {
-      await savePlayRecord(
-        payload.source,
-        payload.id,
-        payload.record,
-        playRecordsRef.current ?? undefined,
-      );
+      if (shouldSkipProgressSave(lastCommittedRef.current, payload, options)) {
+        return;
+      }
 
+      const previousCommitted = lastCommittedRef.current;
       const now = Date.now();
+      const pendingCommitted: CommittedPlayProgress = {
+        key: payload.key,
+        index: payload.record.index,
+        playTime: payload.record.play_time,
+        at: now,
+      };
+      // 同步占坑，防止同一帧内 pause + visibilitychange + unmount 并发重入
+      lastCommittedRef.current = pendingCommitted;
       lastSaveTimeRef.current = now;
 
-      // 访客态同步节流上报实时观看进度（不影响本地保存）
-      if (!getAuthInfoFromBrowserCookie()?.username) {
-        const signature = `${payload.key}#${payload.record.index}`;
-        const prev = lastGuestHeartbeatRef.current;
-        if (
-          !prev ||
-          prev.signature !== signature ||
-          now - prev.at >= GUEST_HEARTBEAT_MIN_INTERVAL_MS
-        ) {
-          lastGuestHeartbeatRef.current = { signature, at: now };
-          sendGuestWatchingHeartbeat(payload);
-        }
-      }
-    } catch (err) {
-      console.error('保存播放进度失败:', err);
-    }
-  }, [
-    artPlayerRef,
-    availableSourcesRef,
-    currentEpisodeIndexRef,
-    currentIdRef,
-    currentSourceRef,
-    detailRef,
-    videoDoubanIdRef,
-    // playRecords removed from dependencies since we use ref
-    searchTitle,
-    videoTitleRef,
-    lastSaveTimeRef,
-  ]);
+      try {
+        await savePlayRecord(
+          payload.source,
+          payload.id,
+          payload.record,
+          playRecordsRef.current ?? undefined,
+        );
 
-  // 站内跳转离开播放页不会触发 beforeunload / visibilitychange，卸载时补存一次。
-  // 进度在调用瞬间同步读取，早于页面后续 effect 清理里的播放器销毁。
-  const saveCurrentPlayProgressRef = useRef(saveCurrentPlayProgress);
-  useEffect(() => {
-    saveCurrentPlayProgressRef.current = saveCurrentPlayProgress;
-  }, [saveCurrentPlayProgress]);
-  useEffect(() => {
-    return () => {
-      void saveCurrentPlayProgressRef.current();
-    };
-  }, []);
+        // 访客态同步节流上报实时观看进度（不影响本地保存）
+        if (!getAuthInfoFromBrowserCookie()?.username) {
+          const signature = `${payload.key}#${payload.record.index}`;
+          const prev = lastGuestHeartbeatRef.current;
+          if (
+            !prev ||
+            prev.signature !== signature ||
+            now - prev.at >= GUEST_HEARTBEAT_MIN_INTERVAL_MS
+          ) {
+            lastGuestHeartbeatRef.current = { signature, at: now };
+            sendGuestWatchingHeartbeat(payload);
+          }
+        }
+      } catch (err) {
+        if (lastCommittedRef.current === pendingCommitted) {
+          lastCommittedRef.current = previousCommitted;
+        }
+        console.error('保存播放进度失败:', err);
+      }
+    },
+    [
+      artPlayerRef,
+      availableSourcesRef,
+      currentEpisodeIndexRef,
+      currentIdRef,
+      currentSourceRef,
+      detailRef,
+      videoDoubanIdRef,
+      // playRecords removed from dependencies since we use ref
+      searchTitle,
+      videoTitleRef,
+      lastSaveTimeRef,
+    ],
+  );
 
   useEffect(() => {
     let unloadSavedAt = 0;
@@ -356,26 +417,41 @@ export function usePlayProgress({
         currentEpisodeIndex: currentEpisodeIndexRef.current,
         searchTitle,
       });
-      if (payload) {
-        unloadSavedAt = now;
-        if (getAuthInfoFromBrowserCookie()?.username) {
-          sendPlayProgressOnUnload(payload);
-        } else {
-          // 访客卸载前同步落盘 localStorage，并发送最后一次实时观看信标
-          const nextRecords = saveGuestPlayRecord(
-            payload.source,
-            payload.id,
-            payload.record,
+      if (!payload) return;
+      if (
+        shouldSkipProgressSave(lastCommittedRef.current, payload, {
+          reason: 'unload',
+        })
+      ) {
+        return;
+      }
+
+      unloadSavedAt = now;
+      lastCommittedRef.current = {
+        key: payload.key,
+        index: payload.record.index,
+        playTime: payload.record.play_time,
+        at: now,
+      };
+      lastSaveTimeRef.current = now;
+
+      if (getAuthInfoFromBrowserCookie()?.username) {
+        sendPlayProgressOnUnload(payload);
+      } else {
+        // 访客卸载前同步落盘 localStorage，并发送最后一次实时观看信标
+        const nextRecords = saveGuestPlayRecord(
+          payload.source,
+          payload.id,
+          payload.record,
+        );
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('playRecordsUpdated', {
+              detail: nextRecords,
+            }),
           );
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('playRecordsUpdated', {
-                detail: nextRecords,
-              }),
-            );
-          }
-          sendGuestWatchingOnUnload(payload);
         }
+        sendGuestWatchingOnUnload(payload);
       }
     };
 
@@ -402,7 +478,7 @@ export function usePlayProgress({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        saveCurrentPlayProgress();
+        void saveCurrentPlayProgress({ reason: 'visibility' });
         releaseWakeLock();
       } else if (document.visibilityState === 'visible') {
         if (artPlayerRef.current && !artPlayerRef.current.paused) {
@@ -433,6 +509,7 @@ export function usePlayProgress({
     currentIdRef,
     currentSourceRef,
     detailRef,
+    lastSaveTimeRef,
     releaseWakeLock,
     requestWakeLock,
     saveCurrentPlayProgress,

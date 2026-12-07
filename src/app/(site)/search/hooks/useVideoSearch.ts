@@ -3,9 +3,64 @@
 
 import { startTransition, useEffect, useRef, useState } from 'react';
 
+import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { safeJsonParse } from '@/lib/safe-storage';
 import { SearchResult } from '@/lib/types';
 import { useSearchPageAnalytics } from '@/hooks/useSearchPageAnalytics';
+
+interface VideoSearchCacheEntry {
+  results: SearchResult[];
+  totalSources: number;
+  completedSources: number;
+  useFluidSearch: boolean;
+  expiresAt: number;
+}
+
+const VIDEO_SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
+const MAX_VIDEO_SEARCH_CACHE_SIZE = 20;
+const videoSearchCache = new Map<string, VideoSearchCacheEntry>();
+
+function makeVideoSearchCacheKey(query: string): string {
+  const user =
+    typeof window !== 'undefined'
+      ? getAuthInfoFromBrowserCookie()?.username || '__guest__'
+      : '__ssr__';
+  return `${user}::${query.trim().toLowerCase()}`;
+}
+
+function getCachedVideoSearch(query: string): VideoSearchCacheEntry | null {
+  const key = makeVideoSearchCacheKey(query);
+  const entry = videoSearchCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    videoSearchCache.delete(key);
+    return null;
+  }
+  videoSearchCache.delete(key);
+  videoSearchCache.set(key, entry);
+  return entry;
+}
+
+function setCachedVideoSearch(
+  query: string,
+  entry: Omit<VideoSearchCacheEntry, 'expiresAt'>,
+): void {
+  const key = makeVideoSearchCacheKey(query);
+  if (videoSearchCache.has(key)) videoSearchCache.delete(key);
+  videoSearchCache.set(key, {
+    ...entry,
+    expiresAt: Date.now() + VIDEO_SEARCH_CACHE_TTL_MS,
+  });
+  while (videoSearchCache.size > MAX_VIDEO_SEARCH_CACHE_SIZE) {
+    const oldestKey = videoSearchCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    videoSearchCache.delete(oldestKey);
+  }
+}
+
+export function clearVideoSearchCacheForTests(): void {
+  videoSearchCache.clear();
+}
 
 interface VideoSearchFilterState {
   yearOrder: 'none' | 'asc' | 'desc';
@@ -68,6 +123,22 @@ export function useVideoSearch({
   useEffect(() => {
     setEmptySearch(null);
     if (!query) return;
+    const trimmed = query.trim();
+    if (revision === 0) {
+      const cached = getCachedVideoSearch(trimmed);
+      if (cached) {
+        setSearchResults(cached.results);
+        setTotalSources(cached.totalSources);
+        setCompletedSources(cached.completedSources);
+        setUseFluidSearch(cached.useFluidSearch);
+        if (cached.results.length === 0) {
+          setEmptySearch({ query, revision });
+        }
+        setIsLoading(false);
+        return undefined;
+      }
+    }
+
     const controller = new AbortController();
     setSearchResults([]);
     setTotalSources(0);
@@ -79,8 +150,6 @@ export function useVideoSearch({
       flushTimerRef.current = null;
     }
     setIsLoading(true);
-
-    const trimmed = query.trim();
 
     const savedFluidSearch = localStorage.getItem('fluidSearch');
     const currentFluidSearch =
@@ -95,6 +164,9 @@ export function useVideoSearch({
         `/api/search/ws?q=${encodeURIComponent(trimmed)}`,
       );
       eventSourceRef.current = es;
+      let streamTotalSources = 0;
+      let streamCompletedSources = 0;
+      const accumulatedResults: SearchResult[] = [];
 
       es.onmessage = (event) => {
         if (!event.data) return;
@@ -103,11 +175,14 @@ export function useVideoSearch({
           if (controller.signal.aborted) return;
           switch (payload.type) {
             case 'start':
-              setTotalSources(payload.totalSources || 0);
+              streamTotalSources = payload.totalSources || 0;
+              streamCompletedSources = 0;
+              setTotalSources(streamTotalSources);
               setCompletedSources(0);
               break;
             case 'source_result': {
-              setCompletedSources((prev) => prev + 1);
+              streamCompletedSources += 1;
+              setCompletedSources(streamCompletedSources);
               if (
                 Array.isArray(payload.results) &&
                 payload.results.length > 0
@@ -121,6 +196,7 @@ export function useVideoSearch({
                   activeYearOrder === 'none'
                     ? sortBatchForNoOrder(payload.results as SearchResult[])
                     : (payload.results as SearchResult[]);
+                accumulatedResults.push(...incoming);
                 pendingResultsRef.current.push(...incoming);
                 if (!flushTimerRef.current) {
                   flushTimerRef.current = window.setTimeout(() => {
@@ -136,12 +212,22 @@ export function useVideoSearch({
               break;
             }
             case 'source_error':
-              setCompletedSources((prev) => prev + 1);
+              streamCompletedSources += 1;
+              setCompletedSources(streamCompletedSources);
               break;
-            case 'complete':
-              if (payload.totalResults === 0)
+            case 'complete': {
+              const finalCompleted =
+                payload.completedSources || streamTotalSources;
+              if (payload.totalResults === 0) {
                 setEmptySearch({ query, revision });
-              setCompletedSources(payload.completedSources || totalSources);
+              }
+              setCompletedSources(finalCompleted);
+              setCachedVideoSearch(trimmed, {
+                results: accumulatedResults,
+                totalSources: streamTotalSources,
+                completedSources: finalCompleted,
+                useFluidSearch: true,
+              });
               // 完成前确保将缓冲写入
               if (pendingResultsRef.current.length > 0) {
                 const toAppend = pendingResultsRef.current;
@@ -151,17 +237,15 @@ export function useVideoSearch({
                   flushTimerRef.current = null;
                 }
                 startTransition(() => {
-                  const newResults = [...searchResults, ...toAppend];
                   setSearchResults((prev) => prev.concat(toAppend));
-
-                  // 📊 分析埋点：流式搜索完成
-                  if (query) {
-                    analytics.handleSearch(query, newResults, 0, {
-                      category: 'video',
-                      searchType: 'general',
-                      searchFrom: 'search_form',
-                    });
-                  }
+                });
+              }
+              // 📊 分析埋点：流式搜索完成（使用累计全量数组，避免闭包读到空数组）
+              if (query) {
+                analytics.handleSearch(query, accumulatedResults, 0, {
+                  category: 'video',
+                  searchType: 'general',
+                  searchFrom: 'search_form',
                 });
               }
               setIsLoading(false);
@@ -172,6 +256,7 @@ export function useVideoSearch({
                 eventSourceRef.current = null;
               }
               break;
+            }
           }
         } catch {}
       };
@@ -222,6 +307,12 @@ export function useVideoSearch({
             if (results.length === 0) setEmptySearch({ query, revision });
             setTotalSources(1);
             setCompletedSources(1);
+            setCachedVideoSearch(trimmed, {
+              results,
+              totalSources: 1,
+              completedSources: 1,
+              useFluidSearch: false,
+            });
 
             // 📊 分析埋点：搜索完成
             analytics.handleSearch(query, results, 0, {

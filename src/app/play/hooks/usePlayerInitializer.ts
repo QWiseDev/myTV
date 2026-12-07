@@ -75,6 +75,7 @@ export interface UsePlayerInitializerParams {
     title: string,
     options?: { initiatedBy?: 'user' | 'auto' },
   ) => Promise<void> | void;
+  loadAvailableSources?: () => Promise<boolean>;
   currentSource: string;
   currentId: string;
   setAvailableSources: Dispatch<SetStateAction<SearchResult[]>>;
@@ -134,6 +135,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
   const superResolutionEnabledRef = useRef<boolean>(false);
   const nextEpisodePrefetchControllerRef = useRef<AbortController | null>(null);
   const prefetchedEpisodeUrlRef = useRef<string>('');
+  const lazyFailoverSearchAttemptedRef = useRef(false);
 
   const {
     videoUrl,
@@ -167,6 +169,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
     const mediaSession = ++mediaSessionRef.current;
     autoPlayFallbackDoneRef.current = false;
     sourceFailureHandledRef.current = false;
+    lazyFailoverSearchAttemptedRef.current = false;
     prefetchedEpisodeUrlRef.current = '';
     nextEpisodePrefetchControllerRef.current?.abort();
     nextEpisodePrefetchControllerRef.current = null;
@@ -180,6 +183,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
       mediaLoadingTimeoutRef,
       dynamicBufferRef,
       latestParamsRef,
+      lazyFailoverSearchAttemptedRef,
     });
 
     const initPlayer = async (

@@ -77,6 +77,7 @@ export interface IStorage {
     options?: PlayRecordsPageOptions,
   ): Promise<PlayRecordsPage>;
   deletePlayRecord(userName: string, key: string): Promise<void>;
+  deletePlayRecords?(userName: string, keys: string[]): Promise<void>;
   clearAllPlayRecords(userName: string): Promise<void>;
 
   // 收藏相关

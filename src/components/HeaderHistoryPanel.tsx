@@ -5,7 +5,13 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { subscribeToDataUpdates } from '@/lib/db.client';
+import {
+  type Favorite,
+  getAllFavorites,
+  getAllPlayRecords,
+  type PlayRecord,
+  subscribeToDataUpdates,
+} from '@/lib/db.client';
 import {
   ensureGuestPlayRecordsStorageSync,
   readGuestPlayRecords,
@@ -17,10 +23,8 @@ import {
   type HistoryEntry,
 } from '@/lib/history-entries';
 import { openLoginModal } from '@/lib/login-modal';
-import type { Favorite, PlayRecord } from '@/lib/types';
 import { processImageUrl } from '@/lib/utils';
 
-const HISTORY_RECORD_LIMIT = 30;
 const PANEL_LIST_LIMIT = 8;
 const OPEN_DELAY_MS = 150;
 const CLOSE_DELAY_MS = 180;
@@ -104,16 +108,10 @@ export default function HeaderHistoryPanel({
       );
     }
 
-    if (typeof fetch === 'undefined') return;
-
     let isActive = true;
     const loadHistory = async () => {
       try {
-        const response = await fetch(
-          `/api/playrecords?limit=${HISTORY_RECORD_LIMIT}`,
-        );
-        if (!response.ok || !isActive) return;
-        const records = (await response.json()) as Record<string, PlayRecord>;
+        const records = await getAllPlayRecords();
         if (!isActive) return;
         setHistoryEntries(
           buildHistoryEntries(records).slice(0, PANEL_LIST_LIMIT),
@@ -125,12 +123,7 @@ export default function HeaderHistoryPanel({
 
     const loadFavorites = async () => {
       try {
-        const response = await fetch('/api/favorites');
-        if (!response.ok || !isActive) return;
-        const favoritesData = (await response.json()) as Record<
-          string,
-          Favorite
-        >;
+        const favoritesData = await getAllFavorites();
         if (!isActive) return;
         setFavoriteEntries(
           buildWatchingEntries(favoritesData).slice(0, PANEL_LIST_LIMIT),
@@ -188,6 +181,7 @@ export default function HeaderHistoryPanel({
       <Link
         ref={triggerRef}
         href='/history'
+        prefetch={false}
         title='历史 / 在追'
         aria-label='历史与在追'
         aria-expanded={open}
@@ -329,6 +323,7 @@ export default function HeaderHistoryPanel({
                     ? '/history'
                     : '/history?tab=favorites'
                 }
+                prefetch={false}
                 className='block border-t border-white/10 px-5 py-3 text-center text-xs text-white/55 transition-colors hover:bg-white/[0.04] hover:text-white/85'
                 onClick={() => setOpen(false)}
               >
@@ -353,6 +348,7 @@ function HistoryRow({
   return (
     <Link
       href={entry.href}
+      prefetch={false}
       className='flex items-center gap-3.5 px-5 py-2.5 transition-colors hover:bg-white/[0.06]'
       onClick={onNavigate}
     >

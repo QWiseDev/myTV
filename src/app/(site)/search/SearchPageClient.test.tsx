@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import * as aiStatus from '@/hooks/useAiRecommendStatus';
 
+import { clearVideoSearchCacheForTests } from './hooks/useVideoSearch';
 import SearchPage from './SearchPageClient';
 
 jest.mock('@/hooks/useAiRecommendStatus', () => ({
@@ -33,6 +34,13 @@ jest.mock('@/lib/db.client', () => ({
 jest.mock('./_components/VideoResultsSection', () => ({
   VideoResultsSection: () => null,
 }));
+
+beforeEach(() => {
+  clearVideoSearchCacheForTests();
+  mockPush.mockReset();
+  mockQuery = '第一部';
+  mockParams = new URLSearchParams({ q: mockQuery });
+});
 
 test('切换 YouTube 并提交新词只查当前页签，返回综合后再查影视', async () => {
   localStorage.setItem('fluidSearch', 'false');
@@ -122,6 +130,54 @@ test('只在已提交的原始搜索确实为空时允许按剧情认片，失�
   } finally {
     mock.mockRestore();
     status.mockReset();
+    localStorage.clear();
+  }
+});
+
+test('在 /search 页内提交新词使用 history.pushState 零 RSC 更新，且命中搜索结果缓存不重发请求', async () => {
+  localStorage.setItem('fluidSearch', 'false');
+  const originalHref = window.location.href;
+  window.history.replaceState({}, '', '/search?q=%E7%AC%AC%E4%B8%80%E9%83%A8');
+  const pushStateSpy = jest.spyOn(window.history, 'pushState');
+  const fetchMock = jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValue(Response.json({ results: [] }));
+
+  try {
+    render(<SearchPage />);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/search?q=%E7%AC%AC%E4%B8%80%E9%83%A8',
+        expect.anything(),
+      ),
+    );
+
+    const input = screen.getByPlaceholderText('搜索你想看的影视内容');
+    fireEvent.change(input, { target: { value: '第二部' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(pushStateSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      '',
+      '/search?q=%E7%AC%AC%E4%BA%8C%E9%83%A8',
+    );
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/search?q=%E7%AC%AC%E4%BA%8C%E9%83%A8',
+        expect.anything(),
+      ),
+    );
+
+    // 切回已搜索过的「第一部」命中客户端 LRU 缓存，不发第 3 次网络请求
+    fetchMock.mockClear();
+    fireEvent.change(input, { target: { value: '第一部' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    pushStateSpy.mockRestore();
+    fetchMock.mockRestore();
+    window.history.replaceState({}, '', originalHref);
     localStorage.clear();
   }
 });

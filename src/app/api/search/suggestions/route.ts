@@ -67,10 +67,18 @@ async function generateSuggestions(
 
   const firstSite = pickFirstHealthySite(apiSites);
   if (firstSite) {
-    // 取第一个健康（非熔断）的数据源进行搜索建议，避免首位源故障拖死联想
-    const results = filterSearchResults(await searchFromApi(firstSite, query), {
-      disableYellowFilter: config.SiteConfig.DisableYellowFilter,
-    });
+    // 取第一个健康（非熔断）的数据源进行搜索建议（限制单页+禁用变体+快速短超时，避免半截词穿透放大）
+    const results = filterSearchResults(
+      await searchFromApi(firstSite, query, {
+        maxPages: 1,
+        skipVariants: true,
+        fast: true,
+        timeoutMs: 2500,
+      }),
+      {
+        disableYellowFilter: config.SiteConfig.DisableYellowFilter,
+      },
+    );
 
     realKeywords = Array.from(
       new Set(

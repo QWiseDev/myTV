@@ -125,6 +125,21 @@ export class DbManager {
     await storage.deletePlayRecord(userName, key);
   }
 
+  async deletePlayRecords(userName: string, keys: string[]): Promise<void> {
+    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+    if (uniqueKeys.length === 0) return;
+
+    const storage = await this.getStorage();
+    if (typeof storage.deletePlayRecords === 'function') {
+      await storage.deletePlayRecords(userName, uniqueKeys);
+      return;
+    }
+
+    await Promise.all(
+      uniqueKeys.map((key) => storage.deletePlayRecord(userName, key)),
+    );
+  }
+
   async getFavorite(
     userName: string,
     source: string,

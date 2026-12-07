@@ -86,6 +86,7 @@ export interface PlayerSessionHost {
     title: string,
     options?: SourceChangeOptions,
   ) => Promise<void> | void;
+  loadAvailableSources?: () => Promise<boolean>;
   ensureVideoSource: (video: HTMLVideoElement | null, url: string) => void;
   cleanupPlayer: () => void;
 }
@@ -127,7 +128,17 @@ export interface PlayerEventHost {
   setIsVideoLoading: (value: boolean) => void;
   setCurrentEpisodeIndex: (index: number) => void;
   throttledTimeUpdate: (duration: number) => void;
-  saveCurrentPlayProgress: () => Promise<void> | void;
+  saveCurrentPlayProgress: (options?: {
+    reason?:
+      | 'interval'
+      | 'pause'
+      | 'episode'
+      | 'visibility'
+      | 'unload'
+      | 'unmount'
+      | 'manual';
+    force?: boolean;
+  }) => Promise<void> | void;
   requestWakeLock: () => Promise<void> | void;
   releaseWakeLock: () => Promise<void> | void;
   analytics: PlayerAnalyticsHandlers;

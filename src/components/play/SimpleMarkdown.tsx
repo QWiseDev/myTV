@@ -56,6 +56,7 @@ function renderInlineMarkdown(
           <Link
             key={key}
             href={href}
+            prefetch={false}
             onNavigate={onInternalNavigate}
             className='font-medium text-[#009940] underline decoration-[#009940]/40 underline-offset-2 hover:text-[#00b84d] dark:text-[#57e07a]'
           >

@@ -264,6 +264,21 @@ export abstract class KvStorageBase implements IStorage {
     this.invalidateUserStatsCache(userName);
   }
 
+  async deletePlayRecords(userName: string, keys: string[]): Promise<void> {
+    const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+    if (uniqueKeys.length === 0) return;
+
+    const hash = this.prHashKey(userName);
+    if (uniqueKeys.length === 1) {
+      await this.kvHDel(hash, uniqueKeys[0]);
+    } else {
+      await this.kvTransaction((pipe) => {
+        pipe.hDel(hash, uniqueKeys);
+      });
+    }
+    this.invalidateUserStatsCache(userName);
+  }
+
   async clearAllPlayRecords(userName: string): Promise<void> {
     await this.kvDel(this.prHashKey(userName));
     this.invalidateUserStatsCache(userName);

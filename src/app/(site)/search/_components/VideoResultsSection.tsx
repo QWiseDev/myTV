@@ -4,6 +4,7 @@ import { Play, SlidersHorizontal, Tv } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useRef, useState } from 'react';
 
+import { seedPlayHandoff } from '@/lib/play-handoff.client';
 import { SearchResult } from '@/lib/types';
 import { getImageFallbackUrls } from '@/lib/utils';
 import { buildPlayUrl } from '@/lib/video-card-utils';
@@ -297,14 +298,24 @@ export function VideoResultsSection({
     return () => observer.disconnect();
   }, [hasMore, total]);
 
-  /** 跳转播放页（聚合卡走标题匹配 prefer，单源卡走 source+id 直达） */
+  /** 跳转播放页（聚合卡走标题匹配 prefer 并透传手头多源缓存，单源卡走 source+id 直达） */
   const goPlay = (params: {
     source?: string;
     id?: string;
     title: string;
     year?: string;
     doubanId?: number;
+    detail?: SearchResult;
+    sources?: SearchResult[];
   }) => {
+    seedPlayHandoff({
+      source: params.source,
+      id: params.id,
+      title: params.title,
+      year: params.year,
+      detail: params.detail,
+      sources: params.sources,
+    });
     const query =
       searchQuery.trim() && searchQuery.trim() !== params.title
         ? searchQuery.trim()
@@ -431,6 +442,8 @@ export function VideoResultsSection({
                   title: head?.title || '',
                   year: head?.year,
                   doubanId: stats.douban_id,
+                  detail: head,
+                  sources: group,
                 });
               return (
                 <div
@@ -503,6 +516,7 @@ export function VideoResultsSection({
                 title: searchItem.title,
                 year: searchItem.year,
                 doubanId: searchItem.douban_id,
+                detail: searchItem,
               });
             return (
               <div

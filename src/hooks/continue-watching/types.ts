@@ -28,7 +28,7 @@ export const REFRESH_ERROR_CAUSES: Array<Exclude<ErrorCause, null>> = [
 ];
 
 export const SYNC_DEBOUNCE_MS = 300;
-export const VISIBILITY_REFRESH_MIN_HIDDEN_MS = 3_000;
+export const VISIBILITY_REFRESH_MIN_HIDDEN_MS = 60_000;
 
 export interface PageState {
   records: Record<string, PlayRecord>;

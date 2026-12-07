@@ -10,7 +10,17 @@ import type { ArtPlayerLike } from '../utils/danmakuRuntime';
 interface EpisodeControlsOptions {
   totalEpisodes: number;
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
-  saveCurrentPlayProgress: () => void | Promise<void>;
+  saveCurrentPlayProgress: (options?: {
+    reason?:
+      | 'episode'
+      | 'pause'
+      | 'interval'
+      | 'visibility'
+      | 'unload'
+      | 'unmount'
+      | 'manual';
+    force?: boolean;
+  }) => void | Promise<void>;
   setCurrentEpisodeIndex: (index: number) => void;
   detailRef: MutableRefObject<SearchResult | null>;
   currentEpisodeIndexRef: MutableRefObject<number>;
@@ -30,7 +40,7 @@ export function useEpisodeControls({
     (episodeNumber: number) => {
       if (episodeNumber >= 0 && episodeNumber < totalEpisodes) {
         if (artPlayerRef.current) {
-          saveCurrentPlayProgress();
+          saveCurrentPlayProgress({ reason: 'episode' });
         }
         setCurrentEpisodeIndex(episodeNumber);
       }
@@ -48,7 +58,7 @@ export function useEpisodeControls({
     const idx = currentEpisodeIndexRef.current;
     if (detail && detail.episodes && idx > 0) {
       if (artPlayerRef.current && !artPlayerRef.current.paused) {
-        saveCurrentPlayProgress();
+        saveCurrentPlayProgress({ reason: 'episode' });
       }
       setCurrentEpisodeIndex(idx - 1);
     }
@@ -65,7 +75,7 @@ export function useEpisodeControls({
     const idx = currentEpisodeIndexRef.current;
     if (detail && detail.episodes && idx < detail.episodes.length - 1) {
       if (artPlayerRef.current && !artPlayerRef.current.paused) {
-        saveCurrentPlayProgress();
+        saveCurrentPlayProgress({ reason: 'episode' });
       }
       isSkipControllerTriggeredRef.current = true;
       setCurrentEpisodeIndex(idx + 1);

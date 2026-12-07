@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 
 import { cachedGet } from '@/lib/api-cache.client';
+import { consumePlayHandoff } from '@/lib/play-handoff.client';
 import type { SearchResult } from '@/lib/types';
 import { selectUsableImageUrl } from '@/lib/utils';
 
@@ -237,10 +238,11 @@ export interface SourceInitPipelineContext {
   getHost: () => SourceInitHost;
   isActive: () => boolean;
   appliedRouteSignatureRef: MutableRefObject<string | null>;
-  sourceSearchLoaderRef: MutableRefObject<(() => Promise<void>) | null>;
+  sourceSearchLoaderRef: MutableRefObject<(() => Promise<boolean>) | null>;
   fallbackTitleRef: MutableRefObject<string | undefined>;
   fallbackCoverRef: MutableRefObject<string | undefined>;
   fallbackDoubanIdRef: MutableRefObject<number | undefined>;
+  enrichPromiseRef?: MutableRefObject<Promise<boolean> | null>;
 }
 
 /**
@@ -346,49 +348,72 @@ export async function runSourceInitializationPipeline(
     }
   };
 
-  const enrichAvailableSources = async (currentDetail: SearchResult) => {
-    const query = (
-      searchTitle ||
-      videoTitle ||
-      currentDetail.title ||
-      ''
-    ).trim();
-    if (!query) return;
-
-    const referenceTitle = (
-      currentDetail.title ||
-      videoTitle ||
-      searchTitle ||
-      query
-    ).trim();
-    const effectiveYear = normalizeSearchYear(
-      currentDetail.year || getHost().videoYearRef.current,
-    );
-    const isAdultDetail = currentDetail.adult === true;
-
-    getHost().setSourceSearchLoading(true);
-    const searchedSources = await fetchSources(query, {
-      silent: true,
-      year: effectiveYear,
-      referenceTitle,
-      ...(isAdultDetail
-        ? {
-            group: 'adult',
-            forSource: currentDetail.source,
-            excludeSource: currentDetail.source,
-          }
-        : {}),
-    });
-    if (!isActive() || searchedSources.length === 0) return;
-
-    const mergedSources = mergeEnrichedSources(
-      getHost().availableSourcesRef?.current || [],
-      currentDetail,
-      searchedSources,
-    );
-    if (mergedSources) {
-      getHost().setAvailableSources(mergedSources);
+  const enrichAvailableSources = async (
+    currentDetail: SearchResult,
+  ): Promise<boolean> => {
+    if (ctx.enrichPromiseRef?.current) {
+      return ctx.enrichPromiseRef.current;
     }
+
+    const runEnrich = async (): Promise<boolean> => {
+      const query = (
+        searchTitle ||
+        videoTitle ||
+        currentDetail.title ||
+        ''
+      ).trim();
+      if (!query) return false;
+
+      const referenceTitle = (
+        currentDetail.title ||
+        videoTitle ||
+        searchTitle ||
+        query
+      ).trim();
+      const effectiveYear = normalizeSearchYear(
+        currentDetail.year || getHost().videoYearRef.current,
+      );
+      const isAdultDetail = currentDetail.adult === true;
+
+      getHost().setSourceSearchLoading(true);
+      const searchedSources = await fetchSources(query, {
+        silent: true,
+        year: effectiveYear,
+        referenceTitle,
+        ...(isAdultDetail
+          ? {
+              group: 'adult',
+              forSource: currentDetail.source,
+              excludeSource: currentDetail.source,
+            }
+          : {}),
+      });
+      if (!isActive() || searchedSources.length === 0) return false;
+
+      const mergedSources = mergeEnrichedSources(
+        getHost().availableSourcesRef?.current || [],
+        currentDetail,
+        searchedSources,
+      );
+      if (mergedSources) {
+        if (getHost().availableSourcesRef) {
+          getHost().availableSourcesRef!.current = mergedSources;
+        }
+        getHost().setAvailableSources(mergedSources);
+        return true;
+      }
+      return false;
+    };
+
+    const promise = runEnrich().finally(() => {
+      if (ctx.enrichPromiseRef?.current === promise) {
+        ctx.enrichPromiseRef.current = null;
+      }
+    });
+    if (ctx.enrichPromiseRef) {
+      ctx.enrichPromiseRef.current = promise;
+    }
+    return promise;
   };
 
   try {
@@ -414,17 +439,11 @@ export async function runSourceInitializationPipeline(
         }),
       );
 
-    const hasPopulatedSourceList =
-      (host.availableSourcesRef?.current?.length ?? 0) > 1;
-
     if (routeAlreadyApplied && currentDetail) {
       appliedRouteSignatureRef.current = routeSignature;
       sourceSearchLoaderRef.current = () =>
         enrichAvailableSources(currentDetail);
       host.setLoading(false);
-      if (!hasPopulatedSourceList) {
-        void enrichAvailableSources(currentDetail);
-      }
       return;
     }
 
@@ -443,9 +462,6 @@ export async function runSourceInitializationPipeline(
       sourceSearchLoaderRef.current = () =>
         enrichAvailableSources(currentDetail);
       host.setLoading(false);
-      if (!hasPopulatedSourceList) {
-        void enrichAvailableSources(currentDetail);
-      }
       return;
     }
 
@@ -482,42 +498,84 @@ export async function runSourceInitializationPipeline(
     );
 
     const hasExplicitSource = Boolean(currentSource && currentId);
+    const handoff = consumePlayHandoff({
+      source: currentSource,
+      id: currentId,
+      title: videoTitle || searchTitle,
+      year: host.routeYear,
+    });
     let sourcesInfo: SearchResult[] = [];
     let ignoreProvidedSource = false;
     let usedFallbackDetail = false;
+    let usedHandoff = false;
 
     if (hasExplicitSource) {
-      const providedSourceDetail = await fetchDetail(currentSource, currentId, {
-        silent: true,
-        includeRelatedSources: false,
-      });
-      if (!isActive()) return;
+      const handoffDetail =
+        handoff?.detail &&
+        handoff.detail.source === currentSource &&
+        handoff.detail.id === currentId &&
+        Array.isArray(handoff.detail.episodes) &&
+        handoff.detail.episodes.length > 0
+          ? handoff.detail
+          : null;
 
-      const playableProvided = providedSourceDetail.filter(
-        (item) => Array.isArray(item.episodes) && item.episodes.length > 0,
-      );
-      if (playableProvided.length > 0) {
-        sourcesInfo = playableProvided;
+      if (handoffDetail) {
+        const handoffRelated = (handoff?.sources || []).filter(
+          (item) => Array.isArray(item.episodes) && item.episodes.length > 0,
+        );
+        sourcesInfo =
+          handoffRelated.length > 1
+            ? dedupeSources([
+                handoffDetail,
+                ...sortSourcesByPriority(handoffRelated),
+              ])
+            : [handoffDetail];
+        usedHandoff = true;
       } else {
-        ignoreProvidedSource = true;
-        console.warn('提供的 source/id 不可用，退回站内搜索结果', {
-          source: currentSource,
-          id: currentId,
-        });
+        const providedSourceDetail = await fetchDetail(
+          currentSource,
+          currentId,
+          {
+            silent: true,
+            includeRelatedSources: false,
+          },
+        );
+        if (!isActive()) return;
+
+        const playableProvided = providedSourceDetail.filter(
+          (item) => Array.isArray(item.episodes) && item.episodes.length > 0,
+        );
+        if (playableProvided.length > 0) {
+          sourcesInfo = playableProvided;
+        } else {
+          ignoreProvidedSource = true;
+          console.warn('提供的 source/id 不可用，退回站内搜索结果', {
+            source: currentSource,
+            id: currentId,
+          });
+        }
       }
     }
 
     if (sourcesInfo.length === 0) {
-      const query = searchTitle || videoTitle;
-      if (query.trim()) {
-        getHost().setSourceSearchLoading(true);
-        sourcesInfo = await fetchSources(query, {
-          forSource: hasExplicitSource ? currentSource : undefined,
-          excludeSource: hasExplicitSource ? currentSource : undefined,
-        });
-        sourcesInfo = sortSourcesByPriority(sourcesInfo);
+      const handoffSources = (handoff?.sources || []).filter(
+        (item) => Array.isArray(item.episodes) && item.episodes.length > 0,
+      );
+      if (!hasExplicitSource && handoffSources.length > 0) {
+        sourcesInfo = sortSourcesByPriority(handoffSources);
+        usedHandoff = true;
+      } else {
+        const query = searchTitle || videoTitle;
+        if (query.trim()) {
+          getHost().setSourceSearchLoading(true);
+          sourcesInfo = await fetchSources(query, {
+            forSource: hasExplicitSource ? currentSource : undefined,
+            excludeSource: hasExplicitSource ? currentSource : undefined,
+          });
+          sourcesInfo = sortSourcesByPriority(sourcesInfo);
+        }
+        if (!isActive()) return;
       }
-      if (!isActive()) return;
     }
 
     if (
@@ -578,7 +636,8 @@ export async function runSourceInitializationPipeline(
     }
 
     const alreadyFetchedDetail =
-      (hasExplicitSource && !ignoreProvidedSource) || usedFallbackDetail;
+      ((hasExplicitSource && !ignoreProvidedSource) || usedFallbackDetail) &&
+      !usedHandoff;
     const latest = getHost();
 
     latest.setCurrentSource(detailData.source);
@@ -622,9 +681,8 @@ export async function runSourceInitializationPipeline(
     latest.setDetail(resolvedDetail);
     sourceSearchLoaderRef.current = () =>
       enrichAvailableSources(resolvedDetail);
-    if (alreadyFetchedDetail) {
-      void enrichAvailableSources(resolvedDetail);
-    }
+    // 改用按需搜源：显式 source+id 进入后不主动后台扫全站源，
+    // 仅在用户点击「换源」tab 或播放失败触发自动容灾时才调用 loadAvailableSources()
     if (
       latest.currentEpisodeIndexRef.current >= resolvedDetail.episodes.length
     ) {

@@ -21,7 +21,10 @@ import {
   type SourceFailureCoordinator,
 } from './playerSessionLifecycle';
 import { clampRestoreTime } from './playerSwitch';
-import { EXTERNAL_DANMU_LOAD_DELAY_MS } from './playerTimings';
+import {
+  EXTERNAL_DANMU_LOAD_DELAY_MS,
+  PLAY_PROGRESS_SAVE_INTERVAL_MS,
+} from './playerTimings';
 import type { PlayArtplayer, PlayerEventHost } from './playerTypes';
 import { applyAllUiEnhancements } from './playerUiEnhancements';
 import {
@@ -332,7 +335,7 @@ export function bindPlayerEvents(deps: {
     const duration = artPlayer.duration || 0;
 
     if (!isNearVideoEnd(currentTime, duration)) {
-      latestParamsRef.current.saveCurrentPlayProgress();
+      latestParamsRef.current.saveCurrentPlayProgress({ reason: 'pause' });
     }
 
     latestParamsRef.current.analytics.handlePause(currentTime, 'user');
@@ -526,15 +529,13 @@ export function bindPlayerEvents(deps: {
     );
 
     const saveNow = Date.now();
-    const interval =
-      process.env.NEXT_PUBLIC_STORAGE_TYPE === 'upstash' ? 30000 : 10000;
-
     const isNearEnd = isNearVideoEnd(currentTime, duration);
     if (
-      saveNow - activeParams.lastSaveTimeRef.current > interval &&
+      saveNow - activeParams.lastSaveTimeRef.current >
+        PLAY_PROGRESS_SAVE_INTERVAL_MS &&
       !isNearEnd
     ) {
-      activeParams.saveCurrentPlayProgress();
+      activeParams.saveCurrentPlayProgress({ reason: 'interval' });
       activeParams.lastSaveTimeRef.current = saveNow;
     }
 

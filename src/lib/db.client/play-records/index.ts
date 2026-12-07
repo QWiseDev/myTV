@@ -5,7 +5,9 @@ export type {
 export {
   clearAllPlayRecords,
   deletePlayRecord,
+  deletePlayRecordsBatch,
   getAllPlayRecords,
+  getPlayRecordByKey,
   getPlayRecordsPage,
   getPlayRecordsRevision,
   PlayRecordsMutationError,

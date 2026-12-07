@@ -14,6 +14,11 @@ import {
   subscribeToDataUpdates,
 } from '@/lib/db.client';
 import { safeJsonParse } from '@/lib/safe-storage';
+import {
+  navigateToSearchQuery,
+  SEARCH_QUERY_CHANGE_EVENT,
+  type SearchQueryChangeDetail,
+} from '@/lib/search-navigation';
 import { useAiRecommendStatus } from '@/hooks/useAiRecommendStatus';
 import { useBackToTopController } from '@/hooks/useBackToTopController';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
@@ -61,12 +66,44 @@ function SearchPageClient() {
   const router = useRouter();
   usePrefetchPlayRoute();
   const searchParams = useSearchParams();
-  const submittedQuery = searchParams.get('q')?.trim() || '';
+  const urlQuery = searchParams.get('q')?.trim() || '';
+  const [inPageQuery, setInPageQuery] = useState<{
+    baseUrlQuery: string;
+    value: string;
+  } | null>(null);
+  const submittedQuery =
+    inPageQuery && inPageQuery.baseUrlQuery === urlQuery
+      ? inPageQuery.value
+      : urlQuery;
   const [searchQuery, setSearchQuery] = useState(submittedQuery);
   const [revision, setRevision] = useState(0);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const lastRecordedHistoryRef = React.useRef<string>('');
+  const searchHistoryRef = React.useRef<string[]>([]);
   const showResults = Boolean(submittedQuery);
   const retrySearch = () => setRevision((value) => value + 1);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleInPageSearch = (event: Event) => {
+      const next =
+        (event as CustomEvent<SearchQueryChangeDetail>).detail?.query?.trim() ||
+        '';
+      setInPageQuery({ baseUrlQuery: urlQuery, value: next });
+    };
+    const handlePopState = () => {
+      if (window.location.pathname !== '/search') return;
+      const next =
+        new URLSearchParams(window.location.search).get('q')?.trim() || '';
+      setInPageQuery({ baseUrlQuery: urlQuery, value: next });
+    };
+    window.addEventListener(SEARCH_QUERY_CHANGE_EVENT, handleInPageSearch);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener(SEARCH_QUERY_CHANGE_EVENT, handleInPageSearch);
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [urlQuery]);
 
   // 访客（未登录）仅保留综合影视搜索，隐藏网盘 / YouTube / 演员页签
   const isLoggedIn = useIsLoggedIn();
@@ -193,12 +230,16 @@ function SearchPageClient() {
     }
 
     // 初始加载搜索历史
-    getSearchHistory().then(setSearchHistory);
+    getSearchHistory().then((history) => {
+      searchHistoryRef.current = history;
+      setSearchHistory(history);
+    });
 
     // 监听搜索历史更新事件
     const unsubscribe = subscribeToDataUpdates(
       'searchHistoryUpdated',
       (newHistory: string[]) => {
+        searchHistoryRef.current = newHistory;
         setSearchHistory(newHistory);
       },
     );
@@ -218,7 +259,14 @@ function SearchPageClient() {
   useEffect(() => {
     setSearchQuery(submittedQuery);
     setShowSuggestions(false);
-    if (submittedQuery) void addSearchHistory(submittedQuery);
+    if (
+      submittedQuery &&
+      lastRecordedHistoryRef.current !== submittedQuery &&
+      searchHistoryRef.current[0] !== submittedQuery
+    ) {
+      lastRecordedHistoryRef.current = submittedQuery;
+      void addSearchHistory(submittedQuery);
+    }
   }, [submittedQuery]);
 
   // 输入框内容变化时触发，显示搜索建议
@@ -245,8 +293,11 @@ function SearchPageClient() {
     if (!query) return;
     setSearchQuery(query);
     setShowSuggestions(false);
-    if (query === submittedQuery) retrySearch();
-    else router.push(`/search?q=${encodeURIComponent(query)}`);
+    if (query === submittedQuery) {
+      retrySearch();
+    } else {
+      navigateToSearchQuery(query, router);
+    }
   };
 
   return (

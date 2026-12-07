@@ -62,6 +62,7 @@ describe('play record mutations', () => {
     jest.clearAllMocks();
     jest.spyOn(Date, 'now').mockReturnValue(SERVER_NOW);
     mockDeleteCache.mockResolvedValue(undefined);
+    mockGetPlayRecord.mockResolvedValue(null);
     mockSavePlayRecord.mockResolvedValue(undefined);
     mockGetAllPlayRecords.mockResolvedValue({});
     mockDeletePlayRecord.mockResolvedValue(undefined);
@@ -142,6 +143,34 @@ describe('play record mutations', () => {
 
     expect(result).toEqual({ ignored: true });
     expect(mockSavePlayRecord).not.toHaveBeenCalled();
+  });
+
+  it('uses O(1) fast path without full scan when existing record identity is unchanged', async () => {
+    mockGetPlayRecord.mockResolvedValue(
+      createRecord({ save_time: 500, play_time: 100 }),
+    );
+
+    const result = await savePlayRecordMutation(
+      'fast-heartbeat-user',
+      'bfzy',
+      'id-existing',
+      createRecord({ play_time: 130 }),
+    );
+
+    expect(result).toEqual({ ignored: false });
+    expect(mockGetPlayRecord).toHaveBeenCalledWith(
+      'fast-heartbeat-user',
+      'bfzy',
+      'id-existing',
+    );
+    expect(mockGetAllPlayRecords).not.toHaveBeenCalled();
+    expect(mockSavePlayRecord).toHaveBeenCalledWith(
+      'fast-heartbeat-user',
+      'bfzy',
+      'id-existing',
+      expect.objectContaining({ play_time: 130, save_time: SERVER_NOW }),
+      [],
+    );
   });
 
   it('overwrites a future-stamped garbage record instead of being blocked by it', async () => {

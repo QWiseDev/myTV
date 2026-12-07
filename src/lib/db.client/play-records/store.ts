@@ -17,12 +17,15 @@ import type { PlayRecord } from '../../types';
 
 // 快照有效期与旧缓存层保持一致（追更检查间隔 5 分钟）
 export const PLAY_RECORDS_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+// 软新鲜期：30 秒内命中完整快照不触发后台全量重拉（与 favorites 软新鲜期对齐）
+export const PLAY_RECORDS_SOFT_TTL_MS = 30 * 1000;
 
 const ANONYMOUS_PLAY_RECORDS_USER = '__anonymous__';
 
 export interface PlayRecordsFullSnapshot {
   data: Record<string, PlayRecord>;
   expiresAt: number;
+  syncedAt: number;
 }
 
 export type SnapshotCommitResult =
@@ -110,14 +113,35 @@ export function hasValidPlayRecordsSnapshot(username: string | null): boolean {
   return getValidPlayRecordsSnapshot(username) !== null;
 }
 
+/** 判断当前有效完整快照是否仍处于软新鲜期内 */
+export function isPlayRecordsSnapshotSoftFresh(
+  username: string | null,
+  softTtlMs = PLAY_RECORDS_SOFT_TTL_MS,
+): boolean {
+  const snapshot = getValidPlayRecordsSnapshot(username);
+  if (!snapshot) return false;
+  return Date.now() - snapshot.syncedAt < softTtlMs;
+}
+
+/** 仅从有效完整快照中读取单条记录（不触发任何网络请求） */
+export function peekPlayRecordFromSnapshot(
+  username: string | null,
+  key: string,
+): PlayRecord | undefined {
+  const snapshot = getValidPlayRecordsSnapshot(username);
+  return snapshot?.data[key];
+}
+
 function writeSnapshot(
   state: UserStoreState,
   data: Record<string, PlayRecord>,
 ): void {
+  const now = Date.now();
   // 不可变更新：派发出去的快照对象之后不会被原地修改（不变量 8）
   state.snapshot = {
     data,
-    expiresAt: Date.now() + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+    expiresAt: now + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+    syncedAt: now,
   };
 }
 
@@ -143,9 +167,11 @@ export function commitAuthoritativePlayRecords(
   if (sameSnapshotData(state, data)) {
     // 相同结果只延长有效期，不重复派发事件（不变量 6）
     if (state.snapshot) {
+      const now = Date.now();
       state.snapshot = {
         data: state.snapshot.data,
-        expiresAt: Date.now() + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+        expiresAt: now + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+        syncedAt: now,
       };
     }
     return 'unchanged';
@@ -171,9 +197,11 @@ export function commitExternalPlayRecordsRead(
   }
   if (sameSnapshotData(state, data)) {
     if (state.snapshot) {
+      const now = Date.now();
       state.snapshot = {
         data: state.snapshot.data,
-        expiresAt: Date.now() + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+        expiresAt: now + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+        syncedAt: now,
       };
     }
     return 'unchanged';
@@ -203,12 +231,14 @@ export function applyOptimisticPlayRecordsMutation(
   const previous: PlayRecordsFullSnapshot = {
     data: valid.data,
     expiresAt: valid.expiresAt,
+    syncedAt: valid.syncedAt,
   };
   const nextData = { ...valid.data };
   update(nextData);
   const next: PlayRecordsFullSnapshot = {
     data: nextData,
     expiresAt: Date.now() + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+    syncedAt: valid.syncedAt,
   };
   state.snapshot = next;
   return { previous, next };
@@ -225,6 +255,7 @@ export function restorePlayRecordsSnapshot(
   state.snapshot = {
     data: previous.data,
     expiresAt: Date.now() + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+    syncedAt: previous.syncedAt,
   };
 }
 
@@ -236,12 +267,18 @@ export function commitOptimisticPlayRecordsClear(
 ): PlayRecordsFullSnapshot | null {
   const state = getUserState(username);
   const previous = state.snapshot;
+  const now = Date.now();
   state.snapshot = {
     data: {},
-    expiresAt: Date.now() + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+    expiresAt: now + PLAY_RECORDS_SNAPSHOT_TTL_MS,
+    syncedAt: now,
   };
   return previous
-    ? { data: previous.data, expiresAt: previous.expiresAt }
+    ? {
+        data: previous.data,
+        expiresAt: previous.expiresAt,
+        syncedAt: previous.syncedAt,
+      }
     : null;
 }
 
@@ -255,6 +292,7 @@ export function invalidatePlayRecordsSnapshot(username: string | null): void {
     state.snapshot = {
       data: state.snapshot.data,
       expiresAt: 0,
+      syncedAt: 0,
     };
   }
   state.revision += 1;

@@ -25,7 +25,8 @@ export function useSourceInitialization(
   latestParamsRef.current = params;
 
   const latestRequestRef = useRef(0);
-  const sourceSearchLoaderRef = useRef<(() => Promise<void>) | null>(null);
+  const sourceSearchLoaderRef = useRef<(() => Promise<boolean>) | null>(null);
+  const enrichPromiseRef = useRef<Promise<boolean> | null>(null);
   const appliedRouteSignatureRef = useRef<string | null>(null);
 
   // 异步到达的播放记录兜底字段存 ref：避免 playRecords 晚到时中断首轮请求
@@ -40,8 +41,7 @@ export function useSourceInitialization(
     if (!sourceSearchLoaderRef.current) {
       return false;
     }
-    await sourceSearchLoaderRef.current();
-    return true;
+    return sourceSearchLoaderRef.current();
   }, []);
 
   const {
@@ -67,6 +67,7 @@ export function useSourceInitialization(
       fallbackTitleRef,
       fallbackCoverRef,
       fallbackDoubanIdRef,
+      enrichPromiseRef,
     });
 
     return () => {

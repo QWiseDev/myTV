@@ -8,9 +8,12 @@ const mockGetAuthInfoFromCookie = jest.fn();
 const mockEnsureUserAccessOrResponse = jest.fn();
 const mockClearAllPlayRecords = jest.fn();
 const mockDeletePlayRecord = jest.fn();
+const mockDeletePlayRecords = jest.fn();
+const mockGetPlayRecord = jest.fn();
 const mockGetAllPlayRecords = jest.fn();
 const mockInvalidateWatchingUpdatesForUser = jest.fn();
 const mockSavePlayRecord = jest.fn();
+const mockSetCache = jest.fn();
 
 jest.mock('@/lib/auth', () => {
   // jest.mock 工厂内只能用 require：ESM import 不能出现在函数体内
@@ -39,8 +42,11 @@ jest.mock('@/lib/db', () => ({
   db: {
     clearAllPlayRecords: mockClearAllPlayRecords,
     deletePlayRecord: mockDeletePlayRecord,
+    deletePlayRecords: mockDeletePlayRecords,
+    getPlayRecord: mockGetPlayRecord,
     getAllPlayRecords: mockGetAllPlayRecords,
     savePlayRecord: mockSavePlayRecord,
+    setCache: mockSetCache,
   },
 }));
 
@@ -91,8 +97,10 @@ async function flushAsyncWork() {
 
 describe('POST /api/playrecords', () => {
   let DELETE: typeof import('./route').DELETE;
+  let GET: typeof import('./route').GET;
   let NextRequest: typeof import('next/server').NextRequest;
   let POST: typeof import('./route').POST;
+  let resetUserIpWriteCacheForTests: typeof import('@/lib/user-ip-throttle').resetUserIpWriteCacheForTests;
 
   beforeAll(async () => {
     global.fetch = edgePrimitives.fetch;
@@ -100,17 +108,23 @@ describe('POST /api/playrecords', () => {
     global.Request = edgePrimitives.Request;
     global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
-    ({ DELETE, POST } = await import('./route'));
+    ({ DELETE, GET, POST } = await import('./route'));
+    ({ resetUserIpWriteCacheForTests } =
+      await import('@/lib/user-ip-throttle'));
   });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetUserIpWriteCacheForTests();
     mockGetAuthInfoFromCookie.mockReturnValue({ username: 'tester' });
     mockEnsureUserAccessOrResponse.mockResolvedValue({});
     mockClearAllPlayRecords.mockResolvedValue(undefined);
     mockDeletePlayRecord.mockResolvedValue(undefined);
+    mockDeletePlayRecords.mockResolvedValue(undefined);
+    mockGetPlayRecord.mockResolvedValue(null);
     mockGetAllPlayRecords.mockResolvedValue({});
     mockInvalidateWatchingUpdatesForUser.mockResolvedValue(undefined);
+    mockSetCache.mockResolvedValue(undefined);
   });
 
   function createRequest(record: PlayRecord) {
@@ -318,6 +332,81 @@ describe('POST /api/playrecords', () => {
 
     expect(response.status).toBe(200);
     expect(mockClearAllPlayRecords).toHaveBeenCalledWith('tester');
+    expect(mockInvalidateWatchingUpdatesForUser).toHaveBeenCalledWith('tester');
+  });
+
+  test('supports O(1) single-key GET ?key=...', async () => {
+    const record = createRecord({ play_time: 320 });
+    mockGetPlayRecord.mockResolvedValueOnce(record);
+
+    const response = await GET(
+      new NextRequest('http://localhost/api/playrecords?key=source-a%2Bid-a', {
+        method: 'GET',
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ record });
+    expect(mockGetPlayRecord).toHaveBeenCalledWith(
+      'tester',
+      'source-a',
+      'id-a',
+    );
+    expect(mockGetAllPlayRecords).not.toHaveBeenCalled();
+  });
+
+  test('throttles user_ip cache writes for repeated heartbeats from same IP', async () => {
+    const req1 = new NextRequest('http://localhost/api/playrecords', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-forwarded-for': '1.2.3.4',
+      },
+      body: JSON.stringify({
+        key: 'source-a+id-a',
+        record: createRecord({ play_time: 30 }),
+      }),
+    });
+    const req2 = new NextRequest('http://localhost/api/playrecords', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-forwarded-for': '1.2.3.4',
+      },
+      body: JSON.stringify({
+        key: 'source-a+id-a',
+        record: createRecord({ play_time: 60 }),
+      }),
+    });
+
+    await POST(req1);
+    await POST(req2);
+
+    expect(mockSetCache).toHaveBeenCalledTimes(1);
+    expect(mockSetCache).toHaveBeenCalledWith(
+      'user_ip:tester',
+      '1.2.3.4',
+      24 * 60 * 60,
+    );
+  });
+
+  test('supports batch DELETE with JSON keys array', async () => {
+    const response = await DELETE(
+      new NextRequest('http://localhost/api/playrecords', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          keys: ['source-a+id-a', 'source-b+id-b', 'source-a+id-a'],
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockDeletePlayRecords).toHaveBeenCalledWith('tester', [
+      'source-a+id-a',
+      'source-b+id-b',
+    ]);
+    expect(mockClearAllPlayRecords).not.toHaveBeenCalled();
     expect(mockInvalidateWatchingUpdatesForUser).toHaveBeenCalledWith('tester');
   });
 });

@@ -647,7 +647,7 @@ describe('useContinueWatchingData', () => {
           await act(async () => {
             hidden.mockReturnValue(true);
             document.dispatchEvent(new Event('visibilitychange'));
-            jest.advanceTimersByTime(3000);
+            jest.advanceTimersByTime(60_000);
             hidden.mockReturnValue(false);
             document.dispatchEvent(new Event('visibilitychange'));
           });

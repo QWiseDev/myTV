@@ -14,10 +14,12 @@ import {
   getPlayRecordsStoreRevision,
   getValidPlayRecordsSnapshot,
   invalidatePlayRecordsSnapshot,
+  isPlayRecordsSnapshotSoftFresh,
   type MutationReconciliation,
   PlayRecordsMutationError,
   restorePlayRecordsSnapshot,
 } from './store';
+import { cacheManager } from '../cache-manager';
 import {
   fetchFromApi,
   fetchWithAuth,
@@ -55,6 +57,26 @@ function preparePlayRecordForSave(
   );
 
   return shouldInvalidateWatchingUpdates(existingRecord || null, record);
+}
+
+/**
+ * 内部单 key 权威预读：供冷态 savePlayRecord 校验原始集数/追更状态使用，
+ * 避免一次写入触发全量 GET /api/playrecords；同时兼容旧式返回 map 的 mock。
+ */
+async function fetchAuthoritativePlayRecordByKey(
+  key: string,
+): Promise<PlayRecord | undefined> {
+  const data = await fetchFromApi<
+    { record?: PlayRecord | null } | Record<string, PlayRecord>
+  >(`/api/playrecords?key=${encodeURIComponent(key)}`);
+
+  if (data && typeof data === 'object' && 'record' in data) {
+    return (data.record as PlayRecord | null | undefined) ?? undefined;
+  }
+  if (data && typeof data === 'object') {
+    return (data as Record<string, PlayRecord>)[key];
+  }
+  return undefined;
 }
 
 // ---- 内部权威读取 ----
@@ -160,7 +182,9 @@ function scheduleBackgroundPlayRecordsSync(username: string | null): void {
  * 使用完整快照策略：优先返回有效快照，无 pending 写时后台异步同步最新数据。
  * 在服务端渲染阶段 (window === undefined) 时返回空对象，避免报错。
  */
-export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
+export async function getAllPlayRecords(options?: {
+  forceRevalidate?: boolean;
+}): Promise<Record<string, PlayRecord>> {
   // 服务器端渲染阶段直接返回空，交由客户端 useEffect 再行请求
   if (typeof window === 'undefined') {
     return {};
@@ -176,8 +200,12 @@ export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
   const validSnapshot = getValidPlayRecordsSnapshot(username);
 
   if (validSnapshot) {
-    // 有 pending 写时不再触发后台刷新，完整快照可供乐观展示（方案 4.3）
-    if (getPlayRecordsPendingMutations(username) === 0) {
+    // 软新鲜期内（30s）直接返回完整快照，不重复发后台全量 GET；
+    // 超过软新鲜期且无 pending 写时再后台静默同步（支持 forceRevalidate 显式触发）。
+    if (
+      getPlayRecordsPendingMutations(username) === 0 &&
+      (options?.forceRevalidate || !isPlayRecordsSnapshotSoftFresh(username))
+    ) {
       scheduleBackgroundPlayRecordsSync(username);
     }
     return validSnapshot.data;
@@ -188,7 +216,10 @@ export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
     await getPlayRecordsQueueTail(username);
     const settledSnapshot = getValidPlayRecordsSnapshot(username);
     if (settledSnapshot) {
-      if (getPlayRecordsPendingMutations(username) === 0) {
+      if (
+        getPlayRecordsPendingMutations(username) === 0 &&
+        (options?.forceRevalidate || !isPlayRecordsSnapshotSoftFresh(username))
+      ) {
         scheduleBackgroundPlayRecordsSync(username);
       }
       return settledSnapshot.data;
@@ -209,6 +240,52 @@ export async function getAllPlayRecords(): Promise<Record<string, PlayRecord>> {
     console.error('获取播放记录失败:', err);
     triggerGlobalError('获取播放记录失败');
     return {};
+  }
+}
+
+/**
+ * 读取单条播放记录（O(1) 轻量路径）：
+ * - 优先命中完整快照（0 网络）；
+ * - 若快照冷态且无在飞读取，走 GET /api/playrecords?key=... 并发去重（不污染完整快照）。
+ */
+export async function getPlayRecordByKey(
+  source: string,
+  id: string,
+): Promise<PlayRecord | null> {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const key = generateStorageKey(source, id);
+
+  if (!getCurrentPlayRecordsUsername()) {
+    ensureGuestPlayRecordsStorageSync();
+    return readGuestPlayRecords()[key] ?? null;
+  }
+
+  const username = getCurrentPlayRecordsUsername();
+  const validSnapshot = getValidPlayRecordsSnapshot(username);
+  if (validSnapshot) {
+    return validSnapshot.data[key] ?? null;
+  }
+
+  if (getPlayRecordsPendingMutations(username) > 0) {
+    await getPlayRecordsQueueTail(username);
+    const settledSnapshot = getValidPlayRecordsSnapshot(username);
+    if (settledSnapshot) {
+      return settledSnapshot.data[key] ?? null;
+    }
+  }
+
+  try {
+    const record = await cacheManager.getOrCreateRequest(
+      `playRecord:${username}:${key}`,
+      () => fetchAuthoritativePlayRecordByKey(key),
+    );
+    return record ?? null;
+  } catch (err) {
+    console.warn('获取单条播放记录失败:', err);
+    return null;
   }
 }
 
@@ -282,9 +359,9 @@ export async function savePlayRecord(
       } else if (existingRecords) {
         existingRecord = existingRecords[key];
       } else {
-        // 内部预读：直接、可抛错的权威读取，禁止等待自身所在队列；
+        // 内部单 key 预读：直接、可抛错的权威读取，避免冷态写触发全量 GET；
         // 预读失败同样视为本次保存失败并走统一补偿（禁止把失败读取降级为“记录不存在”）
-        existingRecord = (await fetchAuthoritativePlayRecords())[key];
+        existingRecord = await fetchAuthoritativePlayRecordByKey(key);
       }
 
       assertSameUser(username, '保存');
@@ -393,6 +470,64 @@ export async function deletePlayRecord(
     try {
       await fetchWithAuth(`/api/playrecords?key=${encodeURIComponent(key)}`, {
         method: 'DELETE',
+      });
+      if (getCurrentPlayRecordsUsername() === username) {
+        await invalidateWatchingUpdatesClientCache();
+      }
+    } catch (err) {
+      const reconciliation = await compensatePlayRecords(username);
+      triggerGlobalError('删除播放记录失败');
+      throw new PlayRecordsMutationError(
+        toMutationErrorMessage(err),
+        reconciliation,
+        err,
+      );
+    }
+  });
+}
+
+/**
+ * 批量删除播放记录（单次 HTTP DELETE + 单次缓存乐观更新）。
+ */
+export async function deletePlayRecordsBatch(keys: string[]): Promise<void> {
+  const uniqueKeys = Array.from(new Set(keys.filter(Boolean)));
+  if (uniqueKeys.length === 0) return;
+
+  if (typeof window !== 'undefined' && !getCurrentPlayRecordsUsername()) {
+    ensureGuestPlayRecordsStorageSync();
+    let latestRecords = readGuestPlayRecords();
+    for (const key of uniqueKeys) {
+      const idx = key.indexOf('+');
+      if (idx > 0) {
+        latestRecords = deleteGuestPlayRecord(
+          key.slice(0, idx),
+          key.slice(idx + 1),
+        );
+      }
+    }
+    dispatchPlayRecordsUpdated(latestRecords, null);
+    return;
+  }
+
+  const username = getCurrentPlayRecordsUsername();
+
+  return enqueuePlayRecordsMutation(username, async () => {
+    assertSameUser(username, '删除');
+
+    const applied = applyOptimisticPlayRecordsMutation(username, (records) => {
+      for (const key of uniqueKeys) {
+        delete records[key];
+      }
+    });
+    if (applied) {
+      dispatchPlayRecordsUpdated(applied.next.data, username);
+    }
+
+    try {
+      await fetchWithAuth('/api/playrecords', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys: uniqueKeys }),
       });
       if (getCurrentPlayRecordsUsername() === username) {
         await invalidateWatchingUpdatesClientCache();

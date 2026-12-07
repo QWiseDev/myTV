@@ -792,8 +792,10 @@ describe('play record cache races', () => {
       await import('./db.client');
     await getAllPlayRecords();
 
-    // 快照有效：命中缓存，仅触发一次去重的后台同步
+    // 软新鲜期内直接命中缓存不发后台同步；显式 forceRevalidate 时触发去重后台同步
     await getAllPlayRecords();
+    expect(getRequestCount).toBe(1);
+    await getAllPlayRecords({ forceRevalidate: true });
     expect(getRequestCount).toBe(2);
 
     forceRefreshPlayRecordsCache();
@@ -831,10 +833,17 @@ describe('play record cache races', () => {
     const { getAllPlayRecords, refreshAllCache } = await import('./db.client');
 
     await refreshAllCache();
-    // 快照已由 refreshAll 建立：命中缓存，仅触发一次后台同步
+    // 快照已由 refreshAll 建立且在软新鲜期内：命中缓存不重复同步；forceRevalidate 才触发后台同步
     await expect(getAllPlayRecords()).resolves.toEqual({
       'src+refreshed': createRecord({ title: '刷新后' }),
     });
+    expect(getRequestCount).toBe(1);
+
+    await expect(getAllPlayRecords({ forceRevalidate: true })).resolves.toEqual(
+      {
+        'src+refreshed': createRecord({ title: '刷新后' }),
+      },
+    );
     expect(getRequestCount).toBe(2);
   });
 
@@ -1018,5 +1027,59 @@ describe('play record cache races', () => {
       'source+id': initialRecord,
       'source+next': nextRecord,
     });
+  });
+
+  it('keeps soft-fresh snapshot zero-network within 30s and supports O(1) getPlayRecordByKey', async () => {
+    const initialRecord = createRecord({ title: '单条记录' });
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/playrecords?key=')) {
+        return {
+          json: async () => ({ record: initialRecord }),
+          ok: true,
+          status: 200,
+        } as Response;
+      }
+      return {
+        json: async () => ({ 'source+id': initialRecord }),
+        ok: true,
+        status: 200,
+      } as Response;
+    });
+    global.fetch = fetchMock;
+    (
+      window as typeof window & {
+        RUNTIME_CONFIG?: { STORAGE_TYPE?: string };
+      }
+    ).RUNTIME_CONFIG = { STORAGE_TYPE: 'redis' };
+    document.cookie = `user_auth=${encodeURIComponent(
+      JSON.stringify({ username: 'test-user' }),
+    )}; path=/`;
+
+    const { getAllPlayRecords, getPlayRecordByKey } =
+      await import('./db.client');
+
+    // 冷态单 key 查询走 ?key= O(1) 接口，不触发全量 GET
+    await expect(getPlayRecordByKey('source', 'id')).resolves.toEqual(
+      initialRecord,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/api/playrecords?key=source%2Bid',
+    );
+
+    // 首次全量读取后 30s 内重复调用 getAllPlayRecords 与 getPlayRecordByKey 均为 0 网络
+    await expect(getAllPlayRecords()).resolves.toEqual({
+      'source+id': initialRecord,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await expect(getAllPlayRecords()).resolves.toEqual({
+      'source+id': initialRecord,
+    });
+    await expect(getPlayRecordByKey('source', 'id')).resolves.toEqual(
+      initialRecord,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

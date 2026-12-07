@@ -31,7 +31,11 @@ export default function HomeSectionHeader({
       <SectionTitle title={title} icon={icon} />
       {action}
       {!action && linkHref ? (
-        <Link href={linkHref} className={HOME_SECTION_LINK_CLASS}>
+        <Link
+          href={linkHref}
+          prefetch={false}
+          className={HOME_SECTION_LINK_CLASS}
+        >
           {linkLabel}
           <ChevronRight className='w-4 h-4 ml-1' />
         </Link>

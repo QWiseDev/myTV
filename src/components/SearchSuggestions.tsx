@@ -16,6 +16,44 @@ interface SuggestionItem {
   icon?: React.ReactNode;
 }
 
+const SUGGESTION_CACHE_TTL_MS = 3 * 60 * 1000;
+const MAX_SUGGESTION_CACHE_SIZE = 50;
+const suggestionCache = new Map<
+  string,
+  { items: SuggestionItem[]; expiresAt: number }
+>();
+
+function getCachedSuggestions(query: string): SuggestionItem[] | null {
+  const key = query.trim().toLowerCase();
+  const entry = suggestionCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    suggestionCache.delete(key);
+    return null;
+  }
+  suggestionCache.delete(key);
+  suggestionCache.set(key, entry);
+  return entry.items;
+}
+
+function setCachedSuggestions(query: string, items: SuggestionItem[]): void {
+  const key = query.trim().toLowerCase();
+  if (suggestionCache.has(key)) suggestionCache.delete(key);
+  suggestionCache.set(key, {
+    items,
+    expiresAt: Date.now() + SUGGESTION_CACHE_TTL_MS,
+  });
+  while (suggestionCache.size > MAX_SUGGESTION_CACHE_SIZE) {
+    const oldestKey = suggestionCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    suggestionCache.delete(oldestKey);
+  }
+}
+
+export function clearSuggestionsCacheForTests(): void {
+  suggestionCache.clear();
+}
+
 export default function SearchSuggestions({
   query,
   isVisible,
@@ -31,8 +69,45 @@ export default function SearchSuggestions({
 
   // 用于中止旧请求
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isComposingRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleCompositionStart = () => {
+      isComposingRef.current = true;
+    };
+    const handleCompositionEnd = () => {
+      isComposingRef.current = false;
+    };
+    document.addEventListener('compositionstart', handleCompositionStart, true);
+    document.addEventListener('compositionend', handleCompositionEnd, true);
+    return () => {
+      document.removeEventListener(
+        'compositionstart',
+        handleCompositionStart,
+        true,
+      );
+      document.removeEventListener(
+        'compositionend',
+        handleCompositionEnd,
+        true,
+      );
+    };
+  }, []);
 
   const fetchSuggestionsFromAPI = useCallback(async (searchQuery: string) => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSuggestions([]);
+      return;
+    }
+
+    const cached = getCachedSuggestions(trimmed);
+    if (cached) {
+      setSuggestions(cached);
+      return;
+    }
+
     // 每次请求前取消上一次的请求
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -42,19 +117,22 @@ export default function SearchSuggestions({
 
     try {
       const response = await fetch(
-        `/api/search/suggestions?q=${encodeURIComponent(searchQuery)}`,
+        `/api/search/suggestions?q=${encodeURIComponent(trimmed)}`,
         {
           signal: controller.signal,
         },
       );
       if (response.ok) {
         const data = await response.json();
-        const apiSuggestions = data.suggestions.map(
-          (item: { text: string }) => ({
-            text: item.text,
-            type: 'related' as const,
-          }),
-        );
+        const apiSuggestions: SuggestionItem[] = Array.isArray(
+          data?.suggestions,
+        )
+          ? data.suggestions.map((item: { text: string }) => ({
+              text: item.text,
+              type: 'related' as const,
+            }))
+          : [];
+        setCachedSuggestions(trimmed, apiSuggestions);
         setSuggestions(apiSuggestions);
       }
     } catch (err: unknown) {
@@ -78,12 +156,13 @@ export default function SearchSuggestions({
         clearTimeout(debounceTimer.current);
       }
       debounceTimer.current = setTimeout(() => {
+        if (isComposingRef.current) return;
         if (searchQuery.trim() && isVisible) {
           fetchSuggestionsFromAPI(searchQuery);
         } else {
           setSuggestions([]);
         }
-      }, 300); //300ms
+      }, 350);
     },
     [isVisible, fetchSuggestionsFromAPI],
   );

@@ -1,7 +1,8 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+
+import { preloadPlayerModules } from '@/lib/media/artplayer-loader';
 
 type IdleWindow = Window & {
   requestIdleCallback?: (
@@ -17,27 +18,27 @@ type NetworkNavigator = Navigator & {
   };
 };
 
-/** 对齐 next.config.js experimental.staleTimes.dynamic (30s)，留 5s 裕量避免路由缓存过期后丢 loading.tsx */
+/** 保留常量导出以兼容既有测试与外部引用 */
 export const PLAY_ROUTE_PREFETCH_TTL_MS = 25_000;
 
 interface PrefetchableRouter {
   prefetch?: (href: string) => void;
 }
 
-let lastPrefetchedPlayRouteAt = 0;
+let hasPreloadedModules = false;
 
 export function resetPrefetchPlayRouteForTests(): void {
-  lastPrefetchedPlayRouteAt = 0;
+  hasPreloadedModules = false;
 }
 
 /**
- * 按 TTL 节流触发一次 `/play` 路由与 loading 边界预取，
- * 供悬停/按下卡片或轮播时第一时间抢跑，确保 6KB 的 loading.tsx 在点击前已入缓存。
+ * 仅预加载 Artplayer / hls.js / 弹幕等纯静态 JS 分包（由 artplayer-loader 单例去重），
+ * 不再向动态 SSR 路由 `/play` 发送 `router.prefetch('/play')`，彻底消除全站每 25s 的无效 RSC 往返。
  */
 export function triggerPlayRoutePrefetch(
-  router?: PrefetchableRouter | null,
+  _router?: PrefetchableRouter | null,
 ): void {
-  if (!router || typeof window === 'undefined') {
+  if (typeof window === 'undefined') {
     return;
   }
 
@@ -46,30 +47,17 @@ export function triggerPlayRoutePrefetch(
     return;
   }
 
-  const current = Date.now();
-  if (
-    lastPrefetchedPlayRouteAt > 0 &&
-    current - lastPrefetchedPlayRouteAt < PLAY_ROUTE_PREFETCH_TTL_MS
-  ) {
+  if (hasPreloadedModules) {
     return;
   }
-
-  lastPrefetchedPlayRouteAt = current;
-  try {
-    router.prefetch?.('/play');
-  } catch {
-    // ignore prefetch failure
-  }
+  hasPreloadedModules = true;
+  preloadPlayerModules();
 }
 
 /**
- * 在页面挂载后尽快预取 `/play` 路由分包与 loading 边界：
- * 所有影片共用同一套 `/play` JS bundle 与 loading.tsx，按动态路由缓存周期保活预取，
- * 避免首次登录刚进首页或停留超 30s 后点击卡片未命中 loading 边界而卡在原页。
+ * 在页面挂载后于浏览器空闲期预热播放器静态运行时分包（0 服务端请求）。
  */
 export function usePrefetchPlayRoute(enabled = true): void {
-  const router = useRouter();
-
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') {
       return;
@@ -80,16 +68,12 @@ export function usePrefetchPlayRoute(enabled = true): void {
       return;
     }
 
-    const now = Date.now();
-    if (
-      lastPrefetchedPlayRouteAt > 0 &&
-      now - lastPrefetchedPlayRouteAt < PLAY_ROUTE_PREFETCH_TTL_MS
-    ) {
+    if (hasPreloadedModules) {
       return;
     }
 
     const runPrefetch = () => {
-      triggerPlayRoutePrefetch(router);
+      triggerPlayRoutePrefetch();
     };
 
     const idleWin = window as IdleWindow;
@@ -106,5 +90,5 @@ export function usePrefetchPlayRoute(enabled = true): void {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [enabled, router]);
+  }, [enabled]);
 }

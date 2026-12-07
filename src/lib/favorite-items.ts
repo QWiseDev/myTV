@@ -1,5 +1,5 @@
 import { parseStorageKey } from './storage-key';
-import type { Favorite, FavoriteItem, PlayRecord } from './types';
+import type { FavoriteItem, PlayRecord } from './types';
 
 export interface FavoriteRecord {
   title: string;
@@ -12,10 +12,10 @@ export interface FavoriteRecord {
   origin?: 'vod' | 'live';
 }
 
-export type UserMenuFavoriteRecord = Favorite & { key: string };
+export type UserMenuFavoriteRecord = FavoriteRecord & { key: string };
 
 export function buildUserMenuFavoriteRecords(
-  allFavorites: Record<string, Favorite>,
+  allFavorites: Record<string, FavoriteRecord>,
 ): UserMenuFavoriteRecord[] {
   return Object.entries(allFavorites)
     .map(([key, favorite]) => ({

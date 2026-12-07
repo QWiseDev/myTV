@@ -4,8 +4,46 @@ import { Filter, Search } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 
+import { navigateToSearchQuery } from '@/lib/search-navigation';
+
 import HeaderSearchPanel from '@/components/HeaderSearchPanel';
 import IqiyiSearchIcon from '@/components/icons/IqiyiSearchIcon';
+
+const HOT_KEYWORDS_TTL_MS = 10 * 60 * 1000;
+let hotKeywordsCache: { titles: string[]; expiresAt: number } | null = null;
+let hotKeywordsPromise: Promise<string[]> | null = null;
+
+async function fetchHotKeywordsCached(): Promise<string[]> {
+  const now = Date.now();
+  if (hotKeywordsCache && hotKeywordsCache.expiresAt > now) {
+    return hotKeywordsCache.titles;
+  }
+  if (hotKeywordsPromise) {
+    return hotKeywordsPromise;
+  }
+  hotKeywordsPromise = fetch('/api/douban?type=movie&tag=热门&pageSize=6')
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: { list?: Array<{ title?: string }> } | null) => {
+      const titles = Array.isArray(data?.list)
+        ? data.list
+            .map((item) => item.title?.trim())
+            .filter((t): t is string => !!t)
+            .slice(0, 6)
+        : [];
+      if (titles.length > 0) {
+        hotKeywordsCache = {
+          titles,
+          expiresAt: Date.now() + HOT_KEYWORDS_TTL_MS,
+        };
+      }
+      return titles;
+    })
+    .catch(() => [])
+    .finally(() => {
+      hotKeywordsPromise = null;
+    });
+  return hotKeywordsPromise;
+}
 
 interface HeaderSearchBarProps {
   theater: boolean;
@@ -43,17 +81,11 @@ export function HeaderSearchBar({
       return;
     }
     let cancelled = false;
-    fetch('/api/douban?type=movie&tag=热门&pageSize=6')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { list?: Array<{ title?: string }> } | null) => {
-        if (cancelled || !data?.list?.length) return;
-        const titles = data.list
-          .map((item) => item.title?.trim())
-          .filter((t): t is string => !!t)
-          .slice(0, 6);
-        if (titles.length) setHotKeywords(titles);
-      })
-      .catch(() => undefined);
+    fetchHotKeywordsCached().then((titles) => {
+      if (!cancelled && titles.length > 0) {
+        setHotKeywords(titles);
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -71,7 +103,11 @@ export function HeaderSearchBar({
   const runSearch = useCallback(() => {
     const query = searchQuery.trim();
     onSearchPanelOpenChange(false);
-    router.push(query ? `/search?q=${encodeURIComponent(query)}` : '/search');
+    if (query) {
+      navigateToSearchQuery(query, router);
+    } else {
+      router.push('/search');
+    }
   }, [onSearchPanelOpenChange, router, searchQuery]);
 
   const currentHotWord =
@@ -118,7 +154,7 @@ export function HeaderSearchBar({
             onClick={() => {
               setSearchQuery(currentHotWord);
               onSearchPanelOpenChange(false);
-              router.push(`/search?q=${encodeURIComponent(currentHotWord)}`);
+              navigateToSearchQuery(currentHotWord, router);
             }}
             aria-label={`搜索热词 ${currentHotWord}`}
             className='pointer-events-auto absolute left-[76px] right-[82px] top-1/2 flex -translate-y-1/2 items-center gap-1.5 overflow-hidden'

@@ -11,6 +11,7 @@ import { getClientIp } from '@/lib/rate-limit';
 import { parseStorageKey } from '@/lib/storage-key';
 import { PlayRecord } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
+import { recordUserIpThrottled } from '@/lib/user-ip-throttle';
 import { invalidateWatchingUpdatesForUser } from '@/lib/watching-updates-cache';
 
 export const runtime = 'nodejs';
@@ -21,9 +22,6 @@ const PLAY_RECORDS_NO_CACHE_HEADERS = {
   Pragma: 'no-cache',
   Expires: '0',
 };
-
-// 用户 IP 映射 TTL：对齐实时观看 24 小时展示窗口
-const USER_IP_TTL_SECONDS = 24 * 60 * 60;
 
 async function invalidateWatchingUpdates(username: string): Promise<void> {
   try {
@@ -49,6 +47,31 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
+    const singleKey = searchParams.get('key');
+    if (singleKey !== null) {
+      const parsedKey = parseStorageKey(singleKey);
+      if (!parsedKey) {
+        return NextResponse.json(
+          { error: 'Invalid key format' },
+          { status: 400 },
+        );
+      }
+
+      const record = await db.getPlayRecord(
+        authInfo.username,
+        parsedKey.source,
+        parsedKey.id,
+      );
+
+      return NextResponse.json(
+        { record },
+        {
+          status: 200,
+          headers: PLAY_RECORDS_NO_CACHE_HEADERS,
+        },
+      );
+    }
+
     const cursor = searchParams.get('cursor');
     const pageSizeParam = searchParams.get('pageSize');
     if (cursor !== null || pageSizeParam !== null) {
@@ -156,13 +179,11 @@ export async function POST(request: NextRequest) {
 
     const username = authInfo.username;
 
-    // 记录该用户本次上报的来源 IP（短 TTL），
+    // 记录该用户本次上报的来源 IP（10 分钟同 IP 节流写入 + 24h TTL），
     // 供管理端「实时观看」面板与播放记录（按人存储）拼合展示；失败不影响主流程。
     try {
       const ip = getClientIp(request);
-      if (ip) {
-        await db.setCache(`user_ip:${username}`, ip, USER_IP_TTL_SECONDS);
-      }
+      await recordUserIpThrottled(username, ip);
     } catch (ipError) {
       console.warn('写入用户 IP 失败:', ipError);
     }
@@ -204,6 +225,36 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const key = searchParams.get('key');
 
+    let batchKeys: string[] | null = null;
+    if (!key) {
+      const contentType = request.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        try {
+          const rawText = await request.text();
+          if (rawText.trim()) {
+            const parsedBody = JSON.parse(rawText) as { keys?: unknown };
+            if (parsedBody && Array.isArray(parsedBody.keys)) {
+              batchKeys = parsedBody.keys.filter(
+                (item): item is string =>
+                  typeof item === 'string' && item.length > 0,
+              );
+              if (batchKeys.length === 0) {
+                return NextResponse.json(
+                  { error: 'Invalid keys array' },
+                  { status: 400 },
+                );
+              }
+            }
+          }
+        } catch {
+          return NextResponse.json(
+            { error: 'Invalid JSON body' },
+            { status: 400 },
+          );
+        }
+      }
+    }
+
     return await serializePlayRecordMutation(username, async () => {
       if (key) {
         // 如果提供了 key，删除单条播放记录
@@ -216,8 +267,32 @@ export async function DELETE(request: NextRequest) {
         }
 
         await db.deletePlayRecord(username, parsedKey.source, parsedKey.id);
+      } else if (batchKeys) {
+        for (const itemKey of batchKeys) {
+          if (!parseStorageKey(itemKey)) {
+            return NextResponse.json(
+              { error: 'Invalid key format' },
+              { status: 400 },
+            );
+          }
+        }
+        const uniqueKeys = Array.from(new Set(batchKeys));
+        if (typeof db.deletePlayRecords === 'function') {
+          await db.deletePlayRecords(username, uniqueKeys);
+        } else {
+          for (const itemKey of uniqueKeys) {
+            const parsedKey = parseStorageKey(itemKey);
+            if (parsedKey) {
+              await db.deletePlayRecord(
+                username,
+                parsedKey.source,
+                parsedKey.id,
+              );
+            }
+          }
+        }
       } else {
-        // 未提供 key，则清空全部播放记录
+        // 未提供 key 且无批量 keys，则清空全部播放记录
         await db.clearAllPlayRecords(username);
       }
       await invalidateWatchingUpdates(username);
