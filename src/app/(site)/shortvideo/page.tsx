@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { CategoryTabBar } from './_components/CategoryTabBar';
 import { ShortVideoActionRail } from './_components/ShortVideoActionRail';
@@ -71,7 +71,9 @@ export default function ShortVideoPage() {
     skipToNext,
   });
 
-  playerActionsRef.current = { pauseAndResetProgress, resetProgress };
+  useEffect(() => {
+    playerActionsRef.current = { pauseAndResetProgress, resetProgress };
+  }, [pauseAndResetProgress, resetProgress]);
 
   const { showHint, handleTouchStart, handleTouchEnd } =
     useShortVideoNavigation({

@@ -9,8 +9,6 @@ import {
 import { hasFutureSaveTime } from '@/lib/play-stats-shared';
 import { PlayRecord } from '@/lib/types';
 
-export const runtime = 'nodejs';
-
 // 展示窗口：最近 24 小时内的观看上报，按 save_time 倒序；
 // 未来时间戳（旧客户端时钟错误的脏数据）不展示。
 const WATCHING_WINDOW_MS = 24 * 60 * 60 * 1000;

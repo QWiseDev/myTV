@@ -31,6 +31,28 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+function getActionColor(color: MobileAction['color']) {
+  switch (color) {
+    case 'danger':
+      return 'text-red-600 dark:text-red-400';
+    case 'primary':
+      return 'text-green-600 dark:text-green-400';
+    default:
+      return 'text-gray-700 dark:text-gray-300';
+  }
+}
+
+function getActionHoverColor(color: MobileAction['color']) {
+  switch (color) {
+    case 'danger':
+      return 'hover:bg-red-50/50 dark:hover:bg-red-900/10';
+    case 'primary':
+      return 'hover:bg-green-50/50 dark:hover:bg-green-900/10';
+    default:
+      return 'hover:bg-gray-50/50 dark:hover:bg-gray-800/20';
+  }
+}
+
 const MobileActionSheet: React.FC<MobileActionSheetProps> = ({
   isOpen,
   onClose,
@@ -46,6 +68,13 @@ const MobileActionSheet: React.FC<MobileActionSheetProps> = ({
   origin = 'vod',
 }) => {
   const [isAnimating, setIsAnimating] = useState(false);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (prevIsOpen !== isOpen) {
+    setPrevIsOpen(isOpen);
+    if (!isOpen) {
+      setIsAnimating(false);
+    }
+  }
   const actionTriggeredRef = useRef(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const closeRequestedRef = useRef(false);
@@ -114,7 +143,6 @@ const MobileActionSheet: React.FC<MobileActionSheetProps> = ({
       });
     } else {
       dialogRef.current?.focus();
-      setIsAnimating(false);
       exitTimer = setTimeout(() => {
         restoreFocus();
         onExited();
@@ -228,7 +256,7 @@ const MobileActionSheet: React.FC<MobileActionSheetProps> = ({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, requestClose]);
 
-  const renderContent = () => (
+  const content = (
     <div
       className='fixed inset-0 z-[9999] flex items-end justify-center px-4'
       style={{
@@ -450,31 +478,9 @@ const MobileActionSheet: React.FC<MobileActionSheetProps> = ({
     </div>
   );
 
-  const getActionColor = (color: MobileAction['color']) => {
-    switch (color) {
-      case 'danger':
-        return 'text-red-600 dark:text-red-400';
-      case 'primary':
-        return 'text-green-600 dark:text-green-400';
-      default:
-        return 'text-gray-700 dark:text-gray-300';
-    }
-  };
-
-  const getActionHoverColor = (color: MobileAction['color']) => {
-    switch (color) {
-      case 'danger':
-        return 'hover:bg-red-50/50 dark:hover:bg-red-900/10';
-      case 'primary':
-        return 'hover:bg-green-50/50 dark:hover:bg-green-900/10';
-      default:
-        return 'hover:bg-gray-50/50 dark:hover:bg-gray-800/20';
-    }
-  };
-
   // 使用Portal将菜单渲染到body外层，避免被虚拟滚动容器的overflow限制
   return typeof window !== 'undefined'
-    ? createPortal(renderContent(), document.body)
+    ? createPortal(content, document.body)
     : null;
 };
 

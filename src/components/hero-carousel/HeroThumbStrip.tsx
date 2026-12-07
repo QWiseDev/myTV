@@ -1,6 +1,5 @@
 'use client';
 
-import type { AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
 import Link from 'next/link';
 
@@ -18,7 +17,6 @@ interface HeroThumbStripProps {
   isVideoReady: Record<string, boolean>;
   videoDurationByKey: Record<string, number>;
   paused: boolean;
-  appRouter: AppRouterInstance | null;
   onActivateSlide: (key: string) => void;
 }
 
@@ -29,7 +27,6 @@ export function HeroThumbStrip({
   isVideoReady,
   videoDurationByKey,
   paused,
-  appRouter,
   onActivateSlide,
 }: HeroThumbStripProps) {
   if (slides.length <= 1) return null;
@@ -59,9 +56,9 @@ export function HeroThumbStrip({
                 aria-current={isActive}
                 onMouseEnter={() => {
                   onActivateSlide(slide.key);
-                  triggerPlayRoutePrefetch(appRouter);
+                  triggerPlayRoutePrefetch();
                 }}
-                onPointerDown={() => triggerPlayRoutePrefetch(appRouter)}
+                onPointerDown={() => triggerPlayRoutePrefetch()}
                 onClick={(e) => handleHeroSlideClick(e, slide, index, 'thumb')}
                 className='group w-[clamp(8rem,11.5vw,15rem)] shrink-0 text-left'
               >

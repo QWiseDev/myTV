@@ -36,10 +36,24 @@ describe('片源库页面访问', () => {
     jest.mocked(isGuestModeEnabled).mockResolvedValue(true);
   });
 
-  it('允许访客访问普通分类', async () => {
-    const page = await SourceBrowserPage({
-      searchParams: Promise.resolve({ source: 'guest', type_id: '2' }),
+  const renderPage = async (
+    params: Record<string, string | string[] | undefined>,
+  ) => {
+    const suspenseElement = SourceBrowserPage({
+      searchParams: Promise.resolve(params),
     });
+    const inner = suspenseElement.props.children as React.ReactElement<{
+      searchParams: Promise<Record<string, string | string[] | undefined>>;
+    }>;
+    return await (
+      inner.type as (props: {
+        searchParams: Promise<Record<string, string | string[] | undefined>>;
+      }) => Promise<React.ReactElement>
+    )(inner.props);
+  };
+
+  it('允许访客访问普通分类', async () => {
+    const page = await renderPage({ source: 'guest', type_id: '2' });
     expect(page.type).toBe(SourceBrowserPageClient);
   });
 
@@ -48,9 +62,7 @@ describe('片源库页面访问', () => {
     [true, { group: ['adult', 'other'] }, 'group=adult&group=other'],
   ])('访客访问受限时保留原地址回跳 %#', async (enabled, params, query) => {
     jest.mocked(isGuestModeEnabled).mockResolvedValue(enabled);
-    await expect(
-      SourceBrowserPage({ searchParams: Promise.resolve(params) }),
-    ).rejects.toThrow('redirect');
+    await expect(renderPage(params)).rejects.toThrow('redirect');
     expect(redirect).toHaveBeenCalledWith(
       `/login?redirect=${encodeURIComponent(`/source-browser?${query}`)}`,
     );
@@ -61,9 +73,7 @@ describe('片源库页面访问', () => {
       username: 'viewer',
     });
     jest.mocked(isGuestModeEnabled).mockResolvedValue(false);
-    const page = await SourceBrowserPage({
-      searchParams: Promise.resolve({ group: 'adult' }),
-    });
+    const page = await renderPage({ group: 'adult' });
     expect(page.type).toBe(SourceBrowserPageClient);
   });
 });

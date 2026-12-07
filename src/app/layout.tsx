@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from 'next';
+import { connection } from 'next/server';
+import { Suspense } from 'react';
 
 import './globals.css';
 
@@ -10,8 +12,6 @@ import LoginModal from '../components/LoginModal';
 import { SessionTracker } from '../components/SessionTracker';
 import { SiteProvider } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
-
-export const dynamic = 'force-dynamic';
 
 // 动态生成 metadata，支持配置更新后的标题变化
 export async function generateMetadata(): Promise<Metadata> {
@@ -31,12 +31,10 @@ export const viewport: Viewport = {
   themeColor: '#111214',
 };
 
-export default async function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  // 🔥 构建时避免数据库调用，只使用环境变量默认值
+async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
+  // 显式标记请求态边界：确保 Docker 容器运行时注入的环境变量每次请求按实读取，不在构建期固化
+  await connection();
+
   const siteName = process.env.NEXT_PUBLIC_SITE_NAME || '卡拉米影视';
   const announcement =
     process.env.ANNOUNCEMENT ||
@@ -74,6 +72,34 @@ export default async function RootLayout({
   };
 
   return (
+    <>
+      {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
+      <script
+        dangerouslySetInnerHTML={{
+          __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)};`,
+        }}
+      />
+      {/* 仅在生产环境启用 Clarity 埋点 */}
+      {runtimeConfig.CLARITY_ENABLED && (
+        <ClarityTracker projectId={runtimeConfig.CLARITY_PROJECT_ID} />
+      )}
+      <SiteProvider siteName={siteName} announcement={announcement}>
+        <SessionTracker />
+        {children}
+        <LoginModal />
+        <GuestCacheMergePrompt />
+        <GlobalErrorIndicator />
+      </SiteProvider>
+    </>
+  );
+}
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
     <html lang='zh-CN' suppressHydrationWarning>
       <head>
         <link rel='apple-touch-icon' href='/icons/icon-192x192.png' />
@@ -87,13 +113,6 @@ export default async function RootLayout({
             `,
           }}
         />
-        {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
-        {}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)};`,
-          }}
-        />
       </head>
       <body className='min-h-screen bg-white text-gray-900 dark:bg-[#111214] dark:text-gray-200 font-loading'>
         <ThemeProvider
@@ -102,17 +121,9 @@ export default async function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          {/* 仅在生产环境启用 Clarity 埋点 */}
-          {runtimeConfig.CLARITY_ENABLED && (
-            <ClarityTracker projectId={runtimeConfig.CLARITY_PROJECT_ID} />
-          )}
-          <SiteProvider siteName={siteName} announcement={announcement}>
-            <SessionTracker />
-            {children}
-            <LoginModal />
-            <GuestCacheMergePrompt />
-            <GlobalErrorIndicator />
-          </SiteProvider>
+          <Suspense fallback={null}>
+            <RuntimeLayoutShell>{children}</RuntimeLayoutShell>
+          </Suspense>
         </ThemeProvider>
       </body>
     </html>

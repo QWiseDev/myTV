@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,react-hooks/exhaustive-deps */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 'use client';
 
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import {
+  Activity,
   type ReactNode,
   Suspense,
   useCallback,
@@ -54,10 +55,17 @@ const CollapsibleTab = ({
   onToggle,
   children,
 }: CollapsibleTabProps) => {
+  const [hasOpened, setHasOpened] = useState(isExpanded);
+
   return (
     <div className='rounded-xl shadow-sm mb-4 overflow-hidden bg-white/80 backdrop-blur-md dark:bg-gray-800/50 dark:ring-1 dark:ring-gray-700'>
       <button
-        onClick={onToggle}
+        onClick={() => {
+          if (!isExpanded && !hasOpened) {
+            setHasOpened(true);
+          }
+          onToggle();
+        }}
         className='w-full px-6 py-4 flex items-center justify-between bg-gray-50/70 dark:bg-gray-800/60 hover:bg-gray-100/80 dark:hover:bg-gray-700/60 transition-colors'
       >
         <div className='flex items-center gap-3'>
@@ -71,7 +79,11 @@ const CollapsibleTab = ({
         </div>
       </button>
 
-      {isExpanded && <div className='px-6 py-4'>{children}</div>}
+      {(hasOpened || isExpanded) && (
+        <Activity mode={isExpanded ? 'visible' : 'hidden'}>
+          <div className='px-6 py-4'>{children}</div>
+        </Activity>
+      )}
     </div>
   );
 };
@@ -199,39 +211,67 @@ function AdminPageClient() {
     feedbackPanel: false,
   });
 
-  // 获取管理员配置
-  // showLoading 用于控制是否在请求期间显示整体加载骨架。
-  const fetchConfig = useCallback(async (showLoading = false) => {
-    try {
-      if (showLoading) {
-        setLoading(true);
-      }
+  const requestAdminConfig = useCallback(async () => {
+    const response = await fetch(`/api/admin/config`);
 
-      const response = await fetch(`/api/admin/config`);
-
-      if (!response.ok) {
-        const data = (await response.json()) as any;
-        throw new Error(`获取配置失败: ${data.error}`);
-      }
-
-      const data = (await response.json()) as AdminConfigResult;
-      setConfig(data.Config);
-      setRole(data.Role);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '获取配置失败';
-      showError(msg, showAlert);
-      setError(msg);
-    } finally {
-      if (showLoading) {
-        setLoading(false);
-      }
+    if (!response.ok) {
+      const data = (await response.json()) as any;
+      throw new Error(`获取配置失败: ${data.error}`);
     }
+
+    return (await response.json()) as AdminConfigResult;
   }, []);
 
+  // 获取管理员配置
+  // showLoading 用于控制是否在请求期间显示整体加载骨架。
+  const fetchConfig = useCallback(
+    async (showLoading = false) => {
+      try {
+        if (showLoading) {
+          setLoading(true);
+        }
+
+        const data = await requestAdminConfig();
+        setConfig(data.Config);
+        setRole(data.Role);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '获取配置失败';
+        showError(msg, showAlert);
+        setError(msg);
+      } finally {
+        if (showLoading) {
+          setLoading(false);
+        }
+      }
+    },
+    [requestAdminConfig, showAlert],
+  );
+
   useEffect(() => {
-    // 首次加载时显示骨架
-    fetchConfig(true);
-  }, [fetchConfig]);
+    let cancelled = false;
+    // 首次加载时 loading 初始即为 true，异步拉取完成后写入配置
+    const load = async () => {
+      try {
+        const data = await requestAdminConfig();
+        if (cancelled) return;
+        setConfig(data.Config);
+        setRole(data.Role);
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : '获取配置失败';
+        showError(msg, showAlert);
+        setError(msg);
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [requestAdminConfig, showAlert]);
 
   // 切换标签展开状态
   const toggleTab = (tabKey: string) => {
@@ -597,7 +637,7 @@ function AdminPageClient() {
       {showResetConfigModal &&
         createPortal(
           <div
-            className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4'
+            className='fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4'
             onClick={() => setShowResetConfigModal(false)}
           >
             <div

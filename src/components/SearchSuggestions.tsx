@@ -167,9 +167,17 @@ export default function SearchSuggestions({
     [isVisible, fetchSuggestionsFromAPI],
   );
 
-  useEffect(() => {
-    if (!query.trim() || !isVisible) {
+  const hasActiveQuery = Boolean(query.trim()) && isVisible;
+  const [prevHasActiveQuery, setPrevHasActiveQuery] = useState(hasActiveQuery);
+  if (prevHasActiveQuery !== hasActiveQuery) {
+    setPrevHasActiveQuery(hasActiveQuery);
+    if (!hasActiveQuery) {
       setSuggestions([]);
+    }
+  }
+
+  useEffect(() => {
+    if (!hasActiveQuery) {
       return;
     }
     debouncedFetchSuggestions(query);
@@ -180,7 +188,7 @@ export default function SearchSuggestions({
         clearTimeout(debounceTimer.current);
       }
     };
-  }, [query, isVisible, debouncedFetchSuggestions]);
+  }, [query, hasActiveQuery, debouncedFetchSuggestions]);
 
   // 点击外部关闭
   useEffect(() => {

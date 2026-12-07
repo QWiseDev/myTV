@@ -18,10 +18,10 @@ export interface ChannelSidebarProps {
   groupedChannels: { [key: string]: LiveChannel[] };
   selectedGroup: string;
   onGroupChange: (group: string) => void;
-  groupContainerRef: RefObject<HTMLDivElement>;
+  groupContainerRef: RefObject<HTMLDivElement | null>;
   groupButtonRefs: MutableRefObject<(HTMLButtonElement | null)[]>;
   filteredChannels: LiveChannel[];
-  channelListRef: RefObject<HTMLDivElement>;
+  channelListRef: RefObject<HTMLDivElement | null>;
   onChannelChange: (channel: LiveChannel) => void;
   currentSourceSearchResults: LiveChannel[];
   liveSources: LiveSource[];

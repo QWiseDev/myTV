@@ -54,12 +54,22 @@ const LiveSourceConfig = ({
 }) => {
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
-  const [liveSources, setLiveSources] = useState<LiveDataSource[]>([]);
+  const [liveSources, setLiveSources] = useState<LiveDataSource[]>(
+    () => config?.LiveConfig ?? [],
+  );
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingLiveSource, setEditingLiveSource] =
     useState<LiveDataSource | null>(null);
   const [orderChanged, setOrderChanged] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  // 分片代理配置（独立服务地址不入源码，存 db）
+  const [proxyBase, setProxyBase] = useState(
+    () => config?.LiveProxyConfig?.baseUrl || '',
+  );
+  const [proxyToken, setProxyToken] = useState(
+    () => config?.LiveProxyConfig?.token || '',
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
   const [newLiveSource, setNewLiveSource] = useState<LiveDataSource>({
     name: '',
     key: '',
@@ -86,21 +96,16 @@ const LiveSourceConfig = ({
     }),
   );
 
-  // 初始化
-  useEffect(() => {
+  // 配置更新时同步直播源与分片代理配置
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     if (config?.LiveConfig) {
       setLiveSources(config.LiveConfig);
-      // 进入时重置 orderChanged
       setOrderChanged(false);
     }
-    // 同步分片代理配置
     setProxyBase(config?.LiveProxyConfig?.baseUrl || '');
     setProxyToken(config?.LiveProxyConfig?.token || '');
-  }, [config]);
-
-  // 分片代理配置（独立服务地址不入源码，存 db）
-  const [proxyBase, setProxyBase] = useState('');
-  const [proxyToken, setProxyToken] = useState('');
+  }
 
   // 拉取当前生效的分片代理（后台配置优先，环境变量回退）用于预填展示
   useEffect(() => {

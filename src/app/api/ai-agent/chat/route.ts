@@ -21,8 +21,6 @@ import type {
 } from '@/lib/ai-agent/types';
 import { toDateKey } from '@/lib/date-utils';
 
-export const runtime = 'nodejs';
-
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
   Expires: '0',

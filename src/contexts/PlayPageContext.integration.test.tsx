@@ -1,5 +1,5 @@
 import { act, render } from '@testing-library/react';
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 
 import type { PlayRecord } from '@/lib/types';
 import type { WatchingUpdate } from '@/lib/watching-updates';
@@ -105,10 +105,8 @@ type CapturedData = ReturnType<typeof usePlaybackData>;
 
 function DataProbe({ capture }: { capture: (data: CapturedData) => void }) {
   const data = usePlaybackData();
-  const ref = useRef(capture);
-  ref.current = capture;
   useEffect(() => {
-    ref.current(data);
+    capture(data);
   });
   return null;
 }

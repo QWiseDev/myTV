@@ -18,6 +18,7 @@ import {
   loadTertiaryData,
 } from '@/lib/home-data-loader';
 import { getHomeDataAvailability, type HomeData } from '@/lib/home-data-types';
+import { useSyncedRef } from '@/hooks/useSyncedRef';
 import { useWatchingUpdatesRefresh } from '@/hooks/useWatchingUpdatesRefresh';
 
 interface UseHomeDataOptions {
@@ -96,8 +97,7 @@ export function useHomeData({
   const [errors, setErrors] = useState<HomeErrorState>(() =>
     createHomeErrorState(),
   );
-  const homeDataRef = useRef(homeData);
-  homeDataRef.current = homeData;
+  const homeDataRef = useSyncedRef(homeData);
   const previousInitialDataRef = useRef(initialData);
   const loadGenerationRef = useRef(0);
   const retryRequestsRef = useRef<
@@ -105,11 +105,12 @@ export function useHomeData({
   >({});
   // 若首屏直接进入 /?tab=favorites，暂缓拉取首页内容板块，待首次进入 home tab 再启动；
   // 一旦激活过 home tab 即保持 true，后续往返切换 tab 不会中断或重拉进行中的请求。
-  const hasActivatedHomeRef = useRef(activeTab === 'home');
-  if (activeTab === 'home') {
-    hasActivatedHomeRef.current = true;
+  const [hasActivatedHome, setHasActivatedHome] = useState(
+    activeTab === 'home',
+  );
+  if (activeTab === 'home' && !hasActivatedHome) {
+    setHasActivatedHome(true);
   }
-  const hasActivatedHome = hasActivatedHomeRef.current;
 
   const { scheduleWatchingUpdatesCheck } = useWatchingUpdatesRefresh({
     activeTab,
@@ -149,7 +150,7 @@ export function useHomeData({
         patchHomeLoadingState(current, { [loadingKey]: false }),
       );
     },
-    [],
+    [homeDataRef],
   );
 
   const executeSections = useCallback(
@@ -393,6 +394,7 @@ export function useHomeData({
     abortRetryRequests,
     executeSections,
     hasActivatedHome,
+    homeDataRef,
     initialData,
     scheduleWatchingUpdatesCheck,
   ]);

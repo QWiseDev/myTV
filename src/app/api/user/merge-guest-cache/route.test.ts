@@ -51,15 +51,6 @@ jest.mock('@/lib/watching-updates-cache', () => ({
   invalidateWatchingUpdatesForUser: mockInvalidateWatchingUpdatesForUser,
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 function makeRecord(overrides: Partial<PlayRecord> = {}): PlayRecord {
   return {
     title: '影片A',
@@ -81,10 +72,6 @@ describe('POST /api/user/merge-guest-cache', () => {
   let NextRequest: typeof import('next/server').NextRequest;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
     ({ POST } = await import('./route'));
   });

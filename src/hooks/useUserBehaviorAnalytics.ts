@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnalytics } from './useAnalytics';
 
@@ -25,8 +25,9 @@ export function useUserBehaviorAnalytics(options: UserBehaviorOptions = {}) {
   } = useAnalytics();
 
   const { userId, userType } = options;
-  const sessionStartTimeRef = useRef<number>(Date.now());
-  const lastActivityTimeRef = useRef<number>(Date.now());
+  const [initialTime] = useState(() => Date.now());
+  const sessionStartTimeRef = useRef<number>(initialTime);
+  const lastActivityTimeRef = useRef<number>(initialTime);
 
   // 设置用户信息
   useEffect(() => {

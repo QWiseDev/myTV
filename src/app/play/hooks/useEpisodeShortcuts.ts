@@ -1,20 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 
 /**
- * 统一注册剧集播放的快捷键，并保证始终使用最新的处理函数。
+ * 统一注册剧集播放的快捷键，并借助 React 19.2 useEffectEvent 始终读取最新处理函数。
  */
 export const useEpisodeKeyboardShortcuts = (
   handler: (event: KeyboardEvent) => void,
 ) => {
-  const handlerRef = useRef(handler);
-
-  useEffect(() => {
-    handlerRef.current = handler;
-  }, [handler]);
+  const onKeyDown = useEffectEvent(handler);
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      handlerRef.current(event);
+      onKeyDown(event);
     };
     document.addEventListener('keydown', listener);
     return () => {

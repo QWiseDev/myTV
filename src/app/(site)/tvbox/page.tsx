@@ -11,7 +11,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { BasicDiagnosticPanel } from './_components/BasicDiagnosticPanel';
 import { DeepDiagnosticPanel } from './_components/DeepDiagnosticPanel';
@@ -72,26 +72,6 @@ export default function TVBoxConfigPage() {
     handleDeepDiagnostic,
   } = useTvboxDiagnostics(securityConfig);
 
-  // 获取安全配置（使用普通用户可访问的接口）
-  const fetchSecurityConfig = useCallback(async () => {
-    try {
-      const response = await fetch('/api/tvbox-config');
-      if (response.ok) {
-        const data = await response.json();
-        setSecurityConfig(data.securityConfig || null);
-        setSiteName(data.siteName || '卡拉米影视');
-        // 🔑 新增：设置用户专属配置
-        setUserToken(data.userToken || '');
-        setUserEnabledSources(data.userEnabledSources || []);
-        setAllSources(data.allSources || []);
-      }
-    } catch (error) {
-      console.error('获取安全配置失败:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
     let cancelled = false;
 
@@ -109,7 +89,7 @@ export default function TVBoxConfigPage() {
         if (!cancelled) {
           setAccessStatus('authorized');
         }
-      } catch (error) {
+      } catch {
         if (!cancelled) {
           setAccessStatus('unauthorized');
           setLoading(false);
@@ -126,10 +106,38 @@ export default function TVBoxConfigPage() {
 
   useEffect(() => {
     if (accessStatus !== 'authorized') {
-      return;
+      return undefined;
     }
-    fetchSecurityConfig();
-  }, [accessStatus, fetchSecurityConfig]);
+    let cancelled = false;
+    // 获取安全配置（使用普通用户可访问的接口）
+    const loadSecurityConfig = async () => {
+      try {
+        const response = await fetch('/api/tvbox-config');
+        if (response.ok) {
+          const data = await response.json();
+          if (cancelled) return;
+          setSecurityConfig(data.securityConfig || null);
+          setSiteName(data.siteName || '卡拉米影视');
+          // 🔑 新增：设置用户专属配置
+          setUserToken(data.userToken || '');
+          setUserEnabledSources(data.userEnabledSources || []);
+          setAllSources(data.allSources || []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('获取安全配置失败:', error);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+    void loadSecurityConfig();
+    return () => {
+      cancelled = true;
+    };
+  }, [accessStatus]);
 
   if (accessStatus === 'checking') {
     return (

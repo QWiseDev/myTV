@@ -1,13 +1,37 @@
 'use client';
 
 import { AlertCircle, CheckCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
 interface YouTubeConfigProps {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
+}
+
+const DEFAULT_YOUTUBE_REGIONS = ['US', 'CN', 'JP', 'KR', 'GB', 'DE', 'FR'];
+const DEFAULT_YOUTUBE_CATEGORIES = [
+  'Film & Animation',
+  'Music',
+  'Gaming',
+  'News & Politics',
+  'Entertainment',
+];
+
+function buildYouTubeSettings(
+  ytConfig: AdminConfig['YouTubeConfig'] | undefined,
+) {
+  return {
+    enabled: ytConfig?.enabled ?? false,
+    apiKey: ytConfig?.apiKey || '',
+    enableDemo: ytConfig?.enableDemo ?? true,
+    maxResults: ytConfig?.maxResults ?? 25,
+    enabledRegions: ytConfig?.enabledRegions ?? [...DEFAULT_YOUTUBE_REGIONS],
+    enabledCategories: ytConfig?.enabledCategories ?? [
+      ...DEFAULT_YOUTUBE_CATEGORIES,
+    ],
+  };
 }
 
 const YouTubeConfig = ({ config, refreshConfig }: YouTubeConfigProps) => {
@@ -17,20 +41,16 @@ const YouTubeConfig = ({ config, refreshConfig }: YouTubeConfigProps) => {
     text: string;
   } | null>(null);
 
-  const [youtubeSettings, setYoutubeSettings] = useState({
-    enabled: false,
-    apiKey: '',
-    enableDemo: true,
-    maxResults: 25,
-    enabledRegions: ['US', 'CN', 'JP', 'KR', 'GB', 'DE', 'FR'],
-    enabledCategories: [
-      'Film & Animation',
-      'Music',
-      'Gaming',
-      'News & Politics',
-      'Entertainment',
-    ],
-  });
+  const [youtubeSettings, setYoutubeSettings] = useState(() =>
+    buildYouTubeSettings(config?.YouTubeConfig),
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
+  if (prevConfig !== config) {
+    setPrevConfig(config);
+    if (config?.YouTubeConfig) {
+      setYoutubeSettings(buildYouTubeSettings(config.YouTubeConfig));
+    }
+  }
 
   // 可选地区列表
   const AVAILABLE_REGIONS = [
@@ -64,34 +84,6 @@ const YouTubeConfig = ({ config, refreshConfig }: YouTubeConfigProps) => {
     'Science & Technology',
     'Nonprofits & Activism',
   ];
-
-  // 从config加载设置
-  useEffect(() => {
-    if (config?.YouTubeConfig) {
-      setYoutubeSettings({
-        enabled: config.YouTubeConfig.enabled ?? false,
-        apiKey: config.YouTubeConfig.apiKey || '',
-        enableDemo: config.YouTubeConfig.enableDemo ?? true,
-        maxResults: config.YouTubeConfig.maxResults ?? 25,
-        enabledRegions: config.YouTubeConfig.enabledRegions ?? [
-          'US',
-          'CN',
-          'JP',
-          'KR',
-          'GB',
-          'DE',
-          'FR',
-        ],
-        enabledCategories: config.YouTubeConfig.enabledCategories ?? [
-          'Film & Animation',
-          'Music',
-          'Gaming',
-          'News & Politics',
-          'Entertainment',
-        ],
-      });
-    }
-  }, [config]);
 
   // 显示消息
   const showMessage = (type: 'success' | 'error', text: string) => {

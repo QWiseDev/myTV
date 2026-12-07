@@ -14,8 +14,6 @@ import { ensureUserAccessOrResponse } from '@/lib/user-access';
 import { recordUserIpThrottled } from '@/lib/user-ip-throttle';
 import { invalidateWatchingUpdatesForUser } from '@/lib/watching-updates-cache';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 const PLAY_RECORDS_NO_CACHE_HEADERS = {
   'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',

@@ -72,7 +72,7 @@ interface PlayAiAssistantConfig {
 interface PlayerAndEpisodeSectionProps {
   playerProps: PlayerContainerBaseProps;
   episodePanelProps: EpisodePanelConfig;
-  playerRef: RefObject<HTMLDivElement>;
+  playerRef: RefObject<HTMLDivElement | null>;
   /** 「详情」覆盖面板内容：视频信息 + 收藏 + 网盘（原播放器下方区块） */
   infoProps: ComponentProps<typeof VideoDetailsPanelComponent>;
   /** 「详情」覆盖面板内容：弹幕管理 */
@@ -368,7 +368,7 @@ export default function PlayerAndEpisodeSection({
         {showDanmuModal && (
           <div className='fixed inset-0 z-50 flex items-center justify-center'>
             <div
-              className='absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm'
+              className='absolute inset-0 bg-black/50 backdrop-blur-sm'
               onClick={() => setShowDanmuModal(false)}
             />
             <div className='relative w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto rounded-xl bg-white shadow-2xl dark:bg-[#111214]'>

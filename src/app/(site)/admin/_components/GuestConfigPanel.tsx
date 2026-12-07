@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertTriangle, ArrowDown, ArrowUp, Users } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
@@ -35,21 +35,26 @@ const GuestConfigPanel = ({
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
 
-  const [guestSettings, setGuestSettings] = useState<GuestSettings>({
-    enabled: true,
-    sources: [],
-  });
+  const [guestSettings, setGuestSettings] = useState<GuestSettings>(() => ({
+    enabled: config ? config.GuestConfig?.enabled !== false : true,
+    sources: Array.isArray(config?.GuestConfig?.sources)
+      ? [...config.GuestConfig.sources]
+      : [],
+  }));
+  const [prevConfig, setPrevConfig] = useState(config);
 
   // 从 config 加载设置；配置重置后 GuestConfig 缺省时同步复位为默认值
-  useEffect(() => {
-    if (!config) return;
-    setGuestSettings({
-      enabled: config.GuestConfig?.enabled !== false,
-      sources: Array.isArray(config.GuestConfig?.sources)
-        ? [...config.GuestConfig.sources]
-        : [],
-    });
-  }, [config]);
+  if (prevConfig !== config) {
+    setPrevConfig(config);
+    if (config) {
+      setGuestSettings({
+        enabled: config.GuestConfig?.enabled !== false,
+        sources: Array.isArray(config.GuestConfig?.sources)
+          ? [...config.GuestConfig.sources]
+          : [],
+      });
+    }
+  }
 
   // 候选源：全部非成人源（含已禁用——已选中的禁用源要展示出来供取消勾选）
   const candidateSources = (config?.SourceConfig || []).filter((s) => !s.adult);

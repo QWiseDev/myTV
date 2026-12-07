@@ -5,8 +5,6 @@ import { calculateRegistrationDays } from '@/lib/date-utils';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 export async function GET(request: NextRequest) {
   try {
     // 从 cookie 获取用户信息

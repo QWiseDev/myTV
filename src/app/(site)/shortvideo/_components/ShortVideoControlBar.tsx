@@ -17,7 +17,7 @@ export interface ShortVideoControlBarProps {
   rate: number;
   isFullscreen: boolean;
   progress: VideoProgress;
-  progressTrackRef: RefObject<HTMLDivElement>;
+  progressTrackRef: RefObject<HTMLDivElement | null>;
   seekingRef: MutableRefObject<boolean>;
   onSeekToClientX: (clientX: number) => void;
   onTogglePlay: () => void;

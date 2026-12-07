@@ -28,12 +28,48 @@ interface ExtendedAIMessage extends AIMessage {
   type?: string;
 }
 
+function loadInitialMessages(): ExtendedAIMessage[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const cachedMessages = localStorage.getItem('ai-recommend-messages');
+    if (cachedMessages) {
+      const { messages: storedMessages, timestamp } =
+        JSON.parse(cachedMessages);
+      const now = Date.now();
+      // 30分钟缓存
+      if (now - timestamp < 30 * 60 * 1000) {
+        return storedMessages.map((msg: ExtendedAIMessage) => ({
+          ...msg,
+          timestamp: msg.timestamp || new Date().toISOString(),
+        }));
+      }
+      // 🔥 修复Bug #2: 超过30分钟时真正删除localStorage中的过期数据
+      localStorage.removeItem('ai-recommend-messages');
+    }
+  } catch (error) {
+    console.error('Failed to load messages from cache', error);
+    // 发生错误时也清除可能损坏的缓存
+    localStorage.removeItem('ai-recommend-messages');
+  }
+
+  // 没有有效缓存时显示欢迎消息
+  return [
+    {
+      role: 'assistant',
+      content:
+        '你好！我是AI智能助手，支持以下功能：\n\n🎬 影视剧推荐 - 推荐电影、电视剧、动漫等\n🔗 视频链接解析 - 解析YouTube链接并播放\n📺 视频内容搜索 - 搜索相关视频内容\n\n💡 直接告诉我你想看什么类型的内容，或发送YouTube链接给我解析！',
+      timestamp: new Date().toISOString(),
+    },
+  ];
+}
+
 export default function AIRecommendModal({
   isOpen,
   onClose,
 }: AIRecommendModalProps) {
   const router = useRouter();
-  const [messages, setMessages] = useState<ExtendedAIMessage[]>([]);
+  const [messages, setMessages] =
+    useState<ExtendedAIMessage[]>(loadInitialMessages);
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<{
@@ -48,44 +84,6 @@ export default function AIRecommendModal({
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
-
-  // 从localStorage加载历史对话
-  useEffect(() => {
-    try {
-      const cachedMessages = localStorage.getItem('ai-recommend-messages');
-      if (cachedMessages) {
-        const { messages: storedMessages, timestamp } =
-          JSON.parse(cachedMessages);
-        const now = new Date().getTime();
-        // 30分钟缓存
-        if (now - timestamp < 30 * 60 * 1000) {
-          setMessages(
-            storedMessages.map((msg: ExtendedAIMessage) => ({
-              ...msg,
-              timestamp: msg.timestamp || new Date().toISOString(),
-            })),
-          );
-          return; // 有缓存就不显示欢迎消息
-        } else {
-          // 🔥 修复Bug #2: 超过30分钟时真正删除localStorage中的过期数据
-          localStorage.removeItem('ai-recommend-messages');
-        }
-      }
-
-      // 没有有效缓存时显示欢迎消息
-      const welcomeMessage: ExtendedAIMessage = {
-        role: 'assistant',
-        content:
-          '你好！我是AI智能助手，支持以下功能：\n\n🎬 影视剧推荐 - 推荐电影、电视剧、动漫等\n🔗 视频链接解析 - 解析YouTube链接并播放\n📺 视频内容搜索 - 搜索相关视频内容\n\n💡 直接告诉我你想看什么类型的内容，或发送YouTube链接给我解析！',
-        timestamp: new Date().toISOString(),
-      };
-      setMessages([welcomeMessage]);
-    } catch (error) {
-      console.error('Failed to load messages from cache', error);
-      // 发生错误时也清除可能损坏的缓存
-      localStorage.removeItem('ai-recommend-messages');
-    }
-  }, []);
 
   // 保存对话到localStorage并滚动到底部
   useEffect(() => {
@@ -251,7 +249,7 @@ export default function AIRecommendModal({
     <div className='fixed inset-0 z-50 flex items-center justify-center'>
       {/* 背景遮罩 */}
       <div
-        className='absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm'
+        className='absolute inset-0 bg-black/50 backdrop-blur-sm'
         onClick={onClose}
       />
 
@@ -260,7 +258,7 @@ export default function AIRecommendModal({
         {/* 头部 */}
         <div className='flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-700 bg-gradient-to-r from-blue-600 to-purple-600'>
           <div className='flex items-center space-x-3'>
-            <div className='p-2 bg-white bg-opacity-20 rounded-lg'>
+            <div className='p-2 bg-white/20 rounded-lg'>
               <Brain className='h-6 w-6 text-white' />
             </div>
             <div>
@@ -274,14 +272,14 @@ export default function AIRecommendModal({
             {messages.length > 0 && (
               <button
                 onClick={resetChat}
-                className='px-3 py-1 text-sm bg-white bg-opacity-20 text-white rounded-md hover:bg-opacity-30 transition-colors'
+                className='px-3 py-1 text-sm bg-white/20 text-white rounded-md hover:bg-white/30 transition-colors'
               >
                 清空对话
               </button>
             )}
             <button
               onClick={onClose}
-              className='p-2 hover:bg-white hover:bg-opacity-20 rounded-lg transition-colors text-white'
+              className='p-2 hover:bg-white/20 rounded-lg transition-colors text-white'
             >
               <X className='h-5 w-5' />
             </button>
@@ -451,7 +449,7 @@ export default function AIRecommendModal({
                             </div>
                             <button
                               onClick={() => setPlayingVideoId(null)}
-                              className='absolute top-2 right-2 bg-black bg-opacity-50 text-white rounded-full p-1 hover:bg-opacity-70 transition-opacity'
+                              className='absolute top-2 right-2 bg-black/50 text-white rounded-full p-1 hover:bg-black/70 transition-opacity'
                             >
                               <X className='w-4 h-4' />
                             </button>
@@ -477,7 +475,7 @@ export default function AIRecommendModal({
                                   alt={video.title}
                                   className='w-16 h-12 object-cover rounded flex-shrink-0'
                                 />
-                                <div className='absolute inset-0 flex items-center justify-center bg-black bg-opacity-30 rounded'>
+                                <div className='absolute inset-0 flex items-center justify-center bg-black/30 rounded'>
                                   <div className='bg-red-600 text-white rounded-full p-1'>
                                     <Play className='w-3 h-3' />
                                   </div>
@@ -538,7 +536,7 @@ export default function AIRecommendModal({
                                 </div>
                                 <button
                                   onClick={() => setPlayingVideoId(null)}
-                                  className='absolute top-2 right-2 bg-black bg-opacity-50 text-white rounded-full p-1 hover:bg-opacity-70 transition-opacity'
+                                  className='absolute top-2 right-2 bg-black/50 text-white rounded-full p-1 hover:bg-black/70 transition-opacity'
                                 >
                                   <X className='w-4 h-4' />
                                 </button>
@@ -555,7 +553,7 @@ export default function AIRecommendModal({
                                     alt={video.title}
                                     className='w-20 h-15 object-cover rounded'
                                   />
-                                  <div className='absolute inset-0 flex items-center justify-center bg-black bg-opacity-30 rounded'>
+                                  <div className='absolute inset-0 flex items-center justify-center bg-black/30 rounded'>
                                     <div className='bg-red-600 text-white rounded-full p-2'>
                                       <Play className='w-4 h-4' />
                                     </div>

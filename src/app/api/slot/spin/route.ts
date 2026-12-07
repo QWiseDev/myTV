@@ -12,8 +12,6 @@ import {
 } from '@/lib/slot-storage';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // 速率限制配置（适中）
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1分钟

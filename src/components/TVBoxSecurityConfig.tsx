@@ -9,13 +9,48 @@ import {
   ExternalLink,
   Shield,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
 interface TVBoxSecurityConfigProps {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
+}
+
+function generateToken() {
+  const chars =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let result = '';
+  for (let i = 0; i < 32; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+}
+
+function buildSecuritySettings(
+  tvboxConfig: AdminConfig['TVBoxSecurityConfig'] | undefined,
+  fallbackToken: string,
+) {
+  if (tvboxConfig) {
+    return {
+      enableAuth: tvboxConfig.enableAuth ?? false,
+      token: tvboxConfig.token || fallbackToken,
+      enableIpWhitelist: tvboxConfig.enableIpWhitelist ?? false,
+      allowedIPs: tvboxConfig.allowedIPs || [],
+      enableRateLimit: tvboxConfig.enableRateLimit ?? false,
+      rateLimit: tvboxConfig.rateLimit ?? 60,
+    };
+  }
+
+  return {
+    enableAuth: false,
+    token: fallbackToken,
+    enableIpWhitelist: false,
+    allowedIPs: [] as string[],
+    enableRateLimit: false,
+    rateLimit: 60,
+  };
 }
 
 const TVBoxSecurityConfig = ({
@@ -28,51 +63,25 @@ const TVBoxSecurityConfig = ({
     text: string;
   } | null>(null);
 
-  const [securitySettings, setSecuritySettings] = useState({
-    enableAuth: false,
-    token: '',
-    enableIpWhitelist: false,
-    allowedIPs: [] as string[],
-    enableRateLimit: false,
-    rateLimit: 60,
-  });
+  const [defaultToken] = useState(generateToken);
+  const [securitySettings, setSecuritySettings] = useState(() =>
+    buildSecuritySettings(config?.TVBoxSecurityConfig, defaultToken),
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
+  if (prevConfig !== config) {
+    setPrevConfig(config);
+    setSecuritySettings((prev) =>
+      buildSecuritySettings(
+        config?.TVBoxSecurityConfig,
+        prev.token || defaultToken,
+      ),
+    );
+  }
 
   const [newIP, setNewIP] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [isDiagnosing, setIsDiagnosing] = useState(false);
   const [diagnoseResult, setDiagnoseResult] = useState<any>(null);
-
-  // 从config加载设置
-  useEffect(() => {
-    if (config?.TVBoxSecurityConfig) {
-      setSecuritySettings({
-        enableAuth: config.TVBoxSecurityConfig.enableAuth ?? false,
-        token: config.TVBoxSecurityConfig.token || generateToken(),
-        enableIpWhitelist:
-          config.TVBoxSecurityConfig.enableIpWhitelist ?? false,
-        allowedIPs: config.TVBoxSecurityConfig.allowedIPs || [],
-        enableRateLimit: config.TVBoxSecurityConfig.enableRateLimit ?? false,
-        rateLimit: config.TVBoxSecurityConfig.rateLimit ?? 60,
-      });
-    } else {
-      // 默认配置
-      setSecuritySettings((prev) => ({
-        ...prev,
-        token: prev.token || generateToken(),
-      }));
-    }
-  }, [config]);
-
-  // 生成随机Token
-  function generateToken() {
-    const chars =
-      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    let result = '';
-    for (let i = 0; i < 32; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
-  }
 
   // 显示消息
   const showMessage = (type: 'success' | 'error', text: string) => {

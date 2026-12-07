@@ -9,8 +9,6 @@ import { resolveHeroInfoByTitle } from '@/lib/hero-info.server';
 
 const MAX_TITLES = 8;
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 /**
  * 首页 Banner 增强信息批量查询：?title=xx&year=xx&doubanId=xx...

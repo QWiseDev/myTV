@@ -12,11 +12,19 @@ type FavoriteLoadState = 'idle' | 'loading' | 'loaded' | 'error';
  * 处理收藏夹数据的加载、更新和防抖逻辑
  */
 export function useFavoriteItems(activeTab: 'home' | 'favorites') {
+  const [prevActiveTab, setPrevActiveTab] = useState(activeTab);
   const [favoriteItems, setFavoriteItems] = useState<FavoriteItem[]>([]);
   const [favoriteLoadState, setFavoriteLoadState] =
     useState<FavoriteLoadState>('idle');
   const [retryVersion, setRetryVersion] = useState(0);
   const retryRequestedRef = useRef(false);
+
+  if (prevActiveTab !== activeTab) {
+    setPrevActiveTab(activeTab);
+    if (activeTab === 'favorites') {
+      setFavoriteLoadState('loading');
+    }
+  }
 
   // 加载收藏夹数据
   useEffect(() => {
@@ -91,8 +99,6 @@ export function useFavoriteItems(activeTab: 'home' | 'favorites') {
       setFavoriteLoadState('loaded');
       queueFavoriteEnrichment(favorites);
     };
-
-    setFavoriteLoadState('loading');
 
     const loadFavorites = async () => {
       const { getAllFavorites, subscribeToDataUpdates } =

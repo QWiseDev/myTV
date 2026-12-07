@@ -1,10 +1,8 @@
 import { Heart, Link, Loader2, PlayCircleIcon, Trash2 } from 'lucide-react';
-import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
 import React, {
   memo,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -25,6 +23,7 @@ import {
 } from '@/lib/video-card-utils';
 import { useLongPress } from '@/hooks/useLongPress';
 import { useMobileActions } from '@/hooks/useMobileActions';
+import { useOptionalAppRouter } from '@/hooks/useOptionalAppRouter';
 import { triggerPlayRoutePrefetch } from '@/hooks/usePrefetchPlayRoute';
 
 import AggregateSourceIndicator from '@/components/AggregateSourceIndicator';
@@ -195,7 +194,7 @@ const VideoCard = memo(function VideoCard({
     ],
   );
 
-  const appRouter = useContext(AppRouterContext);
+  const appRouter = useOptionalAppRouter();
 
   useEffect(() => {
     setIsNavigating(false);

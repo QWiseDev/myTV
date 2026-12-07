@@ -1,5 +1,4 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { createElement, type ReactNode, StrictMode } from 'react';
 
 import { EMPTY_HOME_DATA, type HomeData } from '@/lib/home-data-types';
 
@@ -120,9 +119,6 @@ describe('useHomeData', () => {
   });
 
   it('cancels the StrictMode setup before keeping the live scheduled check', () => {
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(StrictMode, null, children);
-
     const { unmount } = renderHook(
       () =>
         useHomeData({
@@ -130,7 +126,7 @@ describe('useHomeData', () => {
           refreshWatchingUpdates: jest.fn(),
           initialData: completeInitialData,
         }),
-      { wrapper },
+      { reactStrictMode: true },
     );
 
     expect(mockScheduleWatchingUpdatesCheck).toHaveBeenCalledTimes(2);
@@ -529,9 +525,6 @@ describe('useHomeData', () => {
       hotVarietyShows: [],
       bangumiCalendarData: [bangumiDay],
     };
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(StrictMode, null, children);
-
     renderHook(
       () =>
         useHomeData({
@@ -539,7 +532,7 @@ describe('useHomeData', () => {
           refreshWatchingUpdates: jest.fn(),
           initialData,
         }),
-      { wrapper },
+      { reactStrictMode: true },
     );
 
     await waitFor(() => {
@@ -549,9 +542,6 @@ describe('useHomeData', () => {
   });
 
   it('starts each direct fallback batch once for an empty StrictMode snapshot', async () => {
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(StrictMode, null, children);
-
     renderHook(
       () =>
         useHomeData({
@@ -559,7 +549,7 @@ describe('useHomeData', () => {
           refreshWatchingUpdates: jest.fn(),
           initialData: EMPTY_HOME_DATA,
         }),
-      { wrapper },
+      { reactStrictMode: true },
     );
 
     await waitFor(() => {

@@ -75,6 +75,38 @@ export interface UseVideoSearchOptions {
   analytics: ReturnType<typeof useSearchPageAnalytics>;
 }
 
+function readFluidSearchPref(): boolean {
+  if (typeof window === 'undefined') return true;
+  const savedFluidSearch = localStorage.getItem('fluidSearch');
+  return savedFluidSearch === null
+    ? window.RUNTIME_CONFIG?.FLUID_SEARCH !== false
+    : safeJsonParse<boolean>(savedFluidSearch, true);
+}
+
+function resolveInitialVideoSearchState(query: string, revision: number) {
+  const trimmed = query.trim();
+  const cached =
+    trimmed && revision === 0 ? getCachedVideoSearch(trimmed) : null;
+  if (cached) {
+    return {
+      searchResults: cached.results,
+      totalSources: cached.totalSources,
+      completedSources: cached.completedSources,
+      useFluidSearch: cached.useFluidSearch,
+      emptySearch: cached.results.length === 0 ? { query, revision } : null,
+      isLoading: false,
+    };
+  }
+  return {
+    searchResults: [] as SearchResult[],
+    totalSources: 0,
+    completedSources: 0,
+    useFluidSearch: readFluidSearchPref(),
+    emptySearch: null as { query: string; revision: number } | null,
+    isLoading: Boolean(query),
+  };
+}
+
 /**
  * 影视/聚合搜索：流式（EventSource）与传统接口双通道、结果缓冲节流、
  * 仅在当前页签收到已提交的关键词时搜索，切换关键词或离开时取消。
@@ -87,18 +119,44 @@ export function useVideoSearch({
   revision,
   analytics,
 }: UseVideoSearchOptions) {
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [initialState] = useState(() =>
+    resolveInitialVideoSearchState(query, revision),
+  );
+  const [searchResults, setSearchResults] = useState<SearchResult[]>(
+    initialState.searchResults,
+  );
   const [emptySearch, setEmptySearch] = useState<{
     query: string;
     revision: number;
-  } | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  } | null>(initialState.emptySearch);
+  const [isLoading, setIsLoading] = useState(initialState.isLoading);
   const eventSourceRef = useRef<EventSource | null>(null);
-  const [totalSources, setTotalSources] = useState(0);
-  const [completedSources, setCompletedSources] = useState(0);
+  const [totalSources, setTotalSources] = useState(initialState.totalSources);
+  const [completedSources, setCompletedSources] = useState(
+    initialState.completedSources,
+  );
   const pendingResultsRef = useRef<SearchResult[]>([]);
   const flushTimerRef = useRef<number | null>(null);
-  const [useFluidSearch, setUseFluidSearch] = useState(true);
+  const [useFluidSearch, setUseFluidSearch] = useState(
+    initialState.useFluidSearch,
+  );
+  const [prevSearchKey, setPrevSearchKey] = useState({ query, revision });
+
+  if (prevSearchKey.query !== query || prevSearchKey.revision !== revision) {
+    setPrevSearchKey({ query, revision });
+    if (!query) {
+      setEmptySearch(null);
+      setIsLoading(false);
+    } else {
+      const next = resolveInitialVideoSearchState(query, revision);
+      setSearchResults(next.searchResults);
+      setTotalSources(next.totalSources);
+      setCompletedSources(next.completedSources);
+      setUseFluidSearch(next.useFluidSearch);
+      setEmptySearch(next.emptySearch);
+      setIsLoading(next.isLoading);
+    }
+  }
 
   // 在“无排序”场景用于每个源批次的预排序：完全匹配标题优先，其次年份倒序，未知年份最后
   const sortBatchForNoOrder = (items: SearchResult[]) => {
@@ -121,42 +179,21 @@ export function useVideoSearch({
   };
 
   useEffect(() => {
-    setEmptySearch(null);
-    if (!query) return;
+    if (!query) return undefined;
     const trimmed = query.trim();
-    if (revision === 0) {
-      const cached = getCachedVideoSearch(trimmed);
-      if (cached) {
-        setSearchResults(cached.results);
-        setTotalSources(cached.totalSources);
-        setCompletedSources(cached.completedSources);
-        setUseFluidSearch(cached.useFluidSearch);
-        if (cached.results.length === 0) {
-          setEmptySearch({ query, revision });
-        }
-        setIsLoading(false);
-        return undefined;
-      }
+    if (revision === 0 && getCachedVideoSearch(trimmed)) {
+      return undefined;
     }
 
     const controller = new AbortController();
-    setSearchResults([]);
-    setTotalSources(0);
-    setCompletedSources(0);
     // 清理缓冲
     pendingResultsRef.current = [];
     if (flushTimerRef.current) {
       clearTimeout(flushTimerRef.current);
       flushTimerRef.current = null;
     }
-    setIsLoading(true);
 
-    const savedFluidSearch = localStorage.getItem('fluidSearch');
-    const currentFluidSearch =
-      savedFluidSearch === null
-        ? window.RUNTIME_CONFIG?.FLUID_SEARCH !== false
-        : safeJsonParse<boolean>(savedFluidSearch, true);
-    setUseFluidSearch(currentFluidSearch);
+    const currentFluidSearch = readFluidSearchPref();
 
     if (currentFluidSearch) {
       // 流式搜索：打开新的流式连接

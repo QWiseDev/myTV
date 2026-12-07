@@ -5,8 +5,6 @@ import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 const ALLOWED_CACHE_PREFIXES = [
   'bangumi-',
   'douban-',

@@ -628,7 +628,7 @@ const AdminStatsPanel = ({
                                 remarks={series.remarks}
                               />
                               {/* 新集数提示光环效果 */}
-                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69] ring-opacity-50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
+                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69]/50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
                             </div>
                             {/* 新集数徽章 */}
                             <div className='absolute -top-2 -right-2 bg-[#a4ef69] text-[#152212] text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
@@ -665,7 +665,7 @@ const AdminStatsPanel = ({
                                 remarks={series.remarks}
                               />
                               {/* 新集数提示光环效果 */}
-                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69] ring-opacity-50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
+                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69]/50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
                             </div>
                             {/* 新集数徽章 */}
                             <div className='absolute -top-2 -right-2 bg-[#a4ef69] text-[#152212] text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
@@ -732,7 +732,7 @@ const AdminStatsPanel = ({
                                 remarks={series.remarks}
                               />
                               {/* 继续观看提示光环效果 */}
-                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a] ring-opacity-50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
+                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a]/50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
                             </div>
                             {/* 继续观看徽章 */}
                             <div className='absolute -top-2 -right-2 bg-[#24432c] text-white text-xs px-2 py-1 rounded-full shadow-lg animate-pulse z-[502]'>
@@ -772,7 +772,7 @@ const AdminStatsPanel = ({
                                 remarks={series.remarks}
                               />
                               {/* 继续观看提示光环效果 */}
-                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a] ring-opacity-50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
+                              <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a]/50 animate-pulse pointer-events-none z-[501] transition-transform duration-300 ease-in-out group-hover/card:scale-[1.05]'></div>
                             </div>
                             {/* 继续观看徽章 */}
                             <div className='absolute -top-2 -right-2 bg-[#24432c] text-white text-xs px-2 py-1 rounded-full shadow-lg animate-pulse z-[502]'>

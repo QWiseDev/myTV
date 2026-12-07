@@ -7,9 +7,6 @@ import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
-
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object'
     ? (value as Record<string, unknown>)

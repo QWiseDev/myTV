@@ -5,7 +5,6 @@ import { requireAdmin } from '@/lib/admin-auth';
 
 import { GET as getTVBoxConfig } from '../route';
 
-export const runtime = 'nodejs';
 function getBaseUrl(req: NextRequest): string {
   const envBase = (process.env.SITE_BASE || '').trim().replace(/\/$/, '');
   if (envBase) return envBase;

@@ -3,13 +3,21 @@
 import { ChevronRight, Film, Tv } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { HOME_RENDER_LIMITS } from '@/lib/constants/home';
 import { buildHeroContinueItems } from '@/lib/continue-watching-display';
 import { subscribeToDataUpdates } from '@/lib/db.client';
 import {
   ensureGuestPlayRecordsStorageSync,
+  GUEST_PLAY_RECORDS_STORAGE_KEY,
   readGuestPlayRecords,
 } from '@/lib/guest-play-records';
 import {
@@ -229,6 +237,62 @@ function buildGuestPlayUrl(
   return `/play?${params.toString()}`;
 }
 
+const EMPTY_GUEST_RECORDS: Record<string, PlayRecord> = {};
+const EMPTY_SUBSCRIBE = () => () => {
+  // noop subscription for client hydration flag
+};
+
+let guestRecordsVersion = 0;
+let cachedGuestRecordsRaw: string | null | undefined;
+let cachedGuestRecordsVersion = -1;
+let cachedGuestRecordsSnapshot: Record<string, PlayRecord> =
+  EMPTY_GUEST_RECORDS;
+
+function getGuestRecordsSnapshot(): Record<string, PlayRecord> {
+  if (typeof window === 'undefined') return EMPTY_GUEST_RECORDS;
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(GUEST_PLAY_RECORDS_STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw !== null && raw === cachedGuestRecordsRaw) {
+    return cachedGuestRecordsSnapshot;
+  }
+  if (
+    raw === null &&
+    cachedGuestRecordsRaw === null &&
+    cachedGuestRecordsVersion === guestRecordsVersion
+  ) {
+    return cachedGuestRecordsSnapshot;
+  }
+  const next = readGuestPlayRecords();
+  cachedGuestRecordsRaw = raw;
+  cachedGuestRecordsVersion = guestRecordsVersion;
+  cachedGuestRecordsSnapshot = next;
+  return next;
+}
+
+function subscribeGuestRecords(onStoreChange: () => void): () => void {
+  ensureGuestPlayRecordsStorageSync();
+  return subscribeToDataUpdates<Record<string, PlayRecord>>(
+    'playRecordsUpdated',
+    (records) => {
+      guestRecordsVersion += 1;
+      try {
+        cachedGuestRecordsRaw = window.localStorage.getItem(
+          GUEST_PLAY_RECORDS_STORAGE_KEY,
+        );
+      } catch {
+        cachedGuestRecordsRaw = null;
+      }
+      cachedGuestRecordsVersion = guestRecordsVersion;
+      cachedGuestRecordsSnapshot = records;
+      onStoreChange();
+    },
+  );
+}
+
 /**
  * 访客版首页（爱奇艺式多源聚合分区）：未登录用户可见，展示访客源集合
  * 聚合去重后的各分类最新内容；搜索走顶部搜索框进 /search（服务端已限访客源）。
@@ -245,35 +309,34 @@ export default function GuestHome({
   const [fetchedRows, setFetchedRows] = useState<GuestHomeCategoryRow[]>();
   const rowsRequestRef = useRef<Promise<GuestHomeCategoryRow[]> | null>(null);
   const hasInitialRows = Boolean(initialData?.categoryRows?.length);
+  const [prevHasInitialRows, setPrevHasInitialRows] = useState(hasInitialRows);
+  if (prevHasInitialRows !== hasInitialRows) {
+    setPrevHasInitialRows(hasInitialRows);
+    if (hasInitialRows) {
+      setFetchedRows(undefined);
+    }
+  }
   const rows = hasInitialRows ? initialData?.categoryRows : fetchedRows;
   const [brokenPosterIds, setBrokenPosterIds] = useState<Set<string>>(
     () => new Set(),
   );
-  // 本地播放记录（客户端挂载后读取，避免 SSR hydration mismatch）
-  const [guestRecords, setGuestRecords] = useState<Record<string, PlayRecord>>(
-    {},
+  // 本地播放记录（SSR 返回空快照、客户端通过 external store 同步，避免 hydration mismatch）
+  const guestRecords = useSyncExternalStore(
+    subscribeGuestRecords,
+    getGuestRecordsSnapshot,
+    () => EMPTY_GUEST_RECORDS,
   );
-  const [guestRecordsHydrated, setGuestRecordsHydrated] = useState(false);
+  const guestRecordsHydrated = useSyncExternalStore(
+    EMPTY_SUBSCRIBE,
+    () => true,
+    () => false,
+  );
 
   // SSR 已按访客渲染但浏览器仍残留失效/旧版登录 cookie 时立即清理，避免其他页继续误判为已登录
   useEffect(() => {
     if (hasBrowserAuthCookie()) {
       clearBrowserAuthCookies();
     }
-  }, []);
-
-  // 读取并订阅浏览器本地播放记录，供首屏 HeroCarousel「继续播放」帧使用
-  useEffect(() => {
-    ensureGuestPlayRecordsStorageSync();
-    setGuestRecords(readGuestPlayRecords());
-    setGuestRecordsHydrated(true);
-
-    return subscribeToDataUpdates<Record<string, PlayRecord>>(
-      'playRecordsUpdated',
-      (records) => {
-        setGuestRecords(records);
-      },
-    );
   }, []);
 
   const onBrokenPoster = useCallback((id: string) => {
@@ -300,7 +363,6 @@ export default function GuestHome({
   useEffect(() => {
     if (hasInitialRows) {
       rowsRequestRef.current = null;
-      setFetchedRows(undefined);
       return;
     }
     // StrictMode 会重新订阅，两个 effect 共用同一次补拉。

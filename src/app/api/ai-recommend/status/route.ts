@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAiUser } from '@/lib/ai-agent/access.server';
 
-export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   const access = await requireAiUser(request);
   if (access instanceof Response) {

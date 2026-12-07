@@ -66,44 +66,52 @@ export function useWatchingUpdatesRefresh({
     if (isCheckingRef.current) return;
     if (!canCheckWatchingUpdates(activeTabRef.current)) return;
 
-    const isInvalidationCheck = pendingInvalidationRef.current;
-    const now = Date.now();
-    if (
-      !isInvalidationCheck &&
-      shouldThrottleWatchingUpdatesCheck(lastCheckAtRef.current, now)
-    ) {
-      pendingRegularCheckRef.current = false;
-      return;
-    }
-
-    pendingInvalidationRef.current = false;
-    pendingRegularCheckRef.current = false;
-
+    isCheckingRef.current = true;
     try {
-      isCheckingRef.current = true;
-      const eventVersion = watchingUpdatesEventVersionRef.current;
-      const { checkWatchingUpdates } = await import('@/lib/watching-updates');
-      // 始终请求服务端刷新：服务端按用户 30 分钟节流，缓存缺失或被失效时始终重建
-      await checkWatchingUpdates(true);
-      lastCheckAtRef.current = Date.now();
-      if (!isMountedRef.current) return;
-      if (
-        watchingUpdatesEventVersionRef.current === eventVersion &&
-        !pendingInvalidationRef.current
-      ) {
-        await refreshWatchingUpdates();
-      }
-    } catch (error) {
-      reportWatchingUpdatesError('追更缓存拉取失败:', error);
-    } finally {
-      isCheckingRef.current = false;
-      if (
+      while (
         isMountedRef.current &&
-        (pendingInvalidationRef.current || pendingRegularCheckRef.current) &&
         canCheckWatchingUpdates(activeTabRef.current)
       ) {
-        void runWatchingUpdatesCheck();
+        const isInvalidationCheck = pendingInvalidationRef.current;
+        const now = Date.now();
+        if (
+          !isInvalidationCheck &&
+          shouldThrottleWatchingUpdatesCheck(lastCheckAtRef.current, now)
+        ) {
+          pendingRegularCheckRef.current = false;
+          break;
+        }
+
+        pendingInvalidationRef.current = false;
+        pendingRegularCheckRef.current = false;
+
+        try {
+          const eventVersion = watchingUpdatesEventVersionRef.current;
+          const { checkWatchingUpdates } =
+            await import('@/lib/watching-updates');
+          // 始终请求服务端刷新：服务端按用户 30 分钟节流，缓存缺失或被失效时始终重建
+          await checkWatchingUpdates(true);
+          lastCheckAtRef.current = Date.now();
+          if (!isMountedRef.current) return;
+          if (
+            watchingUpdatesEventVersionRef.current === eventVersion &&
+            !pendingInvalidationRef.current
+          ) {
+            await refreshWatchingUpdates();
+          }
+        } catch (error) {
+          reportWatchingUpdatesError('追更缓存拉取失败:', error);
+        }
+
+        if (
+          !pendingInvalidationRef.current &&
+          !pendingRegularCheckRef.current
+        ) {
+          break;
+        }
       }
+    } finally {
+      isCheckingRef.current = false;
     }
   }, [refreshWatchingUpdates]);
 

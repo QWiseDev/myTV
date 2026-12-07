@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 
 import {
   createFrontendTool,
@@ -9,6 +9,7 @@ import {
 import { TOOL_DEFINITIONS } from '@/lib/ai-agent/tool-definitions';
 import type { WebSearchResponse } from '@/lib/ai-agent/types';
 import type { Favorite, PlayRecord, SearchResult } from '@/lib/types';
+import { useSyncedRef } from '@/hooks/useSyncedRef';
 
 import { useSite } from '@/components/SiteProvider';
 
@@ -31,17 +32,11 @@ export function useSiteAiTools(
   options?: UseSiteAiToolsOptions,
 ): FrontendAgentTool[] {
   const { siteName, announcement } = useSite();
-  const siteMetaRef = useRef({ siteName, announcement });
-  siteMetaRef.current = { siteName, announcement };
-
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
+  const siteMetaRef = useSyncedRef({ siteName, announcement });
+  const optionsRef = useSyncedRef(options);
 
   return useMemo<FrontendAgentTool[]>(() => {
-    const getUserWatchHistoryTool = createFrontendTool<{
-      limit?: number;
-      includeFavorites?: boolean;
-    }>({
+    const getUserWatchHistoryTool: FrontendAgentTool = {
       ...TOOL_DEFINITIONS.get_user_watch_history,
       label: '读取观看历史与收藏',
       execute: async (args, signal) => {
@@ -127,9 +122,9 @@ export function useSiteAiTools(
           favorites,
         };
       },
-    });
+    };
 
-    const getSiteInfoTool = createFrontendTool({
+    const getSiteInfoTool: FrontendAgentTool = {
       ...TOOL_DEFINITIONS.get_site_info,
       label: '读取站点信息',
       execute: async (args, signal) => {
@@ -198,7 +193,7 @@ export function useSiteAiTools(
           ],
         };
       },
-    });
+    };
 
     const searchSiteVideosTool = createFrontendTool<{
       query?: string;
@@ -388,5 +383,5 @@ export function useSiteAiTools(
       searchMediaInfoTool,
       webSearchTool,
     ];
-  }, []);
+  }, [optionsRef, siteMetaRef]);
 }

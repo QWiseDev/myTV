@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { getHlsPlaybackMode } from '@/lib/hls-playback';
 import { SearchResult } from '@/lib/types';
+import { useSyncedRef } from '@/hooks/useSyncedRef';
 
 import { useCustomAdFilterCode } from './useCustomAdFilterCode';
 import type { MemoryPressure } from './useMemoryMonitor';
@@ -115,8 +116,7 @@ export interface UsePlayerInitializerParams {
 
 export function usePlayerInitializer(params: UsePlayerInitializerParams) {
   const [playerInstanceId, setPlayerInstanceId] = useState(0);
-  const latestParamsRef = useRef(params);
-  latestParamsRef.current = params;
+  const latestParamsRef = useSyncedRef(params);
   const customAdFilterCodeRef = useCustomAdFilterCode();
   const initializationGenerationRef = useRef(0);
   const mediaSessionRef = useRef(0);
@@ -417,6 +417,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
     mediaSource,
     mediaId,
     customAdFilterCodeRef,
+    latestParamsRef,
   ]);
 
   return { playerInstanceId };

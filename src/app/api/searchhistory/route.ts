@@ -4,8 +4,6 @@ import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // 最大保存条数（与客户端保持一致）
 const HISTORY_LIMIT = 20;

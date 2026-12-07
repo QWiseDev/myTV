@@ -25,8 +25,6 @@ import {
   type SourceVideoListResult,
 } from '@/lib/source-browser-shared';
 
-export const runtime = 'nodejs';
-
 async function buildSitesPayload(options: {
   availableSites: ApiSite[];
   isAdultModule: boolean;

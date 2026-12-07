@@ -17,25 +17,50 @@ const FeedbackPanel = ({ role }: FeedbackPanelProps) => {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // 获取留言列表
+  const requestFeedbacks = useCallback(async () => {
+    const res = await fetch('/api/feedback');
+    if (!res.ok) return null;
+    const data = await res.json();
+    return (data.feedbacks || []) as Feedback[];
+  }, []);
+
   const fetchFeedbacks = useCallback(async () => {
     try {
-      const res = await fetch('/api/feedback');
-      if (res.ok) {
-        const data = await res.json();
-        setFeedbacks(data.feedbacks || []);
+      const list = await requestFeedbacks();
+      if (list) {
+        setFeedbacks(list);
       }
     } catch (error) {
       console.error('获取留言失败', error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [requestFeedbacks]);
 
   useEffect(() => {
-    if (role) {
-      fetchFeedbacks();
-    }
-  }, [role, fetchFeedbacks]);
+    if (!role) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const list = await requestFeedbacks();
+        if (!cancelled && list) {
+          setFeedbacks(list);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('获取留言失败', error);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [role, requestFeedbacks]);
 
   // 删除留言
   const handleDelete = async (id: string) => {

@@ -21,8 +21,6 @@ import {
   warmSourceBrowserSources,
 } from '@/lib/source-browser.server';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // 添加全局锁避免并发执行
 let isRunning = false;

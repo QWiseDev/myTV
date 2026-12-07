@@ -1,6 +1,212 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+@plugin '@tailwindcss/forms';
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* 爱奇艺官网字体栈：HarmonyOS Sans → PingFang → Microsoft YaHei */
+  --font-primary:
+    'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', ui-sans-serif,
+    system-ui, sans-serif;
+  --font-display:
+    'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', ui-sans-serif,
+    system-ui, sans-serif;
+
+  /* 主题色板 */
+  --color-primary-50: #e3f7ff;
+  --color-primary-100: #b3ebff;
+  --color-primary-200: #a0dfff;
+  --color-primary-300: #5dd0ff;
+  --color-primary-400: #1ac1ff;
+  --color-primary-500: #00a8e6;
+  --color-primary-600: #0082b3;
+  --color-primary-700: #006b92;
+  --color-primary-800: #004d6b;
+  --color-primary-900: #123042;
+
+  /* 爱奇艺官方色板（提取自 iqiyi.com 线上 CSS 的高频实测值） */
+  --color-green-50: #e6f9ef;
+  --color-green-100: #c3f2d8;
+  --color-green-200: #8fe7b8;
+  --color-green-300: #57e07a;
+  --color-green-400: #00d157;
+  --color-green-500: #00b84d;
+  --color-green-600: #009940;
+  --color-green-700: #00823a;
+  --color-green-800: #005026;
+  --color-green-900: #172e25;
+
+  --color-emerald-50: #e6f9ef;
+  --color-emerald-100: #c3f2d8;
+  --color-emerald-200: #8fe7b8;
+  --color-emerald-300: #57e07a;
+  --color-emerald-400: #00d157;
+  --color-emerald-500: #00b84d;
+  --color-emerald-600: #009940;
+  --color-emerald-700: #00823a;
+  --color-emerald-800: #005026;
+  --color-emerald-900: #172e25;
+
+  --color-blue-50: #e3f7ff;
+  --color-blue-100: #b3ebff;
+  --color-blue-200: #a0dfff;
+  --color-blue-300: #5dd0ff;
+  --color-blue-400: #1ac1ff;
+  --color-blue-500: #00a8e6;
+  --color-blue-600: #0082b3;
+  --color-blue-700: #006b92;
+  --color-blue-800: #004d6b;
+  --color-blue-900: #123042;
+
+  --color-gray-50: #f5f7fc;
+  --color-gray-100: #eef0f4;
+  --color-gray-200: #e0e3e8;
+  --color-gray-300: #c6cad2;
+  --color-gray-400: #9aa0ab;
+  --color-gray-500: #696969;
+  --color-gray-600: #52555c;
+  --color-gray-700: #292c33;
+  --color-gray-800: #232426;
+  --color-gray-900: #1c1d1f;
+  --color-gray-950: #111214;
+
+  --color-dark: #222222;
+
+  /* 自定义动画 */
+  --animate-flicker: flicker 3s linear infinite;
+  --animate-shimmer: shimmer 1.3s linear infinite;
+  --animate-fade-in: fadeIn 0.3s ease-in-out;
+  --animate-slide-up: slideUp 0.3s ease-in-out;
+  --animate-slide-down: slideDown 0.3s ease-in-out;
+  --animate-slide-in-from-right: slideInFromRight 0.3s ease-out;
+  --animate-slide-in-from-left: slideInFromLeft 0.3s ease-out;
+  --animate-ken-burns: kenBurns 20s ease-out infinite alternate;
+  --animate-wave: wave 2s ease-in-out infinite;
+
+  @keyframes flicker {
+    0%,
+    19.999%,
+    22%,
+    62.999%,
+    64%,
+    64.999%,
+    70%,
+    100% {
+      opacity: 0.99;
+      filter: drop-shadow(0 0 1px rgba(252, 211, 77))
+        drop-shadow(0 0 15px rgba(245, 158, 11))
+        drop-shadow(0 0 1px rgba(252, 211, 77));
+    }
+    20%,
+    21.999%,
+    63%,
+    63.999%,
+    65%,
+    69.999% {
+      opacity: 0.4;
+      filter: none;
+    }
+  }
+
+  @keyframes shimmer {
+    0% {
+      background-position: -700px 0;
+    }
+    100% {
+      background-position: 700px 0;
+    }
+  }
+
+  @keyframes slideUp {
+    0% {
+      transform: translateY(10px);
+      opacity: 0;
+    }
+    100% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes slideDown {
+    0% {
+      transform: translateY(-10px);
+      opacity: 0;
+    }
+    100% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes slideInFromRight {
+    0% {
+      transform: translateX(100%);
+      opacity: 0;
+    }
+    100% {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes slideInFromLeft {
+    0% {
+      transform: translateX(-20px);
+      opacity: 0;
+    }
+    100% {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes kenBurns {
+    0% {
+      transform: scale(1);
+    }
+    100% {
+      transform: scale(1.1);
+    }
+  }
+
+  @keyframes wave {
+    0% {
+      transform: rotate(0deg);
+    }
+    10% {
+      transform: rotate(14deg);
+    }
+    20% {
+      transform: rotate(-8deg);
+    }
+    30% {
+      transform: rotate(14deg);
+    }
+    40% {
+      transform: rotate(-4deg);
+    }
+    50% {
+      transform: rotate(10deg);
+    }
+    60% {
+      transform: rotate(0deg);
+    }
+    100% {
+      transform: rotate(0deg);
+    }
+  }
+}
+
+/* Tailwind v4 兼容规则：未显式指定颜色的 border 维持 v3 的 gray-200 默认色 */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+}
 
 @layer utilities {
   .scrollbar-hide {

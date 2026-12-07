@@ -509,12 +509,22 @@ export function usePlayTester({
     ) {
       return;
     }
-    startPlayDetection(selectedPlayContext.episode, {
-      lineLabel: selectedPlayContext.lineLabel,
-      videoTitle: selectedPlayContext.videoTitle,
-      sourceKey: playTester.sourceKey,
-      sourceName: playTester.sourceName,
-    });
+    const { episode, lineLabel, videoTitle } = selectedPlayContext;
+    const { sourceKey, sourceName } = playTester;
+    let cancelled = false;
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      await startPlayDetection(episode, {
+        lineLabel,
+        videoTitle,
+        sourceKey,
+        sourceName,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
     // 依赖仅关心选中的播放上下文，避免因函数引用变化导致重复触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [

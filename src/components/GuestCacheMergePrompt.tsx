@@ -142,9 +142,13 @@ export default function GuestCacheMergePrompt() {
   }, [pathname]);
 
   useEffect(() => {
-    checkPendingGuestCache();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) checkPendingGuestCache();
+    });
     window.addEventListener(AUTH_STATE_CHANGED_EVENT, checkPendingGuestCache);
     return () => {
+      active = false;
       window.removeEventListener(
         AUTH_STATE_CHANGED_EVENT,
         checkPendingGuestCache,

@@ -47,14 +47,6 @@ export default tseslint.config(
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       'react/no-unescaped-entities': 'off',
 
-      // react-hooks v7 新增的 React Compiler 系规则对存量代码大面积报错（157 处），
-      // 不属于工具链升级范畴，先关闭，后续按需逐步启用修复
-      'react-hooks/set-state-in-effect': 'off',
-      'react-hooks/refs': 'off',
-      'react-hooks/purity': 'off',
-      'react-hooks/immutability': 'off',
-      'react-hooks/preserve-manual-memoization': 'off',
-
       'react/display-name': 'off',
       'react/jsx-curly-brace-presence': [
         'warn',

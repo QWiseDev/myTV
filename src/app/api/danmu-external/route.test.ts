@@ -27,14 +27,6 @@ jest.mock('@/lib/douban-challenge', () => ({
   bypassDoubanPowChallenge: mockBypassDoubanPowChallenge,
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 const fetchMock = jest.fn();
 
 let GET: typeof import('./route').GET;
@@ -42,9 +34,6 @@ let NextRequest: typeof import('next/server').NextRequest;
 
 beforeAll(async () => {
   global.fetch = fetchMock as unknown as typeof fetch;
-  global.Headers = edgePrimitives.Headers;
-  global.Request = edgePrimitives.Request;
-  global.Response = edgePrimitives.Response;
   ({ NextRequest } = await import('next/server'));
   ({ GET } = await import('./route'));
 });

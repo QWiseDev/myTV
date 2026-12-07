@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import {
   DEFAULT_CUSTOM_AD_FILTER_CODE,
@@ -27,14 +27,17 @@ const CustomAdFilterConfigPanel = ({
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
   const [adFilterCode, setAdFilterCode] = useState(
-    DEFAULT_CUSTOM_AD_FILTER_CODE,
+    () =>
+      config?.SiteConfig?.CustomAdFilterCode || DEFAULT_CUSTOM_AD_FILTER_CODE,
   );
+  const [prevConfig, setPrevConfig] = useState(config);
 
-  useEffect(() => {
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     setAdFilterCode(
       config?.SiteConfig?.CustomAdFilterCode || DEFAULT_CUSTOM_AD_FILTER_CODE,
     );
-  }, [config]);
+  }
 
   const handleSave = async () => {
     await withLoading('saveAdFilterCode', async () => {

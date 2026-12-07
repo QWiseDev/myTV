@@ -46,7 +46,7 @@ export function useHeroMediaEnrich({
     for (const slide of slides) {
       if (slide.backdrop) continue;
       const title = slide.title.trim();
-      if (!title || seen.has(title) || fetchedTitlesRef.current.has(title)) {
+      if (!title || seen.has(title)) {
         continue;
       }
       seen.add(title);
@@ -70,27 +70,23 @@ export function useHeroMediaEnrich({
       };
     });
 
-    const cachedHits: Record<string, TMDBHeroInfo> = {};
     const uncachedItems: Array<{
       title: string;
       year?: string;
       doubanId?: number;
     }> = [];
     for (const item of lookupItems) {
+      if (fetchedTitlesRef.current.has(item.title)) {
+        continue;
+      }
       const cached = peekCachedTMDBHeroInfo(item.title, item.year);
       if (cached !== undefined) {
         fetchedTitlesRef.current.add(item.title);
-        if (cached) {
-          cachedHits[item.title] = cached;
-        }
       } else {
         uncachedItems.push(item);
       }
     }
 
-    if (Object.keys(cachedHits).length > 0) {
-      setInfoByTitle((prev) => ({ ...prev, ...cachedHits }));
-    }
     if (uncachedItems.length === 0) return;
 
     const controller = new AbortController();
@@ -168,8 +164,23 @@ export function useHeroMediaEnrich({
     }));
   }, []);
 
+  const mergedInfoByTitle = useMemo(() => {
+    let merged: Record<string, TMDBHeroInfo> | null = null;
+    for (const slide of slides) {
+      if (slide.backdrop) continue;
+      const title = slide.title.trim();
+      if (!title || infoByTitle[title] || merged?.[title]) continue;
+      const cached = peekCachedTMDBHeroInfo(title, slide.year);
+      if (cached) {
+        merged ??= { ...infoByTitle };
+        merged[title] = cached;
+      }
+    }
+    return merged ?? infoByTitle;
+  }, [infoByTitle, slides]);
+
   return {
-    infoByTitle,
+    infoByTitle: mergedInfoByTitle,
     trailerByDoubanId,
     markTrailerFailed,
   };

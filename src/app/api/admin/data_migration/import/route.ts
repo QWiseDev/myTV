@@ -10,8 +10,6 @@ import { SimpleCrypto } from '@/lib/crypto';
 import { db } from '@/lib/db';
 import { prepareStorageRestore } from '@/lib/storage-backup';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 const gunzipAsync = promisify(gunzip);
 const MAX_IMPORT_BYTES = 50 * 1024 * 1024;

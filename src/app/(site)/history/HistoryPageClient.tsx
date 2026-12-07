@@ -40,7 +40,9 @@ type HistoryTab = 'history' | 'favorites';
 function HistoryPageClient() {
   const searchParams = useSearchParams();
   const isLoggedIn = useIsLoggedIn();
-  const [activeTab, setActiveTab] = useState<HistoryTab>('history');
+  const [activeTab, setActiveTab] = useState<HistoryTab>(() =>
+    searchParams.get('tab') === 'favorites' ? 'favorites' : 'history',
+  );
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [favoriteEntries, setFavoriteEntries] = useState<HistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,39 +50,66 @@ function HistoryPageClient() {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [initialTabResolved, setInitialTabResolved] = useState(false);
 
   const currentEntries =
     activeTab === 'history' ? historyEntries : favoriteEntries;
 
-  const loadAll = useCallback(async () => {
+  const fetchEntries = useCallback(async () => {
     const authed = Boolean(getAuthInfoFromBrowserCookie()?.username);
     if (!authed) {
       ensureGuestPlayRecordsStorageSync();
-      setHistoryEntries(buildHistoryEntries(readGuestPlayRecords()));
-      setFavoriteEntries([]);
-      setLoading(false);
-      return;
+      return {
+        history: buildHistoryEntries(readGuestPlayRecords()),
+        favorites: [] as HistoryEntry[],
+      };
     }
 
+    const [records, favoritesData] = await Promise.all([
+      getAllPlayRecords(),
+      getAllFavorites(),
+    ]);
+    return {
+      history: buildHistoryEntries(records),
+      favorites: buildWatchingEntries(favoritesData),
+    };
+  }, []);
+
+  const loadAll = useCallback(async () => {
     try {
-      const [records, favoritesData] = await Promise.all([
-        getAllPlayRecords(),
-        getAllFavorites(),
-      ]);
-      setHistoryEntries(buildHistoryEntries(records));
-      setFavoriteEntries(buildWatchingEntries(favoritesData));
+      const { history, favorites } = await fetchEntries();
+      setHistoryEntries(history);
+      setFavoriteEntries(favorites);
     } catch {
       setHistoryEntries([]);
       setFavoriteEntries([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchEntries]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll, isLoggedIn]);
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const { history, favorites } = await fetchEntries();
+        if (cancelled) return;
+        setHistoryEntries(history);
+        setFavoriteEntries(favorites);
+      } catch {
+        if (cancelled) return;
+        setHistoryEntries([]);
+        setFavoriteEntries([]);
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchEntries, isLoggedIn]);
 
   // 监听播放记录与收藏夹变更（涵盖同页操作与跨事件同步）
   useEffect(() => {
@@ -103,14 +132,6 @@ function HistoryPageClient() {
       unsubFavorites();
     };
   }, [isLoggedIn]);
-
-  // ?tab=favorites 预选在追 tab（下拉面板「查看更多」带参跳转）
-  useEffect(() => {
-    if (initialTabResolved) return;
-    const tab = searchParams.get('tab');
-    if (tab === 'favorites') setActiveTab('favorites');
-    setInitialTabResolved(true);
-  }, [searchParams, initialTabResolved]);
 
   const groups = useMemo(
     () => groupHistoryEntriesByRecency(currentEntries),

@@ -10,8 +10,6 @@ import {
 // 导出类型供页面组件使用
 export type { PlayStatsResult } from '@/lib/types';
 
-export const runtime = 'nodejs';
-
 const PLAY_STATS_MEMORY_TTL_MS = 30 * 1000;
 let cachedPlayStats: {
   data: ReturnType<typeof aggregatePlayStats>;

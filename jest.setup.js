@@ -21,6 +21,10 @@ for (const key of [
   'Request',
   'Response',
   'Headers',
+  'DOMException',
+  'Blob',
+  'File',
+  'MessagePort',
 ]) {
   if (
     typeof globalThis[key] === 'undefined' &&
@@ -39,6 +43,14 @@ if (
     configurable: true,
     writable: true,
   });
+}
+
+if (
+  typeof window === 'undefined' &&
+  typeof globalThis.fetch !== 'function' &&
+  typeof hostGlobal.fetch === 'function'
+) {
+  globalThis.fetch = hostGlobal.fetch.bind(hostGlobal);
 }
 
 // jsdom 沙箱没有 fetch：Header 首页热词等组件会在 effect 中直接调用 fetch，

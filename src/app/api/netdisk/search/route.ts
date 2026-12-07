@@ -5,8 +5,6 @@ import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
   const auth = await requireUser(request);

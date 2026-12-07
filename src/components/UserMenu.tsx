@@ -2,7 +2,7 @@
 
 import { LogIn } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import { debug } from '@/lib/debug';
@@ -24,6 +24,8 @@ import { useUserMenuContinueWatching } from './user-menu/useUserMenuContinueWatc
 import { useUserMenuFavorites } from './user-menu/useUserMenuFavorites';
 import { useUserMenuSettingsController } from './user-menu/useUserMenuSettingsController';
 import { useUserMenuWatchingUpdates } from './user-menu/useUserMenuWatchingUpdates';
+
+const emptySubscribe = () => () => {};
 
 function isAdminRole(role?: string) {
   return role === 'owner' || role === 'admin';
@@ -74,7 +76,11 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
     }
     return 'redis';
   });
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
 
   // Body 滚动锁定（与其他全局弹窗共用引用计数锁）
   useScrollLock(
@@ -96,11 +102,6 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [passwordError, setPasswordError] = useState('');
-
-  // 确保组件已挂载
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const {
     handleAggregateToggle,

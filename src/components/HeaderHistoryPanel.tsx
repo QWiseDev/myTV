@@ -52,6 +52,14 @@ export default function HeaderHistoryPanel({
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
   const [favoriteEntries, setFavoriteEntries] = useState<HistoryEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const loadKey = `${open}:${guest}`;
+  const [prevLoadKey, setPrevLoadKey] = useState(loadKey);
+  if (prevLoadKey !== loadKey) {
+    setPrevLoadKey(loadKey);
+    if (open && !guest) {
+      setLoaded(false);
+    }
+  }
   /** 面板 fixed 定位的 top（对齐触发按钮下缘），打开时计算 */
   const [panelTop, setPanelTop] = useState<number | null>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -91,24 +99,33 @@ export default function HeaderHistoryPanel({
   useEffect(() => {
     if (!open) return;
 
+    let isActive = true;
+
     if (guest) {
       ensureGuestPlayRecordsStorageSync();
       const applyGuestRecords = (records: Record<string, PlayRecord>) => {
+        if (!isActive) return;
         setHistoryEntries(
           buildHistoryEntries(records).slice(0, PANEL_LIST_LIMIT),
         );
       };
-      applyGuestRecords(readGuestPlayRecords());
-      setFavoriteEntries([]);
-      setLoaded(true);
+      Promise.resolve().then(() => {
+        if (!isActive) return;
+        applyGuestRecords(readGuestPlayRecords());
+        setFavoriteEntries([]);
+        setLoaded(true);
+      });
 
-      return subscribeToDataUpdates<Record<string, PlayRecord>>(
+      const unsubscribe = subscribeToDataUpdates<Record<string, PlayRecord>>(
         'playRecordsUpdated',
         applyGuestRecords,
       );
+      return () => {
+        isActive = false;
+        unsubscribe();
+      };
     }
 
-    let isActive = true;
     const loadHistory = async () => {
       try {
         const records = await getAllPlayRecords();
@@ -133,7 +150,6 @@ export default function HeaderHistoryPanel({
       }
     };
 
-    setLoaded(false);
     Promise.all([loadHistory(), loadFavorites()]).then(() => {
       if (isActive) setLoaded(true);
     });

@@ -3,8 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAiUser } from '@/lib/ai-agent/access.server';
 import { performWebSearch } from '@/lib/ai-agent/web-search.server';
 
-export const runtime = 'nodejs';
-
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
 };

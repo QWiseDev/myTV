@@ -61,11 +61,11 @@ const Header = ({
   });
   const showHeaderAiAssistant = !guest && !isPlayPage && aiEnabled;
 
-  const handleOpenAiModal = useCallback(() => {
+  const handleOpenAiModal = () => {
     setIsSearchPanelOpen(false);
     setHasOpenedAiModal(true);
     setIsAiModalOpen(true);
-  }, []);
+  };
 
   // 首页（含登录与访客首页 Banner，非剧场模式）启用「顶部透明」行为；滚动离开顶部即恢复毛玻璃
   const isHeroHeaderCandidate = !theater && pathname === '/';
@@ -83,10 +83,19 @@ const Header = ({
   const routeKey = `${pathname}?${queryString}`;
   const urlSearchQuery = new URLSearchParams(queryString).get('q') ?? '';
   const [inPageSearchQuery, setInPageSearchQuery] = useState(urlSearchQuery);
-
-  useEffect(() => {
+  const [prevUrlSearchQuery, setPrevUrlSearchQuery] = useState(urlSearchQuery);
+  if (prevUrlSearchQuery !== urlSearchQuery) {
+    setPrevUrlSearchQuery(urlSearchQuery);
     setInPageSearchQuery(urlSearchQuery);
-  }, [urlSearchQuery]);
+  }
+
+  // 路由变化时收起搜索面板与 AI 弹窗
+  const [prevRouteKey, setPrevRouteKey] = useState(routeKey);
+  if (prevRouteKey !== routeKey) {
+    setPrevRouteKey(routeKey);
+    setIsSearchPanelOpen(false);
+    setIsAiModalOpen(false);
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -108,12 +117,6 @@ const Header = ({
       window.removeEventListener('popstate', handlePopState);
     };
   }, []);
-
-  // 路由变化时收起搜索面板与 AI 弹窗
-  useEffect(() => {
-    setIsSearchPanelOpen(false);
-    setIsAiModalOpen(false);
-  }, [routeKey]);
 
   const handleSearchClick = useCallback(() => {
     router.push('/search');

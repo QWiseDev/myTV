@@ -6,11 +6,19 @@
  * 转轴区内中奖提示：累积大奖庆祝、徐棋隐藏卡特效、普通中奖/惩罚提示
  */
 
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, m } from 'framer-motion';
 import { Sparkles, Star, Trophy } from 'lucide-react';
 
 import type { SlotWinType } from '@/lib/slot-machine-utils';
 import { formatCoins } from '@/lib/slot-machine-utils';
+
+const JACKPOT_FALLING_PARTICLES = [-42, -24, -8, 12, 28, 44];
+
+const XQ_CARD_FALLING_PARTICLES = Array.from({ length: 20 }, (_, i) => ({
+  leftPercent: (i * 37 + 7) % 100,
+  duration: 2 + ((i * 13 + 3) % 10) / 10,
+  delay: ((i * 17 + 5) % 20) / 10,
+}));
 
 interface SlotWinBannersProps {
   showJackpot: boolean;
@@ -34,7 +42,7 @@ export function SlotWinBanners({
   return (
     <AnimatePresence>
       {showJackpot && (
-        <motion.div
+        <m.div
           key='jackpot'
           initial={{ opacity: 0, scale: 0.3, y: 100, rotate: -10 }}
           animate={{
@@ -49,7 +57,7 @@ export function SlotWinBanners({
         >
           <div className='relative'>
             {/* 光环效果 */}
-            <motion.div
+            <m.div
               className='absolute inset-0 bg-gradient-to-r from-yellow-400 to-orange-500 rounded-full blur-xl opacity-50'
               animate={{
                 scale: [1, 1.3, 1],
@@ -64,7 +72,7 @@ export function SlotWinBanners({
 
             <div className='relative bg-gradient-to-r from-yellow-400 via-yellow-500 to-yellow-600 text-white px-6 py-3 rounded-full inline-block shadow-2xl'>
               <div className='flex flex-col items-center gap-1'>
-                <motion.div
+                <m.div
                   className='flex items-center gap-2'
                   animate={{
                     x: [0, 3, -3, 0],
@@ -75,7 +83,7 @@ export function SlotWinBanners({
                     ease: 'easeInOut',
                   }}
                 >
-                  <motion.div
+                  <m.div
                     animate={{ rotate: [0, 360] }}
                     transition={{
                       duration: 2,
@@ -84,11 +92,11 @@ export function SlotWinBanners({
                     }}
                   >
                     <Trophy className='w-5 h-5 md:w-7 md:h-7 text-yellow-200' />
-                  </motion.div>
+                  </m.div>
                   <span className='font-bold text-base md:text-xl'>
                     🏆 累积大奖！🏆
                   </span>
-                  <motion.div
+                  <m.div
                     animate={{ rotate: [0, -360] }}
                     transition={{
                       duration: 2,
@@ -97,9 +105,9 @@ export function SlotWinBanners({
                     }}
                   >
                     <Trophy className='w-5 h-5 md:w-7 md:h-7 text-yellow-200' />
-                  </motion.div>
-                </motion.div>
-                <motion.span
+                  </m.div>
+                </m.div>
+                <m.span
                   className='font-bold text-sm md:text-base text-yellow-100'
                   animate={{
                     scale: [1, 1.1, 1],
@@ -111,18 +119,18 @@ export function SlotWinBanners({
                   }}
                 >
                   恭喜赢得 {formatCoins(lastWin)} 金币！
-                </motion.span>
+                </m.span>
               </div>
             </div>
 
             {/* 飘落效果 */}
-            {[...Array(6)].map((_, i) => (
-              <motion.div
+            {JACKPOT_FALLING_PARTICLES.map((offsetX, i) => (
+              <m.div
                 key={i}
                 className='absolute top-0 left-1/2 w-2 h-2 bg-yellow-400 rounded-full'
                 animate={{
                   y: [0, 100],
-                  x: [0, (Math.random() - 0.5) * 100],
+                  x: [0, offsetX],
                   opacity: [1, 0],
                 }}
                 transition={{
@@ -134,13 +142,13 @@ export function SlotWinBanners({
               />
             ))}
           </div>
-        </motion.div>
+        </m.div>
       )}
 
       {/* 徐棋隐藏卡特效 */}
       <AnimatePresence>
         {showXqCard && (
-          <motion.div
+          <m.div
             key='xq-card'
             initial={{ opacity: 0, scale: 0.5, y: -100 }}
             animate={{
@@ -157,32 +165,32 @@ export function SlotWinBanners({
               <div className='absolute inset-0 bg-gradient-to-r from-yellow-400/20 via-transparent to-yellow-400/20 animate-pulse' />
 
               {/* 顶部图标 */}
-              <motion.div
+              <m.div
                 className='flex justify-center gap-4 mb-4'
                 animate={{ y: [0, -10, 0] }}
                 transition={{ duration: 2, repeat: Infinity }}
               >
-                <motion.div
+                <m.div
                   animate={{ rotate: [0, 360] }}
                   transition={{ duration: 3, repeat: Infinity, ease: 'linear' }}
                 >
                   <Sparkles className='w-8 h-8 text-yellow-300' />
-                </motion.div>
+                </m.div>
                 <img
                   src='/slot-symbols/xq.jpg'
                   alt='徐棋'
                   className='w-16 h-16 rounded-full border-4 border-yellow-300 shadow-lg'
                 />
-                <motion.div
+                <m.div
                   animate={{ rotate: [360, 0] }}
                   transition={{ duration: 3, repeat: Infinity, ease: 'linear' }}
                 >
                   <Sparkles className='w-8 h-8 text-yellow-300' />
-                </motion.div>
-              </motion.div>
+                </m.div>
+              </m.div>
 
               {/* 文字 */}
-              <motion.div
+              <m.div
                 initial={{ y: 20, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
                 transition={{ delay: 0.3 }}
@@ -198,15 +206,15 @@ export function SlotWinBanners({
                   恭喜获得 {formatCoins(Math.floor(progressiveJackpot / 2))}{' '}
                   金币！
                 </div>
-              </motion.div>
+              </m.div>
 
               {/* 飘落特效 */}
-              {[...Array(20)].map((_, i) => (
-                <motion.div
+              {XQ_CARD_FALLING_PARTICLES.map((particle, i) => (
+                <m.div
                   key={i}
                   className='absolute w-2 h-2 bg-yellow-400 rounded-full'
                   style={{
-                    left: `${Math.random() * 100}%`,
+                    left: `${particle.leftPercent}%`,
                     top: '-10px',
                   }}
                   animate={{
@@ -214,19 +222,19 @@ export function SlotWinBanners({
                     opacity: [1, 1, 0],
                   }}
                   transition={{
-                    duration: 2 + Math.random(),
+                    duration: particle.duration,
                     repeat: Infinity,
-                    delay: Math.random() * 2,
+                    delay: particle.delay,
                   }}
                 />
               ))}
             </div>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
       {showWin && !showJackpot && (
-        <motion.div
+        <m.div
           key='win'
           initial={{ opacity: 0, scale: 0.5, y: 50 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -266,7 +274,7 @@ export function SlotWinBanners({
               )}
             </div>
           </div>
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

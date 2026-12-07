@@ -29,23 +29,10 @@ jest.mock('@/lib/douban', () => ({
   fetchDoubanData: mockFetchDoubanData,
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 describe('GET /api/douban/categories', () => {
   let GET: typeof import('./route').GET;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ GET } = await import('./route'));
   });
 

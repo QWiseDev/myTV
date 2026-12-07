@@ -9,8 +9,6 @@ import {
 import { readCachedSourceCategories } from '@/lib/source-browser.server';
 import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // 分类数据全部走 Redis 缓存（cron 每小时全量核验时刷新），本接口绝不回源；
 // Cache-Control 按缓存下次刷新时间 - 1 分钟派生，浏览器窗口内不再重复请求

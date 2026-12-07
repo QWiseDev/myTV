@@ -12,7 +12,6 @@ import {
 } from '@/lib/search-service';
 import { pickFirstHealthySite } from '@/lib/site-health';
 
-export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   try {
     const auth = await authenticateSearchRequest(request);

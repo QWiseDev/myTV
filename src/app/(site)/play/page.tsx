@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
+import { io } from 'next/cache';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { Suspense } from 'react';
 
 import {
   buildPathWithQuery,
@@ -25,11 +27,12 @@ export async function generateMetadata({
   };
 }
 
-export default async function PlayPageRoute({
+async function PlayPageContent({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await io();
   const [headerList, params] = await Promise.all([headers(), searchParams]);
 
   // 未登录（或登录态失效/被封禁/已吊销）且管理页关闭「访客访问」时，重定向到登录页（回跳保留完整查询）
@@ -40,4 +43,16 @@ export default async function PlayPageRoute({
   }
 
   return <PlayPage />;
+}
+
+export default function PlayPageRoute({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <PlayPageContent searchParams={searchParams} />
+    </Suspense>
+  );
 }

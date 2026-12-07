@@ -42,19 +42,34 @@ const AlertModal = ({
   timer,
 }: AlertModalProps) => {
   const [isVisible, setIsVisible] = useState(false);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
 
-  // 控制动画状态
-  useEffect(() => {
-    if (isOpen) {
-      setIsVisible(true);
-      if (timer) {
-        setTimeout(() => {
-          onClose();
-        }, timer);
-      }
-    } else {
+  if (prevIsOpen !== isOpen) {
+    setPrevIsOpen(isOpen);
+    if (!isOpen) {
       setIsVisible(false);
     }
+  }
+
+  // 控制动画状态与自动关闭定时器
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const frameId = requestAnimationFrame(() => {
+      setIsVisible(true);
+    });
+    const timeoutId = timer
+      ? setTimeout(() => {
+          onClose();
+        }, timer)
+      : null;
+
+    return () => {
+      cancelAnimationFrame(frameId);
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+    };
   }, [isOpen, timer, onClose]);
 
   if (!isOpen) return null;
@@ -87,7 +102,7 @@ const AlertModal = ({
 
   return createPortal(
     <div
-      className={`fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ${
+      className={`fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ${
         isVisible ? 'opacity-100' : 'opacity-0'
       }`}
       onClick={onClose}

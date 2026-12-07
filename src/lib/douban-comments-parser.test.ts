@@ -4,15 +4,6 @@ export {};
 let parseDoubanCommentsPage: typeof import('./douban-comments-parser').parseDoubanCommentsPage;
 
 beforeAll(async () => {
-  // Jest 27 的 node 环境未注入当前 Node 的 Web Streams 全局。
-  Object.assign(global, jest.requireActual('stream/web'), {
-    File: jest.requireActual('buffer').File,
-    Blob: jest.requireActual('buffer').Blob,
-    MessagePort: jest.requireActual('worker_threads').MessagePort,
-    DOMException: jest.requireActual(
-      'next/dist/compiled/@edge-runtime/primitives',
-    ).DOMException,
-  });
   ({ parseDoubanCommentsPage } = await import('./douban-comments-parser'));
 });
 

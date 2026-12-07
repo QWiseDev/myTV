@@ -4,7 +4,7 @@
  * 页头组件：累积大奖横幅 + 标题/统计栏（完整与紧凑两种形态）
  */
 
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { Cherry, Coins, Gift, Sparkles, Trophy, User, Zap } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
@@ -21,7 +21,7 @@ export function SlotJackpotBanner({
 }: SlotJackpotBannerProps) {
   return (
     <div className='text-center mb-4'>
-      <motion.div
+      <m.div
         className='inline-block bg-gradient-to-r from-yellow-600 via-yellow-500 to-yellow-600 px-4 py-2 rounded-full shadow-xl'
         animate={
           showReduction
@@ -47,7 +47,7 @@ export function SlotJackpotBanner({
           <Gift className='w-5 h-5 text-white animate-pulse' />
           <div>
             <div className='text-xs text-yellow-100 font-bold'>累积大奖</div>
-            <motion.div
+            <m.div
               key={jackpot}
               initial={{ scale: 1.2, color: '#fef08a' }}
               animate={{ scale: 1, color: '#ffffff' }}
@@ -55,11 +55,11 @@ export function SlotJackpotBanner({
               className='text-lg font-bold text-white'
             >
               {formatCoins(jackpot)}
-            </motion.div>
+            </m.div>
           </div>
           <Gift className='w-5 h-5 text-white animate-pulse' />
         </div>
-      </motion.div>
+      </m.div>
       <div className='text-xs text-yellow-300 mt-1'>🏆 特殊组合赢得大奖！</div>
     </div>
   );

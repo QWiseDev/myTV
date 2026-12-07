@@ -39,22 +39,40 @@ const SiteConfigComponent = ({
 }) => {
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
-  const [siteSettings, setSiteSettings] = useState<SiteConfig>({
-    SiteName: '',
-    Announcement: '',
-    SearchDownstreamMaxPage: 1,
-    SiteInterfaceCacheTime: 7200,
-    DoubanProxyType: 'direct',
-    DoubanProxy: '',
-    DoubanImageProxyType: 'direct',
-    DoubanImageProxy: '',
-    DisableYellowFilter: false,
-    FluidSearch: true,
-    // TMDB配置默认值
-    TMDBApiKey: '',
-    TMDBLanguage: 'zh-CN',
-    EnableTMDBActorSearch: false,
-  });
+  const [siteSettings, setSiteSettings] = useState<SiteConfig>(() =>
+    config?.SiteConfig
+      ? {
+          ...config.SiteConfig,
+          DoubanProxyType: config.SiteConfig.DoubanProxyType || 'direct',
+          DoubanProxy: config.SiteConfig.DoubanProxy || '',
+          DoubanImageProxyType:
+            config.SiteConfig.DoubanImageProxyType || 'direct',
+          DoubanImageProxy: config.SiteConfig.DoubanImageProxy || '',
+          DisableYellowFilter: config.SiteConfig.DisableYellowFilter || false,
+          FluidSearch: config.SiteConfig.FluidSearch || true,
+          TMDBApiKey: config.SiteConfig.TMDBApiKey || '',
+          TMDBLanguage: config.SiteConfig.TMDBLanguage || 'zh-CN',
+          EnableTMDBActorSearch:
+            config.SiteConfig.EnableTMDBActorSearch || false,
+        }
+      : {
+          SiteName: '',
+          Announcement: '',
+          SearchDownstreamMaxPage: 1,
+          SiteInterfaceCacheTime: 7200,
+          DoubanProxyType: 'direct',
+          DoubanProxy: '',
+          DoubanImageProxyType: 'direct',
+          DoubanImageProxy: '',
+          DisableYellowFilter: false,
+          FluidSearch: true,
+          // TMDB配置默认值
+          TMDBApiKey: '',
+          TMDBLanguage: 'zh-CN',
+          EnableTMDBActorSearch: false,
+        },
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
 
   // 豆瓣数据源相关状态
   const [isDoubanDropdownOpen, setIsDoubanDropdownOpen] = useState(false);
@@ -99,7 +117,8 @@ const SiteConfigComponent = ({
     }
   };
 
-  useEffect(() => {
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     if (config?.SiteConfig) {
       setSiteSettings({
         ...config.SiteConfig,
@@ -116,7 +135,7 @@ const SiteConfigComponent = ({
         EnableTMDBActorSearch: config.SiteConfig.EnableTMDBActorSearch || false,
       });
     }
-  }, [config]);
+  }
 
   // 点击外部区域关闭下拉框
   useEffect(() => {

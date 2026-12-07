@@ -1,13 +1,13 @@
+import { io } from 'next/cache';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { Suspense } from 'react';
 
 import { resolveAuthenticatedUserFromCookieHeader } from '@/lib/guest-access.server';
 import { getServerInitialGuestHomeData } from '@/lib/guest-home.server';
 import { isGuestModeEnabled } from '@/lib/guest-source';
-import {
-  getServerInitialHomeData,
-  getServerInitialPlaybackData,
-} from '@/lib/home-data.server';
+import { getServerInitialPlaybackData } from '@/lib/home-data.server';
+import { getCachedServerInitialHomeData } from '@/lib/home-data-cached.server';
 import {
   EMPTY_HOME_DATA,
   EMPTY_INITIAL_PLAYBACK_DATA,
@@ -16,15 +16,13 @@ import {
 import GuestHome from '@/components/GuestHome';
 import HomeClient from '@/components/HomeClient';
 
-export const dynamic = 'force-dynamic';
-
 async function loadInitialHomeData(cookieHeader: string | null) {
   try {
     if (!cookieHeader) {
       return EMPTY_HOME_DATA;
     }
 
-    return await getServerInitialHomeData();
+    return await getCachedServerInitialHomeData();
   } catch (error) {
     console.error('首页首屏数据预取失败:', error);
     return EMPTY_HOME_DATA;
@@ -49,7 +47,8 @@ async function loadInitialGuestData() {
   }
 }
 
-export default async function Home() {
+async function HomeContent() {
+  await io();
   const headerList = await headers();
   const cookieHeader = headerList.get('cookie');
 
@@ -76,5 +75,13 @@ export default async function Home() {
       initialHomeData={initialHomeData}
       initialPlaybackData={initialPlaybackData}
     />
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense fallback={null}>
+      <HomeContent />
+    </Suspense>
   );
 }

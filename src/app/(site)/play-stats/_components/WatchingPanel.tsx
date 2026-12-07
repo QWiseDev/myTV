@@ -68,18 +68,23 @@ const WatchingPanel = () => {
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
+  const requestWatching = useCallback(async () => {
+    const response = await fetch('/api/admin/watching', {
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const payload = (await response.json()) as {
+      watching?: WatchingHeartbeat[];
+    };
+    return payload.watching ?? [];
+  }, []);
+
   const fetchWatching = useCallback(async () => {
     try {
-      const response = await fetch('/api/admin/watching', {
-        cache: 'no-store',
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const payload = (await response.json()) as {
-        watching?: WatchingHeartbeat[];
-      };
-      setWatching(payload.watching ?? []);
+      const list = await requestWatching();
+      setWatching(list);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载失败');
@@ -87,25 +92,43 @@ const WatchingPanel = () => {
       setLoading(false);
       setNow(Date.now());
     }
-  }, []);
+  }, [requestWatching]);
 
   useEffect(() => {
-    void fetchWatching();
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const list = await requestWatching();
+        if (cancelled) return;
+        setWatching(list);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : '加载失败');
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+          setNow(Date.now());
+        }
+      }
+    };
+    void load();
     // 页面可见时每 5 秒轮询；隐藏时暂停，切回立即刷新
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void fetchWatching();
+        void load();
       }
     }, REFRESH_INTERVAL_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void fetchWatching();
+      if (document.visibilityState === 'visible') void load();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      cancelled = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [fetchWatching]);
+  }, [requestWatching]);
 
   // 每秒推进「x 秒前」与在线点状态
   useEffect(() => {

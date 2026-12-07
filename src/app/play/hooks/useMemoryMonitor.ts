@@ -3,7 +3,18 @@
  * 监控设备内存使用情况并提供性能优化建议
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+
+const subscribeNoop = () => () => undefined;
+const getMemoryMonitorSupported = () =>
+  typeof window !== 'undefined' && 'memory' in performance;
+const getServerMemoryMonitorSupported = () => false;
 
 export type MemoryPressure = 'low' | 'medium' | 'high' | 'critical';
 
@@ -41,7 +52,11 @@ export function useMemoryMonitor(options: MemoryMonitorOptions = {}) {
   } = options;
 
   const [memoryInfo, setMemoryInfo] = useState<MemoryInfo | null>(null);
-  const [isSupported, setIsSupported] = useState(false);
+  const isSupported = useSyncExternalStore(
+    subscribeNoop,
+    getMemoryMonitorSupported,
+    getServerMemoryMonitorSupported,
+  );
   const [autoCleanupTriggered, setAutoCleanupTriggered] = useState(false);
 
   // 使用 Ref 保存 callback，避免依赖变动导致 effect 重启
@@ -269,13 +284,10 @@ export function useMemoryMonitor(options: MemoryMonitorOptions = {}) {
 
   // 检查支持性
   useEffect(() => {
-    const supported = typeof window !== 'undefined' && 'memory' in performance;
-    setIsSupported(supported);
-
-    if (!supported) {
+    if (!isSupported) {
       console.warn('⚠️ 当前浏览器不支持内存监控 API');
     }
-  }, []);
+  }, [isSupported]);
 
   // 启动监控
   useEffect(() => {

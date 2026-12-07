@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { getImageFallbackUrls, processImageUrl } from '@/lib/utils';
 
@@ -9,20 +9,23 @@ import { getImageFallbackUrls, processImageUrl } from '@/lib/utils';
  * （由调用方决定隐藏元素）。src 变化时自动重置兜底进度。
  */
 export function useImageFallback(src: string) {
+  const normalizedSrc = src.replace(/^http:/, 'https:');
+  const [prevSrc, setPrevSrc] = useState(normalizedSrc);
   const [fallbackIndex, setFallbackIndex] = useState(0);
   const [failed, setFailed] = useState(false);
-  const normalizedSrc = src.replace(/^http:/, 'https:');
+
+  if (prevSrc !== normalizedSrc) {
+    setPrevSrc(normalizedSrc);
+    setFallbackIndex(0);
+    setFailed(false);
+  }
+
   const fallbackUrls = useMemo(
     () => getImageFallbackUrls(normalizedSrc),
     [normalizedSrc],
   );
   const resolvedSrc =
     fallbackUrls[fallbackIndex] || processImageUrl(normalizedSrc);
-
-  useEffect(() => {
-    setFallbackIndex(0);
-    setFailed(false);
-  }, [normalizedSrc]);
 
   const handleError = () => {
     if (fallbackIndex < fallbackUrls.length - 1) {

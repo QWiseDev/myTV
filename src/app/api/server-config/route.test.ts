@@ -8,10 +8,6 @@ jest.mock('@/lib/config', () => ({
   getConfig: (...args: unknown[]) => mockGetConfig(...args),
 }));
 
-const primitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-);
-
 describe('GET /api/server-config', () => {
   let GET: typeof import('./route').GET;
 
@@ -28,9 +24,6 @@ describe('GET /api/server-config', () => {
   };
 
   beforeAll(async () => {
-    global.Headers = primitives.Headers;
-    global.Request = primitives.Request;
-    global.Response = primitives.Response;
     ({ GET } = await import('./route'));
   });
 

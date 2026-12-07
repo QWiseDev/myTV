@@ -3,7 +3,7 @@
 
 import { ChevronUp, Search, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Activity, Suspense, useEffect, useState } from 'react';
 
 import { identifyFilms } from '@/lib/ai-agent/page-actions';
 import {
@@ -112,6 +112,9 @@ function SearchPageClient() {
   const [searchType, setSearchType] = useState<
     'video' | 'netdisk' | 'youtube' | 'tmdb-actor'
   >('video');
+  const [visitedTabs, setVisitedTabs] = useState<
+    ReadonlyArray<'video' | 'netdisk' | 'youtube' | 'tmdb-actor'>
+  >(['video']);
   const effectiveSearchType = isLoggedIn ? searchType : 'video';
   const visibleSearchTypeTabs = isLoggedIn
     ? SEARCH_TYPE_TABS
@@ -250,15 +253,23 @@ function SearchPageClient() {
   }, []);
 
   // 登出或失效时将搜索类型重置回综合影视搜索
-  useEffect(() => {
+  const [prevIsLoggedIn, setPrevIsLoggedIn] = useState(isLoggedIn);
+  if (prevIsLoggedIn !== isLoggedIn) {
+    setPrevIsLoggedIn(isLoggedIn);
     if (!isLoggedIn && searchType !== 'video') {
       setSearchType('video');
     }
-  }, [isLoggedIn, searchType]);
+  }
 
-  useEffect(() => {
+  // 提交词变更时在渲染阶段同步输入框与建议层状态
+  const [prevSubmittedQuery, setPrevSubmittedQuery] = useState(submittedQuery);
+  if (prevSubmittedQuery !== submittedQuery) {
+    setPrevSubmittedQuery(submittedQuery);
     setSearchQuery(submittedQuery);
     setShowSuggestions(false);
+  }
+
+  useEffect(() => {
     if (
       submittedQuery &&
       lastRecordedHistoryRef.current !== submittedQuery &&
@@ -363,6 +374,9 @@ function SearchPageClient() {
                 onClick={() => {
                   analytics.handleFilterChange('search_type', tab.key);
                   setSearchType(tab.key);
+                  setVisitedTabs((prev) =>
+                    prev.includes(tab.key) ? prev : [...prev, tab.key],
+                  );
                 }}
                 className={`relative pb-2 text-[15px] transition-colors ${
                   isActive
@@ -383,98 +397,132 @@ function SearchPageClient() {
         <div className='mt-4 overflow-visible'>
           {showResults ? (
             <section className='mb-12'>
-              {effectiveSearchType === 'netdisk' ? (
-                /* 网盘搜索结果 */
-                <>
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      网盘搜索结果
-                      {netdiskLoading && (
-                        <span className='ml-2 inline-block align-middle'>
-                          <span className='inline-block h-3 w-3 border-2 border-gray-300 border-t-green-500 rounded-full animate-spin'></span>
+              {(effectiveSearchType === 'netdisk' ||
+                visitedTabs.includes('netdisk')) && (
+                <Activity
+                  mode={
+                    effectiveSearchType === 'netdisk' ? 'visible' : 'hidden'
+                  }
+                >
+                  {/* 网盘搜索结果 */}
+                  <div>
+                    <div className='mb-4'>
+                      <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
+                        网盘搜索结果
+                        {netdiskLoading && (
+                          <span className='ml-2 inline-block align-middle'>
+                            <span className='inline-block h-3 w-3 border-2 border-gray-300 border-t-green-500 rounded-full animate-spin'></span>
+                          </span>
+                        )}
+                      </h2>
+                    </div>
+                    <NetDiskSearchResults
+                      results={netdiskResults}
+                      loading={netdiskLoading}
+                      error={netdiskError}
+                      total={netdiskTotal}
+                    />
+                  </div>
+                </Activity>
+              )}
+
+              {(effectiveSearchType === 'tmdb-actor' ||
+                visitedTabs.includes('tmdb-actor')) && (
+                <Activity
+                  mode={
+                    effectiveSearchType === 'tmdb-actor' ? 'visible' : 'hidden'
+                  }
+                >
+                  {/* TMDB演员搜索结果 */}
+                  <TmdbActorResults
+                    tmdbActorResults={tmdbActorResults}
+                    tmdbActorLoading={tmdbActorLoading}
+                    tmdbActorError={tmdbActorError}
+                    tmdbActorType={tmdbActorType}
+                    tmdbFilterState={tmdbFilterState}
+                    tmdbFilterVisible={tmdbFilterVisible}
+                    setTmdbActorType={setTmdbActorType}
+                    setTmdbFilterState={setTmdbFilterState}
+                    setTmdbFilterVisible={setTmdbFilterVisible}
+                    onRetry={retrySearch}
+                  />
+                </Activity>
+              )}
+
+              {(effectiveSearchType === 'youtube' ||
+                visitedTabs.includes('youtube')) && (
+                <Activity
+                  mode={
+                    effectiveSearchType === 'youtube' ? 'visible' : 'hidden'
+                  }
+                >
+                  {/* YouTube搜索结果 */}
+                  <YouTubeSearchResults
+                    youtubeResults={youtubeResults}
+                    youtubeLoading={youtubeLoading}
+                    youtubeError={youtubeError}
+                    youtubeWarning={youtubeWarning}
+                    youtubeMode={youtubeMode}
+                    youtubeContentType={youtubeContentType}
+                    youtubeSortOrder={youtubeSortOrder}
+                    setYoutubeMode={setYoutubeMode}
+                    setYoutubeResults={setYoutubeResults}
+                    setYoutubeError={setYoutubeError}
+                    setYoutubeWarning={setYoutubeWarning}
+                    setYoutubeContentType={setYoutubeContentType}
+                    setYoutubeSortOrder={setYoutubeSortOrder}
+                    onRetry={retrySearch}
+                  />
+                </Activity>
+              )}
+
+              {(effectiveSearchType === 'video' ||
+                visitedTabs.includes('video')) && (
+                <Activity
+                  mode={effectiveSearchType === 'video' ? 'visible' : 'hidden'}
+                >
+                  {/* 影视搜索结果（爱奇艺搜索页式横向卡片） */}
+                  <div>
+                    {/* 找到结果提示行（含流式搜索进度） */}
+                    <div className='mt-4 flex items-center gap-2.5 text-sm text-[#9aa0ab] dark:text-[#8a8a8a]'>
+                      已为您找到相关结果
+                      {totalSources > 0 && useFluidSearch && (
+                        <span className='tabular-nums'>
+                          {completedSources}/{totalSources}
                         </span>
                       )}
-                    </h2>
-                  </div>
-                  <NetDiskSearchResults
-                    results={netdiskResults}
-                    loading={netdiskLoading}
-                    error={netdiskError}
-                    total={netdiskTotal}
-                  />
-                </>
-              ) : effectiveSearchType === 'tmdb-actor' ? (
-                /* TMDB演员搜索结果 */
-                <TmdbActorResults
-                  tmdbActorResults={tmdbActorResults}
-                  tmdbActorLoading={tmdbActorLoading}
-                  tmdbActorError={tmdbActorError}
-                  tmdbActorType={tmdbActorType}
-                  tmdbFilterState={tmdbFilterState}
-                  tmdbFilterVisible={tmdbFilterVisible}
-                  setTmdbActorType={setTmdbActorType}
-                  setTmdbFilterState={setTmdbFilterState}
-                  setTmdbFilterVisible={setTmdbFilterVisible}
-                  onRetry={retrySearch}
-                />
-              ) : effectiveSearchType === 'youtube' ? (
-                /* YouTube搜索结果 */
-                <YouTubeSearchResults
-                  youtubeResults={youtubeResults}
-                  youtubeLoading={youtubeLoading}
-                  youtubeError={youtubeError}
-                  youtubeWarning={youtubeWarning}
-                  youtubeMode={youtubeMode}
-                  youtubeContentType={youtubeContentType}
-                  youtubeSortOrder={youtubeSortOrder}
-                  setYoutubeMode={setYoutubeMode}
-                  setYoutubeResults={setYoutubeResults}
-                  setYoutubeError={setYoutubeError}
-                  setYoutubeWarning={setYoutubeWarning}
-                  setYoutubeContentType={setYoutubeContentType}
-                  setYoutubeSortOrder={setYoutubeSortOrder}
-                  onRetry={retrySearch}
-                />
-              ) : (
-                /* 影视搜索结果（爱奇艺搜索页式横向卡片） */
-                <>
-                  {/* 找到结果提示行（含流式搜索进度） */}
-                  <div className='mt-4 flex items-center gap-2.5 text-sm text-[#9aa0ab] dark:text-[#8a8a8a]'>
-                    已为您找到相关结果
-                    {totalSources > 0 && useFluidSearch && (
-                      <span className='tabular-nums'>
-                        {completedSources}/{totalSources}
-                      </span>
-                    )}
-                    {isLoading && useFluidSearch && (
-                      <span className='inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#d5d9e0] border-t-[#00b84d] dark:border-[#3a3d44] dark:border-t-[#00d157]' />
-                    )}
-                  </div>
-                  <VideoResultsSection
-                    viewMode={viewMode}
-                    setViewMode={setViewMode}
-                    filterAll={filterAll}
-                    setFilterAll={setFilterAll}
-                    filterAgg={filterAgg}
-                    setFilterAgg={setFilterAgg}
-                    filterOptions={filterOptions}
-                    filteredAllResults={filteredAllResults}
-                    filteredAggResults={filteredAggResults}
-                    searchQuery={searchQuery}
-                    isLoading={isLoading}
-                    totalSources={totalSources}
-                    completedSources={completedSources}
-                    useFluidSearch={useFluidSearch}
-                  />
-                  {canIdentify && aiEnabled && (
-                    <AiPageAction
-                      key={submittedQuery}
-                      label='AI 按剧情找片'
-                      emptyText='暂时没有认出作品，可以补充角色、年代或场景再搜。'
-                      run={(_, signal) => identifyFilms(submittedQuery, signal)}
+                      {isLoading && useFluidSearch && (
+                        <span className='inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#d5d9e0] border-t-[#00b84d] dark:border-[#3a3d44] dark:border-t-[#00d157]' />
+                      )}
+                    </div>
+                    <VideoResultsSection
+                      viewMode={viewMode}
+                      setViewMode={setViewMode}
+                      filterAll={filterAll}
+                      setFilterAll={setFilterAll}
+                      filterAgg={filterAgg}
+                      setFilterAgg={setFilterAgg}
+                      filterOptions={filterOptions}
+                      filteredAllResults={filteredAllResults}
+                      filteredAggResults={filteredAggResults}
+                      searchQuery={searchQuery}
+                      isLoading={isLoading}
+                      totalSources={totalSources}
+                      completedSources={completedSources}
+                      useFluidSearch={useFluidSearch}
                     />
-                  )}
-                </>
+                    {canIdentify && aiEnabled && (
+                      <AiPageAction
+                        key={submittedQuery}
+                        label='AI 按剧情找片'
+                        emptyText='暂时没有认出作品，可以补充角色、年代或场景再搜。'
+                        run={(_, signal) =>
+                          identifyFilms(submittedQuery, signal)
+                        }
+                      />
+                    )}
+                  </div>
+                </Activity>
               )}
             </section>
           ) : (

@@ -56,12 +56,24 @@ export default function DanmakuPanel({
   const [animes, setAnimes] = useState<DanmakuAnime[]>([]);
   const [anime, setAnime] = useState<DanmakuAnime | null>(null);
   const [episodes, setEpisodes] = useState<DanmakuEpisode[]>([]);
+  const selectionKey = `${mediaKey}\u0000${episodeIndex}`;
+  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
   const [selection, setSelection] = useState(() =>
     readDanmakuSelection(mediaKey, episodeIndex),
   );
   // 本地没有手动选择时，展示其他用户的选择（播放端也会默认采用它）
-  const [sharedSelection, setSharedSelection] =
-    useState<ManualDanmakuSelection | null>(null);
+  const [sharedSelectionState, setSharedSelectionState] = useState<{
+    key: string;
+    value: ManualDanmakuSelection | null;
+  }>({ key: selectionKey, value: null });
+  if (prevSelectionKey !== selectionKey) {
+    setPrevSelectionKey(selectionKey);
+    setSelection(readDanmakuSelection(mediaKey, episodeIndex));
+  }
+  const sharedSelection =
+    !selection && canUseSharedCache && sharedSelectionState.key === selectionKey
+      ? sharedSelectionState.value
+      : null;
   const [filters, setFilters] = useState(readDanmakuFilters);
   const [words, setWords] = useState(filters.keywords.join('\n'));
   const [visibilityHint, setVisibilityHint] = useState<string | null>(() =>
@@ -90,24 +102,21 @@ export default function DanmakuPanel({
   }, []);
 
   useEffect(() => {
-    setSelection(readDanmakuSelection(mediaKey, episodeIndex));
-  }, [mediaKey, episodeIndex]);
-
-  useEffect(() => {
     if (selection || !canUseSharedCache) {
-      setSharedSelection(null);
       return;
     }
     let cancelled = false;
     fetchSharedDanmakuSelection(mediaKey, episodeIndex)
       .then((value) => {
-        if (!cancelled) setSharedSelection(value);
+        if (!cancelled) {
+          setSharedSelectionState({ key: selectionKey, value });
+        }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [mediaKey, episodeIndex, selection, canUseSharedCache]);
+  }, [mediaKey, episodeIndex, selectionKey, selection, canUseSharedCache]);
 
   async function query(
     params: Record<string, string>,
@@ -150,7 +159,7 @@ export default function DanmakuPanel({
       saveDanmakuSelection(mediaKey, episodeIndex, value);
       setSelection(value);
       if (!value) {
-        setSharedSelection(null);
+        setSharedSelectionState({ key: selectionKey, value: null });
       }
       setError('');
 

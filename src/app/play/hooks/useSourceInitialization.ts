@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 
+import { useSyncedRef } from '@/hooks/useSyncedRef';
+
 import {
   runSourceInitializationPipeline,
   type SourceInitHost,
@@ -21,8 +23,7 @@ export interface UseSourceInitializationResult {
 export function useSourceInitialization(
   params: UseSourceInitializationParams,
 ): UseSourceInitializationResult {
-  const latestParamsRef = useRef(params);
-  latestParamsRef.current = params;
+  const latestParamsRef = useSyncedRef(params);
 
   const latestRequestRef = useRef(0);
   const sourceSearchLoaderRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -30,12 +31,9 @@ export function useSourceInitialization(
   const appliedRouteSignatureRef = useRef<string | null>(null);
 
   // 异步到达的播放记录兜底字段存 ref：避免 playRecords 晚到时中断首轮请求
-  const fallbackTitleRef = useRef(params.fallbackTitle);
-  const fallbackCoverRef = useRef(params.fallbackCover);
-  const fallbackDoubanIdRef = useRef(params.fallbackDoubanId);
-  fallbackTitleRef.current = params.fallbackTitle;
-  fallbackCoverRef.current = params.fallbackCover;
-  fallbackDoubanIdRef.current = params.fallbackDoubanId;
+  const fallbackTitleRef = useSyncedRef(params.fallbackTitle);
+  const fallbackCoverRef = useSyncedRef(params.fallbackCover);
+  const fallbackDoubanIdRef = useSyncedRef(params.fallbackDoubanId);
 
   const loadAvailableSources = useCallback(async () => {
     if (!sourceSearchLoaderRef.current) {
@@ -85,6 +83,10 @@ export function useSourceInitialization(
     searchTitle,
     searchType,
     optimizationEnabled,
+    fallbackCoverRef,
+    fallbackDoubanIdRef,
+    fallbackTitleRef,
+    latestParamsRef,
   ]);
 
   return { loadAvailableSources };

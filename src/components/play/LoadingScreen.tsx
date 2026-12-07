@@ -97,10 +97,15 @@ export default function LoadingScreen({
   videoTitle,
   videoYear,
 }: LoadingScreenProps) {
+  const [prevLoadingStage, setPrevLoadingStage] = useState(loadingStage);
   const [isSlowWait, setIsSlowWait] = useState(false);
 
-  useEffect(() => {
+  if (prevLoadingStage !== loadingStage) {
+    setPrevLoadingStage(loadingStage);
     setIsSlowWait(false);
+  }
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       setIsSlowWait(true);
     }, SLOW_WAIT_THRESHOLD_MS);

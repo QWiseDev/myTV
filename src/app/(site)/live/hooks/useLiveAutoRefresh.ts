@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 /**
  * 直播源自动刷新配置与定时器管理（配置持久化至 localStorage）。
@@ -21,10 +21,7 @@ export function useLiveAutoRefresh(onRefresh: () => void) {
   });
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const onRefreshRef = useRef(onRefresh);
-  useEffect(() => {
-    onRefreshRef.current = onRefresh;
-  });
+  const handleRefresh = useEffectEvent(onRefresh);
 
   // 监听自动刷新设置变化
   useEffect(() => {
@@ -36,7 +33,7 @@ export function useLiveAutoRefresh(onRefresh: () => void) {
     if (autoRefreshEnabled) {
       const intervalMs = autoRefreshInterval * 60 * 1000;
       timerRef.current = setInterval(() => {
-        onRefreshRef.current();
+        handleRefresh();
       }, intervalMs);
     }
 

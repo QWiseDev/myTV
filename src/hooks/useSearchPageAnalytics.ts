@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { SearchResult } from '@/lib/types';
 
@@ -23,10 +23,12 @@ export function useSearchPageAnalytics(
     useSearchAnalytics();
 
   // 搜索状态 refs
-  const searchSessionIdRef = useRef<string>(
-    `search_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-  );
-  const sessionStartAtRef = useRef<number>(Date.now());
+  const [initialSession] = useState(() => ({
+    id: `search_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+    startAt: Date.now(),
+  }));
+  const searchSessionIdRef = useRef<string>(initialSession.id);
+  const sessionStartAtRef = useRef<number>(initialSession.startAt);
   const lastSearchAtRef = useRef<number>(0);
   const searchCountRef = useRef<number>(0);
   const totalResultsRef = useRef<number>(0);

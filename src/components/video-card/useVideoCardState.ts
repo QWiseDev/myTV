@@ -266,10 +266,18 @@ export function useVideoCardSearchFavoriteStatus({
 }
 
 export function useVideoCardImageState(poster: string) {
+  const imageProxyVersion = useImageProxyVersion();
+  const imageStateKey = `${poster}\u0000${imageProxyVersion}`;
+  const [prevImageStateKey, setPrevImageStateKey] = useState(imageStateKey);
   const [isLoading, setIsLoading] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFallbackIndex, setImageFallbackIndex] = useState(0);
-  const imageProxyVersion = useImageProxyVersion();
+  if (prevImageStateKey !== imageStateKey) {
+    setPrevImageStateKey(imageStateKey);
+    setImageFallbackIndex(0);
+    setImageLoaded(false);
+    setIsLoading(false);
+  }
   const imageFallbackUrls = useMemo(() => {
     void imageProxyVersion;
     return getImageFallbackUrls(poster);
@@ -277,12 +285,6 @@ export function useVideoCardImageState(poster: string) {
   const imageSrc =
     imageFallbackUrls[imageFallbackIndex] || processImageUrl(poster);
   const useUnoptimizedImage = shouldUseUnoptimizedImage(imageSrc);
-
-  useEffect(() => {
-    setImageFallbackIndex(0);
-    setImageLoaded(false);
-    setIsLoading(false);
-  }, [poster, imageProxyVersion]);
 
   const handleImageLoad = useCallback(() => {
     setIsLoading(true);
@@ -349,7 +351,9 @@ export function useVideoCardMutations({
   const latestCardIdentityRef = useRef(cardIdentity);
   const favoriteMutationsRef = useRef(new Map<string, Promise<void>>());
   const deleteMutationsRef = useRef(new Map<string, Promise<void>>());
-  latestCardIdentityRef.current = cardIdentity;
+  useEffect(() => {
+    latestCardIdentityRef.current = cardIdentity;
+  }, [cardIdentity]);
 
   const setCurrentFavoriteState = useCallback(
     (nextFavorited: boolean) => {

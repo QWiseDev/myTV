@@ -1,7 +1,7 @@
 'use client';
 
 import { CheckCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
@@ -24,25 +24,41 @@ const NetDiskConfig = ({
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
 
-  const [netDiskSettings, setNetDiskSettings] = useState({
-    enabled: true,
-    pansouUrl: 'https://so.252035.xyz',
-    timeout: 30,
-    enabledCloudTypes: [
-      'baidu',
-      'aliyun',
-      'quark',
-      'tianyi',
-      'uc',
-      'mobile',
-      '115',
-      'pikpak',
-      'xunlei',
-      '123',
-      'magnet',
-      'ed2k',
-    ],
-  });
+  const [netDiskSettings, setNetDiskSettings] = useState(() =>
+    config?.NetDiskConfig
+      ? {
+          enabled: config.NetDiskConfig.enabled ?? true,
+          pansouUrl: config.NetDiskConfig.pansouUrl || 'https://so.252035.xyz',
+          timeout: config.NetDiskConfig.timeout || 30,
+          enabledCloudTypes: config.NetDiskConfig.enabledCloudTypes || [
+            'baidu',
+            'aliyun',
+            'quark',
+            'tianyi',
+            'uc',
+          ],
+        }
+      : {
+          enabled: true,
+          pansouUrl: 'https://so.252035.xyz',
+          timeout: 30,
+          enabledCloudTypes: [
+            'baidu',
+            'aliyun',
+            'quark',
+            'tianyi',
+            'uc',
+            'mobile',
+            '115',
+            'pikpak',
+            'xunlei',
+            '123',
+            'magnet',
+            'ed2k',
+          ],
+        },
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
 
   // 网盘类型选项
   const CLOUD_TYPE_OPTIONS = [
@@ -61,7 +77,8 @@ const NetDiskConfig = ({
   ];
 
   // 从config加载设置
-  useEffect(() => {
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     if (config?.NetDiskConfig) {
       setNetDiskSettings({
         enabled: config.NetDiskConfig.enabled ?? true,
@@ -76,7 +93,7 @@ const NetDiskConfig = ({
         ],
       });
     }
-  }, [config]);
+  }
 
   // 保存网盘搜索配置
   const handleSave = async () => {

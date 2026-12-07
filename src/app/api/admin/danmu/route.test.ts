@@ -20,10 +20,6 @@ jest.mock('@/lib/config', () => ({
   clearConfigCache: mockClearConfigCache,
 }));
 
-const primitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-);
-
 let POST: typeof import('./route').POST;
 
 function createJsonRequest(body: unknown): NextRequest {
@@ -35,9 +31,6 @@ function createJsonRequest(body: unknown): NextRequest {
 }
 
 beforeAll(async () => {
-  global.Headers = primitives.Headers;
-  global.Request = primitives.Request;
-  global.Response = primitives.Response;
   ({ POST } = await import('./route'));
 });
 

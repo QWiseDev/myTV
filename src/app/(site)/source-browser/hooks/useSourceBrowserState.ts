@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { pickGuestHomeRowCategoryGroups } from '@/lib/source-browser-shared';
 
@@ -42,13 +42,16 @@ export function useSourceBrowserState() {
   );
 
   const preselectRef = useRef(preselect);
-  preselectRef.current = preselect;
   const preselectTypeAppliedRef = useRef(false);
   const lastPreselectSignatureRef = useRef(preselectSignature);
-  if (lastPreselectSignatureRef.current !== preselectSignature) {
-    lastPreselectSignatureRef.current = preselectSignature;
-    preselectTypeAppliedRef.current = false;
-  }
+
+  useEffect(() => {
+    preselectRef.current = preselect;
+    if (lastPreselectSignatureRef.current !== preselectSignature) {
+      lastPreselectSignatureRef.current = preselectSignature;
+      preselectTypeAppliedRef.current = false;
+    }
+  }, [preselect, preselectSignature]);
 
   const resolveInitialCategory = useCallback(
     (source: string, cats: Category[], fallback: string | number) => {

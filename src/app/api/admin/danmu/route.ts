@@ -5,8 +5,6 @@ import { clearConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
-export const runtime = 'nodejs';
-
 export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request);
   if ('response' in admin) return admin.response;

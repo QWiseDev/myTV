@@ -14,15 +14,9 @@ jest.mock('@/lib/douban-trailer.server', () => ({
   invalidateDoubanTrailerUrl: jest.fn(),
 }));
 
-const primitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-);
 let GET: typeof import('./route').GET;
 
 beforeAll(async () => {
-  global.Request = primitives.Request;
-  global.Response = primitives.Response;
-  global.Headers = primitives.Headers;
   ({ GET } = await import('./route'));
 });
 beforeEach(() => mockGetDoubanTrailerUrl.mockReset());

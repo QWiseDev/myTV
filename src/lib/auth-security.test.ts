@@ -8,15 +8,6 @@ jest.mock('@/lib/config', () => ({
   getConfig: mockGetConfig,
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 describe('auth, user-access, and admin-auth security', () => {
   let NextRequest: typeof import('next/server').NextRequest;
   let generateAuthCookie: typeof import('@/lib/auth').generateAuthCookie;
@@ -29,10 +20,6 @@ describe('auth, user-access, and admin-auth security', () => {
   const prevUsername = process.env.USERNAME;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
     ({ generateAuthCookie, generateSignature, requireUser } =
       await import('@/lib/auth'));

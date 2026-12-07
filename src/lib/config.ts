@@ -856,8 +856,8 @@ function resolveSafeBackupPath(backupFile: string): string {
     return candidateInDir;
   }
 
-  const cwdRoot = path.resolve(process.cwd());
-  const legacyInCwd = path.resolve(cwdRoot, safeName);
+  const cwdRoot = path.resolve(/*turbopackIgnore: true*/ process.cwd());
+  const legacyInCwd = path.resolve(/*turbopackIgnore: true*/ cwdRoot, safeName);
   if (
     legacyInCwd.startsWith(`${cwdRoot}${path.sep}`) &&
     fs.existsSync(legacyInCwd)
@@ -917,7 +917,9 @@ export async function restoreVideoSources(
   backupFile: string,
 ): Promise<{ restoredCount: number }> {
   const safePath = resolveSafeBackupPath(backupFile);
-  const backupData = JSON.parse(fs.readFileSync(safePath, 'utf-8'));
+  const backupData = JSON.parse(
+    fs.readFileSync(/*turbopackIgnore: true*/ safePath, 'utf-8'),
+  );
 
   if (!Array.isArray(backupData)) {
     throw new Error('备份文件格式错误: 不是一个有效的数组');

@@ -15,8 +15,6 @@ import {
 } from '@/lib/guest-watching';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
 
-export const runtime = 'nodejs';
-
 const NO_CACHE_HEADERS = {
   'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
 };

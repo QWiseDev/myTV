@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertCircle, CheckCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 import { clearAiRecommendStatusCache } from '@/hooks/useAiRecommendStatus';
@@ -10,6 +10,15 @@ interface AIRecommendConfigProps {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }
+
+const buildAiSettings = (config: AdminConfig | null) => ({
+  enabled: config?.AIRecommendConfig?.enabled ?? false,
+  apiUrl: config?.AIRecommendConfig?.apiUrl || 'https://api.openai.com/v1',
+  apiKey: config?.AIRecommendConfig?.apiKey || '',
+  model: config?.AIRecommendConfig?.model || 'gpt-3.5-turbo',
+  temperature: config?.AIRecommendConfig?.temperature ?? 0.7,
+  maxTokens: config?.AIRecommendConfig?.maxTokens ?? 3000,
+});
 
 const AIRecommendConfig = ({
   config,
@@ -21,14 +30,15 @@ const AIRecommendConfig = ({
     text: string;
   } | null>(null);
 
-  const [aiSettings, setAiSettings] = useState({
-    enabled: false,
-    apiUrl: 'https://api.openai.com/v1',
-    apiKey: '',
-    model: 'gpt-3.5-turbo',
-    temperature: 0.7,
-    maxTokens: 3000,
-  });
+  const [prevConfig, setPrevConfig] = useState(config);
+  const [aiSettings, setAiSettings] = useState(() => buildAiSettings(config));
+
+  if (prevConfig !== config) {
+    setPrevConfig(config);
+    if (config?.AIRecommendConfig) {
+      setAiSettings(buildAiSettings(config));
+    }
+  }
 
   // 常用模型参考（建议使用支持联网搜索的模型）
   const MODEL_EXAMPLES = [
@@ -46,20 +56,6 @@ const AIRecommendConfig = ({
     'llama-4 (Meta)',
     'grok-4 (xAI)',
   ];
-
-  // 从config加载设置
-  useEffect(() => {
-    if (config?.AIRecommendConfig) {
-      setAiSettings({
-        enabled: config.AIRecommendConfig.enabled ?? false,
-        apiUrl: config.AIRecommendConfig.apiUrl || 'https://api.openai.com/v1',
-        apiKey: config.AIRecommendConfig.apiKey || '',
-        model: config.AIRecommendConfig.model || 'gpt-3.5-turbo',
-        temperature: config.AIRecommendConfig.temperature ?? 0.7,
-        maxTokens: config.AIRecommendConfig.maxTokens ?? 3000,
-      });
-    }
-  }, [config]);
 
   // 显示消息
   const showMessage = (type: 'success' | 'error', text: string) => {

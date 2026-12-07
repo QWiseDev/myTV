@@ -63,15 +63,6 @@ jest.mock('@/lib/url-safety', () => {
   };
 });
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 describe('API security and bug regression suite', () => {
   let NextRequest: typeof import('next/server').NextRequest;
   let generateAuthCookie: typeof import('@/lib/auth').generateAuthCookie;
@@ -89,10 +80,6 @@ describe('API security and bug regression suite', () => {
   const prevUsername = process.env.USERNAME;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
     ({ generateAuthCookie } = await import('@/lib/auth'));
     ({ GET: skipGET, POST: skipPOST } = await import('./skipconfigs/route'));

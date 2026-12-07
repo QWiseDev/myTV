@@ -1,16 +1,16 @@
 'use client';
 
 import type { MutableRefObject } from 'react';
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 
 import {
-  createFrontendTool,
   formatPlaybackTime,
   type FrontendAgentTool,
 } from '@/lib/ai-agent/client';
 import { TOOL_DEFINITIONS } from '@/lib/ai-agent/tool-definitions';
 import type { PlayRecord, SearchResult } from '@/lib/types';
 import { useSiteAiTools } from '@/hooks/useSiteAiTools';
+import { useSyncedRef } from '@/hooks/useSyncedRef';
 
 import type { BangumiDetails, MovieDetails } from '@/app/play/types';
 import type { ArtPlayerLike } from '@/app/play/utils/danmakuRuntime';
@@ -147,150 +147,145 @@ function buildNearbyEpisodes(
 export function usePlayPageAiTools(
   source: PlayPageAiContextSource,
 ): FrontendAgentTool[] {
-  const sourceRef = useRef(source);
-  sourceRef.current = source;
+  const sourceRef = useSyncedRef(source);
 
   const siteTools = useSiteAiTools({
     getPlayRecords: () => sourceRef.current.playRecords,
     defaultPath: '/play',
   });
 
-  const getPlaybackInfoTool = useMemo(
-    () =>
-      createFrontendTool({
-        ...TOOL_DEFINITIONS.get_playback_info,
-        label: '读取当前播放信息',
-        execute: async (args, signal) => {
-          const ctx = sourceRef.current;
-          const live = readLivePlayerSnapshot(
-            ctx.artPlayerRef,
-            ctx.videoDuration,
-          );
+  const getPlaybackInfoTool = useMemo<FrontendAgentTool>(
+    () => ({
+      ...TOOL_DEFINITIONS.get_playback_info,
+      label: '读取当前播放信息',
+      execute: async (args, signal) => {
+        const ctx = sourceRef.current;
+        const live = readLivePlayerSnapshot(
+          ctx.artPlayerRef,
+          ctx.videoDuration,
+        );
 
-          let movieDetails = ctx.movieDetails;
-          const shouldFetchDouban = args.fetchDoubanDetailsIfMissing !== false;
-          if (!movieDetails && shouldFetchDouban && ctx.videoDoubanId) {
-            const doubanController = new AbortController();
-            const onOuterAbort = () => doubanController.abort();
-            signal?.addEventListener('abort', onOuterAbort, { once: true });
-            const doubanTimer = setTimeout(
-              () => doubanController.abort(),
-              6000,
+        let movieDetails = ctx.movieDetails;
+        const shouldFetchDouban = args.fetchDoubanDetailsIfMissing !== false;
+        if (!movieDetails && shouldFetchDouban && ctx.videoDoubanId) {
+          const doubanController = new AbortController();
+          const onOuterAbort = () => doubanController.abort();
+          signal?.addEventListener('abort', onOuterAbort, { once: true });
+          const doubanTimer = setTimeout(() => doubanController.abort(), 6000);
+          try {
+            const res = await fetch(
+              `/api/douban/details?id=${encodeURIComponent(String(ctx.videoDoubanId))}`,
+              { signal: doubanController.signal },
             );
-            try {
-              const res = await fetch(
-                `/api/douban/details?id=${encodeURIComponent(String(ctx.videoDoubanId))}`,
-                { signal: doubanController.signal },
-              );
-              if (res.ok) {
-                const parsed = (await res.json()) as {
-                  data?: MovieDetails;
-                } & Partial<MovieDetails>;
-                movieDetails = (parsed.data || parsed) as MovieDetails;
-              }
-            } catch {
-              // 豆瓣详情拉取失败或超时不影响已有播放页信息返回
-            } finally {
-              clearTimeout(doubanTimer);
-              signal?.removeEventListener('abort', onOuterAbort);
+            if (res.ok) {
+              const parsed = (await res.json()) as {
+                data?: MovieDetails;
+              } & Partial<MovieDetails>;
+              movieDetails = (parsed.data || parsed) as MovieDetails;
             }
+          } catch {
+            // 豆瓣详情拉取失败或超时不影响已有播放页信息返回
+          } finally {
+            clearTimeout(doubanTimer);
+            signal?.removeEventListener('abort', onOuterAbort);
           }
+        }
 
-          const totalEpisodes =
-            ctx.totalEpisodes || ctx.detail?.episodes?.length || 0;
-          const currentEpisodeNumber =
-            totalEpisodes > 0 ? ctx.currentEpisodeIndex + 1 : 1;
-          const currentEpisodeTitle =
-            ctx.detail?.episodes_titles?.[ctx.currentEpisodeIndex]?.trim() ||
-            (totalEpisodes > 1 ? `第${currentEpisodeNumber}集` : '正片');
+        const totalEpisodes =
+          ctx.totalEpisodes || ctx.detail?.episodes?.length || 0;
+        const currentEpisodeNumber =
+          totalEpisodes > 0 ? ctx.currentEpisodeIndex + 1 : 1;
+        const currentEpisodeTitle =
+          ctx.detail?.episodes_titles?.[ctx.currentEpisodeIndex]?.trim() ||
+          (totalEpisodes > 1 ? `第${currentEpisodeNumber}集` : '正片');
 
-          const progressPercent =
-            live.durationSeconds > 0
-              ? Number(
-                  (
-                    (live.currentTimeSeconds / live.durationSeconds) *
-                    100
-                  ).toFixed(1),
-                )
-              : null;
+        const progressPercent =
+          live.durationSeconds > 0
+            ? Number(
+                (
+                  (live.currentTimeSeconds / live.durationSeconds) *
+                  100
+                ).toFixed(1),
+              )
+            : null;
 
-          const casts = movieDetails?.casts || movieDetails?.cast || [];
+        const casts = movieDetails?.casts || movieDetails?.cast || [];
 
-          return {
-            title: ctx.detail?.title || ctx.videoTitle || '未知影片',
-            year: ctx.videoYear || ctx.detail?.year || movieDetails?.year || '',
-            mediaType: totalEpisodes > 1 ? '剧集/多集视频' : '电影/单集视频',
-            category: ctx.detail?.class || ctx.detail?.type_name || '',
-            remarks: ctx.detail?.remarks || '',
-            doubanId: ctx.videoDoubanId || ctx.detail?.douban_id || null,
-            favorited: ctx.favorited,
-            playback: {
-              currentEpisodeNumber,
-              currentEpisodeTitle,
+        return {
+          title: ctx.detail?.title || ctx.videoTitle || '未知影片',
+          year: ctx.videoYear || ctx.detail?.year || movieDetails?.year || '',
+          mediaType: totalEpisodes > 1 ? '剧集/多集视频' : '电影/单集视频',
+          category: ctx.detail?.class || ctx.detail?.type_name || '',
+          remarks: ctx.detail?.remarks || '',
+          doubanId: ctx.videoDoubanId || ctx.detail?.douban_id || null,
+          favorited: ctx.favorited,
+          playback: {
+            currentEpisodeNumber,
+            currentEpisodeTitle,
+            totalEpisodes,
+            currentTimeSeconds: live.currentTimeSeconds,
+            currentTimeFormatted: formatPlaybackTime(live.currentTimeSeconds),
+            durationSeconds: live.durationSeconds,
+            durationFormatted: formatPlaybackTime(live.durationSeconds),
+            progressPercent,
+            status:
+              live.isPlaying === null
+                ? 'unknown'
+                : live.isPlaying
+                  ? 'playing'
+                  : 'paused',
+            playbackRate: live.playbackRate,
+            nearbyEpisodes: buildNearbyEpisodes(
+              ctx.detail?.episodes_titles,
+              ctx.currentEpisodeIndex,
               totalEpisodes,
-              currentTimeSeconds: live.currentTimeSeconds,
-              currentTimeFormatted: formatPlaybackTime(live.currentTimeSeconds),
-              durationSeconds: live.durationSeconds,
-              durationFormatted: formatPlaybackTime(live.durationSeconds),
-              progressPercent,
-              status:
-                live.isPlaying === null
-                  ? 'unknown'
-                  : live.isPlaying
-                    ? 'playing'
-                    : 'paused',
-              playbackRate: live.playbackRate,
-              nearbyEpisodes: buildNearbyEpisodes(
-                ctx.detail?.episodes_titles,
-                ctx.currentEpisodeIndex,
-                totalEpisodes,
-              ),
-            },
-            source: {
-              currentSourceKey: ctx.currentSource,
-              currentSourceName: ctx.detail?.source_name || ctx.currentSource,
-              currentVideoId: ctx.currentId,
-              availableSourcesCount: ctx.availableSources.length,
-              availableSources: ctx.availableSources.slice(0, 12).map((s) => ({
-                key: s.source,
-                name: s.source_name || s.source,
-                episodesCount: s.episodes?.length || 0,
-                remarks: s.remarks || '',
-              })),
-            },
-            details: {
-              rating:
-                movieDetails?.rate ||
-                ctx.bangumiDetails?.rating?.score ||
-                (ctx.detail?.metadata?.vote_average
-                  ? String(ctx.detail.metadata.vote_average)
-                  : ''),
-              intro:
-                movieDetails?.intro ||
-                ctx.bangumiDetails?.summary ||
-                ctx.detail?.desc ||
-                '',
-              directors: movieDetails?.directors || [],
-              screenwriters: movieDetails?.screenwriters || [],
-              casts: casts.slice(0, 12),
-              genres:
-                movieDetails?.genres ||
-                ctx.bangumiDetails?.tags?.map((t) => t.name).slice(0, 10) ||
-                [],
-              countries: movieDetails?.countries || [],
-              languages: movieDetails?.languages || [],
-              firstAired:
-                movieDetails?.first_aired || ctx.bangumiDetails?.date || '',
-              episodeLength:
-                movieDetails?.episode_length ||
-                movieDetails?.movie_duration ||
-                '',
-            },
-            pageUrl: typeof window !== 'undefined' ? window.location.href : '',
-          };
-        },
-      }),
-    [],
+            ),
+          },
+          source: {
+            currentSourceKey: ctx.currentSource,
+            currentSourceName: ctx.detail?.source_name || ctx.currentSource,
+            currentVideoId: ctx.currentId,
+            availableSourcesCount: ctx.availableSources.length,
+            availableSources: ctx.availableSources.slice(0, 12).map((s) => ({
+              key: s.source,
+              name: s.source_name || s.source,
+              episodesCount: s.episodes?.length || 0,
+              remarks: s.remarks || '',
+            })),
+          },
+          details: {
+            rating:
+              movieDetails?.rate ||
+              ctx.bangumiDetails?.rating?.score ||
+              (ctx.detail?.metadata?.vote_average
+                ? String(ctx.detail.metadata.vote_average)
+                : ''),
+            intro:
+              movieDetails?.intro ||
+              ctx.bangumiDetails?.summary ||
+              ctx.detail?.desc ||
+              '',
+            directors: movieDetails?.directors || [],
+            screenwriters: movieDetails?.screenwriters || [],
+            casts: casts.slice(0, 12),
+            genres:
+              movieDetails?.genres ||
+              ctx.bangumiDetails?.tags?.map((t) => t.name).slice(0, 10) ||
+              [],
+            countries: movieDetails?.countries || [],
+            languages: movieDetails?.languages || [],
+            firstAired:
+              movieDetails?.first_aired || ctx.bangumiDetails?.date || '',
+            episodeLength:
+              movieDetails?.episode_length ||
+              movieDetails?.movie_duration ||
+              '',
+          },
+          pageUrl: typeof window !== 'undefined' ? window.location.href : '',
+        };
+      },
+    }),
+    [sourceRef],
   );
 
   return useMemo<FrontendAgentTool[]>(

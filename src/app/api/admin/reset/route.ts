@@ -4,8 +4,6 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { resetConfig } from '@/lib/config';
 import { getRequestOrigin } from '@/lib/url-safety';
 
-export const runtime = 'nodejs';
-
 function isSameOriginMutation(request: NextRequest): boolean {
   const secFetchSite = request.headers.get('sec-fetch-site');
   if (

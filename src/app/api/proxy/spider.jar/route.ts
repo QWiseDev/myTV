@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getSpiderJar } from '@/lib/spiderJar';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // Spider JAR 本地代理端点 - 使用统一的 jar 获取逻辑
 export async function GET(_req: NextRequest) {

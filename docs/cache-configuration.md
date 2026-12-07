@@ -68,7 +68,7 @@ async headers() {
 }
 ```
 
-### 中间件配置 (`src/middleware.ts`)
+### 代理配置 (`src/proxy.ts`)
 
 更新了 `shouldSkipAuth` 函数，让静态资源绕过认证：
 

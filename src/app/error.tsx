@@ -37,9 +37,10 @@ export default function AppError({
   useEffect(() => {
     console.error('[AppErrorBoundary] 捕获客户端异常:', error);
     if (!isChunkLoadLikeError(error) || typeof window === 'undefined') {
-      return;
+      return undefined;
     }
 
+    let cancelled = false;
     try {
       const lastReloadRaw = window.sessionStorage.getItem(
         CHUNK_RELOAD_STORAGE_KEY,
@@ -51,12 +52,19 @@ export default function AppError({
         now - lastReloadAt > CHUNK_RELOAD_COOLDOWN_MS
       ) {
         window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));
-        setAutoReloading(true);
+        void Promise.resolve().then(() => {
+          if (!cancelled) {
+            setAutoReloading(true);
+          }
+        });
         window.location.reload();
       }
     } catch {
       // 隐私模式 sessionStorage 不可用时交由用户手动点击刷新
     }
+    return () => {
+      cancelled = true;
+    };
   }, [error]);
 
   const errorSummary =

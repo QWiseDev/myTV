@@ -4,7 +4,6 @@ import { getConfig } from '@/lib/config';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 
-export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   try {
     // 访客访问关闭时拒绝未登录请求（登录用户不受影响）

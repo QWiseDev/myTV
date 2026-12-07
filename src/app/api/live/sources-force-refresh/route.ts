@@ -3,8 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { clearConfigCache, getConfig } from '@/lib/config';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
   try {

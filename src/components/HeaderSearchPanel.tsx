@@ -58,9 +58,30 @@ export default function HeaderSearchPanel({
   const [sites, setSites] = useState<SourceSite[]>([]);
   const [sitesFailed, setSitesFailed] = useState(false);
   const [activeSourceKey, setActiveSourceKey] = useState('');
-  const [categories, setCategories] = useState<SourceCategory[]>([]);
-  const [categoriesLoading, setCategoriesLoading] = useState(false);
-  const [categoriesFailed, setCategoriesFailed] = useState(false);
+  const [categoryState, setCategoryState] = useState<{
+    sourceKey: string;
+    items: SourceCategory[];
+    failed: boolean;
+  }>({ sourceKey: '', items: [], failed: false });
+  const [prevOpen, setPrevOpen] = useState(open);
+
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (open) {
+      setSitesFailed(false);
+      if (categoryState.failed) {
+        setCategoryState({ sourceKey: '', items: [], failed: false });
+      }
+    }
+  }
+
+  const categories =
+    categoryState.sourceKey === activeSourceKey ? categoryState.items : [];
+  const categoriesFailed =
+    categoryState.sourceKey === activeSourceKey ? categoryState.failed : false;
+  const categoriesLoading = Boolean(
+    open && activeSourceKey && categoryState.sourceKey !== activeSourceKey,
+  );
 
   // 点击面板外部 / Esc 关闭（表单容器带 data-search-panel-root）
   useEffect(() => {
@@ -84,8 +105,6 @@ export default function HeaderSearchPanel({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setSitesFailed(false);
-    setCategoriesFailed(false);
     getSearchHistory()
       .then((list) => {
         if (!cancelled) {
@@ -106,6 +125,8 @@ export default function HeaderSearchPanel({
     (async () => {
       const now = Date.now();
       if (cachedSitesEntry && cachedSitesEntry.expireAt > now) {
+        await Promise.resolve();
+        if (cancelled) return;
         const list = cachedSitesEntry.data;
         setSites(list);
         const preferred =
@@ -159,18 +180,22 @@ export default function HeaderSearchPanel({
     if (!open || !activeSourceKey) return;
     categoriesAbortRef.current?.abort();
 
-    const cached = cachedCategoriesMap.get(activeSourceKey);
-    if (cached && cached.expireAt > Date.now()) {
-      setCategories(cached.data);
-      setCategoriesFailed(false);
-      setCategoriesLoading(false);
-      return;
-    }
-
     const controller = new AbortController();
     categoriesAbortRef.current = controller;
-    setCategoriesLoading(true);
-    setCategoriesFailed(false);
+
+    const cached = cachedCategoriesMap.get(activeSourceKey);
+    if (cached && cached.expireAt > Date.now()) {
+      Promise.resolve().then(() => {
+        if (controller.signal.aborted) return;
+        setCategoryState({
+          sourceKey: activeSourceKey,
+          items: cached.data,
+          failed: false,
+        });
+      });
+      return () => controller.abort();
+    }
+
     fetch(
       `/api/source-browser/categories?source=${encodeURIComponent(
         activeSourceKey,
@@ -190,19 +215,23 @@ export default function HeaderSearchPanel({
           data: list,
           expireAt: Date.now() + PANEL_CACHE_TTL_MS,
         });
-        setCategories(list);
+        setCategoryState({
+          sourceKey: activeSourceKey,
+          items: list,
+          failed: false,
+        });
       })
       .catch((err: unknown) => {
         if (
           (err as Error)?.name !== 'AbortError' &&
           !controller.signal.aborted
         ) {
-          setCategories([]);
-          setCategoriesFailed(true);
+          setCategoryState({
+            sourceKey: activeSourceKey,
+            items: [],
+            failed: true,
+          });
         }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setCategoriesLoading(false);
       });
     return () => controller.abort();
   }, [open, activeSourceKey]);

@@ -1,17 +1,8 @@
 'use client';
 
 import { ChevronRight, Clock, Loader2, Play, Trash2, X } from 'lucide-react';
-import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
-import {
-  memo,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   HOME_SECTION_ACTION_CLASS,
@@ -37,6 +28,7 @@ import {
 } from '@/lib/video-card-utils';
 import type { WatchingUpdatesCache } from '@/lib/watching-updates';
 import type { PlayRecordsLoadError } from '@/hooks/useContinueWatchingData';
+import { useOptionalAppRouter } from '@/hooks/useOptionalAppRouter';
 
 import HomeSectionHeader from '@/components/HomeSectionHeader';
 import ScrollableRow from '@/components/ScrollableRow';
@@ -102,22 +94,25 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
 }) {
   const { record } = item;
   const title = record.title || record.search_title || '未命名影片';
-  const appRouter = useContext(AppRouterContext);
+  const appRouter = useOptionalAppRouter();
 
   const fallbackUrls = useMemo(
     () => getImageFallbackUrls(record.cover || ''),
     [record.cover],
   );
-  const [posterFallbackIndex, setPosterFallbackIndex] = useState(0);
-  const [backdropFailed, setBackdropFailed] = useState(false);
+  const [posterFallback, setPosterFallback] = useState({
+    cover: record.cover,
+    index: 0,
+  });
+  const posterFallbackIndex =
+    posterFallback.cover === record.cover ? posterFallback.index : 0;
 
-  useEffect(() => {
-    setPosterFallbackIndex(0);
-  }, [record.cover]);
-
-  useEffect(() => {
-    setBackdropFailed(false);
-  }, [backdropUrl]);
+  const [failedBackdropUrl, setFailedBackdropUrl] = useState<string | null>(
+    null,
+  );
+  const backdropFailed = Boolean(
+    backdropUrl && failedBackdropUrl === backdropUrl,
+  );
 
   const posterSrc =
     fallbackUrls[posterFallbackIndex] ||
@@ -131,10 +126,14 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
     : false;
 
   const handlePosterError = useCallback(() => {
-    if (posterFallbackIndex < fallbackUrls.length - 1) {
-      setPosterFallbackIndex((idx) => idx + 1);
-    }
-  }, [fallbackUrls.length, posterFallbackIndex]);
+    setPosterFallback((prev) => {
+      const currentIndex = prev.cover === record.cover ? prev.index : 0;
+      if (currentIndex < fallbackUrls.length - 1) {
+        return { cover: record.cover, index: currentIndex + 1 };
+      }
+      return prev;
+    });
+  }, [fallbackUrls.length, record.cover]);
 
   const handleNavigate = useCallback(() => {
     if (!item.playHref) return;
@@ -217,7 +216,7 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
             unoptimized={backdropUnoptimized}
             referrerPolicy='no-referrer'
             sizes={CONTINUE_WATCHING_CARD_SIZES}
-            onError={() => setBackdropFailed(true)}
+            onError={() => setFailedBackdropUrl(backdropUrl ?? null)}
             className='pointer-events-none object-cover brightness-[0.82] transition-transform duration-500 ease-out motion-safe:group-hover/cw:scale-105'
             aria-hidden
           />
@@ -338,7 +337,7 @@ export default function ContinueWatching({
   const [retryingFirstPage, setRetryingFirstPage] = useState(false);
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [confirmingClear, setConfirmingClear] = useState(false);
-  const [isPointerInside, setIsPointerInside] = useState(false);
+  const [frozenOrderKeys, setFrozenOrderKeys] = useState<string[] | null>(null);
   const [backdropsByTitle, setBackdropsByTitle] = useState<
     Record<string, string>
   >({});
@@ -351,23 +350,15 @@ export default function ContinueWatching({
 
   // 防光标下跳：当鼠标悬停在继续观看区域内时，若后台追更快照刚到达，保持当前已渲染卡片的相对顺序，
   // 仅原位更新集数与 +N集 角标，离开悬停后再应用新顺序。
-  const frozenOrderKeysRef = useRef<string[] | null>(null);
   const displayItems = useMemo(() => {
     const incoming = rawDisplayState.displayItems;
-    if (!isPointerInside) {
-      frozenOrderKeysRef.current = incoming.map((item) => item.record.key);
-      return incoming;
-    }
-
-    const frozenKeys = frozenOrderKeysRef.current;
-    if (!frozenKeys || frozenKeys.length === 0) {
-      frozenOrderKeysRef.current = incoming.map((item) => item.record.key);
+    if (!frozenOrderKeys || frozenOrderKeys.length === 0) {
       return incoming;
     }
 
     const byKey = new Map(incoming.map((item) => [item.record.key, item]));
     const ordered: ContinueWatchingDisplayItem[] = [];
-    for (const key of frozenKeys) {
+    for (const key of frozenOrderKeys) {
       const matched = byKey.get(key);
       if (matched) {
         ordered.push(matched);
@@ -376,7 +367,7 @@ export default function ContinueWatching({
     }
     byKey.forEach((item) => ordered.push(item));
     return ordered;
-  }, [isPointerInside, rawDisplayState.displayItems]);
+  }, [frozenOrderKeys, rawDisplayState.displayItems]);
 
   const { records, newEpisodeItemCount, unfinishedItemCount } = rawDisplayState;
   const hasRecords = records.length > 0;
@@ -434,19 +425,6 @@ export default function ContinueWatching({
       title: (item.record.title || item.record.search_title || '').trim(),
       year: item.record.year,
     }));
-
-    // 先同步回填已在 HeroCarousel 缓存命中的横图
-    const immediate: Record<string, string> = {};
-    for (const candidate of candidates) {
-      if (!candidate.title) continue;
-      const cached = peekCachedTMDBHeroInfo(candidate.title, candidate.year);
-      if (cached?.backdrop) {
-        immediate[candidate.title] = cached.backdrop;
-      }
-    }
-    if (Object.keys(immediate).length > 0) {
-      setBackdropsByTitle((prev) => ({ ...prev, ...immediate }));
-    }
 
     const controller = new AbortController();
     fetchTMDBHeroInfoBatch(candidates)
@@ -508,8 +486,12 @@ export default function ContinueWatching({
   return (
     <section
       className={`mb-10 ${className || ''}`}
-      onMouseEnter={() => setIsPointerInside(true)}
-      onMouseLeave={() => setIsPointerInside(false)}
+      onMouseEnter={() =>
+        setFrozenOrderKeys(
+          rawDisplayState.displayItems.map((item) => item.record.key),
+        )
+      }
+      onMouseLeave={() => setFrozenOrderKeys(null)}
     >
       <HomeSectionHeader
         title='继续观看'
@@ -624,7 +606,13 @@ export default function ContinueWatching({
               <ContinueWatchingCard
                 key={item.record.key}
                 item={item}
-                backdropUrl={backdropsByTitle[trimmedTitle]}
+                backdropUrl={
+                  backdropsByTitle[trimmedTitle] ??
+                  (trimmedTitle
+                    ? peekCachedTMDBHeroInfo(trimmedTitle, item.record.year)
+                        ?.backdrop
+                    : undefined)
+                }
                 priority={index < 2}
                 onDeleteRecord={onDeleteRecord}
               />

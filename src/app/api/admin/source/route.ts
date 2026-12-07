@@ -8,8 +8,6 @@ import { db } from '@/lib/db';
 import { clearSearchCache } from '@/lib/search-cache';
 import { resetSiteHealth } from '@/lib/site-health';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // 支持的操作类型
 type Action =

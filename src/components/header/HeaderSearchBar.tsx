@@ -68,16 +68,16 @@ export function HeaderSearchBar({
 }: HeaderSearchBarProps) {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
+  if (prevInitialQuery !== initialQuery) {
+    setPrevInitialQuery(initialQuery);
+    setSearchQuery(initialQuery);
+  }
   const [hotKeywords, setHotKeywords] = useState<string[]>([]);
   const [hotIndex, setHotIndex] = useState(0);
 
   useEffect(() => {
-    setSearchQuery(initialQuery);
-  }, [initialQuery]);
-
-  useEffect(() => {
     if (theater || guest) {
-      setHotKeywords([]);
       return;
     }
     let cancelled = false;
@@ -91,14 +91,16 @@ export function HeaderSearchBar({
     };
   }, [theater, guest]);
 
+  const activeHotKeywords = theater || guest ? [] : hotKeywords;
+
   useEffect(() => {
-    if (hotKeywords.length < 2) return undefined;
+    if (activeHotKeywords.length < 2) return undefined;
     const timer = setInterval(
-      () => setHotIndex((i) => (i + 1) % hotKeywords.length),
+      () => setHotIndex((i) => (i + 1) % activeHotKeywords.length),
       5000,
     );
     return () => clearInterval(timer);
-  }, [hotKeywords]);
+  }, [activeHotKeywords.length]);
 
   const runSearch = useCallback(() => {
     const query = searchQuery.trim();
@@ -111,7 +113,9 @@ export function HeaderSearchBar({
   }, [onSearchPanelOpenChange, router, searchQuery]);
 
   const currentHotWord =
-    hotKeywords.length > 0 ? hotKeywords[hotIndex % hotKeywords.length] : '';
+    activeHotKeywords.length > 0
+      ? activeHotKeywords[hotIndex % activeHotKeywords.length]
+      : '';
 
   return (
     <form
@@ -143,7 +147,7 @@ export function HeaderSearchBar({
           onChange={(e) => setSearchQuery(e.target.value)}
           onFocus={() => onSearchPanelOpenChange(true)}
           onClick={() => onSearchPanelOpenChange(true)}
-          placeholder={hotKeywords.length ? '' : '搜索你想看的影视内容'}
+          placeholder={activeHotKeywords.length ? '' : '搜索你想看的影视内容'}
           aria-label='搜索'
           autoComplete='off'
           className='min-w-0 flex-1 rounded-none border-0 bg-transparent px-3 text-sm text-[#f5f7fc] shadow-none outline-none placeholder:text-white/60 focus:border-transparent focus:shadow-none focus:ring-0 dark:text-[#f5f7fc] dark:placeholder:text-white/60'

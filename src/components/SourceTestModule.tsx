@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import {
@@ -35,6 +35,8 @@ type SortKey =
   | 'name'
   | 'default';
 
+const emptySubscribe = () => () => {};
+
 export default function SourceTestModule() {
   const [sources, setSources] = useState<ApiSite[]>([]);
   const [searchKeyword, setSearchKeyword] = useState('斗罗大陆');
@@ -48,7 +50,11 @@ export default function SourceTestModule() {
   const [onlyEnabled, setOnlyEnabled] = useState(true);
   const [sortKey, setSortKey] = useState<SortKey>('default');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
   const [isAutoTestingVideos, setIsAutoTestingVideos] = useState(false);
   const [autoPlayTest, setAutoPlayTest] = useState(false); // 是否自动进行播放测试
 
@@ -59,7 +65,6 @@ export default function SourceTestModule() {
     playDrawerAnimating,
     playerState,
     videoRef,
-    latestPlayUrlRef,
     updatePlayStatus,
     handleOpenPlayTester,
     handleClosePlayTester,
@@ -67,11 +72,6 @@ export default function SourceTestModule() {
     handleSelectPlayLine,
     handleSelectPlayEpisode,
   } = usePlayTester({ testResults });
-
-  // 客户端挂载标记
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   // 加载所有源
   useEffect(() => {
@@ -1075,8 +1075,8 @@ export default function SourceTestModule() {
           <>
             {/* 遮罩层 */}
             <div
-              className={`fixed inset-0 bg-black z-[998] transition-opacity duration-300 ${
-                isDrawerAnimating ? 'bg-opacity-50' : 'bg-opacity-0'
+              className={`fixed inset-0 z-[998] transition-colors duration-300 ${
+                isDrawerAnimating ? 'bg-black/50' : 'bg-black/0'
               }`}
               onClick={handleCloseDrawer}
             />
@@ -1162,7 +1162,6 @@ export default function SourceTestModule() {
         playDrawerAnimating={playDrawerAnimating}
         playerState={playerState}
         videoRef={videoRef}
-        latestPlayUrlRef={latestPlayUrlRef}
         handleClosePlayTester={handleClosePlayTester}
         handleSelectPlayResult={handleSelectPlayResult}
         handleSelectPlayLine={handleSelectPlayLine}

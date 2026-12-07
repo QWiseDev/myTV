@@ -3,8 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { getSpiderJar, getSpiderStatus } from '@/lib/spiderJar';
 
-export const runtime = 'nodejs';
-
 /**
  * Spider JAR 状态检查 API
  * 提供详细的 JAR 获取状态和诊断信息

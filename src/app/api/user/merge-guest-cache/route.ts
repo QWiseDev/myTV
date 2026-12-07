@@ -10,8 +10,6 @@ import type { PlayRecord } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 import { invalidateWatchingUpdatesForUser } from '@/lib/watching-updates-cache';
 
-export const runtime = 'nodejs';
-
 const NO_CACHE_HEADERS = {
   'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
   Pragma: 'no-cache',

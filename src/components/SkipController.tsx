@@ -112,7 +112,9 @@ export default function SkipController({
       ? skipConfigState.config
       : null;
   const currentSkipConfigIdentityRef = useRef(skipConfigIdentity);
-  currentSkipConfigIdentityRef.current = skipConfigIdentity;
+  useEffect(() => {
+    currentSkipConfigIdentityRef.current = skipConfigIdentity;
+  }, [skipConfigIdentity]);
   const setSkipConfig = useCallback(
     (config: EpisodeSkipConfig | null) => {
       if (currentSkipConfigIdentityRef.current !== skipConfigIdentity) return;
@@ -760,45 +762,53 @@ export default function SkipController({
     });
   }, [skipConfig, duration]);
 
+  const buildBatchSettingsFromConfig = useCallback(
+    (prev: SkipBatchSettings): SkipBatchSettings => {
+      const openingSegment = skipConfig?.segments.find(
+        (segment) => segment.type === 'opening',
+      );
+      const endingValues = getEndingBatchTimeValues(
+        skipConfig?.segments.find((segment) => segment.type === 'ending'),
+        duration,
+      );
+
+      return {
+        ...prev,
+        openingStart: openingSegment
+          ? secondsToTime(openingSegment.start)
+          : '0:00',
+        openingEnd: openingSegment ? secondsToTime(openingSegment.end) : '1:30',
+        endingStart:
+          endingValues?.startSeconds !== null &&
+          endingValues?.startSeconds !== undefined
+            ? secondsToTime(endingValues.startSeconds)
+            : '2:00',
+        endingEnd:
+          endingValues?.endSeconds !== null &&
+          endingValues?.endSeconds !== undefined
+            ? secondsToTime(endingValues.endSeconds)
+            : '',
+        endingMode: endingValues?.mode || 'remaining',
+      };
+    },
+    [duration, skipConfig],
+  );
+
   const restoreBatchSettings = useCallback(() => {
-    const openingSegment = skipConfig?.segments.find(
-      (segment) => segment.type === 'opening',
-    );
-    const endingValues = getEndingBatchTimeValues(
-      skipConfig?.segments.find((segment) => segment.type === 'ending'),
-      duration,
-    );
+    setBatchSettings((prev) => buildBatchSettingsFromConfig(prev));
+  }, [buildBatchSettingsFromConfig]);
 
-    setBatchSettings((prev) => ({
-      ...prev,
-      openingStart: openingSegment
-        ? secondsToTime(openingSegment.start)
-        : '0:00',
-      openingEnd: openingSegment ? secondsToTime(openingSegment.end) : '1:30',
-      endingStart:
-        endingValues?.startSeconds !== null &&
-        endingValues?.startSeconds !== undefined
-          ? secondsToTime(endingValues.startSeconds)
-          : '2:00',
-      endingEnd:
-        endingValues?.endSeconds !== null &&
-        endingValues?.endSeconds !== undefined
-          ? secondsToTime(endingValues.endSeconds)
-          : '',
-      endingMode: endingValues?.mode || 'remaining',
-    }));
-  }, [duration, skipConfig]);
-
-  // source/id 是配置身份；换源后立即失效旧配置，并阻止旧请求写回。
-  useEffect(() => {
-    const requestGeneration = ++skipConfigRequestGenerationRef.current;
-    let active = true;
-
+  // source/id 变化时立即失效旧配置并恢复默认表单与全局跳过开关
+  const [prevSkipConfigIdentity, setPrevSkipConfigIdentity] =
+    useState(skipConfigIdentity);
+  if (prevSkipConfigIdentity !== skipConfigIdentity) {
+    setPrevSkipConfigIdentity(skipConfigIdentity);
     setSkipConfigState({
       identity: skipConfigIdentity,
       config: null,
       loaded: false,
     });
+    const { autoSkip, autoNextEpisode } = readAutoSkipFlags();
     setBatchSettings((prev) => ({
       ...prev,
       openingStart: '0:00',
@@ -806,7 +816,53 @@ export default function SkipController({
       endingMode: 'remaining',
       endingStart: '2:00',
       endingEnd: '',
+      autoSkip,
+      autoNextEpisode,
     }));
+  }
+
+  // 配置加载/变更或重新打开设置面板时同步表单，丢弃上次未保存的编辑
+  const [prevBatchSyncState, setPrevBatchSyncState] = useState({
+    skipConfigLoaded,
+    skipConfig,
+    duration,
+    isSettingMode,
+  });
+  if (
+    prevBatchSyncState.skipConfigLoaded !== skipConfigLoaded ||
+    prevBatchSyncState.skipConfig !== skipConfig ||
+    prevBatchSyncState.duration !== duration ||
+    prevBatchSyncState.isSettingMode !== isSettingMode
+  ) {
+    const reopenedSettings = !prevBatchSyncState.isSettingMode && isSettingMode;
+    const configOrDurationChanged =
+      prevBatchSyncState.skipConfigLoaded !== skipConfigLoaded ||
+      prevBatchSyncState.skipConfig !== skipConfig ||
+      prevBatchSyncState.duration !== duration;
+    setPrevBatchSyncState({
+      skipConfigLoaded,
+      skipConfig,
+      duration,
+      isSettingMode,
+    });
+    if (skipConfigLoaded && (configOrDurationChanged || reopenedSettings)) {
+      setBatchSettings((prev) => buildBatchSettingsFromConfig(prev));
+    }
+  }
+
+  // 当 source 或 id 或 episodeIndex 变化时，清理跳过按钮展示状态（换集时）
+  const episodeKey = `${source}\u0000${id}\u0000${episodeIndex}`;
+  const [prevEpisodeKey, setPrevEpisodeKey] = useState(episodeKey);
+  if (prevEpisodeKey !== episodeKey) {
+    setPrevEpisodeKey(episodeKey);
+    setShowSkipButton(false);
+    setCurrentSkipSegment(null);
+  }
+
+  // source/id 是配置身份；换源后异步加载新配置，并阻止旧请求写回。
+  useEffect(() => {
+    const requestGeneration = ++skipConfigRequestGenerationRef.current;
+    let active = true;
 
     void getSkipConfig(source, id)
       .then((config) => {
@@ -836,29 +892,6 @@ export default function SkipController({
     };
   }, [id, skipConfigIdentity, source]);
 
-  // 🔑 确保每次 source/id 变化时，都从 localStorage 读取用户全局设置
-  useEffect(() => {
-    const { autoSkip, autoNextEpisode } = readAutoSkipFlags();
-
-    setBatchSettings((prev) => ({
-      ...prev,
-      autoSkip,
-      autoNextEpisode,
-    }));
-  }, [source, id]); // 切换集数时重新读取用户设置
-
-  // 配置加载完成后同步表单；没有配置时恢复默认时间，避免沿用上一个来源。
-  useEffect(() => {
-    if (!skipConfigLoaded) return;
-    restoreBatchSettings();
-  }, [restoreBatchSettings, skipConfigLoaded]);
-
-  // 每次重新打开表单都从当前已保存配置恢复，丢弃上次未保存的编辑。
-  useEffect(() => {
-    if (!isSettingMode || !skipConfigLoaded) return;
-    restoreBatchSettings();
-  }, [isSettingMode, restoreBatchSettings, skipConfigLoaded]);
-
   const checkCurrentPlayerTime = useCallback(() => {
     const player = artPlayerRef.current;
     const time =
@@ -873,7 +906,9 @@ export default function SkipController({
   }, [artPlayerRef, checkSkipSegment]);
 
   const checkCurrentPlayerTimeRef = useRef(checkCurrentPlayerTime);
-  checkCurrentPlayerTimeRef.current = checkCurrentPlayerTime;
+  useEffect(() => {
+    checkCurrentPlayerTimeRef.current = checkCurrentPlayerTime;
+  }, [checkCurrentPlayerTime]);
 
   // 监听播放器时间变化，避免父组件每秒传 currentTime 触发 React 重渲染；
   // 依赖 playerInstanceId 确保换源重建 Artplayer 后重绑到新实例
@@ -925,10 +960,8 @@ export default function SkipController({
     };
   }, [artPlayerRef, playerInstanceId, source, id, episodeIndex]);
 
-  // 当 source 或 id 或 episodeIndex 变化时，清理所有状态（换集时）
+  // 当 source 或 id 或 episodeIndex 变化时，重置已处理标记并设置切集冷却时间
   useEffect(() => {
-    setShowSkipButton(false);
-    setCurrentSkipSegment(null);
     // 🔥 清除已处理标记，允许新集数重新处理
     lastProcessedSegmentRef.current = null;
     // 🔥 设置冷却时间，防止新集数立即触发自动跳过

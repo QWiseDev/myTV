@@ -3,8 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // Spider jar健康检查端点
 export async function GET(req: NextRequest) {

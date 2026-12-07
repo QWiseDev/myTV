@@ -25,8 +25,6 @@ function setDetailCache(key: string, data: unknown, timestamp: number) {
   }
 }
 
-export const runtime = 'nodejs';
-
 function withAdultFlag(data: unknown, isAdult: boolean): unknown {
   if (!isAdult || !data || typeof data !== 'object') {
     return data;

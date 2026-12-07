@@ -131,7 +131,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   );
 
   // 当前分页索引（0 开始）
-  const initialPage = Math.floor((value - 1) / episodesPerPage);
+  const initialPage = Math.max(
+    0,
+    Math.min(Math.floor((value - 1) / episodesPerPage), pageCount - 1),
+  );
   const [currentPage, setCurrentPage] = useState<number>(initialPage);
 
   // 是否倒序显示
@@ -146,17 +149,17 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, [currentPage, descending, pageCount]);
 
   // 当前播放集数变化时，自动跳到其所在分页（不依赖 currentPage，
-  // 否则手动切换分页会被此 effect 立即弹回播放集所在页）
-  useEffect(() => {
-    // 只有在选集tab激活时才进行自动切换，避免干扰用户手动切换tab
-    if (activeTab !== 'episodes') return;
-
-    const newPage = Math.floor((value - 1) / episodesPerPage);
-    // 确保新计算的页码在有效范围内
-    const validPage = Math.max(0, Math.min(newPage, pageCount - 1));
-
-    setCurrentPage(validPage);
-  }, [activeTab, episodesPerPage, pageCount, value]);
+  // 否则手动切换分页会被立即弹回播放集所在页）
+  const pageSyncKey = `${activeTab}:${episodesPerPage}:${pageCount}:${value}`;
+  const [prevPageSyncKey, setPrevPageSyncKey] = useState(pageSyncKey);
+  if (prevPageSyncKey !== pageSyncKey) {
+    setPrevPageSyncKey(pageSyncKey);
+    if (activeTab === 'episodes') {
+      const newPage = Math.floor((value - 1) / episodesPerPage);
+      const validPage = Math.max(0, Math.min(newPage, pageCount - 1));
+      setCurrentPage(validPage);
+    }
+  }
 
   // 自动探测单个源：与"检查当前集"同一套判定口径（跳过/失败带原因）
   const runAutoProbe = useCallback(
@@ -551,13 +554,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, [categoriesAsc, descending]);
 
   // 🔥 修复：当totalEpisodes变化时，确保tab状态合理（避免循环依赖）
-  useEffect(() => {
-    if (disableSourceSwitch) return;
-    if (totalEpisodes <= 1 && activeTab === 'episodes') {
-      // 如果只有1集且当前在选集tab，自动切换到换源tab
-      setActiveTab('sources');
-    }
-  }, [activeTab, disableSourceSwitch, totalEpisodes]);
+  if (!disableSourceSwitch && totalEpisodes <= 1 && activeTab === 'episodes') {
+    // 如果只有1集且当前在选集tab，自动切换到换源tab
+    setActiveTab('sources');
+  }
 
   // 全部集数的显示文本（优先提取「第N集/话」中的数字，否则展示完整标题）
   const displayTexts = useMemo(

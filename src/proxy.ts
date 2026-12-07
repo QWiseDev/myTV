@@ -7,7 +7,7 @@ import {
   verifyAuthInfo,
 } from '@/lib/auth';
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // 跳过不需要认证的路径；对访客页面若携带了失效/过期登录 cookie，主动清除以防前后端登录态分裂

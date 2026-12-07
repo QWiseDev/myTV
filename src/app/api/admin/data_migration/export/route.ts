@@ -7,8 +7,6 @@ import { SimpleCrypto } from '@/lib/crypto';
 import { db } from '@/lib/db';
 import { CURRENT_VERSION } from '@/lib/version';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 const gzipAsync = promisify(gzip);
 

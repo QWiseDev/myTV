@@ -82,7 +82,7 @@ export function useChannelListDom() {
 export function useCenterActiveGroup(
   selectedGroup: string,
   groupedChannels: { [key: string]: LiveChannel[] },
-  groupContainerRef: RefObject<HTMLDivElement>,
+  groupContainerRef: RefObject<HTMLDivElement | null>,
   groupButtonRefs: MutableRefObject<(HTMLButtonElement | null)[]>,
 ) {
   useEffect(() => {
@@ -139,16 +139,16 @@ export function useChannelSearch(currentChannels: LiveChannel[]) {
   });
 
   const debouncedSearchRef = useRef<((query: string) => void) | null>(null);
-  if (debouncedSearchRef.current === null) {
-    debouncedSearchRef.current = debounce(
-      (query: string) => searchLatestRef.current(query),
-      300,
-    );
-  }
 
   const handleSearchChange = (query: string) => {
     setSearchQuery(query);
-    debouncedSearchRef.current?.(query);
+    if (debouncedSearchRef.current === null) {
+      debouncedSearchRef.current = debounce(
+        (nextQuery: string) => searchLatestRef.current(nextQuery),
+        300,
+      );
+    }
+    debouncedSearchRef.current(query);
   };
 
   return {

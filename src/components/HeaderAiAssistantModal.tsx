@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useSiteAiTools } from '@/hooks/useSiteAiTools';
@@ -29,9 +29,9 @@ export default function HeaderAiAssistantModal({
 }: HeaderAiAssistantModalProps) {
   const { siteName } = useSite();
   const tools = useSiteAiTools();
-  const hasEverOpenedRef = useRef(isOpen);
-  if (isOpen) {
-    hasEverOpenedRef.current = true;
+  const [hasEverOpened, setHasEverOpened] = useState(isOpen);
+  if (isOpen && !hasEverOpened) {
+    setHasEverOpened(true);
   }
 
   const contextHint = useMemo(
@@ -61,10 +61,7 @@ export default function HeaderAiAssistantModal({
     };
   }, [isOpen, onClose]);
 
-  if (
-    (!hasEverOpenedRef.current && !isOpen) ||
-    typeof document === 'undefined'
-  ) {
+  if ((!hasEverOpened && !isOpen) || typeof document === 'undefined') {
     return null;
   }
 

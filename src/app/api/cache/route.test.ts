@@ -33,10 +33,6 @@ jest.mock('@/lib/db', () => ({
   },
 }));
 
-const primitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-);
-
 let POST: typeof import('./route').POST;
 let DELETE: typeof import('./route').DELETE;
 
@@ -49,9 +45,6 @@ function createPostRequest(body: unknown): NextRequest {
 }
 
 beforeAll(async () => {
-  global.Headers = primitives.Headers;
-  global.Request = primitives.Request;
-  global.Response = primitives.Response;
   ({ POST, DELETE } = await import('./route'));
 });
 

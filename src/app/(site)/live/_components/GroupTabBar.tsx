@@ -7,7 +7,7 @@ export interface GroupTabBarProps {
   selectedGroup: string;
   isSwitchingSource: boolean;
   onGroupChange: (group: string) => void;
-  groupContainerRef: RefObject<HTMLDivElement>;
+  groupContainerRef: RefObject<HTMLDivElement | null>;
   groupButtonRefs: MutableRefObject<(HTMLButtonElement | null)[]>;
 }
 

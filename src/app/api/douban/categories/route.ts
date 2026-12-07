@@ -12,8 +12,6 @@ import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { DoubanResult } from '@/lib/types';
 import { requireActiveUser } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 const MEMORY_CACHE_TTL_MS = 60_000;
 const MEMORY_CACHE_MAX_ENTRIES = 200;
 const DB_CACHE_READ_TIMEOUT_MS = 600;

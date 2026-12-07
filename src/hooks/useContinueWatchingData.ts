@@ -101,20 +101,28 @@ export function useContinueWatchingData(
     return runtimeRef.current.dbClientPromise;
   }, []);
 
-  const controller = useMemo(() => {
-    const ctx: ContinueWatchingControllerContext = {
-      state: runtimeRef.current,
-      getDbClient,
-      setPage,
-      setLoadingPlayRecords,
-      setLoadingMorePlayRecords,
-      applyLoadError,
-      filterShieldedRecords,
-      cancelSyncDebounce,
-    };
-    const readers = createContinueWatchingReaders(ctx);
-    const mutations = createContinueWatchingMutations(ctx, readers);
-    return { readers, mutations };
+  const controllerRef = useRef<{
+    readers: ReturnType<typeof createContinueWatchingReaders>;
+    mutations: ReturnType<typeof createContinueWatchingMutations>;
+  } | null>(null);
+
+  const getController = useCallback(() => {
+    if (!controllerRef.current) {
+      const ctx: ContinueWatchingControllerContext = {
+        state: runtimeRef.current,
+        getDbClient,
+        setPage,
+        setLoadingPlayRecords,
+        setLoadingMorePlayRecords,
+        applyLoadError,
+        filterShieldedRecords,
+        cancelSyncDebounce,
+      };
+      const readers = createContinueWatchingReaders(ctx);
+      const mutations = createContinueWatchingMutations(ctx, readers);
+      controllerRef.current = { readers, mutations };
+    }
+    return controllerRef.current;
   }, [
     applyLoadError,
     cancelSyncDebounce,
@@ -134,14 +142,15 @@ export function useContinueWatchingData(
         normalizedSet.has(key),
       ),
     );
-    controller.readers.scheduleSync();
+    getController().readers.scheduleSync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desiredSignature, controller]);
+  }, [desiredSignature, getController]);
 
   // 外部 playRecordsUpdated 事件 & 标签页可见性切回同步
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const state = runtimeRef.current;
+    const controller = getController();
 
     const handlePlayRecordsUpdated = (event: Event) => {
       if (
@@ -219,11 +228,12 @@ export function useContinueWatchingData(
         );
       }
     };
-  }, [applyLoadError, controller, filterShieldedRecords, setPage]);
+  }, [applyLoadError, filterShieldedRecords, getController, setPage]);
 
   // 首拉调度（SSR 已提供 initialPage 时跳过首拉网络请求）
   useEffect(() => {
     const state = runtimeRef.current;
+    const controller = getController();
     let cancelLoad: (() => void) | null = null;
     if (initialState !== null) {
       controller.readers.scheduleSync();
@@ -252,17 +262,34 @@ export function useContinueWatchingData(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const loadMorePlayRecords = useCallback(
+    () => getController().readers.loadMorePlayRecords(),
+    [getController],
+  );
+  const retryPlayRecords = useCallback(
+    () => getController().mutations.retryPlayRecords(),
+    [getController],
+  );
+  const deleteRecord = useCallback(
+    (key: string) => getController().mutations.deleteRecord(key),
+    [getController],
+  );
+  const clearAll = useCallback(
+    () => getController().mutations.clearAll(),
+    [getController],
+  );
+
   const playRecords = page?.records ?? null;
 
   return {
     hasMorePlayRecords: page?.hasMore ?? false,
     loadingPlayRecords,
     loadingMorePlayRecords,
-    loadMorePlayRecords: controller.readers.loadMorePlayRecords,
+    loadMorePlayRecords,
     playRecords,
     playRecordsLoadError,
-    retryPlayRecords: controller.mutations.retryPlayRecords,
-    deleteRecord: controller.mutations.deleteRecord,
-    clearAll: controller.mutations.clearAll,
+    retryPlayRecords,
+    deleteRecord,
+    clearAll,
   };
 }

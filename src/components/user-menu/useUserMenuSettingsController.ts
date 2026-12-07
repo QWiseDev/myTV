@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import {
   buildDefaultUserMenuSettings,
@@ -35,78 +35,58 @@ function persistUserMenuSetting(
   }
 }
 
-export function useUserMenuSettingsController() {
-  const [defaultAggregateSearch, setDefaultAggregateSearch] = useState(true);
-  const [doubanProxyUrl, setDoubanProxyUrl] = useState('');
-  const [enableOptimization, setEnableOptimization] = useState(false);
-  const [fluidSearch, setFluidSearch] = useState(true);
-  const [doubanDataSource, setDoubanDataSource] = useState('direct');
-  const [doubanImageProxyType, setDoubanImageProxyType] = useState('direct');
-  const [doubanImageProxyUrl, setDoubanImageProxyUrl] = useState('');
-  const [continueWatchingMinProgress, setContinueWatchingMinProgress] =
-    useState(5);
-  const [continueWatchingMaxProgress, setContinueWatchingMaxProgress] =
-    useState(100);
-  const [enableContinueWatchingFilter, setEnableContinueWatchingFilter] =
-    useState(false);
-  const [enableAutoSkip, setEnableAutoSkip] = useState(false);
-  const [enableAutoNextEpisode, setEnableAutoNextEpisode] = useState(true);
+function readInitialUserMenuSettings(): UserMenuSettingsSnapshot {
+  if (typeof window === 'undefined') {
+    return buildDefaultUserMenuSettings();
+  }
 
-  const applySettingsSnapshot = (settings: UserMenuSettingsSnapshot) => {
-    setDefaultAggregateSearch(settings.defaultAggregateSearch);
-    setDoubanDataSource(settings.doubanDataSource);
-    setDoubanProxyUrl(settings.doubanProxyUrl);
-    setDoubanImageProxyType(settings.doubanImageProxyType);
-    setDoubanImageProxyUrl(settings.doubanImageProxyUrl);
-    setEnableOptimization(settings.enableOptimization);
-    setFluidSearch(settings.fluidSearch);
-    setContinueWatchingMinProgress(settings.continueWatchingMinProgress);
-    setContinueWatchingMaxProgress(settings.continueWatchingMaxProgress);
-    setEnableContinueWatchingFilter(settings.enableContinueWatchingFilter);
-    setEnableAutoSkip(settings.enableAutoSkip);
-    setEnableAutoNextEpisode(settings.enableAutoNextEpisode);
+  return readUserMenuSettings(localStorage, getRuntimeConfig());
+}
+
+export function useUserMenuSettingsController() {
+  const [settings, setSettings] = useState<UserMenuSettingsSnapshot>(
+    readInitialUserMenuSettings,
+  );
+
+  const updateSetting = <K extends keyof UserMenuSettingsSnapshot>(
+    key: K,
+    value: UserMenuSettingsSnapshot[K],
+  ) => {
+    setSettings((prev) => ({ ...prev, [key]: value }));
   };
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      applySettingsSnapshot(
-        readUserMenuSettings(localStorage, getRuntimeConfig()),
-      );
-    }
-  }, []);
-
   const handleAggregateToggle = (value: boolean) => {
-    setDefaultAggregateSearch(value);
+    updateSetting('defaultAggregateSearch', value);
     persistUserMenuSetting('defaultAggregateSearch', JSON.stringify(value));
   };
 
   const handleDoubanProxyUrlChange = (value: string) => {
-    setDoubanProxyUrl(value);
+    updateSetting('doubanProxyUrl', value);
     persistUserMenuSetting('doubanProxyUrl', value);
   };
 
   const handleOptimizationToggle = (value: boolean) => {
-    setEnableOptimization(value);
+    updateSetting('enableOptimization', value);
     persistUserMenuSetting('enableOptimization', JSON.stringify(value));
   };
 
   const handleFluidSearchToggle = (value: boolean) => {
-    setFluidSearch(value);
+    updateSetting('fluidSearch', value);
     persistUserMenuSetting('fluidSearch', JSON.stringify(value));
   };
 
   const handleContinueWatchingMinProgressChange = (value: number) => {
-    setContinueWatchingMinProgress(value);
+    updateSetting('continueWatchingMinProgress', value);
     persistUserMenuSetting('continueWatchingMinProgress', value.toString());
   };
 
   const handleContinueWatchingMaxProgressChange = (value: number) => {
-    setContinueWatchingMaxProgress(value);
+    updateSetting('continueWatchingMaxProgress', value);
     persistUserMenuSetting('continueWatchingMaxProgress', value.toString());
   };
 
   const handleEnableContinueWatchingFilterToggle = (value: boolean) => {
-    setEnableContinueWatchingFilter(value);
+    updateSetting('enableContinueWatchingFilter', value);
     persistUserMenuSetting(
       'enableContinueWatchingFilter',
       JSON.stringify(value),
@@ -114,7 +94,7 @@ export function useUserMenuSettingsController() {
   };
 
   const handleEnableAutoSkipToggle = (value: boolean) => {
-    setEnableAutoSkip(value);
+    updateSetting('enableAutoSkip', value);
     persistUserMenuSetting(
       'enableAutoSkip',
       JSON.stringify(value),
@@ -123,7 +103,7 @@ export function useUserMenuSettingsController() {
   };
 
   const handleEnableAutoNextEpisodeToggle = (value: boolean) => {
-    setEnableAutoNextEpisode(value);
+    updateSetting('enableAutoNextEpisode', value);
     persistUserMenuSetting(
       'enableAutoNextEpisode',
       JSON.stringify(value),
@@ -132,12 +112,12 @@ export function useUserMenuSettingsController() {
   };
 
   const handleDoubanDataSourceChange = (value: string) => {
-    setDoubanDataSource(value);
+    updateSetting('doubanDataSource', value);
     persistUserMenuSetting('doubanDataSource', value);
   };
 
   const handleDoubanImageProxyTypeChange = (value: string) => {
-    setDoubanImageProxyType(value);
+    updateSetting('doubanImageProxyType', value);
     persistUserMenuSetting(
       'doubanImageProxyType',
       value,
@@ -146,7 +126,7 @@ export function useUserMenuSettingsController() {
   };
 
   const handleDoubanImageProxyUrlChange = (value: string) => {
-    setDoubanImageProxyUrl(value);
+    updateSetting('doubanImageProxyUrl', value);
     persistUserMenuSetting(
       'doubanImageProxyUrl',
       value,
@@ -155,29 +135,14 @@ export function useUserMenuSettingsController() {
   };
 
   const handleResetSettings = () => {
-    const settings = buildDefaultUserMenuSettings(getRuntimeConfig());
+    const nextSettings = buildDefaultUserMenuSettings(getRuntimeConfig());
 
-    applySettingsSnapshot(settings);
+    setSettings(nextSettings);
 
     if (typeof window !== 'undefined') {
-      writeUserMenuSettings(localStorage, settings);
+      writeUserMenuSettings(localStorage, nextSettings);
       window.dispatchEvent(new Event('doubanImageProxyChanged'));
     }
-  };
-
-  const settings: UserMenuSettingsSnapshot = {
-    continueWatchingMaxProgress,
-    continueWatchingMinProgress,
-    defaultAggregateSearch,
-    doubanDataSource,
-    doubanImageProxyType,
-    doubanImageProxyUrl,
-    doubanProxyUrl,
-    enableAutoNextEpisode,
-    enableAutoSkip,
-    enableContinueWatchingFilter,
-    enableOptimization,
-    fluidSearch,
   };
 
   return {

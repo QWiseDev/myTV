@@ -82,9 +82,20 @@ const CACHE_TYPES: CacheType[] = [
   },
 ];
 
+async function requestCacheStats(): Promise<CacheStats> {
+  const response = await fetch('/api/admin/cache');
+  if (!response.ok) throw new Error('获取缓存统计失败');
+
+  const result = await response.json();
+  if (result.success) {
+    return result.data as CacheStats;
+  }
+  throw new Error(result.error || '获取缓存统计失败');
+}
+
 export default function CacheManager() {
   const [stats, setStats] = useState<CacheStats | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
@@ -95,16 +106,9 @@ export default function CacheManager() {
     setError(null);
 
     try {
-      const response = await fetch('/api/admin/cache');
-      if (!response.ok) throw new Error('获取缓存统计失败');
-
-      const result = await response.json();
-      if (result.success) {
-        setStats(result.data);
-        setLastRefresh(new Date());
-      } else {
-        throw new Error(result.error);
-      }
+      const data = await requestCacheStats();
+      setStats(data);
+      setLastRefresh(new Date());
     } catch (err) {
       setError(err instanceof Error ? err.message : '获取缓存统计失败');
     } finally {
@@ -172,7 +176,26 @@ export default function CacheManager() {
 
   // 组件加载时获取统计
   useEffect(() => {
-    fetchStats();
+    let cancelled = false;
+    requestCacheStats()
+      .then((data) => {
+        if (cancelled) return;
+        setStats(data);
+        setLastRefresh(new Date());
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : '获取缓存统计失败');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (

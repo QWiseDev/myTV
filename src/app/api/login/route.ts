@@ -16,8 +16,6 @@ import {
   resetRateLimit,
 } from '@/lib/rate-limit';
 
-export const runtime = 'nodejs';
-
 // —— 登录限速配置 ——
 const LOGIN_ATTEMPT_LIMIT = 20; // 单 IP 时间窗内最大登录请求数
 const LOGIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;

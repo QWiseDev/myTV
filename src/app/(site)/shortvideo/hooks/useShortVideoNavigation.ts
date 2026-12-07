@@ -7,7 +7,7 @@ import {
 } from 'react';
 
 export interface UseShortVideoNavigationOptions {
-  stageRef: RefObject<HTMLDivElement>;
+  stageRef: RefObject<HTMLDivElement | null>;
   goToNext: () => void;
   goToPrev: () => void;
   seekByDelta: (deltaSeconds: number) => void;

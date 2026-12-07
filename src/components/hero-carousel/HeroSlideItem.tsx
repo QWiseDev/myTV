@@ -1,6 +1,5 @@
 'use client';
 
-import type { AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import Image from 'next/image';
 import Link from 'next/link';
 import type { MutableRefObject } from 'react';
@@ -23,7 +22,6 @@ interface HeroSlideItemProps {
   videoMuted: boolean;
   isVideoReady: boolean;
   activeVideoRef: MutableRefObject<HTMLVideoElement | null>;
-  appRouter: AppRouterInstance | null;
   onVideoDuration: (slideKey: string, duration: number) => void;
   onVideoEnded: (slideKey: string) => void;
   onVideoCanPlay: (slideKey: string) => void;
@@ -41,7 +39,6 @@ export function HeroSlideItem({
   videoMuted,
   isVideoReady,
   activeVideoRef,
-  appRouter,
   onVideoDuration,
   onVideoEnded,
   onVideoCanPlay,
@@ -201,8 +198,8 @@ export function HeroSlideItem({
         href={slide.href}
         prefetch={false}
         tabIndex={isActive ? undefined : -1}
-        onMouseEnter={() => triggerPlayRoutePrefetch(appRouter)}
-        onPointerDown={() => triggerPlayRoutePrefetch(appRouter)}
+        onMouseEnter={() => triggerPlayRoutePrefetch()}
+        onPointerDown={() => triggerPlayRoutePrefetch()}
         onClick={(e) => handleHeroSlideClick(e, slide, index, 'banner')}
         className='absolute inset-0'
       >

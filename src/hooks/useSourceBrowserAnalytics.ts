@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnalytics } from './useAnalytics';
 
@@ -33,14 +33,16 @@ export function useSourceBrowserAnalytics(
   // const { trackApiRequest } = usePerformanceAnalytics();
 
   // 浏览会话 refs
-  const browserSessionIdRef = useRef<string>(
-    `browser_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-  );
+  const [initialSession] = useState(() => ({
+    id: `browser_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+    startAt: Date.now(),
+  }));
+  const browserSessionIdRef = useRef<string>(initialSession.id);
   const sourceClicksRef = useRef<number>(0);
   const filterChangesRef = useRef<number>(0);
   const viewChangesRef = useRef<number>(0);
   const searchCountRef = useRef<number>(0);
-  const interactionStartTimeRef = useRef<number>(Date.now());
+  const interactionStartTimeRef = useRef<number>(initialSession.startAt);
 
   // 页面访问埋点
   useEffect(() => {

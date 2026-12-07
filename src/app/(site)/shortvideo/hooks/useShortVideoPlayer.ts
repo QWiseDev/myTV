@@ -11,7 +11,7 @@ import { useScrollLock } from '@/hooks/useScrollLock';
 import type { VideoItem, VideoProgress } from '../constants';
 
 export interface UseShortVideoPlayerOptions {
-  stageRef: RefObject<HTMLDivElement>;
+  stageRef: RefObject<HTMLDivElement | null>;
   videos: VideoItem[];
   currentIndex: number;
   skipToNext: () => void;

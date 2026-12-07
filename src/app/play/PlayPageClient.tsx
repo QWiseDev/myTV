@@ -106,21 +106,14 @@ function PlayPageClient() {
     url: videoUrl,
   } = state.video;
 
-  useEffect(() => {
-    if (
-      currentSource &&
-      currentId &&
-      (resolvedRecordTarget?.source !== currentSource ||
-        resolvedRecordTarget?.id !== currentId)
-    ) {
-      setResolvedRecordTarget({ source: currentSource, id: currentId });
-    }
-  }, [
-    currentId,
-    currentSource,
-    resolvedRecordTarget?.id,
-    resolvedRecordTarget?.source,
-  ]);
+  if (
+    currentSource &&
+    currentId &&
+    (resolvedRecordTarget?.source !== currentSource ||
+      resolvedRecordTarget?.id !== currentId)
+  ) {
+    setResolvedRecordTarget({ source: currentSource, id: currentId });
+  }
   const { currentEpisode: currentEpisodeIndex, duration: videoDuration } =
     state.playback;
   const {
@@ -224,7 +217,8 @@ function PlayPageClient() {
     }
   }, [handleToggleFavorite, analytics]);
 
-  const { refs: session } = usePlaySessionCoordinator();
+  const { refs: session, finishRecordRestore } = usePlaySessionCoordinator();
+  const beforeUnmountProgressSaveRef = useRef<(() => void) | null>(null);
 
   const updateVideoUrl = useCallback(
     (detailData: SearchResult | null, episodeIndex: number) => {
@@ -248,20 +242,18 @@ function PlayPageClient() {
     actions.setBangumiDetails(null);
     actions.setLoadingMovie(false);
     actions.setLoadingBangumi(false);
-    session.resumeTimeRef.current = null;
-    session.isRestoringFromRecordRef.current = false;
+    finishRecordRestore();
     setVideoTitle(routeParams.title);
     setVideoYear(routeParams.year);
     setVideoCover(routeParams.poster);
     setVideoDoubanId(routeParams.doubanId);
   }, [
     actions,
+    finishRecordRestore,
     routeParams.doubanId,
     routeParams.poster,
     routeParams.title,
     routeParams.year,
-    session.isRestoringFromRecordRef,
-    session.resumeTimeRef,
     setVideoCover,
     setVideoDoubanId,
     setVideoTitle,
@@ -336,7 +328,9 @@ function PlayPageClient() {
     currentEpisodeIndexRef,
     canUseSharedCacheRef: isLoggedInRef,
   });
-  session.loadExternalDanmuRef.current = loadExternalDanmu;
+  const loadExternalDanmuRef = useSyncedRef<typeof loadExternalDanmu | null>(
+    loadExternalDanmu,
+  );
 
   const { requestWakeLock, releaseWakeLock, cleanupPlayer } =
     usePlayerLifecycle({
@@ -351,7 +345,7 @@ function PlayPageClient() {
       isVideoLoading,
       setIsVideoLoading: actions.setIsVideoLoading,
       resetDanmuLoadState,
-      onBeforeUnmountRef: session.beforeUnmountProgressSaveRef,
+      onBeforeUnmountRef: beforeUnmountProgressSaveRef,
     });
 
   useEpisodeDanmuSync({
@@ -437,9 +431,11 @@ function PlayPageClient() {
     cleanupPlayer,
     requestWakeLock,
   });
-  session.beforeUnmountProgressSaveRef.current = () => {
-    void saveCurrentPlayProgress({ reason: 'unmount' });
-  };
+  useEffect(() => {
+    beforeUnmountProgressSaveRef.current = () => {
+      void saveCurrentPlayProgress({ reason: 'unmount' });
+    };
+  }, [saveCurrentPlayProgress]);
 
   const { handleEpisodeChange, handleNextEpisode } = useEpisodeControls({
     totalEpisodes,
@@ -494,7 +490,7 @@ function PlayPageClient() {
     releaseWakeLock,
     analytics,
     ensureVideoSource,
-    loadExternalDanmuRef: session.loadExternalDanmuRef,
+    loadExternalDanmuRef,
     switchPromiseRef: session.switchPromiseRef,
     danmuPluginStateRef: session.danmuPluginStateRef,
     isSourceChangingRef: session.isSourceChangingRef,
@@ -637,14 +633,18 @@ export default function PlayPage() {
 function PlayPageDataBoundary() {
   const searchParams = useSearchParams();
   const routeQuery = searchParams.toString();
-  const lastRouteQueryRef = useRef(routeQuery);
-  const sessionKeyRef = useRef(0);
-  if (lastRouteQueryRef.current !== routeQuery) {
-    lastRouteQueryRef.current = routeQuery;
-    if (!isInternalPlayUrlSync(routeQuery)) {
-      sessionKeyRef.current += 1;
-    }
+  const [routeSession, setRouteSession] = useState({
+    lastRouteQuery: routeQuery,
+    sessionKey: 0,
+  });
+  if (routeSession.lastRouteQuery !== routeQuery) {
+    setRouteSession({
+      lastRouteQuery: routeQuery,
+      sessionKey: isInternalPlayUrlSync(routeQuery)
+        ? routeSession.sessionKey
+        : routeSession.sessionKey + 1,
+    });
   }
 
-  return <PlayPageClient key={sessionKeyRef.current} />;
+  return <PlayPageClient key={routeSession.sessionKey} />;
 }

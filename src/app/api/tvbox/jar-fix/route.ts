@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { getUserRegion } from '@/lib/networkDetection';
 
-export const runtime = 'nodejs';
 /**
  * JAR 源修复和验证 API
  * 专门用于诊断和修复 JAR 加载问题

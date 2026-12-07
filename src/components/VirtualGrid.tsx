@@ -62,8 +62,7 @@ export function VirtualGrid<T>({
   const totalRows = Math.ceil(items.length / columns);
   const totalHeight = totalRows * rowHeight;
 
-  const visibleHeight =
-    containerSize.height || containerRef.current?.clientHeight || 600;
+  const visibleHeight = containerSize.height || 600;
   const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
   const endRow = Math.min(
     totalRows,

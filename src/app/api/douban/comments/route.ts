@@ -30,8 +30,6 @@ function randomDelay(min = 1000, max = 3000): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delay));
 }
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染
 export async function GET(request: NextRequest) {
   // 豆瓣评论抓取资源昂贵（随机延时+PoW），访客访问关闭时拒绝未登录请求

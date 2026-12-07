@@ -125,7 +125,7 @@ async function renderMenu({
   const renderResult = render(<UserMenu />);
 
   await waitFor(() => {
-    expect(mockGetAuthInfoFromBrowserCookie).toHaveBeenCalledTimes(1);
+    expect(mockGetAuthInfoFromBrowserCookie).toHaveBeenCalled();
   });
 
   return renderResult;

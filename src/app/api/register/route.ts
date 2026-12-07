@@ -11,8 +11,6 @@ import { db } from '@/lib/db';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
 import { UserAlreadyExistsError } from '@/lib/storage-shared';
 
-export const runtime = 'nodejs';
-
 const DEFAULT_USER_GROUP = (
   process.env.NEXT_PUBLIC_DEFAULT_USER_GROUP ||
   process.env.DEFAULT_USER_GROUP ||

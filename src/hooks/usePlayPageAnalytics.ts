@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import { useAnalytics } from './useAnalytics';
+import { useSyncedRef } from './useSyncedRef';
 import { useVideoAnalytics } from './useVideoAnalytics';
 
 // Network Information API（实验性，标准 DOM 类型未包含此接口）
@@ -315,8 +316,7 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
   );
 
   // 用 ref 镜像高频/延迟变化字段，避免 duration 异步更新触发 effect cleanup 误报 play_session_end
-  const durationRef = useRef(options.duration);
-  durationRef.current = options.duration;
+  const durationRef = useSyncedRef(options.duration);
 
   // 会话结束统计
   const trackSessionEnd = useCallback(() => {
@@ -357,21 +357,29 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
         },
       });
     }
-  }, [videoId, getTotalWatchTime, trackFeatureUsage, trackConversion]);
+  }, [
+    durationRef,
+    videoId,
+    getTotalWatchTime,
+    trackFeatureUsage,
+    trackConversion,
+  ]);
 
-  const trackSessionEndRef = useRef(trackSessionEnd);
-  trackSessionEndRef.current = trackSessionEnd;
+  const trackSessionEndRef = useSyncedRef(trackSessionEnd);
 
   // 页面离开时触发：beforeunload 阶段请求不可靠，改用 visibilitychange/pagehide
   // 仅在真正挂载/卸载时绑定，避免中间状态变动在 cleanup 阶段误报会话结束
   useEffect(() => {
+    const invokeSessionEnd = () => {
+      trackSessionEndRef.current();
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        trackSessionEndRef.current();
+        invokeSessionEnd();
       }
     };
     const handlePageHide = () => {
-      trackSessionEndRef.current();
+      invokeSessionEnd();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -379,9 +387,9 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
-      trackSessionEndRef.current();
+      invokeSessionEnd();
     };
-  }, []);
+  }, [trackSessionEndRef]);
 
   return {
     // 播放控制

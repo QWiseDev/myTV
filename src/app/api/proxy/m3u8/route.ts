@@ -21,8 +21,6 @@ import {
 } from '@/lib/url-safety';
 import { requireActiveUser } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 const MAX_M3U8_BYTES = 2 * 1024 * 1024; // 2MB 上限，防止异常大响应耗尽内存
 
 // 强制动态渲染，避免在构建时预生成

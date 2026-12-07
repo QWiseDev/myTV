@@ -6,8 +6,6 @@ import {
   performMediaSearch,
 } from '@/lib/ai-agent/media-search.server';
 
-export const runtime = 'nodejs';
-
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
 };

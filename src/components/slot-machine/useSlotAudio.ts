@@ -101,6 +101,16 @@ export function useSlotSound(soundEnabled: boolean) {
           oscillator.stop(audioContext.currentTime + duration);
         };
 
+        const playCoinSound = () => {
+          try {
+            // 使用合成音效：清脆的金属声
+            playTone(2000, 0.05, 'square', 0.06);
+            setTimeout(() => playTone(2500, 0.03, 'square', 0.04), 30);
+          } catch (error) {
+            console.log('Playing sound: coin', error);
+          }
+        };
+
         switch (type) {
           case 'spin':
             // 播放老虎机旋转音效
@@ -119,9 +129,7 @@ export function useSlotSound(soundEnabled: boolean) {
             break;
 
           case 'coin':
-            // 使用合成音效：清脆的金属声
-            playTone(2000, 0.05, 'square', 0.06);
-            setTimeout(() => playTone(2500, 0.03, 'square', 0.04), 30);
+            playCoinSound();
             break;
 
           case 'win':
@@ -184,7 +192,7 @@ export function useSlotSound(soundEnabled: boolean) {
 
             // 添加额外的金币音效
             for (let i = 0; i < 3; i++) {
-              setTimeout(() => playSound('coin'), 1000 + i * 300);
+              setTimeout(playCoinSound, 1000 + i * 300);
             }
             break;
 
@@ -224,20 +232,25 @@ export function useSlotBackgroundMusic(enabled: boolean) {
 
   useEffect(() => {
     if (enabled) {
+      let cancelled = false;
       // 随机选择一个背景音乐
-      const randomIndex = Math.floor(Math.random() * BG_MUSIC_TRACKS.length);
-      setCurrentBgMusicIndex(randomIndex);
+      let currentIndex = Math.floor(Math.random() * BG_MUSIC_TRACKS.length);
+      void Promise.resolve().then(() => {
+        if (!cancelled) {
+          setCurrentBgMusicIndex(currentIndex);
+        }
+      });
 
       // 创建新的音频实例
-      const audio = new Audio(BG_MUSIC_TRACKS[randomIndex]);
+      const audio = new Audio(BG_MUSIC_TRACKS[currentIndex]);
       audio.volume = 0.3;
       audioRef.current = audio;
 
       // 播放结束后自动切换下一首
       const handleEnded = () => {
-        const nextIndex = (randomIndex + 1) % BG_MUSIC_TRACKS.length;
-        setCurrentBgMusicIndex(nextIndex);
-        audio.src = BG_MUSIC_TRACKS[nextIndex];
+        currentIndex = (currentIndex + 1) % BG_MUSIC_TRACKS.length;
+        setCurrentBgMusicIndex(currentIndex);
+        audio.src = BG_MUSIC_TRACKS[currentIndex];
         audio.play().catch((e) => console.log('Next track play failed:', e));
       };
 
@@ -247,6 +260,7 @@ export function useSlotBackgroundMusic(enabled: boolean) {
       });
 
       return () => {
+        cancelled = true;
         audio.removeEventListener('ended', handleEnded);
         audio.pause();
         audio.src = '';

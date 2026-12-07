@@ -7,8 +7,6 @@ import { clearConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
 import { UserAlreadyExistsError } from '@/lib/storage-shared';
 
-export const runtime = 'nodejs';
-
 const USERNAME_PATTERN = /^[a-zA-Z0-9_]{3,20}$/;
 const MIN_PASSWORD_LENGTH = 8;
 

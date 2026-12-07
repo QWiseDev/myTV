@@ -4,8 +4,6 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { clearConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
 
-export const runtime = 'nodejs';
-
 /** 访客源数量上限：防止误存超大集合拖慢聚合与搜索 */
 const MAX_GUEST_SOURCES = 20;
 

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { Citrus, Clapperboard, Search, Star } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import {
   IqiyiAnimeIcon,
@@ -79,19 +79,27 @@ const CONTENT_MENU_ITEMS: Array<{
   },
 ];
 
+const subscribeNoop = () => () => undefined;
+
+function getHasCustomCategories(): boolean {
+  const customCategories = window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES;
+  return Boolean(customCategories && customCategories.length > 0);
+}
+
+function getServerHasCustomCategories(): boolean {
+  return false;
+}
+
 /**
  * 全站共享的导航菜单数据：侧边栏、顶栏移动端下拉、底部导航共用，
  * 运行时配置的自定义分类挂载后追加到频道组末尾。
  */
 export function useNavMenuItems(isLoggedIn: boolean): NavMenuItem[] {
-  const [hasCustomCategories, setHasCustomCategories] = useState(false);
-
-  useEffect(() => {
-    const customCategories = window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES;
-    if (customCategories && customCategories.length > 0) {
-      setHasCustomCategories(true);
-    }
-  }, []);
+  const hasCustomCategories = useSyncExternalStore(
+    subscribeNoop,
+    getHasCustomCategories,
+    getServerHasCustomCategories,
+  );
 
   const items: NavMenuItem[] = [
     {

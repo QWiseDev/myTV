@@ -25,8 +25,17 @@ export function useShortVideoFeed({
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState(CATEGORIES[0].id);
+  const [prevCategory, setPrevCategory] = useState(selectedCategory);
   const [loadingFirst, setLoadingFirst] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  if (prevCategory !== selectedCategory) {
+    setPrevCategory(selectedCategory);
+    setVideos([]);
+    setCurrentIndex(0);
+    setError(null);
+    setLoadingFirst(true);
+  }
 
   const lastNavTime = useRef(0);
   const categoryEpochRef = useRef(0);
@@ -95,6 +104,7 @@ export function useShortVideoFeed({
         return null;
       }
       setError(null);
+      setLoadingFirst(false);
       setVideos((prev) => [...prev, item]);
       // 连播/跳过时若已到列表末尾，取回新视频后自动跳过去
       if (
@@ -112,23 +122,15 @@ export function useShortVideoFeed({
     }
   }, [fetchVideoItem]);
 
-  // 初始化 / 栏目切换：清空列表重新拉取
+  // 初始化 / 栏目切换：重置内部游标并重新拉取
   useEffect(() => {
     categoryEpochRef.current += 1;
     selectedCategoryRef.current = selectedCategory;
     pendingAdvanceRef.current = false;
     activeFetchTokenRef.current = null;
-    setVideos([]);
-    setCurrentIndex(0);
     onCategoryResetRef.current?.();
-    setError(null);
-    setLoadingFirst(true);
-    fetchMore();
+    void fetchMore();
   }, [selectedCategory, fetchMore]);
-
-  useEffect(() => {
-    if (videos.length > 0) setLoadingFirst(false);
-  }, [videos.length]);
 
   // 缓冲不足时预取
   useEffect(() => {

@@ -58,15 +58,6 @@ jest.mock('@/lib/watching-updates-cache', () => ({
   invalidateWatchingUpdatesForUser: mockInvalidateWatchingUpdatesForUser,
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 function createRecord(overrides: Partial<PlayRecord> = {}): PlayRecord {
   return {
     title: '测试影片',
@@ -103,10 +94,6 @@ describe('POST /api/playrecords', () => {
   let resetUserIpWriteCacheForTests: typeof import('@/lib/user-ip-throttle').resetUserIpWriteCacheForTests;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
     ({ DELETE, GET, POST } = await import('./route'));
     ({ resetUserIpWriteCacheForTests } =

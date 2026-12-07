@@ -10,8 +10,6 @@ import {
 } from '@/lib/search-service';
 import type { SearchResult } from '@/lib/types';
 
-export const runtime = 'nodejs';
-
 export async function GET(request: NextRequest) {
   const auth = await authenticateSearchRequest(request);
   if ('response' in auth) return auth.response;

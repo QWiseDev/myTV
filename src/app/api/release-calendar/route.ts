@@ -11,8 +11,6 @@ import {
 import type { ReleaseCalendarItem, ReleaseCalendarResult } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 type ReleaseType = ReleaseCalendarItem['type'];
 const typeLabels = { movie: '电影', tv: '电视剧' };
 

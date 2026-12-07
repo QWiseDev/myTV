@@ -17,8 +17,12 @@ export function useThrottle<T extends (...args: never[]) => unknown>(
   callback: T,
   delay: number,
 ): T {
-  const lastRun = useRef(Date.now());
-  const timeoutRef = useRef<NodeJS.Timeout>();
+  const lastRun = useRef(0);
+  const timeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
+
+  useEffect(() => {
+    lastRun.current = Date.now();
+  }, []);
 
   const throttledCallback = useCallback(
     (...args: Parameters<T>) => {
@@ -62,7 +66,7 @@ export function useDebounce<T extends (...args: never[]) => unknown>(
   callback: T,
   delay: number,
 ): T {
-  const timeoutRef = useRef<NodeJS.Timeout>();
+  const timeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
   const debouncedCallback = useCallback(
     (...args: Parameters<T>) => {
@@ -98,8 +102,8 @@ export function useDebounce<T extends (...args: never[]) => unknown>(
 export function useRAF<T extends (...args: never[]) => unknown>(
   callback: T,
 ): T {
-  const rafRef = useRef<number>();
-  const latestArgs = useRef<Parameters<T>>();
+  const rafRef = useRef<number | undefined>(undefined);
+  const latestArgs = useRef<Parameters<T> | undefined>(undefined);
 
   const rafCallback = useCallback(
     (...args: Parameters<T>) => {

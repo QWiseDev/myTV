@@ -30,6 +30,11 @@ jest.mock('@/lib/home-data.server', () => ({
     mockGetServerInitialPlaybackData(...args),
 }));
 
+jest.mock('@/lib/home-data-cached.server', () => ({
+  getCachedServerInitialHomeData: (...args: unknown[]) =>
+    mockGetServerInitialHomeData(...args),
+}));
+
 jest.mock('@/lib/guest-home.server', () => ({
   getServerInitialGuestHomeData: (...args: unknown[]) =>
     mockGetServerInitialGuestHomeData(...args),
@@ -108,8 +113,11 @@ const tamperedLoginCookieHeader = () =>
 
 const getRenderedComponents = async () => {
   const Home = (await import('./page')).default;
-  const element = await Home();
-  return element;
+  const suspenseElement = Home();
+  const inner = suspenseElement.props.children as React.ReactElement;
+  return await (
+    inner.type as () => Promise<React.ReactElement<Record<string, unknown>>>
+  )();
 };
 
 describe('Home page initial data', () => {

@@ -168,6 +168,20 @@ export default function EpgScrollableRow({
     };
   }, [checkScrollState]);
 
+  // 判断节目是否正在播放
+  const isCurrentlyPlaying = useCallback(
+    (program: EpgProgram) => {
+      try {
+        const start = parseCustomTimeFormat(program.start);
+        const end = parseCustomTimeFormat(program.end);
+        return currentTime >= start && currentTime < end;
+      } catch {
+        return false;
+      }
+    },
+    [currentTime],
+  );
+
   // 组件加载后自动滚动到正在播放的节目
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -229,17 +243,6 @@ export default function EpgScrollableRow({
   // 格式化时间显示
   const formatTime = (timeString: string) => {
     return formatTimeToHHMM(timeString);
-  };
-
-  // 判断节目是否正在播放
-  const isCurrentlyPlaying = (program: EpgProgram) => {
-    try {
-      const start = parseCustomTimeFormat(program.start);
-      const end = parseCustomTimeFormat(program.end);
-      return currentTime >= start && currentTime < end;
-    } catch {
-      return false;
-    }
   };
 
   // 加载中状态

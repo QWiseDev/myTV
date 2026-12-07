@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
@@ -22,12 +22,22 @@ const ConfigFileComponent = ({
 }) => {
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
-  const [configContent, setConfigContent] = useState('');
-  const [subscriptionUrl, setSubscriptionUrl] = useState('');
-  const [autoUpdate, setAutoUpdate] = useState(false);
-  const [lastCheckTime, setLastCheckTime] = useState<string>('');
+  const [configContent, setConfigContent] = useState(
+    () => config?.ConfigFile ?? '',
+  );
+  const [subscriptionUrl, setSubscriptionUrl] = useState(
+    () => config?.ConfigSubscribtion?.URL ?? '',
+  );
+  const [autoUpdate, setAutoUpdate] = useState(
+    () => config?.ConfigSubscribtion?.AutoUpdate ?? false,
+  );
+  const [lastCheckTime, setLastCheckTime] = useState<string>(
+    () => config?.ConfigSubscribtion?.LastCheck || '',
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
 
-  useEffect(() => {
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     if (config?.ConfigFile) {
       setConfigContent(config.ConfigFile);
     }
@@ -36,7 +46,7 @@ const ConfigFileComponent = ({
       setAutoUpdate(config.ConfigSubscribtion.AutoUpdate);
       setLastCheckTime(config.ConfigSubscribtion.LastCheck || '');
     }
-  }, [config]);
+  }
 
   // 拉取订阅配置
   const handleFetchConfig = async () => {

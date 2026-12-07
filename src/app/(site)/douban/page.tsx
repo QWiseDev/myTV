@@ -4,8 +4,14 @@
 
 import { ChevronUp } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { Suspense } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { GetBangumiCalendarData } from '@/lib/bangumi.client';
 import {
@@ -20,12 +26,62 @@ import DoubanCustomSelector from '@/components/DoubanCustomSelector';
 import DoubanSelector from '@/components/DoubanSelector';
 import VirtualDoubanGrid from '@/components/VirtualDoubanGrid';
 
+const EMPTY_CUSTOM_CATEGORIES: Array<{
+  name: string;
+  type: 'movie' | 'tv';
+  query: string;
+}> = [];
+const subscribeNoop = () => () => undefined;
+const getCustomCategoriesSnapshot = () => {
+  const list = window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES;
+  return list && list.length > 0 ? list : EMPTY_CUSTOM_CATEGORIES;
+};
+const getCustomCategoriesServerSnapshot = () => EMPTY_CUSTOM_CATEGORIES;
+
+const DEFAULT_MULTI_LEVEL_VALUES: Record<string, string> = {
+  type: 'all',
+  region: 'all',
+  year: 'all',
+  platform: 'all',
+  label: 'all',
+  sort: 'T',
+};
+
+function getDefaultSelections(
+  type: string,
+  tvCategory: string,
+  customCategories: Array<{
+    name: string;
+    type: 'movie' | 'tv';
+    query: string;
+  }>,
+) {
+  if (type === 'custom' && customCategories.length > 0) {
+    const types = Array.from(new Set(customCategories.map((cat) => cat.type)));
+    if (types.length > 0) {
+      const selectedType = types.includes('movie') ? 'movie' : 'tv';
+      const firstCategory = customCategories.find(
+        (cat) => cat.type === selectedType,
+      );
+      return {
+        primary: selectedType,
+        secondary: firstCategory ? firstCategory.query : '全部',
+      };
+    }
+  }
+  if (type === 'movie') return { primary: '热门', secondary: '全部' };
+  if (type === 'tv') return { primary: '最近热门', secondary: tvCategory };
+  if (type === 'show') return { primary: '最近热门', secondary: 'show' };
+  if (type === 'anime') return { primary: '每日放送', secondary: '全部' };
+  return { primary: '', secondary: '全部' };
+}
+
 function DoubanPageClient({ channel }: { channel: string }) {
   const isShortDrama = channel === 'short-drama';
   const type = isShortDrama ? 'tv' : channel;
   const tvCategory = isShortDrama ? 'tv_short_drama' : 'tv';
   const [doubanData, setDoubanData] = useState<DoubanItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -46,46 +102,50 @@ function DoubanPageClient({ channel }: { channel: string }) {
   });
 
   // 获取 runtimeConfig 中的自定义分类数据
-  const [customCategories, setCustomCategories] = useState<
-    Array<{ name: string; type: 'movie' | 'tv'; query: string }>
-  >([]);
+  const customCategories = useSyncExternalStore(
+    subscribeNoop,
+    getCustomCategoriesSnapshot,
+    getCustomCategoriesServerSnapshot,
+  );
 
   // 选择器状态 - 完全独立，不依赖URL参数
-  const [primarySelection, setPrimarySelection] = useState<string>(() => {
-    if (type === 'movie') return '热门';
-    if (type === 'tv' || type === 'show') return '最近热门';
-    if (type === 'anime') return '每日放送';
-    return '';
-  });
-  const [secondarySelection, setSecondarySelection] = useState<string>(() => {
-    if (type === 'movie') return '全部';
-    if (type === 'tv') return tvCategory;
-    if (type === 'show') return 'show';
-    return '全部';
-  });
+  const [primarySelection, setPrimarySelection] = useState<string>(
+    () => getDefaultSelections(type, tvCategory, customCategories).primary,
+  );
+  const [secondarySelection, setSecondarySelection] = useState<string>(
+    () => getDefaultSelections(type, tvCategory, customCategories).secondary,
+  );
 
   // MultiLevelSelector 状态
   const [multiLevelValues, setMultiLevelValues] = useState<
     Record<string, string>
-  >({
-    type: 'all',
-    region: 'all',
-    year: 'all',
-    platform: 'all',
-    label: 'all',
-    sort: 'T',
-  });
+  >(() => ({ ...DEFAULT_MULTI_LEVEL_VALUES }));
 
   // 星期选择器状态
   const [selectedWeekday, setSelectedWeekday] = useState<string>('');
 
-  // 获取自定义分类数据
-  useEffect(() => {
-    const customCategories = window.RUNTIME_CONFIG?.CUSTOM_CATEGORIES;
-    if (customCategories && customCategories.length > 0) {
-      setCustomCategories(customCategories);
+  // 当 type / tvCategory / customCategories 变化时在渲染阶段同步重置选择器状态
+  const [prevResetDeps, setPrevResetDeps] = useState({
+    type,
+    tvCategory,
+    customCategories,
+  });
+  if (
+    prevResetDeps.type !== type ||
+    prevResetDeps.tvCategory !== tvCategory ||
+    prevResetDeps.customCategories !== customCategories
+  ) {
+    const typeChanged = prevResetDeps.type !== type;
+    setPrevResetDeps({ type, tvCategory, customCategories });
+    if (typeChanged) {
+      setSelectorsReady(false);
+      setLoading(true);
     }
-  }, []);
+    const defaults = getDefaultSelections(type, tvCategory, customCategories);
+    setPrimarySelection(defaults.primary);
+    setSecondarySelection(defaults.secondary);
+    setMultiLevelValues({ ...DEFAULT_MULTI_LEVEL_VALUES });
+  }
 
   // 同步最新参数值到 ref
   useEffect(() => {
@@ -106,78 +166,8 @@ function DoubanPageClient({ channel }: { channel: string }) {
     currentPage,
   ]);
 
-  // 初始化时标记选择器为准备好状态
+  // 初始化及参数切换后短暂延迟，确保状态更新完成后标记选择器准备好
   useEffect(() => {
-    // 短暂延迟确保初始状态设置完成
-    const timer = setTimeout(() => {
-      setSelectorsReady(true);
-    }, 50);
-
-    return () => clearTimeout(timer);
-  }, []); // 只在组件挂载时执行一次
-
-  // type变化时立即重置selectorsReady（最高优先级）
-  useEffect(() => {
-    setSelectorsReady(false);
-    setLoading(true); // 立即显示loading状态
-  }, [type]);
-
-  // 当type变化时重置选择器状态
-  useEffect(() => {
-    if (type === 'custom' && customCategories.length > 0) {
-      // 自定义分类模式：优先选择 movie，如果没有 movie 则选择 tv
-      const types = Array.from(
-        new Set(customCategories.map((cat) => cat.type)),
-      );
-      if (types.length > 0) {
-        // 优先选择 movie，如果没有 movie 则选择 tv
-        let selectedType = types[0]; // 默认选择第一个
-        if (types.includes('movie')) {
-          selectedType = 'movie';
-        } else {
-          selectedType = 'tv';
-        }
-        setPrimarySelection(selectedType);
-
-        // 设置选中类型的第一个分类的 query 作为二级选择
-        const firstCategory = customCategories.find(
-          (cat) => cat.type === selectedType,
-        );
-        if (firstCategory) {
-          setSecondarySelection(firstCategory.query);
-        }
-      }
-    } else {
-      // 原有逻辑
-      if (type === 'movie') {
-        setPrimarySelection('热门');
-        setSecondarySelection('全部');
-      } else if (type === 'tv') {
-        setPrimarySelection('最近热门');
-        setSecondarySelection(tvCategory);
-      } else if (type === 'show') {
-        setPrimarySelection('最近热门');
-        setSecondarySelection('show');
-      } else if (type === 'anime') {
-        setPrimarySelection('每日放送');
-        setSecondarySelection('全部');
-      } else {
-        setPrimarySelection('');
-        setSecondarySelection('全部');
-      }
-    }
-
-    // 清空 MultiLevelSelector 状态
-    setMultiLevelValues({
-      type: 'all',
-      region: 'all',
-      year: 'all',
-      platform: 'all',
-      label: 'all',
-      sort: 'T',
-    });
-
-    // 使用短暂延迟确保状态更新完成后标记选择器准备好
     const timer = setTimeout(() => {
       setSelectorsReady(true);
     }, 50);

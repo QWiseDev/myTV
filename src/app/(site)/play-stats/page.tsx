@@ -2,7 +2,13 @@
 
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { openLoginModal } from '@/lib/login-modal';
@@ -36,6 +42,20 @@ const PersonalStatsPanel = dynamic(
   },
 );
 
+const subscribeNoop = () => () => undefined;
+let cachedAuthCookie = '';
+let cachedAuthInfo: { username?: string; role?: string } | null = null;
+const getAuthSnapshot = () => {
+  const raw = typeof document !== 'undefined' ? document.cookie : '';
+  if (raw !== cachedAuthCookie) {
+    cachedAuthCookie = raw;
+    const auth = getAuthInfoFromBrowserCookie();
+    cachedAuthInfo = auth && auth.username ? auth : null;
+  }
+  return cachedAuthInfo;
+};
+const getAuthServerSnapshot = () => null;
+
 const PlayStatsPage = () => {
   const router = useRouter();
   const [statsData, setStatsData] = useState<PlayStatsResult | null>(null);
@@ -46,11 +66,12 @@ const PlayStatsPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set());
-  const [authInfo, setAuthInfo] = useState<{
-    username?: string;
-    role?: string;
-  } | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const authInfo = useSyncExternalStore(
+    subscribeNoop,
+    getAuthSnapshot,
+    getAuthServerSnapshot,
+  );
+  const isAdmin = authInfo?.role === 'admin' || authInfo?.role === 'owner';
   const [showBackToTop, setShowBackToTop] = useState(false);
   const { scrollToTop } = useBackToTopController({ setShowBackToTop });
   const [watchingUpdates, setWatchingUpdates] = useState<WatchingUpdate | null>(
@@ -132,16 +153,11 @@ const PlayStatsPage = () => {
   );
 
   useEffect(() => {
-    const auth = getAuthInfoFromBrowserCookie();
-    if (!auth || !auth.username) {
+    if (!authInfo) {
       // 未登录：弹出登录弹窗（页面停留在权限检查态，登录成功后整页刷新）
       openLoginModal();
-      return;
     }
-
-    setAuthInfo(auth);
-    setIsAdmin(auth.role === 'admin' || auth.role === 'owner');
-  }, []);
+  }, [authInfo]);
 
   useEffect(() => {
     if (!authInfo || !personalView) return;
@@ -155,11 +171,17 @@ const PlayStatsPage = () => {
         console.error('获取追更提醒失败', error);
       }
     };
-    const cached = getDetailedWatchingUpdates();
-    if (cached) setWatchingUpdates(cached);
     const force = forceWatchingRefresh.current;
     forceWatchingRefresh.current = false;
-    if (!cached || force) void update(force);
+    const init = async () => {
+      const cached = getDetailedWatchingUpdates();
+      if (cached) {
+        await Promise.resolve();
+        if (!controller.signal.aborted) setWatchingUpdates(cached);
+      }
+      if (!cached || force) await update(force);
+    };
+    void init();
     const onRecordsChange = () => {
       forceClearWatchingUpdatesCache();
       void update(true);

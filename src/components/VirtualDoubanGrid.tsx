@@ -60,6 +60,22 @@ export const VirtualDoubanGrid: React.FC<VirtualDoubanGridProps> = ({
   // 渐进式加载状态
   const [visibleItemCount, setVisibleItemCount] = useState(INITIAL_BATCH_SIZE);
   const [isVirtualLoadingMore, setIsVirtualLoadingMore] = useState(false);
+  const [prevResetDeps, setPrevResetDeps] = useState({
+    doubanData,
+    type,
+    primarySelection,
+  });
+
+  // 重置可见项目数量（当数据变化时）
+  if (
+    prevResetDeps.doubanData !== doubanData ||
+    prevResetDeps.type !== type ||
+    prevResetDeps.primarySelection !== primarySelection
+  ) {
+    setPrevResetDeps({ doubanData, type, primarySelection });
+    setVisibleItemCount(INITIAL_BATCH_SIZE);
+    setIsVirtualLoadingMore(false);
+  }
 
   // 总数据数量
   const totalItemCount = doubanData.length;
@@ -67,12 +83,6 @@ export const VirtualDoubanGrid: React.FC<VirtualDoubanGridProps> = ({
   // 实际显示的项目数量（考虑渐进式加载）
   const displayItemCount = Math.min(visibleItemCount, totalItemCount);
   const displayData = doubanData.slice(0, displayItemCount);
-
-  // 重置可见项目数量（当数据变化时）
-  useEffect(() => {
-    setVisibleItemCount(INITIAL_BATCH_SIZE);
-    setIsVirtualLoadingMore(false);
-  }, [doubanData, type, primarySelection]);
 
   // 检查是否还有更多项目可以加载（虚拟层面）
   const hasNextVirtualPage = displayItemCount < totalItemCount;
@@ -135,7 +145,10 @@ export const VirtualDoubanGrid: React.FC<VirtualDoubanGridProps> = ({
 
     if (visibleRowIndex >= rowCount - LOAD_MORE_THRESHOLD) {
       if (hasNextVirtualPage && !isVirtualLoadingMore) {
-        loadMoreVirtualItems();
+        const frameId = requestAnimationFrame(() => {
+          loadMoreVirtualItems();
+        });
+        return () => cancelAnimationFrame(frameId);
       } else if (needsServerData) {
         const now = Date.now();
         if (now - lastLoadMoreCallRef.current > 1000) {

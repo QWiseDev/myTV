@@ -2,7 +2,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 const Grid = dynamic(
   () => import('react-window').then((mod) => ({ default: mod.Grid })),
@@ -59,15 +59,23 @@ export const VirtualSearchGrid: React.FC<VirtualSearchGridProps> = ({
   const currentData = viewMode === 'agg' ? filteredAggResults : filteredResults;
   const totalItemCount = currentData.length;
 
+  // 重置可见项目数量（当搜索或过滤变化时）
+  const [prevResetDeps, setPrevResetDeps] = useState({
+    currentData,
+    viewMode,
+  });
+  if (
+    prevResetDeps.currentData !== currentData ||
+    prevResetDeps.viewMode !== viewMode
+  ) {
+    setPrevResetDeps({ currentData, viewMode });
+    setVisibleItemCount(INITIAL_BATCH_SIZE);
+    setIsLoadingMore(false);
+  }
+
   // 实际显示的项目数量（考虑渐进式加载）
   const displayItemCount = Math.min(visibleItemCount, totalItemCount);
   const displayData = currentData.slice(0, displayItemCount);
-
-  // 重置可见项目数量（当搜索或过滤变化时）
-  useEffect(() => {
-    setVisibleItemCount(INITIAL_BATCH_SIZE);
-    setIsLoadingMore(false);
-  }, [currentData, viewMode]);
 
   // 检查是否还有更多项目可以加载
   const hasNextPage = displayItemCount < totalItemCount;

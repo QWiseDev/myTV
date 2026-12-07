@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertCircle, CheckCircle, MessageSquare } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
@@ -19,11 +19,15 @@ const DanmuConfig = ({ config, refreshConfig }: DanmuConfigProps) => {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-  const [apiBaseUrl, setApiBaseUrl] = useState('');
+  const [prevConfig, setPrevConfig] = useState(config);
+  const [apiBaseUrl, setApiBaseUrl] = useState(
+    () => config?.DanmuConfig?.apiBaseUrl || '',
+  );
 
-  useEffect(() => {
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     setApiBaseUrl(config?.DanmuConfig?.apiBaseUrl || '');
-  }, [config]);
+  }
 
   const showMessage = (type: 'success' | 'error', text: string) => {
     setMessage({ type, text });

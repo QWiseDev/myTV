@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { AUTH_STATE_CHANGED_EVENT } from '@/lib/login-modal';
@@ -8,6 +8,41 @@ import { AUTH_STATE_CHANGED_EVENT } from '@/lib/login-modal';
 export interface BrowserAuthInfo {
   username?: string;
   role?: 'owner' | 'admin' | 'user';
+}
+
+const subscribeNoop = () => () => undefined;
+let cachedAuthInfo: BrowserAuthInfo | null = null;
+
+function subscribeAuthState(listener: () => void) {
+  if (typeof window === 'undefined') {
+    return () => undefined;
+  }
+  window.addEventListener(AUTH_STATE_CHANGED_EVENT, listener);
+  return () => {
+    window.removeEventListener(AUTH_STATE_CHANGED_EVENT, listener);
+  };
+}
+
+function getAuthSnapshot(): BrowserAuthInfo | null {
+  if (typeof window === 'undefined') return null;
+  const next = getAuthInfoFromBrowserCookie();
+  if (next === null) {
+    cachedAuthInfo = null;
+    return null;
+  }
+  if (
+    cachedAuthInfo &&
+    cachedAuthInfo.username === next.username &&
+    cachedAuthInfo.role === next.role
+  ) {
+    return cachedAuthInfo;
+  }
+  cachedAuthInfo = next;
+  return cachedAuthInfo;
+}
+
+function getServerAuthSnapshot(): BrowserAuthInfo | null {
+  return null;
 }
 
 /**
@@ -19,24 +54,11 @@ export function useBrowserAuthInfo(options?: {
   disabled?: boolean;
 }): BrowserAuthInfo | null {
   const disabled = options?.disabled === true;
-  const [authInfo, setAuthInfo] = useState<BrowserAuthInfo | null>(null);
+  const authInfo = useSyncExternalStore(
+    disabled ? subscribeNoop : subscribeAuthState,
+    disabled ? getServerAuthSnapshot : getAuthSnapshot,
+    getServerAuthSnapshot,
+  );
 
-  useEffect(() => {
-    if (disabled || typeof window === 'undefined') {
-      setAuthInfo(null);
-      return undefined;
-    }
-
-    const syncAuth = () => {
-      setAuthInfo(getAuthInfoFromBrowserCookie());
-    };
-
-    syncAuth();
-    window.addEventListener(AUTH_STATE_CHANGED_EVENT, syncAuth);
-    return () => {
-      window.removeEventListener(AUTH_STATE_CHANGED_EVENT, syncAuth);
-    };
-  }, [disabled]);
-
-  return authInfo;
+  return disabled ? null : authInfo;
 }

@@ -4,8 +4,6 @@ import { requireUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 // 普通用户也可以访问的 TVBox 配置接口
 // 对非管理员脱敏全局认证凭据与 IP 白名单
 export async function GET(request: NextRequest) {

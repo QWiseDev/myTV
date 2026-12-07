@@ -12,6 +12,7 @@ import type {
   AgentProtocolMessage,
   ToolExecutionTrace,
 } from '@/lib/ai-agent/types';
+import { useSyncedRef } from '@/hooks/useSyncedRef';
 
 export interface UseFrontendAgentOptions {
   tools: FrontendAgentTool[];
@@ -36,12 +37,9 @@ export function useFrontendAgent({
   const [liveTraces, setLiveTraces] = useState<ToolExecutionTrace[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const toolsRef = useRef(tools);
-  toolsRef.current = tools;
-  const contextHintRef = useRef(contextHint);
-  contextHintRef.current = contextHint;
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  const toolsRef = useSyncedRef(tools);
+  const contextHintRef = useSyncedRef(contextHint);
+  const messagesRef = useSyncedRef(messages);
   const abortControllerRef = useRef<AbortController | null>(null);
   const prevSessionKeyRef = useRef(sessionKey);
 
@@ -203,7 +201,7 @@ export function useFrontendAgent({
         }
       }
     },
-    [endpoint, maxSteps],
+    [contextHintRef, endpoint, maxSteps, messagesRef, toolsRef],
   );
 
   return {

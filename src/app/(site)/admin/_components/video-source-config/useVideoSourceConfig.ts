@@ -37,7 +37,10 @@ export function useVideoSourceConfig(
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
 
-  const [sources, setSources] = useState<DataSource[]>([]);
+  const [sources, setSources] = useState<DataSource[]>(
+    () => config?.SourceConfig ?? [],
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
   const [showAddForm, setShowAddForm] = useState(false);
   const [orderChanged, setOrderChanged] = useState(false);
   const [newSource, setNewSource] = useState<DataSource>(EMPTY_NEW_SOURCE);
@@ -75,16 +78,15 @@ export function useVideoSourceConfig(
     null,
   );
 
-  // 初始化
-  useEffect(() => {
+  // 配置更新时同步本地视频源列表并重置排序与多选状态
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     if (config?.SourceConfig) {
       setSources(config.SourceConfig);
-      // 进入时重置 orderChanged
       setOrderChanged(false);
-      // 重置选择状态
       setSelectedSources(new Set());
     }
-  }, [config]);
+  }
 
   // 卸载时清理未关闭的流式检测连接与定时器
   useEffect(() => {

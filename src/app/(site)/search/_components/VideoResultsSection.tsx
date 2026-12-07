@@ -275,9 +275,11 @@ export function VideoResultsSection({
 
   // 渐进式加载（筛选/视图切换时重置）
   const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE);
-  useEffect(() => {
+  const [prevResetKey, setPrevResetKey] = useState({ results, viewMode });
+  if (prevResetKey.results !== results || prevResetKey.viewMode !== viewMode) {
+    setPrevResetKey({ results, viewMode });
     setVisibleCount(INITIAL_BATCH_SIZE);
-  }, [results, viewMode]);
+  }
   const shown = results.slice(0, Math.min(visibleCount, total));
   const hasMore = visibleCount < total;
 

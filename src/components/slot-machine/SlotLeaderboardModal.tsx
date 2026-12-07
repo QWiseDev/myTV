@@ -4,7 +4,7 @@
  * 排行榜弹窗（渲染在父级 AnimatePresence 内）
  */
 
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { Trophy, X } from 'lucide-react';
 
 import type { LeaderboardItem } from '@/lib/slot-machine-utils';
@@ -26,7 +26,7 @@ export function SlotLeaderboardModal({
   onSelectType,
 }: SlotLeaderboardModalProps) {
   return (
-    <motion.div
+    <m.div
       key='leaderboard'
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -34,7 +34,7 @@ export function SlotLeaderboardModal({
       className='absolute inset-0 bg-black/90 flex items-center justify-center z-50 p-4'
       onClick={onClose}
     >
-      <motion.div
+      <m.div
         initial={{ y: 20 }}
         animate={{ y: 0 }}
         exit={{ y: 20 }}
@@ -144,7 +144,7 @@ export function SlotLeaderboardModal({
             ))
           )}
         </div>
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   );
 }

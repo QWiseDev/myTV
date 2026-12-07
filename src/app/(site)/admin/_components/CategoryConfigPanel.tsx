@@ -21,7 +21,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical } from 'lucide-react';
-import { type CSSProperties, useEffect, useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
 
@@ -50,7 +50,10 @@ const CategoryConfig = ({
 }) => {
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
-  const [categories, setCategories] = useState<CustomCategory[]>([]);
+  const [categories, setCategories] = useState<CustomCategory[]>(
+    () => config?.CustomCategories ?? [],
+  );
+  const [prevConfig, setPrevConfig] = useState(config);
   const [showAddForm, setShowAddForm] = useState(false);
   const [orderChanged, setOrderChanged] = useState(false);
   const [newCategory, setNewCategory] = useState<CustomCategory>({
@@ -76,14 +79,14 @@ const CategoryConfig = ({
     }),
   );
 
-  // 初始化
-  useEffect(() => {
+  // 配置更新时同步本地分类列表并重置排序变更状态
+  if (prevConfig !== config) {
+    setPrevConfig(config);
     if (config?.CustomCategories) {
       setCategories(config.CustomCategories);
-      // 进入时重置 orderChanged
       setOrderChanged(false);
     }
-  }, [config]);
+  }
 
   // 通用 API 请求
   const callCategoryApi = async (body: Record<string, unknown>) => {

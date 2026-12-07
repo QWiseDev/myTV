@@ -29,13 +29,23 @@ export const useFavorite = ({
   searchTitle,
   enabled = true,
 }: UseFavoriteOptions) => {
-  const [favorited, setFavorited] = useState(false);
+  const targetKey =
+    enabled && currentSource && currentId
+      ? generateStorageKey(currentSource, currentId)
+      : '';
+  const [favoriteState, setFavoriteState] = useState<{
+    key: string;
+    favorited: boolean;
+  }>({ key: '', favorited: false });
+  const favorited =
+    Boolean(targetKey) &&
+    favoriteState.key === targetKey &&
+    favoriteState.favorited;
   const togglingRef = useRef(false);
 
   // 检查收藏状态（带取消保护，避免快速换源时旧源异步结果覆盖新源状态）
   useEffect(() => {
-    if (!enabled || !currentSource || !currentId) {
-      setFavorited(false);
+    if (!targetKey) {
       return;
     }
 
@@ -44,7 +54,7 @@ export const useFavorite = ({
       try {
         const fav = await isFavorited(currentSource, currentId);
         if (!cancelled) {
-          setFavorited(fav);
+          setFavoriteState({ key: targetKey, favorited: fav });
         }
       } catch (err) {
         if (!cancelled) {
@@ -56,23 +66,22 @@ export const useFavorite = ({
     return () => {
       cancelled = true;
     };
-  }, [currentSource, currentId, enabled]);
+  }, [currentSource, currentId, targetKey]);
 
   // 监听收藏数据更新事件
   useEffect(() => {
-    if (!enabled || !currentSource || !currentId) return;
+    if (!targetKey) return;
 
     const unsubscribe = subscribeToDataUpdates<Record<string, Favorite>>(
       'favoritesUpdated',
       (favorites) => {
-        const key = generateStorageKey(currentSource, currentId);
-        const isFav = !!favorites[key];
-        setFavorited(isFav);
+        const isFav = !!favorites[targetKey];
+        setFavoriteState({ key: targetKey, favorited: isFav });
       },
     );
 
     return unsubscribe;
-  }, [currentSource, currentId, enabled]);
+  }, [targetKey]);
 
   // 切换收藏（防连点重入，并返回真实落库结果供埋点对齐）
   const handleToggleFavorite =
@@ -87,11 +96,12 @@ export const useFavorite = ({
         return null;
       }
 
+      const key = generateStorageKey(currentSource, currentId);
       togglingRef.current = true;
       try {
         if (favorited) {
           await deleteFavorite(currentSource, currentId);
-          setFavorited(false);
+          setFavoriteState({ key, favorited: false });
           return 'unfavorited';
         }
 
@@ -104,7 +114,7 @@ export const useFavorite = ({
           save_time: Date.now(),
           search_title: searchTitle,
         });
-        setFavorited(true);
+        setFavoriteState({ key, favorited: true });
         return 'favorited';
       } catch (err) {
         console.error('切换收藏失败:', err);

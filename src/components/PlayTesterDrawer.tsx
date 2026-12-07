@@ -11,7 +11,6 @@ export interface PlayTesterDrawerProps {
   playDrawerAnimating: boolean;
   playerState: PlayerState;
   videoRef: React.MutableRefObject<HTMLVideoElement | null>;
-  latestPlayUrlRef: React.MutableRefObject<string | undefined>;
   handleClosePlayTester: () => void;
   handleSelectPlayResult: (index: number) => void;
   handleSelectPlayLine: (index: number) => void;
@@ -28,7 +27,6 @@ export function PlayTesterDrawer({
   playDrawerAnimating,
   playerState,
   videoRef,
-  latestPlayUrlRef,
   handleClosePlayTester,
   handleSelectPlayResult,
   handleSelectPlayLine,
@@ -41,8 +39,8 @@ export function PlayTesterDrawer({
         createPortal(
           <>
             <div
-              className={`fixed inset-0 bg-black z-[1180] transition-opacity duration-300 ${
-                playDrawerAnimating ? 'bg-opacity-50' : 'bg-opacity-0'
+              className={`fixed inset-0 z-[1180] transition-colors duration-300 ${
+                playDrawerAnimating ? 'bg-black/50' : 'bg-black/0'
               }`}
               onClick={handleClosePlayTester}
             />
@@ -206,9 +204,9 @@ export function PlayTesterDrawer({
                         {playerState.title}
                       </div>
                     )}
-                    {latestPlayUrlRef.current && (
+                    {playerState.url && (
                       <div className='text-xs text-gray-500 break-all'>
-                        {latestPlayUrlRef.current}
+                        {playerState.url}
                       </div>
                     )}
                   </div>

@@ -26,14 +26,15 @@ export function HeaderTheaterNav({
   resetSignal,
 }: HeaderTheaterNavProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [prevResetSignal, setPrevResetSignal] = useState(resetSignal);
+  if (prevResetSignal !== resetSignal) {
+    setPrevResetSignal(resetSignal);
+    setIsMoreOpen(false);
+  }
   const moreRef = useRef<HTMLDivElement | null>(null);
 
   const visibleItems = menuItems.slice(0, THEATER_NAV_VISIBLE_COUNT);
   const moreItems = menuItems.slice(THEATER_NAV_VISIBLE_COUNT);
-
-  useEffect(() => {
-    setIsMoreOpen(false);
-  }, [resetSignal]);
 
   useEffect(() => {
     if (!isMoreOpen) return undefined;

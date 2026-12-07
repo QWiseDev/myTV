@@ -9,8 +9,6 @@ import {
   withSlotUserLock,
 } from '@/lib/slot-storage';
 
-export const runtime = 'nodejs';
-
 // 获取所有用户列表
 export async function GET(req: NextRequest) {
   try {

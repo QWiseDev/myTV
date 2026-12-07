@@ -71,7 +71,7 @@ export default function ReleaseCalendarPage() {
   const { scrollToTop } = useBackToTopController({ setShowBackToTop });
   const isLoggedIn = useIsLoggedIn();
   const aiEnabled = useAiRecommendStatus({ enabled: isLoggedIn });
-  const today = statsDateKey(Date.now());
+  const [today] = useState(() => statsDateKey(Date.now()));
 
   const upcoming = useMemo(
     () => data?.items.filter((item) => item.releaseDate >= today) ?? [],

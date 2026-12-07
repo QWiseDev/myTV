@@ -8,7 +8,7 @@ interface GridDimensions {
 }
 
 export const useResponsiveGrid = (
-  containerRef?: React.RefObject<HTMLElement>,
+  containerRef?: React.RefObject<HTMLElement | null>,
 ): GridDimensions => {
   const [dimensions, setDimensions] = useState<GridDimensions>({
     columnCount: 3,

@@ -4,8 +4,6 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { modelParameters } from '@/lib/ai-agent/request.server';
 import { assertPublicHttpUrl, safeFetch } from '@/lib/url-safety';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
   const admin = await requireAdmin(request);

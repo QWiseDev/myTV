@@ -3,15 +3,9 @@
 const mockGetConfig = jest.fn();
 jest.mock('@/lib/config', () => ({ getConfig: mockGetConfig }));
 jest.mock('@/lib/db', () => ({ db: {} }));
-const primitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-);
 let GET: typeof import('./route').GET;
 
 beforeAll(async () => {
-  global.Headers = primitives.Headers;
-  global.Request = primitives.Request;
-  global.Response = primitives.Response;
   ({ GET } = await import('./route'));
 });
 beforeEach(() => {

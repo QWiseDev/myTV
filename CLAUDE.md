@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-卡拉米影视 (KLMTV) 是基于 Next.js 15 构建的全功能影视聚合播放平台。这是一个现代化的大规模视频流媒体应用，集成了 YouTube、网盘搜索、AI 推荐、短剧功能、IPTV 直播、Bangumi 动漫等 50+ 项核心功能。
+卡拉米影视 (KLMTV) 是基于 Next.js 16 构建的全功能影视聚合播放平台。这是一个现代化的大规模视频流媒体应用，集成了 YouTube、网盘搜索、AI 推荐、短剧功能、IPTV 直播、Bangumi 动漫等 50+ 项核心功能。
 
 ## Development Commands
 
@@ -36,7 +36,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Next.js App Router Structure
 
-- **App Router**: 使用 Next.js 14 App Router (`src/app/`)
+- **App Router**: 使用 Next.js 16 App Router (`src/app/`)
 - **Dynamic Rendering**: 强制所有页面动态渲染，避免构建时数据库访问
 - **Standalone Output**: 配置为独立输出，支持 Docker 部署
 
@@ -50,9 +50,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Core Technologies
 
-- **Frontend**: Next.js 14 + React 18 + TypeScript
-- **UI**: Tailwind CSS + Headless UI + Framer Motion
-- **Video Player**: ArtPlayer 5.3.0 + HLS.js 1.6.13
+- **Frontend**: Next.js 16 + React 19.2 + TypeScript 6
+- **UI**: Tailwind CSS 4 + Headless UI + Framer Motion (LazyMotion)
+- **Video Player**: ArtPlayer 5.4.0 + HLS.js 1.7.4
 - **Virtualization**: react-window for 大量内容渲染
 - **State Management**: React Context API + Hooks
 - **Storage**: Kvrocks/Redis/Upstash + localStorage

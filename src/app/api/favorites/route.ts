@@ -6,8 +6,6 @@ import { parseStorageKey } from '@/lib/storage-key';
 import { Favorite } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 /**
  * GET /api/favorites

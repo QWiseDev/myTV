@@ -2,7 +2,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, domAnimation, LazyMotion } from 'framer-motion';
 import { Zap } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 
@@ -767,206 +767,212 @@ export default function SlotMachine({
     };
   }, [spinning]);
 
+  if (autoPlay && coins < bet * multiplier) {
+    setAutoPlay(false);
+  }
+
   // 自动播放 - 限制为每分钟30次（至少2秒间隔）
   useEffect(() => {
     if (autoPlay && !isPlaying && coins >= bet * multiplier) {
       const timer = setTimeout(spin, 3000); // 3秒间隔，确保每分钟不超过20次
       return () => clearTimeout(timer);
-    } else if (coins < bet * multiplier) {
-      setAutoPlay(false);
     }
   }, [autoPlay, isPlaying, coins, bet, multiplier, spin]);
 
   const debugInfo = getDebugInfoCallback();
 
   return (
-    <div
-      className={`w-full bg-gradient-to-br from-purple-900 via-blue-900 to-indigo-900 rounded-2xl shadow-2xl border border-purple-500/30 ${compact ? 'p-2' : 'p-4'} relative overflow-hidden`}
-    >
-      {/* 消息提示 */}
-      {message && (
-        <div
-          className={`absolute top-4 left-1/2 transform -translate-x-1/2 z-50 px-4 py-2 rounded-lg shadow-lg text-sm font-medium animate-pulse ${
-            message.type === 'success'
-              ? 'bg-green-500 text-white'
-              : message.type === 'error'
-                ? 'bg-red-500 text-white'
-                : 'bg-blue-500 text-white'
-          }`}
-        >
-          {message.text}
-        </div>
-      )}
-
-      {/* 背景装饰 */}
-      <div className='absolute inset-0 opacity-20'>
-        <div className='absolute top-0 left-0 w-32 h-32 bg-yellow-400 rounded-full blur-3xl animate-pulse'></div>
-        <div className='absolute bottom-0 right-0 w-48 h-48 bg-pink-400 rounded-full blur-3xl animate-pulse delay-1000'></div>
-        <div className='absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-blue-400 rounded-full blur-3xl animate-pulse delay-500'></div>
-      </div>
-
-      <div className='relative z-10'>
-        {/* 累积大奖显示 */}
-        <SlotJackpotBanner
-          jackpot={progressiveJackpot}
-          showReduction={showJackpotReduction}
-        />
-
-        {/* 旋转结果全屏特效弹窗 */}
-        <SlotSpinOverlays
-          showJackpotReduction={showJackpotReduction}
-          jackpotReductionAmount={jackpotReductionAmount}
-          showPenaltyWarning={showPenaltyWarning}
-          penaltyWarningMessage={penaltyWarningMessage}
-          penaltyStatus={penaltyStatus}
-          showJackpotDouble={showJackpotDouble}
-          jackpotDoubleAmount={jackpotDoubleAmount}
-          showHouZongVideo={showHouZongVideo}
-          onCloseHouZongVideo={() => setShowHouZongVideo(false)}
-          showLawyerGif={showLawyerGif}
-          onCloseLawyerGif={() => setShowLawyerGif(false)}
-          showMiCarGif={showMiCarGif}
-          onCloseMiCarGif={() => setShowMiCarGif(false)}
-          showTwoPunishmentGif={showTwoPunishmentGif}
-          onCloseTwoPunishmentGif={() => setShowTwoPunishmentGif(false)}
-          showLegalDepartmentGif={showLegalDepartmentGif}
-          onCloseLegalDepartmentGif={() => setShowLegalDepartmentGif(false)}
-          showSuperPenaltyMode={showSuperPenaltyMode}
-          onCloseSuperPenaltyMode={() => setShowSuperPenaltyMode(false)}
-          bet={bet}
-          multiplier={multiplier}
-        />
-
-        {/* 标题和统计信息 */}
-        <SlotTitleHeader
-          showTitle={showTitle}
-          coins={coins}
-          totalWins={totalWins}
-          biggestWin={biggestWin}
-          chestCount={chestCount}
-          showLeaderboard={showLeaderboard}
-          onToggleLeaderboard={() => setShowLeaderboard(!showLeaderboard)}
-          onFetchLeaderboard={() => fetchLeaderboard('coins')}
-          onToggleUserPanel={() => setShowUserPanel(!showUserPanel)}
-        />
-
-        {/* 老虎机主体 */}
-        <div className='bg-gradient-to-b from-red-800 to-red-900 rounded-xl p-4 mb-4 shadow-inner border-4 border-yellow-600'>
-          <div className='bg-black/50 rounded-lg p-4'>
-            {/* 转轴 - 4转轴系统 */}
-            <SlotReels
-              reels={reels}
-              spinning={spinning}
-              scrollOffsets={scrollOffsets}
-              randomSymbolSequences={randomSymbolSequences}
-            />
-
-            {/* 中奖提示 */}
-            <SlotWinBanners
-              showJackpot={showJackpot}
-              lastWin={lastWin}
-              showXqCard={showXqCard}
-              progressiveJackpot={progressiveJackpot}
-              showWin={showWin}
-              winType={winType}
-              resultName={resultName}
-            />
-          </div>
-        </div>
-
-        {/* 旋转按钮 - 移动到投注区上方 */}
-        <div className='text-center mb-6'>
-          <button
-            onClick={spin}
-            disabled={isPlaying || coins < bet * multiplier}
-            className={`px-8 py-4 rounded-full font-bold text-lg transition-all transform hover:scale-105 active:scale-95 shadow-2xl ${
-              isPlaying || coins < bet * multiplier
-                ? 'bg-gray-600 text-gray-300 cursor-not-allowed'
-                : 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white hover:shadow-xl'
+    <LazyMotion features={domAnimation}>
+      <div
+        className={`w-full bg-gradient-to-br from-purple-900 via-blue-900 to-indigo-900 rounded-2xl shadow-2xl border border-purple-500/30 ${compact ? 'p-2' : 'p-4'} relative overflow-hidden`}
+      >
+        {/* 消息提示 */}
+        {message && (
+          <div
+            className={`absolute top-4 left-1/2 transform -translate-x-1/2 z-50 px-4 py-2 rounded-lg shadow-lg text-sm font-medium animate-pulse ${
+              message.type === 'success'
+                ? 'bg-green-500 text-white'
+                : message.type === 'error'
+                  ? 'bg-red-500 text-white'
+                  : 'bg-blue-500 text-white'
             }`}
           >
-            {isPlaying ? (
-              <span className='flex items-center gap-3'>
-                <div className='w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin'></div>
-                旋转中...
-              </span>
-            ) : (
-              <span className='flex items-center gap-3'>
-                <Zap className='w-6 h-6' />
-                旋转 (💰{formatCoins(bet)})
-                {multiplier > 1 && (
-                  <span className='text-yellow-300 text-sm'>
-                    ({multiplier}x)
-                  </span>
-                )}
-              </span>
-            )}
-          </button>
+            {message.text}
+          </div>
+        )}
+
+        {/* 背景装饰 */}
+        <div className='absolute inset-0 opacity-20'>
+          <div className='absolute top-0 left-0 w-32 h-32 bg-yellow-400 rounded-full blur-3xl animate-pulse'></div>
+          <div className='absolute bottom-0 right-0 w-48 h-48 bg-pink-400 rounded-full blur-3xl animate-pulse delay-1000'></div>
+          <div className='absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-blue-400 rounded-full blur-3xl animate-pulse delay-500'></div>
         </div>
 
-        {/* 下注控制 - 独立一行 */}
-        <SlotBetControls
-          bet={bet}
-          onBetChange={setBet}
-          multiplier={multiplier}
-          onMultiplierChange={setMultiplier}
-          coins={coins}
-          isPlaying={isPlaying}
-          winStreak={winStreak}
-        />
-
-        {/* 游戏设置 - 独立一行 */}
-        <SlotSettingsPanel
-          soundEnabled={soundEnabled}
-          onToggleSound={() => setSoundEnabled(!soundEnabled)}
-          bgMusicEnabled={bgMusicEnabled}
-          onToggleMusic={() => setBgMusicEnabled(!bgMusicEnabled)}
-          currentBgMusicIndex={currentBgMusicIndex}
-          autoPlay={autoPlay}
-          onToggleAutoPlay={() => setAutoPlay(!autoPlay)}
-          penaltyStatus={penaltyStatus}
-          coins={coins}
-          bet={bet}
-        />
-
-        <div className='grid grid-cols-1 lg:grid-cols-2 gap-4'>
-          {/* 游戏规则 - 原网站规则 */}
-          <SlotRulesPanel
-            coins={coins}
-            debugInfo={debugInfo}
-            onTestGeneration={testSymbolGeneration}
+        <div className='relative z-10'>
+          {/* 累积大奖显示 */}
+          <SlotJackpotBanner
+            jackpot={progressiveJackpot}
+            showReduction={showJackpotReduction}
           />
 
-          {/* 历史记录 */}
-          {spinHistory.length > 0 && <SlotHistoryPanel history={spinHistory} />}
-        </div>
+          {/* 旋转结果全屏特效弹窗 */}
+          <SlotSpinOverlays
+            showJackpotReduction={showJackpotReduction}
+            jackpotReductionAmount={jackpotReductionAmount}
+            showPenaltyWarning={showPenaltyWarning}
+            penaltyWarningMessage={penaltyWarningMessage}
+            penaltyStatus={penaltyStatus}
+            showJackpotDouble={showJackpotDouble}
+            jackpotDoubleAmount={jackpotDoubleAmount}
+            showHouZongVideo={showHouZongVideo}
+            onCloseHouZongVideo={() => setShowHouZongVideo(false)}
+            showLawyerGif={showLawyerGif}
+            onCloseLawyerGif={() => setShowLawyerGif(false)}
+            showMiCarGif={showMiCarGif}
+            onCloseMiCarGif={() => setShowMiCarGif(false)}
+            showTwoPunishmentGif={showTwoPunishmentGif}
+            onCloseTwoPunishmentGif={() => setShowTwoPunishmentGif(false)}
+            showLegalDepartmentGif={showLegalDepartmentGif}
+            onCloseLegalDepartmentGif={() => setShowLegalDepartmentGif(false)}
+            showSuperPenaltyMode={showSuperPenaltyMode}
+            onCloseSuperPenaltyMode={() => setShowSuperPenaltyMode(false)}
+            bet={bet}
+            multiplier={multiplier}
+          />
 
-        {/* 幸运轮盘/宝箱/排行榜/用户管理浮层 */}
-        <AnimatePresence>
-          {showLuckyWheel && luckyWheelReward && (
-            <SlotLuckyWheelOverlay reward={luckyWheelReward} />
-          )}
-          {showChestNotif && <SlotChestNotification />}
-          {showLeaderboard && (
-            <SlotLeaderboardModal
-              onClose={() => setShowLeaderboard(false)}
-              leaderboard={leaderboard}
-              leaderboardType={leaderboardType}
-              onSelectType={fetchLeaderboard}
-            />
-          )}
-          {showUserPanel && (
-            <SlotUserPanelModal
-              onClose={() => setShowUserPanel(false)}
+          {/* 标题和统计信息 */}
+          <SlotTitleHeader
+            showTitle={showTitle}
+            coins={coins}
+            totalWins={totalWins}
+            biggestWin={biggestWin}
+            chestCount={chestCount}
+            showLeaderboard={showLeaderboard}
+            onToggleLeaderboard={() => setShowLeaderboard(!showLeaderboard)}
+            onFetchLeaderboard={() => fetchLeaderboard('coins')}
+            onToggleUserPanel={() => setShowUserPanel(!showUserPanel)}
+          />
+
+          {/* 老虎机主体 */}
+          <div className='bg-gradient-to-b from-red-800 to-red-900 rounded-xl p-4 mb-4 shadow-inner border-4 border-yellow-600'>
+            <div className='bg-black/50 rounded-lg p-4'>
+              {/* 转轴 - 4转轴系统 */}
+              <SlotReels
+                reels={reels}
+                spinning={spinning}
+                scrollOffsets={scrollOffsets}
+                randomSymbolSequences={randomSymbolSequences}
+              />
+
+              {/* 中奖提示 */}
+              <SlotWinBanners
+                showJackpot={showJackpot}
+                lastWin={lastWin}
+                showXqCard={showXqCard}
+                progressiveJackpot={progressiveJackpot}
+                showWin={showWin}
+                winType={winType}
+                resultName={resultName}
+              />
+            </div>
+          </div>
+
+          {/* 旋转按钮 - 移动到投注区上方 */}
+          <div className='text-center mb-6'>
+            <button
+              onClick={spin}
+              disabled={isPlaying || coins < bet * multiplier}
+              className={`px-8 py-4 rounded-full font-bold text-lg transition-all transform hover:scale-105 active:scale-95 shadow-2xl ${
+                isPlaying || coins < bet * multiplier
+                  ? 'bg-gray-600 text-gray-300 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white hover:shadow-xl'
+              }`}
+            >
+              {isPlaying ? (
+                <span className='flex items-center gap-3'>
+                  <div className='w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin'></div>
+                  旋转中...
+                </span>
+              ) : (
+                <span className='flex items-center gap-3'>
+                  <Zap className='w-6 h-6' />
+                  旋转 (💰{formatCoins(bet)})
+                  {multiplier > 1 && (
+                    <span className='text-yellow-300 text-sm'>
+                      ({multiplier}x)
+                    </span>
+                  )}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* 下注控制 - 独立一行 */}
+          <SlotBetControls
+            bet={bet}
+            onBetChange={setBet}
+            multiplier={multiplier}
+            onMultiplierChange={setMultiplier}
+            coins={coins}
+            isPlaying={isPlaying}
+            winStreak={winStreak}
+          />
+
+          {/* 游戏设置 - 独立一行 */}
+          <SlotSettingsPanel
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled(!soundEnabled)}
+            bgMusicEnabled={bgMusicEnabled}
+            onToggleMusic={() => setBgMusicEnabled(!bgMusicEnabled)}
+            currentBgMusicIndex={currentBgMusicIndex}
+            autoPlay={autoPlay}
+            onToggleAutoPlay={() => setAutoPlay(!autoPlay)}
+            penaltyStatus={penaltyStatus}
+            coins={coins}
+            bet={bet}
+          />
+
+          <div className='grid grid-cols-1 lg:grid-cols-2 gap-4'>
+            {/* 游戏规则 - 原网站规则 */}
+            <SlotRulesPanel
               coins={coins}
-              totalWins={totalWins}
-              biggestWin={biggestWin}
-              chestCount={chestCount}
-              onResetAccount={resetAccount}
+              debugInfo={debugInfo}
+              onTestGeneration={testSymbolGeneration}
             />
-          )}
-        </AnimatePresence>
+
+            {/* 历史记录 */}
+            {spinHistory.length > 0 && (
+              <SlotHistoryPanel history={spinHistory} />
+            )}
+          </div>
+
+          {/* 幸运轮盘/宝箱/排行榜/用户管理浮层 */}
+          <AnimatePresence>
+            {showLuckyWheel && luckyWheelReward && (
+              <SlotLuckyWheelOverlay reward={luckyWheelReward} />
+            )}
+            {showChestNotif && <SlotChestNotification />}
+            {showLeaderboard && (
+              <SlotLeaderboardModal
+                onClose={() => setShowLeaderboard(false)}
+                leaderboard={leaderboard}
+                leaderboardType={leaderboardType}
+                onSelectType={fetchLeaderboard}
+              />
+            )}
+            {showUserPanel && (
+              <SlotUserPanelModal
+                onClose={() => setShowUserPanel(false)}
+                coins={coins}
+                totalWins={totalWins}
+                biggestWin={biggestWin}
+                chestCount={chestCount}
+                onResetAccount={resetAccount}
+              />
+            )}
+          </AnimatePresence>
+        </div>
       </div>
-    </div>
+    </LazyMotion>
   );
 }

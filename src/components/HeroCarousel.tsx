@@ -1,15 +1,7 @@
 'use client';
 
 import { Volume2, VolumeX } from 'lucide-react';
-import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime';
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { analytics } from '@/lib/analytics';
 
@@ -40,7 +32,6 @@ export default function HeroCarousel({
   deferEnrich = false,
   enableTrailer = true,
 }: HeroCarouselProps) {
-  const appRouter = useContext(AppRouterContext);
   const slides = useMemo(
     () => buildHeroSlides(continueItems, movies, recommendedItems),
     [continueItems, movies, recommendedItems],
@@ -234,7 +225,6 @@ export default function HeroCarousel({
               videoMuted={videoMuted}
               isVideoReady={Boolean(isVideoReady[slide.key])}
               activeVideoRef={activeVideoRef}
-              appRouter={appRouter}
               onVideoDuration={handleVideoDuration}
               onVideoEnded={handleVideoEnded}
               onVideoCanPlay={handleVideoCanPlay}
@@ -271,7 +261,6 @@ export default function HeroCarousel({
           isVideoReady={isVideoReady}
           videoDurationByKey={videoDurationByKey}
           paused={paused}
-          appRouter={appRouter}
           onActivateSlide={activateSlide}
         />
       </div>

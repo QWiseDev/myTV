@@ -45,7 +45,9 @@ export function useSourceBrowserList({
   analytics,
 }: UseSourceBrowserListOptions) {
   const analyticsRef = useRef(analytics);
-  analyticsRef.current = analytics;
+  useEffect(() => {
+    analyticsRef.current = analytics;
+  }, [analytics]);
 
   const [sources, setSources] = useState<Source[]>([]);
   const [loadingSources, setLoadingSources] = useState(true);
@@ -73,8 +75,10 @@ export function useSourceBrowserList({
 
   const pageRef = useRef(page);
   const pageCountRef = useRef(pageCount);
-  pageRef.current = page;
-  pageCountRef.current = pageCount;
+  useEffect(() => {
+    pageRef.current = page;
+    pageCountRef.current = pageCount;
+  }, [page, pageCount]);
 
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const lastFetchAtRef = useRef(0);
@@ -82,7 +86,9 @@ export function useSourceBrowserList({
   const isFetchingSourcesRef = useRef(false);
   const appliedPreselectSignatureRef = useRef(preselectSignature);
   const latestPreselectSourceRef = useRef(preselectSource);
-  latestPreselectSourceRef.current = preselectSource;
+  useEffect(() => {
+    latestPreselectSourceRef.current = preselectSource;
+  }, [preselectSource]);
   const sourcesReqIdRef = useRef(0);
   const categoriesReqIdRef = useRef(0);
   const itemsReqIdRef = useRef(0);
@@ -127,11 +133,10 @@ export function useSourceBrowserList({
     [],
   );
 
-  const fetchSources = useCallback(async () => {
-    const reqId = ++sourcesReqIdRef.current;
-    isFetchingSourcesRef.current = true;
-    prefetchedCategoriesRef.current = null;
-    prefetchedListRef.current = null;
+  // 切换普通/成人模块时在渲染阶段重置列表状态
+  const [prevIsAdultModule, setPrevIsAdultModule] = useState(isAdultModule);
+  if (prevIsAdultModule !== isAdultModule) {
+    setPrevIsAdultModule(isAdultModule);
     setLoadingSources(true);
     setSourceError(null);
     setActiveSourceKey('');
@@ -144,113 +149,122 @@ export function useSourceBrowserList({
     setPageCount(1);
     setAvailableYears([]);
     resetSearchState();
-    const startTime = Date.now();
-    try {
-      const params = new URLSearchParams();
-      if (isAdultModule) params.set('group', 'adult');
-      params.set('includeCategories', '1');
-      params.set('includeList', '1');
-      // 服务端以 Cache-Control（下次刷新时间-1分钟）控制浏览器缓存窗口，
-      // 客户端不再强制 no-store，窗口内复用浏览器缓存减少重复请求
-      const res = await fetch(`/api/source-browser/sites?${params.toString()}`);
-      if (reqId !== sourcesReqIdRef.current) return;
-      if (res.status === 401) {
-        throw new Error('登录状态已失效，请重新登录');
-      }
-      if (res.status === 403) {
-        throw new Error('当前账号暂无可用资源站点');
-      }
-      if (!res.ok) throw new Error('获取源失败');
-      const data = (await res.json()) as {
-        sources?: Source[];
-        initialCategories?: Category[];
-        initialCategory?: string | number;
-        initialList?: SourceVideoListResult;
-      };
-      if (reqId !== sourcesReqIdRef.current) return;
-      const list: Source[] = data.sources || [];
-      setSources(list);
+  }
 
-      // 📊 分析埋点：源列表加载
-      trackAnalyticsSafely(() =>
-        analyticsRef.current.handleSourceListLoad(
-          list.length,
-          Date.now() - startTime,
-          list.map((s) => s.name),
-        ),
-      );
+  useEffect(() => {
+    const reqId = ++sourcesReqIdRef.current;
+    isFetchingSourcesRef.current = true;
+    prefetchedCategoriesRef.current = null;
+    prefetchedListRef.current = null;
 
-      if (list.length > 0) {
-        // URL 带 source 预选参数时优先选中该站点，否则回退第一个
-        const targetSource = latestPreselectSourceRef.current;
-        const firstKey = list.some((s) => s.key === targetSource)
-          ? targetSource
-          : list[0].key;
-        const initialCategories = data.initialCategories;
-        // initialCategories/initialList 由服务端按首个源预取，仅当选中的
-        // 就是首个源时才能复用；预选其他源时走客户端 fetchCategories 加载
-        if (
-          firstKey === list[0].key &&
-          Array.isArray(initialCategories) &&
-          initialCategories.length > 0
-        ) {
-          categoriesCacheRef.current.set(firstKey, initialCategories);
-          prefetchedCategoriesRef.current = {
-            sourceKey: firstKey,
-            categories: initialCategories,
-          };
-          const picked = resolveInitialCategory(
-            firstKey,
-            initialCategories,
-            data.initialCategory !== undefined
-              ? data.initialCategory
-              : (pickDefaultSourceCategory(initialCategories, isAdultModule)
-                  ?.type_id ?? ''),
-          );
-          setCategories(initialCategories);
-          setActiveCategory(picked);
-
-          if (
-            data.initialCategory !== undefined &&
-            String(picked) === String(data.initialCategory) &&
-            data.initialList &&
-            Array.isArray(data.initialList.items)
-          ) {
-            listCacheRef.current.set(
-              `${firstKey}:${String(picked)}`,
-              data.initialList,
-            );
-            prefetchedListRef.current = {
-              sourceKey: firstKey,
-              typeId: String(picked),
-              result: data.initialList,
-            };
-            applyListResult(data.initialList, 1, false);
-          }
+    const loadSources = async () => {
+      const startTime = Date.now();
+      try {
+        const params = new URLSearchParams();
+        if (isAdultModule) params.set('group', 'adult');
+        params.set('includeCategories', '1');
+        params.set('includeList', '1');
+        // 服务端以 Cache-Control（下次刷新时间-1分钟）控制浏览器缓存窗口，
+        // 客户端不再强制 no-store，窗口内复用浏览器缓存减少重复请求
+        const res = await fetch(
+          `/api/source-browser/sites?${params.toString()}`,
+        );
+        if (reqId !== sourcesReqIdRef.current) return;
+        if (res.status === 401) {
+          throw new Error('登录状态已失效，请重新登录');
         }
-        setActiveSourceKey(firstKey);
-      }
-    } catch (e: unknown) {
-      if (reqId !== sourcesReqIdRef.current) return;
-      const errorMessage = toErrorMessage(e, '获取源失败');
-      setSourceError(errorMessage);
+        if (res.status === 403) {
+          throw new Error('当前账号暂无可用资源站点');
+        }
+        if (!res.ok) throw new Error('获取源失败');
+        const data = (await res.json()) as {
+          sources?: Source[];
+          initialCategories?: Category[];
+          initialCategory?: string | number;
+          initialList?: SourceVideoListResult;
+        };
+        if (reqId !== sourcesReqIdRef.current) return;
+        const list: Source[] = data.sources || [];
+        setSources(list);
 
-      // 📊 分析埋点：源列表加载错误
-      trackAnalyticsSafely(() =>
-        analyticsRef.current.handleSourceError('network', errorMessage, ''),
-      );
-    } finally {
-      if (reqId === sourcesReqIdRef.current) {
-        isFetchingSourcesRef.current = false;
-        setLoadingSources(false);
+        // 📊 分析埋点：源列表加载
+        trackAnalyticsSafely(() =>
+          analyticsRef.current.handleSourceListLoad(
+            list.length,
+            Date.now() - startTime,
+            list.map((s) => s.name),
+          ),
+        );
+
+        if (list.length > 0) {
+          // URL 带 source 预选参数时优先选中该站点，否则回退第一个
+          const targetSource = latestPreselectSourceRef.current;
+          const firstKey = list.some((s) => s.key === targetSource)
+            ? targetSource
+            : list[0].key;
+          const initialCategories = data.initialCategories;
+          // initialCategories/initialList 由服务端按首个源预取，仅当选中的
+          // 就是首个源时才能复用；预选其他源时走客户端 fetchCategories 加载
+          if (
+            firstKey === list[0].key &&
+            Array.isArray(initialCategories) &&
+            initialCategories.length > 0
+          ) {
+            categoriesCacheRef.current.set(firstKey, initialCategories);
+            prefetchedCategoriesRef.current = {
+              sourceKey: firstKey,
+              categories: initialCategories,
+            };
+            const picked = resolveInitialCategory(
+              firstKey,
+              initialCategories,
+              data.initialCategory !== undefined
+                ? data.initialCategory
+                : (pickDefaultSourceCategory(initialCategories, isAdultModule)
+                    ?.type_id ?? ''),
+            );
+            setCategories(initialCategories);
+            setActiveCategory(picked);
+
+            if (
+              data.initialCategory !== undefined &&
+              String(picked) === String(data.initialCategory) &&
+              data.initialList &&
+              Array.isArray(data.initialList.items)
+            ) {
+              listCacheRef.current.set(
+                `${firstKey}:${String(picked)}`,
+                data.initialList,
+              );
+              prefetchedListRef.current = {
+                sourceKey: firstKey,
+                typeId: String(picked),
+                result: data.initialList,
+              };
+              applyListResult(data.initialList, 1, false);
+            }
+          }
+          setActiveSourceKey(firstKey);
+        }
+      } catch (e: unknown) {
+        if (reqId !== sourcesReqIdRef.current) return;
+        const errorMessage = toErrorMessage(e, '获取源失败');
+        setSourceError(errorMessage);
+
+        // 📊 分析埋点：源列表加载错误
+        trackAnalyticsSafely(() =>
+          analyticsRef.current.handleSourceError('network', errorMessage, ''),
+        );
+      } finally {
+        if (reqId === sourcesReqIdRef.current) {
+          isFetchingSourcesRef.current = false;
+          setLoadingSources(false);
+        }
       }
-    }
-  }, [
-    isAdultModule,
-    applyListResult,
-    resolveInitialCategory,
-    resetSearchState,
-  ]);
+    };
+
+    void loadSources();
+  }, [isAdultModule, applyListResult, resolveInitialCategory]);
 
   const fetchCategories = useCallback(
     async (sourceKey: string) => {
@@ -403,40 +417,46 @@ export function useSourceBrowserList({
     [applyListResult],
   );
 
-  useEffect(() => {
-    fetchSources();
-  }, [fetchSources]);
-
   // 站内跳转变更 URL 参数（如顶栏搜索面板点击站点/分类）时，直接同步本地选中态而不重拉 /sites
   useEffect(() => {
-    if (appliedPreselectSignatureRef.current === preselectSignature) return;
-    if (isFetchingSourcesRef.current || sources.length === 0) return;
-
-    appliedPreselectSignatureRef.current = preselectSignature;
-    resetSearchState();
-
-    const targetSourceKey =
-      preselectSource && sources.some((s) => s.key === preselectSource)
-        ? preselectSource
-        : activeSourceKey || sources[0]?.key || '';
-
-    if (!targetSourceKey) return;
-
-    if (targetSourceKey !== activeSourceKey) {
-      setActiveSourceKey(targetSourceKey);
-      return;
+    if (appliedPreselectSignatureRef.current === preselectSignature) {
+      return undefined;
     }
+    if (isFetchingSourcesRef.current || sources.length === 0) return undefined;
 
-    if (categories.length > 0) {
-      const preferred = pickDefaultSourceCategory(categories, isAdultModule);
-      setActiveCategory(
-        resolveInitialCategory(
-          targetSourceKey,
-          categories,
-          preferred?.type_id ?? '',
-        ),
-      );
-    }
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (appliedPreselectSignatureRef.current === preselectSignature) return;
+      appliedPreselectSignatureRef.current = preselectSignature;
+      resetSearchState();
+
+      const targetSourceKey =
+        preselectSource && sources.some((s) => s.key === preselectSource)
+          ? preselectSource
+          : activeSourceKey || sources[0]?.key || '';
+
+      if (!targetSourceKey) return;
+
+      if (targetSourceKey !== activeSourceKey) {
+        setActiveSourceKey(targetSourceKey);
+        return;
+      }
+
+      if (categories.length > 0) {
+        const preferred = pickDefaultSourceCategory(categories, isAdultModule);
+        setActiveCategory(
+          resolveInitialCategory(
+            targetSourceKey,
+            categories,
+            preferred?.type_id ?? '',
+          ),
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [
     preselectSignature,
     preselectSource,
@@ -449,12 +469,21 @@ export function useSourceBrowserList({
   ]);
 
   useEffect(() => {
-    if (isFetchingSourcesRef.current || !activeSourceKey) return;
+    if (isFetchingSourcesRef.current || !activeSourceKey) return undefined;
     if (prefetchedCategoriesRef.current?.sourceKey === activeSourceKey) {
       prefetchedCategoriesRef.current = null;
-      return;
+      return undefined;
     }
-    fetchCategories(activeSourceKey);
+    let cancelled = false;
+    const load = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      await fetchCategories(activeSourceKey);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, [activeSourceKey, fetchCategories]);
 
   useEffect(() => {
@@ -464,30 +493,49 @@ export function useSourceBrowserList({
       !activeCategory ||
       mode !== 'category'
     ) {
-      return;
+      return undefined;
     }
     if (
       prefetchedListRef.current?.sourceKey === activeSourceKey &&
       prefetchedListRef.current?.typeId === String(activeCategory)
     ) {
       prefetchedListRef.current = null;
-      return;
+      return undefined;
     }
-    // 重置列表并加载第一页
-    setItems([]);
-    setPage(1);
-    setPageCount(1);
-    fetchItems(activeSourceKey, activeCategory, 1, false);
-  }, [activeSourceKey, activeCategory, mode, fetchItems]);
-
-  useEffect(() => {
-    if (activeSourceKey && mode === 'search' && committedQuery) {
+    let cancelled = false;
+    const load = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
       // 重置列表并加载第一页
       setItems([]);
       setPage(1);
       setPageCount(1);
-      fetchSearch(activeSourceKey, committedQuery, 1, false);
+      await fetchItems(activeSourceKey, activeCategory, 1, false);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSourceKey, activeCategory, mode, fetchItems]);
+
+  useEffect(() => {
+    if (!activeSourceKey || mode !== 'search' || !committedQuery) {
+      return undefined;
     }
+    let cancelled = false;
+    const load = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      // 重置列表并加载第一页
+      setItems([]);
+      setPage(1);
+      setPageCount(1);
+      await fetchSearch(activeSourceKey, committedQuery, 1, false);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, [activeSourceKey, mode, committedQuery, fetchSearch]);
 
   // IntersectionObserver 处理自动翻页（含简单节流）

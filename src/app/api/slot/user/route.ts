@@ -11,8 +11,6 @@ import {
 } from '@/lib/slot-storage';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
-export const runtime = 'nodejs';
-
 // 用户认证：复用统一的签名 cookie + 账号状态校验
 async function authenticateUser(
   req: NextRequest,

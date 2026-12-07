@@ -4,7 +4,7 @@
  * 用户管理弹窗：统计与账户重置（渲染在父级 AnimatePresence 内）
  */
 
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { Cog, X } from 'lucide-react';
 
 import { formatCoins } from '@/lib/slot-machine-utils';
@@ -27,7 +27,7 @@ export function SlotUserPanelModal({
   onResetAccount,
 }: SlotUserPanelModalProps) {
   return (
-    <motion.div
+    <m.div
       key='user-panel'
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -35,7 +35,7 @@ export function SlotUserPanelModal({
       className='absolute inset-0 bg-black/90 flex items-center justify-center z-50 p-4'
       onClick={onClose}
     >
-      <motion.div
+      <m.div
         initial={{ y: 20 }}
         animate={{ y: 0 }}
         exit={{ y: 20 }}
@@ -120,7 +120,7 @@ export function SlotUserPanelModal({
         <div className='mt-4 text-xs text-gray-400 text-center'>
           提示：重置账户将清空所有游戏记录和统计数据
         </div>
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   );
 }

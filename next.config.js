@@ -9,15 +9,16 @@ const nextConfig = {
   output: 'standalone',
   // 锁定 workspace root，避免多 lockfile 时 Next 推断错误
   outputFileTracingRoot: path.join(__dirname),
-  eslint: {
-    // Warning: This allows production builds to successfully complete even if ESLint warnings exist
-    ignoreDuringBuilds: true,
-    dirs: ['src'],
-  },
+  serverExternalPackages: ['redis'],
+  cacheComponents: true,
+  partialPrefetching: true,
+  reactCompiler: true,
 
   reactStrictMode: true,
 
   experimental: {
+    // 使用 Turbopack 原生 Rust React Compiler，避免 Babel 开销
+    turbopackRustReactCompiler: true,
     // 客户端路由缓存：从播放页返回首页等动态页导航时，30s 内复用缓存不再整页重拉
     staleTimes: {
       dynamic: 30,
@@ -103,46 +104,6 @@ const nextConfig = {
         hostname: '**',
       },
     ],
-  },
-
-  webpack(config) {
-    // Grab the existing rule that handles SVG imports
-    const fileLoaderRule = config.module.rules.find((rule) =>
-      rule.test?.test?.('.svg'),
-    );
-
-    config.module.rules.push(
-      // Reapply the existing rule, but only for svg imports ending in ?url
-      {
-        ...fileLoaderRule,
-        test: /\.svg$/i,
-        resourceQuery: /url/, // *.svg?url
-      },
-      // Convert all other *.svg imports to React components
-      {
-        test: /\.svg$/i,
-        issuer: { not: /\.(css|scss|sass)$/ },
-        resourceQuery: { not: /url/ }, // exclude if *.svg?url
-        loader: '@svgr/webpack',
-        options: {
-          dimensions: false,
-          titleProp: true,
-        },
-      },
-    );
-
-    // Modify the file loader rule to ignore *.svg, since we have it handled now.
-    fileLoaderRule.exclude = /\.svg$/i;
-
-    config.resolve.fallback = {
-      ...config.resolve.fallback,
-      net: false,
-      tls: false,
-      crypto: false,
-      vm: false,
-    };
-
-    return config;
   },
 };
 

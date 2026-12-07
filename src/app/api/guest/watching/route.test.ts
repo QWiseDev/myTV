@@ -26,25 +26,12 @@ jest.mock('@/lib/db', () => ({
   },
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 describe('/api/guest/watching', () => {
   let POST: typeof import('./route').POST;
   let DELETE: typeof import('./route').DELETE;
   let NextRequest: typeof import('next/server').NextRequest;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
     ({ POST, DELETE } = await import('./route'));
   });

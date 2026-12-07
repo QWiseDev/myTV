@@ -1,7 +1,7 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { lazy, Suspense, useMemo, useRef } from 'react';
+import { Activity, lazy, Suspense, useMemo } from 'react';
 
 import type { HomeData, HomeInitialPlaybackData } from '@/lib/home-data-types';
 import { useAnnouncementVisibility } from '@/hooks/useAnnouncementVisibility';
@@ -33,13 +33,6 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
   const searchParams = useSearchParams();
   const activeTab: HomeTab =
     searchParams.get('tab') === 'favorites' ? 'favorites' : 'home';
-
-  // 记录是否曾浏览过首页主列表：在首页与收藏夹间往返时保活 DOM 以保留横向滚动位置，
-  // 同时若直接从 URL 打开 /?tab=favorites 则延迟挂载首页主列表，减少非活跃 DOM 开销。
-  const hasVisitedHomeRef = useRef(activeTab === 'home');
-  if (activeTab === 'home') {
-    hasVisitedHomeRef.current = true;
-  }
 
   const {
     playRecords,
@@ -119,17 +112,16 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
           </Suspense>
         )}
 
-        {hasVisitedHomeRef.current && (
-          <div className={activeTab === 'home' ? 'block' : 'hidden'}>
-            <HomeTabContent
-              continueWatching={continueWatching}
-              errors={homeErrors}
-              homeData={homeData}
-              loading={homeLoading}
-              retrySection={retrySection}
-            />
-          </div>
-        )}
+        {/* 使用 React 19.2 <Activity> 在首页与收藏夹往返时保活 DOM/滚动位置，同时在隐藏态自动卸载 Effect */}
+        <Activity mode={activeTab === 'home' ? 'visible' : 'hidden'}>
+          <HomeTabContent
+            continueWatching={continueWatching}
+            errors={homeErrors}
+            homeData={homeData}
+            loading={homeLoading}
+            retrySection={retrySection}
+          />
+        </Activity>
       </div>
 
       <AnnouncementModal

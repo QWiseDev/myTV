@@ -13,6 +13,7 @@ import {
 import { analytics } from '@/lib/analytics';
 import { cachedGet } from '@/lib/api-cache.client';
 import type { SearchResult } from '@/lib/types';
+import { useSyncedRef } from '@/hooks/useSyncedRef';
 
 import {
   ArtPlayerLike,
@@ -97,8 +98,8 @@ export function useSourceSwitcher({
   loadExternalDanmu,
   resetDanmuLoadState,
 }: UseSourceSwitcherParams) {
-  const availableSourcesRef = useRef(availableSources);
-  const currentEpisodeIndexRef = useRef(currentEpisodeIndex);
+  const availableSourcesRef = useSyncedRef(availableSources);
+  const currentEpisodeIndexRef = useSyncedRef(currentEpisodeIndex);
   const deferredDanmuTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -106,8 +107,6 @@ export function useSourceSwitcher({
   const [switchingSourceKey, setSwitchingSourceKey] = useState<string | null>(
     null,
   );
-  availableSourcesRef.current = availableSources;
-  currentEpisodeIndexRef.current = currentEpisodeIndex;
 
   useEffect(() => {
     return () => {
@@ -385,6 +384,8 @@ export function useSourceSwitcher({
     },
     [
       artPlayerRef,
+      availableSourcesRef,
+      currentEpisodeIndexRef,
       currentSourceRef,
       currentIdRef,
       danmuLoadingRef,

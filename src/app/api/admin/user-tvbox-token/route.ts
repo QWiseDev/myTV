@@ -5,8 +5,6 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { clearConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
 
-export const runtime = 'nodejs';
-
 // 强制动态渲染，避免在构建时预生成
 // 使用 CSPRNG 生成随机 Token
 function generateToken(byteLength = 24): string {

@@ -68,81 +68,125 @@ export default function TVBoxExplorePage() {
   const [resultsError, setResultsError] = useState<string | null>(null);
 
   // 读取安全配置（以便在需要时携带 token 请求 /api/tvbox）
-  const fetchSecurityConfig = useCallback(async () => {
-    setLoadingConfig(true);
-    try {
-      const res = await fetch('/api/admin/config');
-      if (!res.ok) throw new Error('获取安全配置失败');
-      const data = await res.json();
-      setSecurityConfig(data.Config.TVBoxSecurityConfig || null);
-    } catch (e: unknown) {
-      // 静默失败，继续尝试访问 /api/tvbox（若开启了鉴权会返回 401）
-      setSecurityConfig(null);
-    } finally {
-      setLoadingConfig(false);
-    }
+  useEffect(() => {
+    let cancelled = false;
+    const loadConfig = async () => {
+      try {
+        const res = await fetch('/api/admin/config');
+        if (!res.ok) throw new Error('获取安全配置失败');
+        const data = await res.json();
+        if (!cancelled) {
+          setSecurityConfig(data.Config.TVBoxSecurityConfig || null);
+        }
+      } catch {
+        // 静默失败，继续尝试访问 /api/tvbox（若开启了鉴权会返回 401）
+        if (!cancelled) {
+          setSecurityConfig(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingConfig(false);
+        }
+      }
+    };
+    void loadConfig();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 拉取 /api/tvbox 配置并提取 sites
-  const fetchTVBoxSites = useCallback(async (sec: SecurityConfig) => {
-    setLoadingSites(true);
-    setSitesError(null);
-    try {
-      const origin =
-        typeof window !== 'undefined' ? window.location.origin : '';
-      let url = `${origin}/api/tvbox?format=json`;
-      if (sec?.enableAuth && sec.token) {
-        url += `&token=${sec.token}`;
-      }
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `获取 TVBox 配置失败: ${res.status}`);
-      }
-      const data: TVBoxResponse = await res.json();
-      const list = Array.isArray(data.sites) ? data.sites : [];
-      setSites(list);
-      if (list.length > 0) {
-        setActiveSiteKey(list[0].key);
-        const cat =
-          list[0].categories && list[0].categories.length > 0
-            ? list[0].categories[0]
-            : '';
-        setActiveCategory(cat);
-      }
-    } catch (e: unknown) {
-      setSitesError(e instanceof Error ? e.message : '获取 TVBox 配置失败');
-      setSites([]);
-    } finally {
-      setLoadingSites(false);
+  const requestTVBoxSites = useCallback(async (sec: SecurityConfig) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    let url = `${origin}/api/tvbox?format=json`;
+    if (sec?.enableAuth && sec.token) {
+      url += `&token=${sec.token}`;
     }
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `获取 TVBox 配置失败: ${res.status}`);
+    }
+    const data: TVBoxResponse = await res.json();
+    return Array.isArray(data.sites) ? data.sites : [];
   }, []);
 
-  useEffect(() => {
-    fetchSecurityConfig();
-  }, [fetchSecurityConfig]);
-
-  useEffect(() => {
-    if (!loadingConfig) {
-      fetchTVBoxSites(securityConfig);
-    }
-  }, [loadingConfig, securityConfig, fetchTVBoxSites]);
-
-  // 根据站点与分类拉取结果
-  const fetchResults = useCallback(
-    async (siteKey: string, category: string) => {
-      if (!siteKey || !category) {
-        setResults([]);
-        return;
+  const fetchTVBoxSites = useCallback(
+    async (sec: SecurityConfig) => {
+      setLoadingSites(true);
+      setSitesError(null);
+      try {
+        const list = await requestTVBoxSites(sec);
+        setSites(list);
+        if (list.length > 0) {
+          setActiveSiteKey(list[0].key);
+          const cat =
+            list[0].categories && list[0].categories.length > 0
+              ? list[0].categories[0]
+              : '';
+          setActiveCategory(cat);
+        }
+      } catch (e: unknown) {
+        setSitesError(e instanceof Error ? e.message : '获取 TVBox 配置失败');
+        setSites([]);
+      } finally {
+        setLoadingSites(false);
       }
+    },
+    [requestTVBoxSites],
+  );
+
+  useEffect(() => {
+    if (loadingConfig) return undefined;
+    let cancelled = false;
+    const loadSites = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      setLoadingSites(true);
+      setSitesError(null);
+      try {
+        const list = await requestTVBoxSites(securityConfig);
+        if (cancelled) return;
+        setSites(list);
+        if (list.length > 0) {
+          setActiveSiteKey(list[0].key);
+          const cat =
+            list[0].categories && list[0].categories.length > 0
+              ? list[0].categories[0]
+              : '';
+          setActiveCategory(cat);
+        }
+      } catch (e: unknown) {
+        if (cancelled) return;
+        setSitesError(e instanceof Error ? e.message : '获取 TVBox 配置失败');
+        setSites([]);
+      } finally {
+        if (!cancelled) {
+          setLoadingSites(false);
+        }
+      }
+    };
+    void loadSites();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadingConfig, securityConfig, requestTVBoxSites]);
+
+  // 当站点/分类变化时触发搜索
+  useEffect(() => {
+    if (!activeSiteKey || !activeCategory) return undefined;
+    let cancelled = false;
+    const loadResults = async () => {
+      await Promise.resolve();
+      if (cancelled) return;
       setLoadingResults(true);
       setResultsError(null);
       try {
         // 使用源测试接口直接查询该源，避免严格匹配导致无结果
         const res = await fetch(
           `/api/source-test?source=${encodeURIComponent(
-            siteKey,
-          )}&q=${encodeURIComponent(category)}`,
+            activeSiteKey,
+          )}&q=${encodeURIComponent(activeCategory)}`,
         );
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as {
@@ -164,6 +208,7 @@ export default function TVBoxExplorePage() {
           results?: SourceTestItem[];
           sourceName?: string;
         };
+        if (cancelled) return;
         const raw: SourceTestItem[] = data.results || [];
         const mapped: SearchResult[] = raw
           .map((r) => ({
@@ -171,29 +216,28 @@ export default function TVBoxExplorePage() {
             title: String(r.vod_name ?? r.title ?? ''),
             poster: String(r.vod_pic ?? r.poster ?? ''),
             year: String(r.vod_year ?? r.year ?? ''),
-            source: siteKey,
-            source_name: data.sourceName || siteKey,
+            source: activeSiteKey,
+            source_name: data.sourceName || activeSiteKey,
             episodes: [],
             episodes_titles: [],
           }))
           .filter((r) => r.id && r.title);
         setResults(mapped);
       } catch (e: unknown) {
+        if (cancelled) return;
         setResultsError(e instanceof Error ? e.message : '搜索失败');
         setResults([]);
       } finally {
-        setLoadingResults(false);
+        if (!cancelled) {
+          setLoadingResults(false);
+        }
       }
-    },
-    [],
-  );
-
-  // 当站点/分类变化时触发搜索
-  useEffect(() => {
-    if (activeSiteKey && activeCategory) {
-      fetchResults(activeSiteKey, activeCategory);
-    }
-  }, [activeSiteKey, activeCategory, fetchResults]);
+    };
+    void loadResults();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSiteKey, activeCategory]);
 
   const handlePlay = (item: SearchResult) => {
     const params = new URLSearchParams();

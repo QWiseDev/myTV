@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertCircle, AlertTriangle, CheckCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 // 统一按钮样式，便于多组件复用和按需扩展
@@ -71,20 +71,29 @@ export const AlertModal = ({
   showConfirm = false,
 }: AlertModalProps) => {
   const [isVisible, setIsVisible] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(isOpen);
 
-  useEffect(() => {
-    if (isOpen) {
-      setIsVisible(true);
-      if (timer) {
-        const timerId = setTimeout(() => {
-          onClose();
-        }, timer);
-        return () => clearTimeout(timerId);
-      }
-    } else {
+  if (prevOpen !== isOpen) {
+    setPrevOpen(isOpen);
+    if (!isOpen) {
       setIsVisible(false);
     }
-    return undefined;
+  }
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const rafId = requestAnimationFrame(() => {
+      setIsVisible(true);
+    });
+    const timerId = timer
+      ? setTimeout(() => {
+          onClose();
+        }, timer)
+      : undefined;
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (timerId !== undefined) clearTimeout(timerId);
+    };
   }, [isOpen, timer, onClose]);
 
   if (!isOpen) return null;
@@ -117,7 +126,7 @@ export const AlertModal = ({
 
   return createPortal(
     <div
-      className={`fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ${
+      className={`fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ${
         isVisible ? 'opacity-100' : 'opacity-0'
       }`}
     >
@@ -168,13 +177,13 @@ export const useAlertModal = () => {
     title: '',
   });
 
-  const showAlert = (config: Omit<AlertModalState, 'isOpen'>) => {
+  const showAlert = useCallback((config: Omit<AlertModalState, 'isOpen'>) => {
     setAlertModal({ ...config, isOpen: true });
-  };
+  }, []);
 
-  const hideAlert = () => {
+  const hideAlert = useCallback(() => {
     setAlertModal((prev) => ({ ...prev, isOpen: false }));
-  };
+  }, []);
 
   return { alertModal, showAlert, hideAlert };
 };

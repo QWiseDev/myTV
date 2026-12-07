@@ -2,18 +2,9 @@
  * @jest-environment node
  */
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
-describe('middleware', () => {
+describe('proxy', () => {
   let NextRequest: typeof import('next/server').NextRequest;
-  let middleware: typeof import('./middleware').middleware;
+  let proxy: typeof import('./proxy').proxy;
   let consoleLogSpy: jest.SpyInstance;
 
   const withPassword = async (fn: () => Promise<void>): Promise<void> => {
@@ -31,12 +22,8 @@ describe('middleware', () => {
   };
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
-    ({ middleware } = await import('./middleware'));
+    ({ proxy } = await import('./proxy'));
   });
 
   beforeEach(() => {
@@ -54,7 +41,7 @@ describe('middleware', () => {
       'http://localhost/api/image-proxy?url=http%3A%2F%2Flain.bgm.tv%2Fpic%2Fcover%2Fl%2F27%2Fff%2F377130_wDU1x.jpg',
     );
 
-    const response = await middleware(request);
+    const response = await proxy(request);
 
     expect(response.status).toBe(200);
     expect(response.headers.get('x-middleware-next')).toBe('1');
@@ -67,7 +54,7 @@ describe('middleware', () => {
         'http://localhost/_next/image?url=https%3A%2F%2Fexample.com%2Fa.jpg&w=640&q=75',
       );
 
-      const response = await middleware(request);
+      const response = await proxy(request);
 
       expect(response.status).toBe(401);
     });
@@ -83,7 +70,7 @@ describe('middleware', () => {
         '/source-browser?source=guest&type_id=2',
       ]) {
         const request = new NextRequest(`http://localhost${path}`);
-        const response = await middleware(request);
+        const response = await proxy(request);
         expect(response.status).toBe(200);
         expect(response.headers.get('x-middleware-next')).toBe('1');
       }
@@ -103,7 +90,7 @@ describe('middleware', () => {
       ];
       for (const path of paths) {
         const request = new NextRequest(`http://localhost${path}`);
-        const response = await middleware(request);
+        const response = await proxy(request);
         expect(response.status).toBe(200);
         expect(response.headers.get('x-middleware-next')).toBe('1');
       }
@@ -122,7 +109,7 @@ describe('middleware', () => {
       ];
       for (const path of paths) {
         const request = new NextRequest(`http://localhost${path}`);
-        const response = await middleware(request);
+        const response = await proxy(request);
         expect(response.status).toBe(401);
       }
     });
@@ -132,7 +119,7 @@ describe('middleware', () => {
     await withPassword(async () => {
       for (const path of ['/api/tvbox', '/api/feedback']) {
         const request = new NextRequest(`http://localhost${path}`);
-        const response = await middleware(request);
+        const response = await proxy(request);
         expect(response.status).toBe(200);
         expect(response.headers.get('x-middleware-next')).toBe('1');
       }
@@ -159,7 +146,7 @@ describe('middleware', () => {
           cookie: `user_auth=${cookieValue}`,
         },
       });
-      const response = await middleware(request);
+      const response = await proxy(request);
       expect(response.status).toBe(401);
       expect(response.cookies.get('user_auth')?.value).toBe('');
       expect(response.cookies.get('auth')?.value).toBe('');
@@ -187,7 +174,7 @@ describe('middleware', () => {
         const request = new NextRequest(`http://localhost${path}`, {
           headers: { cookie: `user_auth=${legacyCookie}` },
         });
-        const response = await middleware(request);
+        const response = await proxy(request);
         expect(response.status).toBe(200);
         expect(response.headers.get('x-middleware-next')).toBe('1');
         expect(response.cookies.get('user_auth')?.value).toBe('');
@@ -203,14 +190,14 @@ describe('middleware', () => {
       const validReq = new NextRequest('http://localhost/', {
         headers: { cookie: `user_auth=${encodeURIComponent(validCookie)}` },
       });
-      const validRes = await middleware(validReq);
+      const validRes = await proxy(validReq);
       expect(validRes.status).toBe(200);
       expect(validRes.cookies.get('user_auth')).toBeUndefined();
 
       const invalidReq = new NextRequest('http://localhost/live', {
         headers: { cookie: 'user_auth=broken-cookie' },
       });
-      const redirectRes = await middleware(invalidReq);
+      const redirectRes = await proxy(invalidReq);
       expect(redirectRes.status).toBe(307);
       expect(redirectRes.headers.get('location')).toContain('/login?redirect=');
       expect(redirectRes.cookies.get('user_auth')?.value).toBe('');

@@ -4,7 +4,7 @@ import type { RefObject } from 'react';
 import type { LiveChannel, LiveSource } from '../hooks/useLiveSources';
 
 export interface LivePlayerAreaProps {
-  artRef: RefObject<HTMLDivElement>;
+  artRef: RefObject<HTMLDivElement | null>;
   currentSource: LiveSource | null;
   currentChannel: LiveChannel | null;
   isChannelListCollapsed: boolean;

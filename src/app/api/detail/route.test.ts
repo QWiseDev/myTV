@@ -22,15 +22,6 @@ jest.mock('@/lib/downstream', () => ({
   getDetailFromApi: mockGetDetailFromApi,
 }));
 
-const edgePrimitives = jest.requireActual(
-  'next/dist/compiled/@edge-runtime/primitives',
-) as {
-  fetch: typeof fetch;
-  Headers: typeof Headers;
-  Request: typeof Request;
-  Response: typeof Response;
-};
-
 let NextRequest: typeof import('next/server').NextRequest;
 
 const GUEST_SITE = {
@@ -43,10 +34,6 @@ describe('GET /api/detail 访客感知鉴权', () => {
   let GET: typeof import('./route').GET;
 
   beforeAll(async () => {
-    global.fetch = edgePrimitives.fetch;
-    global.Headers = edgePrimitives.Headers;
-    global.Request = edgePrimitives.Request;
-    global.Response = edgePrimitives.Response;
     ({ NextRequest } = await import('next/server'));
     ({ GET } = await import('./route'));
   });

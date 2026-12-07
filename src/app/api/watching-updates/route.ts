@@ -9,8 +9,6 @@ import {
   tryAcquireWatchingUpdatesRefreshSlot,
 } from '@/lib/watching-updates-cache';
 
-export const runtime = 'nodejs';
-
 export async function GET(request: NextRequest) {
   try {
     const auth = await requireUser(request);
