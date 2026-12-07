@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
   packages: write
   actions: write
 
@@ -47,24 +47,16 @@ jobs:
         id: version_check
         run: |
           CURRENT_VERSION=$(node -p "require('./package.json').version")
-          echo "current_version=$CURRENT_VERSION" >> $GITHUB_OUTPUT
+          echo "current_version=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
 
-          # Check if this is the first commit or if previous commit exists
-          if git rev-parse HEAD~1 >/dev/null 2>&1; then
-            git checkout HEAD~1 -- package.json 2>/dev/null || echo "{\"version\":\"0.0.0\"}" > package.json.old
-            PREVIOUS_VERSION=$(node -p "try { require('./package.json').version } catch(e) { '0.0.0' }")
-            git checkout HEAD -- package.json
-          else
-            PREVIOUS_VERSION="0.0.0"
-          fi
-
-          echo "previous_version=$PREVIOUS_VERSION" >> $GITHUB_OUTPUT
+          PREVIOUS_VERSION=$(git show HEAD~1:package.json 2>/dev/null | node -e "const fs = require('fs'); try { console.log(JSON.parse(fs.readFileSync(0, 'utf8')).version || '0.0.0'); } catch { console.log('0.0.0'); }")
+          echo "previous_version=$PREVIOUS_VERSION" >> "$GITHUB_OUTPUT"
 
           if [ "$CURRENT_VERSION" != "$PREVIOUS_VERSION" ]; then
-            echo "version_changed=true" >> $GITHUB_OUTPUT
+            echo "version_changed=true" >> "$GITHUB_OUTPUT"
             echo "Version changed: $PREVIOUS_VERSION -> $CURRENT_VERSION"
           else
-            echo "version_changed=false" >> $GITHUB_OUTPUT
+            echo "version_changed=false" >> "$GITHUB_OUTPUT"
             echo "Version unchanged: $CURRENT_VERSION"
           fi
 
@@ -72,6 +64,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GitHub Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -94,24 +87,27 @@ jobs:
 
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           tags: ${{ steps.meta.outputs.tags }}
-          outputs: type=image,name=ghcr.io/${{ steps.lowercase.outputs.owner }}/klmtv,name-canonical=true,push=true
-          no-cache: true
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name=ghcr.io/{0}/klmtv,name-canonical=true,push=true', steps.lowercase.outputs.owner) || '' }}
+          cache-from: type=gha,scope=${{ env.PLATFORM_NAME }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope={0}', env.PLATFORM_NAME) || '' }}
           pull: true
 
       - name: Export digest
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p /tmp/digests
           digest="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: digests-${{ env.PLATFORM_NAME }}
@@ -123,6 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - build
+    if: github.event_name != 'pull_request'
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
@@ -133,23 +130,16 @@ jobs:
         id: version_check
         run: |
           CURRENT_VERSION=$(node -p "require('./package.json').version")
-          echo "current_version=$CURRENT_VERSION" >> $GITHUB_OUTPUT
+          echo "current_version=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
 
-          if git rev-parse HEAD~1 >/dev/null 2>&1; then
-            git checkout HEAD~1 -- package.json 2>/dev/null || echo "{\"version\":\"0.0.0\"}" > package.json.old
-            PREVIOUS_VERSION=$(node -p "try { require('./package.json').version } catch(e) { '0.0.0' }")
-            git checkout HEAD -- package.json
-          else
-            PREVIOUS_VERSION="0.0.0"
-          fi
-
-          echo "previous_version=$PREVIOUS_VERSION" >> $GITHUB_OUTPUT
+          PREVIOUS_VERSION=$(git show HEAD~1:package.json 2>/dev/null | node -e "const fs = require('fs'); try { console.log(JSON.parse(fs.readFileSync(0, 'utf8')).version || '0.0.0'); } catch { console.log('0.0.0'); }")
+          echo "previous_version=$PREVIOUS_VERSION" >> "$GITHUB_OUTPUT"
 
           if [ "$CURRENT_VERSION" != "$PREVIOUS_VERSION" ]; then
-            echo "version_changed=true" >> $GITHUB_OUTPUT
+            echo "version_changed=true" >> "$GITHUB_OUTPUT"
             echo "Version changed: $PREVIOUS_VERSION -> $CURRENT_VERSION"
           else
-            echo "version_changed=false" >> $GITHUB_OUTPUT
+            echo "version_changed=false" >> "$GITHUB_OUTPUT"
             echo "Version unchanged: $CURRENT_VERSION"
           fi
 
@@ -197,10 +187,10 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - merge
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     steps:
       - name: Delete workflow runs
-        uses: Mattraks/delete-workflow-runs@main
+        uses: Mattraks/delete-workflow-runs@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}

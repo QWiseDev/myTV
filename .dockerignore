@@ -1,26 +1,61 @@
-.env
-.env*.local
+# 环境变量与敏感凭据
+.env*
+cookies.txt
+
+# 版本控制、CI 与编排文件
 .git
 .github
+.husky
+Dockerfile
+docker-compose*.yml
+
+# 依赖与构建缓存
+node_modules
+.next
+.pnpm-store
+.swc
+coverage
+*.tsbuildinfo
+
+# 编辑器与本地工具目录
+.claude
 .codestable
 .mimosa
-.pnpm-store
-.claude
 .serena
-.swc
 .trae
 .vscode
 .zcode
 .DS_Store
-node_modules
-.next
-coverage
+
+# 文档与部署辅助目录
 docs
-*.tsbuildinfo
-cookies.txt
-fruit-machine-screenshot.png
+deploy
+README*.md
+CLAUDE.md
+AGENTS.md
+LICENSE
+VERSION.txt
 test-bet-limit.md
 OPTIMIZATION_SUMMARY.md
+fruit-machine-screenshot.png
+
+# 测试与代码风格配置（不参与生产构建，排除可避免缓存击穿与多余 TS 校验）
+jest.config.js
+jest.setup.js
+eslint.config.mjs
+.prettierrc.js
+.prettierignore
+commitlint.config.js
+vercel.json
+**/*.test.ts
+**/*.test.tsx
+**/__tests__
+
+# 仅保留构建与运行时必需的 manifest 生成脚本
+scripts/*
+!scripts/generate-manifest.js
+
+# 未使用的静态示例资源
 public/public
 public/delete-sources.html
 public/screenshot1.png

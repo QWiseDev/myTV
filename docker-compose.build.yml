@@ -1,0 +1,9 @@
+# 本地源码构建叠加编排（可与 kvrocks / redis 叠加文件自由组合）
+# 用法: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+services:
+  mytv-core:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: build

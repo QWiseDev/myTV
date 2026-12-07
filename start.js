@@ -32,50 +32,112 @@ generateManifest();
 // 直接在当前进程中启动 standalone Server（`server.js`）
 require('./server.js');
 
-// 每 1 秒轮询一次，直到请求成功
-const TARGET_URL = `http://${process.env.HOSTNAME || 'localhost'}:${
-  process.env.PORT || 3000
-}/login`;
+// 容器内 HOSTNAME 默认为 0.0.0.0（或 ::），本地回环探测与 cron 请求统一发往 127.0.0.1
+const rawHostname = process.env.HOSTNAME;
+const LOCAL_HOST =
+  !rawHostname || rawHostname === '0.0.0.0' || rawHostname === '::'
+    ? '127.0.0.1'
+    : rawHostname;
+const LOCAL_PORT = process.env.PORT || 3000;
+const BASE_URL = `http://${LOCAL_HOST}:${LOCAL_PORT}`;
+const TARGET_URL = `${BASE_URL}/login`;
 
-const intervalId = setInterval(() => {
-  console.log(`Fetching ${TARGET_URL} ...`);
+const MAX_POLL_ATTEMPTS = 120;
+const CRON_INTERVAL_MS = 60 * 60 * 1000;
+
+let pollAttempts = 0;
+let pollInFlight = false;
+let serverReady = false;
+let shuttingDown = false;
+let initialCronTimer = null;
+let cronIntervalTimer = null;
+
+function cleanupTimers() {
+  shuttingDown = true;
+  clearInterval(readyPollTimer);
+  if (initialCronTimer) {
+    clearTimeout(initialCronTimer);
+    initialCronTimer = null;
+  }
+  if (cronIntervalTimer) {
+    clearInterval(cronIntervalTimer);
+    cronIntervalTimer = null;
+  }
+}
+
+process.on('SIGTERM', cleanupTimers);
+process.on('SIGINT', cleanupTimers);
+
+// 每 1 秒轮询一次，直到服务返回 2xx 或达到上限
+const readyPollTimer = setInterval(() => {
+  if (shuttingDown || serverReady || pollInFlight) {
+    return;
+  }
+
+  pollAttempts += 1;
+  if (pollAttempts > MAX_POLL_ATTEMPTS) {
+    console.error(
+      `Server readiness polling exceeded ${MAX_POLL_ATTEMPTS}s, stopping cron bootstrap.`,
+    );
+    clearInterval(readyPollTimer);
+    return;
+  }
+
+  pollInFlight = true;
+  if (pollAttempts === 1 || pollAttempts % 10 === 0) {
+    console.log(`Waiting for server (${pollAttempts}s): ${TARGET_URL}`);
+  }
 
   const req = http.get(TARGET_URL, (res) => {
     res.resume();
-    // 当返回 2xx 状态码时认为成功，然后停止轮询
-    if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+    pollInFlight = false;
+
+    if (
+      !serverReady &&
+      !shuttingDown &&
+      res.statusCode &&
+      res.statusCode >= 200 &&
+      res.statusCode < 300
+    ) {
+      serverReady = true;
       console.log('Server is up, stop polling.');
-      clearInterval(intervalId);
+      clearInterval(readyPollTimer);
 
-      setTimeout(() => {
-        // 服务器启动后，立即执行一次 cron 任务
-        executeCronJob();
-      }, 3000);
-
-      // 然后设置每小时执行一次 cron 任务
-      setInterval(
-        () => {
+      initialCronTimer = setTimeout(() => {
+        initialCronTimer = null;
+        if (!shuttingDown) {
           executeCronJob();
-        },
-        60 * 60 * 1000,
-      ); // 每小时执行一次
+        }
+      }, 3000);
+      initialCronTimer.unref();
+
+      cronIntervalTimer = setInterval(() => {
+        if (!shuttingDown) {
+          executeCronJob();
+        }
+      }, CRON_INTERVAL_MS);
+      cronIntervalTimer.unref();
     }
   });
 
   req.on('error', () => {
+    pollInFlight = false;
     // 服务尚未就绪时的 ECONNREFUSED 属于正常轮询阶段，等待下一次重试
+  });
+
+  req.on('close', () => {
+    pollInFlight = false;
   });
 
   req.setTimeout(2000, () => {
     req.destroy();
   });
 }, 1000);
+readyPollTimer.unref();
 
 // 执行 cron 任务的函数
 function executeCronJob() {
-  const cronUrl = `http://${process.env.HOSTNAME || 'localhost'}:${
-    process.env.PORT || 3000
-  }/api/cron`;
+  const cronUrl = `${BASE_URL}/api/cron`;
 
   console.log(`Executing cron job: ${cronUrl}`);
 

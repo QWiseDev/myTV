@@ -1,0 +1,45 @@
+# Kvrocks 持久化存储叠加编排（推荐生产自托管）
+# 用法: docker compose -f docker-compose.yml -f docker-compose.kvrocks.yml up -d
+
+services:
+  mytv-core:
+    environment:
+      - NEXT_PUBLIC_STORAGE_TYPE=kvrocks
+      - KVROCKS_URL=redis://mytv-kvrocks:6666
+    depends_on:
+      mytv-kvrocks:
+        condition: service_healthy
+
+  mytv-kvrocks:
+    image: apache/kvrocks:latest
+    container_name: mytv-kvrocks
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    volumes:
+      - kvrocks-data:/var/lib/kvrocks
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - redis-cli -p 6666 ping | grep -q PONG
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: '${KVROCKS_CPU_LIMIT:-1.0}'
+          memory: ${KVROCKS_MEM_LIMIT:-512m}
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    networks:
+      - mytv-net
+
+volumes:
+  kvrocks-data:
