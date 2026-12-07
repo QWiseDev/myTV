@@ -5,6 +5,7 @@ import { resolveRequestUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { getClientIp } from '@/lib/rate-limit';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   isIpInWhitelist,
   resolveAndValidateRemoteUrl,
@@ -86,6 +87,7 @@ async function fetchLiveSourceContent(live: {
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const config = await getConfig();
 

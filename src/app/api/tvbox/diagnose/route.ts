@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { markRequestScoped } from '@/lib/request-scope';
 
 import { GET as getTVBoxConfig } from '../route';
 
@@ -82,6 +83,7 @@ async function checkSpiderHealth(spider: string): Promise<{
 }
 
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;

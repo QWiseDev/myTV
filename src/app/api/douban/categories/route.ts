@@ -9,6 +9,7 @@ import {
   mapDoubanRecentHotItems,
 } from '@/lib/douban-shared';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
+import { markRequestScoped } from '@/lib/request-scope';
 import { DoubanResult } from '@/lib/types';
 import { requireActiveUser } from '@/lib/user-access';
 
@@ -80,6 +81,7 @@ async function readCachedCategoryResult(
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
   const { searchParams } = new URL(request.url);

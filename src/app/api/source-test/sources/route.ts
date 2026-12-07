@@ -3,10 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAdminRoleFromRequest } from '@/lib/admin-auth';
 import { getConfig } from '@/lib/config';
+import { markRequestScoped } from '@/lib/request-scope';
 
 // 强制动态渲染，避免在构建时预生成
 // 返回所有源（包含禁用状态），仅暴露必要字段
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const role = await getAdminRoleFromRequest(request);
   if (!role) {
     return NextResponse.json(

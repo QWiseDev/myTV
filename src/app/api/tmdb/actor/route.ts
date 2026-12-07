@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   isTMDBEnabled,
   searchTMDBActorWorks,
@@ -13,6 +14,7 @@ const TMDB_CACHE_TIME = 6 * 60 * 60; // 6小时
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 

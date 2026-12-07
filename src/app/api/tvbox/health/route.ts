@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 // Spider jar健康检查端点
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;

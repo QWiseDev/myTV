@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { detectNetworkEnvironment } from '@/lib/networkDetection';
+import { markRequestScoped } from '@/lib/request-scope';
 import { getSpiderJar, getSpiderStatus } from '@/lib/spiderJar';
 
 /**
@@ -142,6 +143,7 @@ function generateRecommendations(
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(request);
     if ('response' in admin) return admin.response;

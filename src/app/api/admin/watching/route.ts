@@ -7,6 +7,7 @@ import {
   isValidGuestWatchingRecord,
 } from '@/lib/guest-watching';
 import { hasFutureSaveTime } from '@/lib/play-stats-shared';
+import { markRequestScoped } from '@/lib/request-scope';
 import { PlayRecord } from '@/lib/types';
 
 // 展示窗口：最近 24 小时内的观看上报，按 save_time 倒序；
@@ -141,6 +142,7 @@ async function loadWatching(configuredUsers: string[]) {
 let pendingScan: ReturnType<typeof loadWatching> | undefined;
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(request);
     if ('response' in admin) return admin.response;

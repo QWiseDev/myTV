@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import { requireActiveUser } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
 // 获取排行榜
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     const activeUser = await requireActiveUser(req);
     if (activeUser.response) return activeUser.response;

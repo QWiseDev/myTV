@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
 import { requireActiveUser } from '@/lib/user-access';
 
@@ -14,6 +15,7 @@ const segmentStats = {
 };
 
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 

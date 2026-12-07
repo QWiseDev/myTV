@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { markRequestScoped } from '@/lib/request-scope';
 import { getSpiderJar, getSpiderStatus } from '@/lib/spiderJar';
 
 /**
@@ -8,6 +9,7 @@ import { getSpiderJar, getSpiderStatus } from '@/lib/spiderJar';
  * 提供详细的 JAR 获取状态和诊断信息
  */
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;

@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getConfig } from '@/lib/config';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     // 访客访问关闭时拒绝未登录请求（登录用户不受影响）
     const user = await resolveActiveRequestUser(request);

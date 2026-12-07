@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
+import { markRequestScoped } from '@/lib/request-scope';
 import { DoubanItem, DoubanResult } from '@/lib/types';
 import { requireActiveUser } from '@/lib/user-access';
 
@@ -16,6 +17,7 @@ interface DoubanApiResponse {
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 

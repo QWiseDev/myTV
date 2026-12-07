@@ -3,11 +3,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { DatabaseCacheManager } from '@/lib/database-cache';
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import { clearSearchCache as clearInMemorySearchCache } from '@/lib/search-cache';
 
 // 强制动态渲染，避免在构建时预生成
 // 缓存统计接口
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const admin = await requireAdmin(request, {
     ownerOnly: true,
     forbiddenMessage: 'Forbidden: Owner access required',

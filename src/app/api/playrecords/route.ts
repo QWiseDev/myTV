@@ -8,6 +8,7 @@ import {
 } from '@/lib/play-record-mutations';
 import { normalizePlayRecordsPageSize } from '@/lib/play-records-pagination';
 import { getClientIp } from '@/lib/rate-limit';
+import { markRequestScoped } from '@/lib/request-scope';
 import { parseStorageKey } from '@/lib/storage-key';
 import { PlayRecord } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
@@ -30,6 +31,7 @@ async function invalidateWatchingUpdates(username: string): Promise<void> {
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     // 从 cookie 获取用户信息
     const auth = await requireUser(request);

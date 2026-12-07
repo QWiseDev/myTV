@@ -9,6 +9,7 @@ import {
 import { parseDoubanCommentsPage } from '@/lib/douban-comments-parser';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 
 // 用户代理池
 const USER_AGENTS = [
@@ -32,6 +33,7 @@ function randomDelay(min = 1000, max = 3000): Promise<void> {
 
 // 强制动态渲染
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   // 豆瓣评论抓取资源昂贵（随机延时+PoW），访客访问关闭时拒绝未登录请求
   const user = await resolveActiveRequestUser(request);
   if (!user) {

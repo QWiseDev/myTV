@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 
+import { markRequestScoped } from '@/lib/request-scope';
+
 export async function GET() {
+  await markRequestScoped();
   try {
     // 随机选择壁纸来源：70% Bing, 30% Lorem Picsum
     const useBing = Math.random() < 0.7;

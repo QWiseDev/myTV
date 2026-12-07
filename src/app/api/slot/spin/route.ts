@@ -2,6 +2,7 @@ import { randomInt } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
+import { markRequestScoped } from '@/lib/request-scope';
 import { checkWin, getRandomSymbol, SLOT_SYMBOLS } from '@/lib/slot-config';
 import {
   getUserSlotData,
@@ -642,6 +643,7 @@ export async function POST(req: NextRequest) {
 
 // 获取用户数据API
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     // ===== 用户认证优先 =====
     const auth = await authenticateUser(req);

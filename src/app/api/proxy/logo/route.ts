@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   PayloadTooLargeError,
   readResponseBytesWithLimit,
@@ -134,6 +135,7 @@ function validateImageResponse(
 }
 
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 

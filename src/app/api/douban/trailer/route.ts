@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getDoubanTrailerUrl } from '@/lib/douban-trailer.server';
+import { markRequestScoped } from '@/lib/request-scope';
 import { requireActiveUser } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
@@ -9,6 +10,7 @@ import { requireActiveUser } from '@/lib/user-access';
  * 返回 { videoUrl: 代理播放路径 | null }，客户端有值才挂 <video> 视频层。
  */
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 

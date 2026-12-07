@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAdminRoleFromRequest, requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   createDefaultSlotUserData,
   getUserSlotData,
@@ -37,6 +38,7 @@ async function authenticateUser(
 
 // 获取用户数据
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     // 用户认证
     const auth = await authenticateUser(req);

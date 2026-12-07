@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { markRequestScoped } from '@/lib/request-scope';
 import { getAllCandidates } from '@/lib/spiderJar';
 
 /**
@@ -189,6 +190,7 @@ function detectEnvironment(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const admin = await requireAdmin(request);
   if ('response' in admin) return admin.response;
 

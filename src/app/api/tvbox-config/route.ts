@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { markRequestScoped } from '@/lib/request-scope';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 // 普通用户也可以访问的 TVBox 配置接口
 // 对非管理员脱敏全局认证凭据与 IP 白名单
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     // 检查用户是否登录
     const auth = await requireUser(request);

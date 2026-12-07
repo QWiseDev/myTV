@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { markRequestScoped } from '@/lib/request-scope';
 import { getSpiderJar } from '@/lib/spiderJar';
 
 // 强制动态渲染，避免在构建时预生成
 // Spider JAR 本地代理端点 - 使用统一的 jar 获取逻辑
 export async function GET(_req: NextRequest) {
+  await markRequestScoped();
   try {
     // 使用管理模块获取 jar（优先使用缓存）
     const jarInfo = await getSpiderJar(false);

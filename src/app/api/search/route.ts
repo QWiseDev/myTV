@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getCacheTime, getConfig } from '@/lib/config';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   authenticateSearchRequest,
   normalizeSearchQuery,
@@ -23,6 +24,7 @@ const FAST_MODE_HARD_DEADLINE_MS = 2_600;
 const FAST_MODE_MIN_NON_EMPTY_SOURCES = 2;
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const auth = await authenticateSearchRequest(request);
   if ('response' in auth) return auth.response;
 

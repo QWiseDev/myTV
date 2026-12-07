@@ -18,8 +18,14 @@ jest.mock('@/lib/db', () => ({
 it('并发刷新独立鉴权、共享一次扫描，每批最多读取 8 个用户，失败后可重试', async () => {
   const req = new NextRequest('http://localhost/api/admin/watching');
   const users = Array.from({ length: 19 }, (_, i) => String(i));
-  (requireAdmin as jest.Mock).mockResolvedValue({
-    config: { UserConfig: { Users: [] } },
+  // 路由在鉴权前有请求态标记（await），并发请求的鉴权调用顺序由微任务队列决定，
+  // 因此按调用次数而非“在第几个请求前注入”来模拟第三个请求鉴权失败
+  let authCalls = 0;
+  (requireAdmin as jest.Mock).mockImplementation(async () => {
+    authCalls += 1;
+    return authCalls === 3
+      ? { response: new NextResponse(null, { status: 403 }) }
+      : { config: { UserConfig: { Users: [] } } };
   });
   jest.mocked(db.getAllUsers).mockResolvedValue(users);
   jest.mocked(db.getCacheHash).mockResolvedValue({});
@@ -33,9 +39,6 @@ it('并发刷新独立鉴权、共享一次扫描，每批最多读取 8 个用�
   });
   const first = GET(req);
   const second = GET(req);
-  (requireAdmin as jest.Mock).mockResolvedValueOnce({
-    response: new NextResponse(null, { status: 403 }),
-  });
   const responses = await Promise.all([first, second, GET(req)]);
   expect(responses.map((response) => response?.status)).toEqual([
     200, 200, 403,

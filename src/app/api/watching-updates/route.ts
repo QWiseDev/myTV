@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
+import { markRequestScoped } from '@/lib/request-scope';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 import {
   getCachedWatchingUpdatesForUser,
@@ -10,6 +11,7 @@ import {
 } from '@/lib/watching-updates-cache';
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const auth = await requireUser(request);
     if (!auth.authInfo) return auth.response;

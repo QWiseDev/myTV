@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   normalizeSlotUserData,
   saveUserSlotData,
@@ -11,6 +12,7 @@ import {
 
 // 获取所有用户列表
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;

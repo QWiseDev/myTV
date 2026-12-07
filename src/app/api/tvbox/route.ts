@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { getClientIp } from '@/lib/rate-limit';
+import { markRequestScoped } from '@/lib/request-scope';
 import { readAllCachedSourceCategories } from '@/lib/source-browser.server';
 import { getCandidates, getSpiderJar } from '@/lib/spiderJar';
 import { isIpInWhitelist, isPrivateOrReservedIp } from '@/lib/url-safety';
@@ -146,6 +147,7 @@ interface TVBoxConfig {
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const { searchParams } = new URL(request.url);
     const format = searchParams.get('format') || 'json'; // 支持json和base64格式

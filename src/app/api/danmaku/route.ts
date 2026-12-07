@@ -5,6 +5,7 @@ import { normalizeDanmakuComments } from '@/lib/danmaku';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
 function record(value: unknown): Record<string, unknown> {
@@ -22,6 +23,7 @@ function identifier(value: unknown) {
 
 // 只代理固定的 danmu_api 查询，不接受客户端传入目标地址或任意路径。
 export async function GET(request: Request) {
+  await markRequestScoped();
   const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);

@@ -4,6 +4,7 @@ import {
   getDoubanTrailerUrl,
   invalidateDoubanTrailerUrl,
 } from '@/lib/douban-trailer.server';
+import { markRequestScoped } from '@/lib/request-scope';
 import { safeFetch } from '@/lib/url-safety';
 import { requireActiveUser } from '@/lib/user-access';
 
@@ -117,6 +118,7 @@ async function fetchUpstreamVideo(
 }
 
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 

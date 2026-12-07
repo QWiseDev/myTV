@@ -8,6 +8,7 @@ import {
   isCalendarDate,
   scrapeReleaseSources,
 } from '@/lib/release-calendar-scraper';
+import { markRequestScoped } from '@/lib/request-scope';
 import type { ReleaseCalendarItem, ReleaseCalendarResult } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
@@ -98,6 +99,7 @@ function parseQuery(params: URLSearchParams) {
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const denied = await checkAccess(request);
   if (denied) return denied;
   const params = new URL(request.url).searchParams;

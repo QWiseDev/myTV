@@ -6,6 +6,7 @@ import {
   checkGuestRateLimit,
   requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
 /**
@@ -13,6 +14,7 @@ import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
  * miss 时现场聚合（复用各源 SWR 列表缓存）并回写。多源条目已跨源去重并标注来源。
  */
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const user = await resolveActiveRequestUser(request);
     if (!user) {

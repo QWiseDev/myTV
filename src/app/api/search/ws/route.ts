@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   authenticateSearchRequest,
   executeSingleSiteSearch,
@@ -11,6 +12,7 @@ import {
 import type { SearchResult } from '@/lib/types';
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const auth = await authenticateSearchRequest(request);
   if ('response' in auth) return auth.response;
 

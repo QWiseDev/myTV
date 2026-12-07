@@ -6,6 +6,7 @@ import {
   isSourceAllowedForRequest,
   requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 import { readCachedSourceCategories } from '@/lib/source-browser.server';
 import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
@@ -13,6 +14,7 @@ import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 // 分类数据全部走 Redis 缓存（cron 每小时全量核验时刷新），本接口绝不回源；
 // Cache-Control 按缓存下次刷新时间 - 1 分钟派生，浏览器窗口内不再重复请求
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);

@@ -6,6 +6,7 @@ import {
   aggregatePlayStats,
   PlayStatsUserInput,
 } from '@/lib/play-stats-shared';
+import { markRequestScoped } from '@/lib/request-scope';
 
 // 导出类型供页面组件使用
 export type { PlayStatsResult } from '@/lib/types';
@@ -20,6 +21,7 @@ let inFlightPlayStats: Promise<ReturnType<typeof aggregatePlayStats>> | null =
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const admin = await requireAdmin(request);
   if ('response' in admin) return admin.response;
 

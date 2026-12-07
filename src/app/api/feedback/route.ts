@@ -6,12 +6,14 @@ import { resolveRequestUser } from '@/lib/auth';
 import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { markRequestScoped } from '@/lib/request-scope';
 
 const FEEDBACK_WINDOW_MS = 10 * 60 * 1000;
 const FEEDBACK_MAX_REQUESTS = 10;
 
 // GET: 管理员获取所有留言
 export async function GET(req: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;

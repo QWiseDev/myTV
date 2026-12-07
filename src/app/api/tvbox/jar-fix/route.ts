@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { getUserRegion } from '@/lib/networkDetection';
+import { markRequestScoped } from '@/lib/request-scope';
 
 /**
  * JAR 源修复和验证 API
@@ -204,6 +205,7 @@ function generateFixRecommendations(
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const admin = await requireAdmin(request);
     if ('response' in admin) return admin.response;

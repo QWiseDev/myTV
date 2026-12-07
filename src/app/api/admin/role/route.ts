@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAdminRoleFromRequest } from '@/lib/admin-auth';
+import { markRequestScoped } from '@/lib/request-scope';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const role = await getAdminRoleFromRequest(request);
     if (!role) {

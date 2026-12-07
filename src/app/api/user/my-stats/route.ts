@@ -3,9 +3,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth';
 import { calculateRegistrationDays } from '@/lib/date-utils';
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     // 从 cookie 获取用户信息
     const auth = await requireUser(request);

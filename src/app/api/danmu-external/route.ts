@@ -25,6 +25,7 @@ import {
   checkGuestRateLimit,
   requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 
 // danmu_api 按「标题+年份+集数」匹配到剧集时的统一响应结构
 function klmEpisodeResponse(result: {
@@ -47,6 +48,7 @@ function klmEpisodeResponse(result: {
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);

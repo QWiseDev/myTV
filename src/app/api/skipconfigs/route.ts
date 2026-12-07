@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import { parseStorageKey } from '@/lib/storage-key';
 import { EpisodeSkipConfig } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
@@ -9,6 +10,7 @@ import { ensureUserAccessOrResponse } from '@/lib/user-access';
 // 配置 Node.js Runtime
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const auth = await requireUser(request);
     if (!auth.authInfo) return auth.response;

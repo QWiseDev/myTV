@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAvailableApiSites } from '@/lib/config';
 import { getGuestSources } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   authenticateSearchRequest,
   prioritizeSearchSites,
@@ -9,6 +10,7 @@ import {
 
 // OrionTV 兼容接口
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const auth = await authenticateSearchRequest(request);
   if ('response' in auth) return auth.response;
 

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 
+import { markRequestScoped } from '@/lib/request-scope';
+
 // 强制动态渲染，避免在构建时预生成
 const IMAGE_PROXY_FETCH_TIMEOUT_MS = 5000;
 // 生产源站并发能力有限，代理图不宜占满连接；首页新番等会集中命中此接口
@@ -93,6 +95,7 @@ function createReleasingBody(
 
 // OrionTV 兼容接口
 export async function GET(request: Request) {
+  await markRequestScoped();
   const { searchParams } = new URL(request.url);
   const imageUrl = searchParams.get('url');
 

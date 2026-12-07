@@ -15,6 +15,7 @@ import { aggregateGuestHomeRows } from '@/lib/guest-home.server';
 import { getGuestSources } from '@/lib/guest-source';
 import { refreshEnabledLiveChannels } from '@/lib/live';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   probeSourceCapabilities,
   type SourceWarmTarget,
@@ -26,6 +27,7 @@ import {
 let isRunning = false;
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const auth = verifyCronAuth(request);
   if (!auth.ok) {
     console.warn(`已拦截未授权的 cron 调用: ${auth.message}`);

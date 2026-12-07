@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { markRequestScoped } from '@/lib/request-scope';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 const ALLOWED_CACHE_PREFIXES = [
@@ -39,6 +40,7 @@ function isValidSharedSelectionPayload(data: unknown): boolean {
 }
 
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   try {
     const auth = await requireUser(request);
     if (!auth.authInfo) return auth.response;

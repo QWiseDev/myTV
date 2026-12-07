@@ -6,6 +6,7 @@ import {
   requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
 import { resolveHeroInfoByTitle } from '@/lib/hero-info.server';
+import { markRequestScoped } from '@/lib/request-scope';
 
 const MAX_TITLES = 8;
 
@@ -16,6 +17,7 @@ const MAX_TITLES = 8;
  * 返回 { info: { [title]: TMDBHeroInfo | null } }
  */
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);

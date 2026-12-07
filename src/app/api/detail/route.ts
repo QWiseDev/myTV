@@ -7,6 +7,7 @@ import {
   requireGuestAccessOrResponse,
   resolveAllowedSourceForRequest,
 } from '@/lib/guest-source';
+import { markRequestScoped } from '@/lib/request-scope';
 
 // 🔧 新增：基于参数的内存缓存（固定容量 LRU，避免 10 分钟窗口内无限膨胀）
 const detailCache = new Map<string, { data: unknown; timestamp: number }>();
@@ -34,6 +35,7 @@ function withAdultFlag(data: unknown, isAdult: boolean): unknown {
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
+  await markRequestScoped();
   const user = await resolveActiveRequestUser(request);
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);

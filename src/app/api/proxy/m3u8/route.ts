@@ -12,6 +12,7 @@ import {
   SegmentProxyConfig,
 } from '@/lib/live-proxy';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
+import { markRequestScoped } from '@/lib/request-scope';
 import {
   getRequestOrigin,
   PayloadTooLargeError,
@@ -33,6 +34,7 @@ const stats = {
 };
 
 export async function GET(request: Request) {
+  await markRequestScoped();
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 
