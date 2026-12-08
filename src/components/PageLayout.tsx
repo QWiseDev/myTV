@@ -14,15 +14,21 @@ import SideNav from './SideNav';
 interface PageLayoutProps {
   children: React.ReactNode;
   initialLoggedIn: boolean;
+  /** 服务端判定的黄果模块（成人源）访问权限，驱动导航菜单展示 */
+  canAccessAdult?: boolean;
 }
 
-const PageLayout = ({ children, initialLoggedIn }: PageLayoutProps) => {
+const PageLayout = ({
+  children,
+  initialLoggedIn,
+  canAccessAdult = false,
+}: PageLayoutProps) => {
   const pathname = usePathname();
   const params = useSearchParams();
   // 全站非播放页持续保活 /play 路由与 loading 边界预取，防止豆瓣/历史/片源库等入口点击卡顿
   usePrefetchPlayRoute(pathname !== '/play');
   const isLoggedIn = useIsLoggedIn(initialLoggedIn) && initialLoggedIn;
-  const menuItems = useNavMenuItems(isLoggedIn);
+  const menuItems = useNavMenuItems(isLoggedIn, isLoggedIn && canAccessAdult);
   const isShortVideo = pathname === '/shortvideo';
   const theater = pathname === '/live' || pathname === '/play';
   const isPlayerPage = isShortVideo || theater;

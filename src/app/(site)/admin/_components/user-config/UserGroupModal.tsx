@@ -138,6 +138,11 @@ export function UserGroupModal({
                 <div className='flex-1 min-w-0'>
                   <div className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate'>
                     {source.name}
+                    {source.adult && (
+                      <span className='ml-2 text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'>
+                        黄果
+                      </span>
+                    )}
                   </div>
                   {source.api && (
                     <div className='text-xs text-gray-500 dark:text-gray-400 truncate'>

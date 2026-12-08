@@ -15,6 +15,7 @@ jest.mock('@/lib/db', () => ({
 
 import { AdminConfig } from './admin.types';
 import {
+  canAccessAdultModule,
   clearConfigCache,
   getAdultApiSites,
   getAvailableApiSites,
@@ -103,7 +104,7 @@ describe('adult source filtering (黄果模块)', () => {
       expect(sites.map((s) => s.key)).toEqual(['jp98.vip']);
     });
 
-    it('honors per-user enabledApis within adult sources', async () => {
+    it('按用户组 enabledApis 授权：未授权时返回空', async () => {
       mockGetAdminConfig.mockResolvedValue(
         buildConfig({
           UserConfig: {
@@ -124,6 +125,37 @@ describe('adult source filtering (黄果模块)', () => {
 
       const sites = await getAdultApiSites('alice');
       expect(sites).toEqual([]);
+      await expect(canAccessAdultModule('alice')).resolves.toBe(false);
+    });
+
+    it('按用户组 enabledApis 授权：授权后可访问', async () => {
+      mockGetAdminConfig.mockResolvedValue(
+        buildConfig({
+          UserConfig: {
+            AllowRegister: true,
+            Users: [
+              {
+                username: 'alice',
+                role: 'user',
+                banned: false,
+                enabledApis: ['normal1', 'jp98.vip'],
+              },
+            ],
+          },
+        }),
+      );
+      mockGetAllUsers.mockResolvedValue(['alice']);
+      clearConfigCache();
+
+      const sites = await getAdultApiSites('alice');
+      expect(sites.map((s) => s.key)).toEqual(['jp98.vip']);
+      await expect(canAccessAdultModule('alice')).resolves.toBe(true);
+    });
+
+    it('canAccessAdultModule：访客与不存在用户一律无权限', async () => {
+      await expect(canAccessAdultModule(null)).resolves.toBe(false);
+      await expect(canAccessAdultModule(undefined)).resolves.toBe(false);
+      await expect(canAccessAdultModule('')).resolves.toBe(false);
     });
   });
 

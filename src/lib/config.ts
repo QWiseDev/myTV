@@ -757,11 +757,25 @@ export async function getAvailableApiSites(user?: string): Promise<ApiSite[]> {
   return filterSitesForUser(sites, config, user);
 }
 
-/** 成人源：仅黄果模块使用，对登录用户开放（访客不可见） */
+/** 成人源：仅黄果模块使用，按用户组 enabledApis 授权（访客不可见） */
 export async function getAdultApiSites(user?: string): Promise<ApiSite[]> {
   const config = await getConfig();
   const sites = config.SourceConfig.filter((s) => !s.disabled && s.adult);
   return filterSitesForUser(sites, config, user);
+}
+
+/**
+ * 用户是否有权访问黄果模块（成人源）：
+ * 依据用户组/用户自身 enabledApis 是否包含至少一个启用的成人源，
+ * 与 getAdultApiSites 的过滤口径一致，供导航菜单与页面守卫使用。
+ * 无任何可用成人源（全部禁用）时一律视为无权限。
+ */
+export async function canAccessAdultModule(
+  username?: string | null,
+): Promise<boolean> {
+  if (!username) return false;
+  const adultSites = await getAdultApiSites(username);
+  return adultSites.length > 0;
 }
 
 export async function setCachedConfig(config: AdminConfig) {

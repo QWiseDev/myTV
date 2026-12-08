@@ -2,6 +2,7 @@ import { io } from 'next/cache';
 import { headers } from 'next/headers';
 import { Suspense } from 'react';
 
+import { canAccessAdultModule } from '@/lib/config';
 import { resolveAuthenticatedUserFromCookieHeader } from '@/lib/guest-access.server';
 
 import PageLayout from '@/components/PageLayout';
@@ -11,7 +12,14 @@ async function SiteAuthLayout({ children }: { children: React.ReactNode }) {
   const user = await resolveAuthenticatedUserFromCookieHeader(
     (await headers()).get('cookie'),
   );
-  return <PageLayout initialLoggedIn={Boolean(user)}>{children}</PageLayout>;
+  const canAccessAdult = user
+    ? await canAccessAdultModule(user.username)
+    : false;
+  return (
+    <PageLayout initialLoggedIn={Boolean(user)} canAccessAdult={canAccessAdult}>
+      {children}
+    </PageLayout>
+  );
 }
 
 export default function SiteLayout({

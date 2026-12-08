@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
+import { canAccessAdultModule } from '@/lib/config';
 import {
   buildPathWithQuery,
   resolveAuthenticatedUserFromCookieHeader,
@@ -25,6 +26,14 @@ async function SourceBrowserContent({
   const path = buildPathWithQuery('/source-browser', params);
   if (!user && (group === 'adult' || !(await isGuestModeEnabled()))) {
     redirect(`/login?redirect=${encodeURIComponent(path)}`);
+  }
+  // 黄果模块按用户组授权：已登录但未授权成人源时引导回常规片源库
+  if (
+    user &&
+    group === 'adult' &&
+    !(await canAccessAdultModule(user.username))
+  ) {
+    redirect('/source-browser');
   }
 
   return <SourceBrowserPageClient key={path} />;

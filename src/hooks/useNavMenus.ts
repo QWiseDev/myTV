@@ -94,7 +94,10 @@ function getServerHasCustomCategories(): boolean {
  * 全站共享的导航菜单数据：侧边栏、顶栏移动端下拉、底部导航共用，
  * 运行时配置的自定义分类挂载后追加到频道组末尾。
  */
-export function useNavMenuItems(isLoggedIn: boolean): NavMenuItem[] {
+export function useNavMenuItems(
+  isLoggedIn: boolean,
+  canAccessAdult = false,
+): NavMenuItem[] {
   const hasCustomCategories = useSyncExternalStore(
     subscribeNoop,
     getHasCustomCategories,
@@ -130,8 +133,8 @@ export function useNavMenuItems(isLoggedIn: boolean): NavMenuItem[] {
     });
   }
 
-  // 黄果模块（成人源）：仅登录用户可见，访客隐藏
-  if (isLoggedIn) {
+  // 黄果模块（成人源）：用户组已授权成人源时才展示（访客/未授权用户隐藏）
+  if (isLoggedIn && canAccessAdult) {
     items.push({
       icon: Citrus,
       label: '黄果',

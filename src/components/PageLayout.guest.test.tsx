@@ -158,10 +158,36 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     expect(main?.firstElementChild).toHaveClass('md:h-full');
     expect(main?.style.paddingBottom).toBe('');
   });
+  it('shows the 黄果 channel only when the user group is authorized', () => {
+    document.cookie = `user_auth=${encodeURIComponent(JSON.stringify({ username: 'tester', role: 'user', signature: 'sig', timestamp: Date.now() }))}; path=/`;
+
+    const { unmount } = render(
+      <PageLayout initialLoggedIn canAccessAdult={false}>
+        首页内容
+      </PageLayout>,
+    );
+    expect(
+      screen.queryByRole('link', { name: /黄果/ }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <PageLayout initialLoggedIn canAccessAdult>
+        首页内容
+      </PageLayout>,
+    );
+    expect(screen.getByRole('link', { name: /黄果/ })).toHaveAttribute(
+      'href',
+      '/source-browser?group=adult',
+    );
+  });
+
   it('keeps the same navigation nodes while content and active channel change', () => {
     document.cookie = `user_auth=${encodeURIComponent(JSON.stringify({ username: 'tester', role: 'user', signature: 'sig', timestamp: Date.now() }))}; path=/`;
     const { container, rerender } = render(
-      <PageLayout initialLoggedIn>首页内容</PageLayout>,
+      <PageLayout initialLoggedIn canAccessAdult>
+        首页内容
+      </PageLayout>,
     );
     const navigation = () =>
       Array.from(container.querySelectorAll('header, aside, nav'));
@@ -177,7 +203,11 @@ describe('PageLayout guest mode & auth cookie sync', () => {
     ]) {
       mockPathname = path;
       mockQuery = query;
-      rerender(<PageLayout initialLoggedIn>{href}</PageLayout>);
+      rerender(
+        <PageLayout initialLoggedIn canAccessAdult>
+          {href}
+        </PageLayout>,
+      );
       expect(screen.getByRole('main')).toHaveTextContent(href);
       expect(navigation()).toHaveLength(original.length);
       navigation().forEach((node, i) => expect(node).toBe(original[i]));
