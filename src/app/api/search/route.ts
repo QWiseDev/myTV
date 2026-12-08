@@ -23,6 +23,16 @@ const FAST_MODE_SOFT_DEADLINE_MS = 1_200;
 const FAST_MODE_HARD_DEADLINE_MS = 2_600;
 const FAST_MODE_MIN_NON_EMPTY_SOURCES = 2;
 
+/**
+ * 默认搜索模式的软/硬截止：
+ * 源数量增多后，若软截止（3.5s）时命中源不足 3 个且无硬截止兜底，
+ * 请求会一直等到所有慢源各自超时（实测可达 40~55s）。
+ * 硬截止保证最坏情况也有上界，慢源结果继续在后台回填缓存。
+ */
+const DEFAULT_SEARCH_SOFT_DEADLINE_MS = 3_500;
+const DEFAULT_SEARCH_HARD_DEADLINE_MS = 8_000;
+const DEFAULT_SEARCH_MIN_NON_EMPTY_SOURCES = 3;
+
 export async function GET(request: NextRequest) {
   await markRequestScoped();
   const auth = await authenticateSearchRequest(request);
@@ -97,7 +107,13 @@ export async function GET(request: NextRequest) {
                   earlyExitOnMinNonEmptySources: true,
                 },
               }
-            : {}),
+            : {
+                softDeadline: {
+                  softDeadlineMs: DEFAULT_SEARCH_SOFT_DEADLINE_MS,
+                  hardDeadlineMs: DEFAULT_SEARCH_HARD_DEADLINE_MS,
+                  minNonEmptySources: DEFAULT_SEARCH_MIN_NON_EMPTY_SOURCES,
+                },
+              }),
       },
     );
 
