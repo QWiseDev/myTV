@@ -461,9 +461,16 @@ async function loadVideoListFromUpstream(
 }
 
 /**
- * 定时任务核验单个源的分类能力：分类非空 且 第一个分类第 1 页列表有内容，
- * 二者缺一或上游异常均视为无效分类（返回空数组）。
+ * 定时任务核验单个源的分类能力：
+ * 分类非空 且 存在一个有内容的一级分类（第 1 页列表非空），二者缺一或上游异常均视为无效分类。
+ *
+ * 不能只看首个分类：许多苹果CMS站把「电影」「连续剧」这类一级聚合分类做成空壳，
+ * 真正的内容挂在「动作片」「喜剧片」等子分类下，只校验首分类会把这些活源误判为死源。
+ * 因此按顺序探测前若干个分类，命中后把该分类提到首位——下游默认分类、片源库首屏
+ * 都取首项，能直接落在有内容的分类上。
  */
+const CATEGORY_VERIFY_MAX_ATTEMPTS = 6;
+
 async function verifySourceCategoriesFromUpstream(
   source: ApiSite,
 ): Promise<SourceCategoryItem[]> {
@@ -474,17 +481,26 @@ async function verifySourceCategoriesFromUpstream(
     return [];
   }
   if (categories.length === 0) return [];
-  try {
-    const list = await fetchSourceVideoList(
-      source,
-      String(categories[0].type_id),
-      1,
-      { forceRefresh: true },
-    );
-    return list.items.length > 0 ? categories : [];
-  } catch {
-    return [];
+
+  const attempts = Math.min(categories.length, CATEGORY_VERIFY_MAX_ATTEMPTS);
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      const list = await fetchSourceVideoList(
+        source,
+        String(categories[i].type_id),
+        1,
+        { forceRefresh: true },
+      );
+      if (list.items.length > 0) {
+        if (i === 0) return categories;
+        // 命中的分类提到首位，保证默认分类与首屏落在有内容的分类上
+        return [categories[i], ...categories.filter((_, idx) => idx !== i)];
+      }
+    } catch {
+      // 单分类探测失败继续尝试下一个，全部失败才判定为无效源
+    }
   }
+  return [];
 }
 
 const EMPTY_CATEGORY_RECORD: CachedSourceCategoryRecord = {

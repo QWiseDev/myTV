@@ -330,6 +330,42 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
       expect(result.categories).toEqual([{ type_id: 0, type_name: '推荐' }]);
     });
 
+    it('首分类为空壳但子分类有内容时仍判定为有效源，并把有内容的分类提到首位', async () => {
+      const classList = [
+        { type_id: 1, type_name: '电影' },
+        { type_id: 2, type_name: '连续剧' },
+        { type_id: 6, type_name: '动作片' },
+      ];
+      (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+        const raw = String(url);
+        if (raw.includes('ac=list')) {
+          return { ok: true, json: async () => ({ class: classList }) };
+        }
+        // 只有 t=6 有内容，其余一级聚合分类是空壳
+        const hasContent = raw.includes('t=6');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            list: hasContent
+              ? [{ vod_id: 'v1', vod_name: '影片', vod_pic: '' }]
+              : [],
+          }),
+        };
+      });
+
+      await probeSourceCapabilities([{ source: sampleSource }]);
+
+      const result = await readCachedSourceCategories(sampleSource);
+      // 有效源（不清空），且命中的 t=6 被提到首位，保证默认分类与首屏有内容
+      expect(result.categories).toEqual([
+        { type_id: 6, type_name: '动作片' },
+        { type_id: 1, type_name: '电影' },
+        { type_id: 2, type_name: '连续剧' },
+      ]);
+      expect(result.consecutiveFailures).toBe(0);
+    });
+
     it('连续 3 次无分类或首分类无内容后，进入 1 天免探测冷却期，期间不再回源', async () => {
       const baseNow = 1_760_000_000_000;
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(baseNow);
