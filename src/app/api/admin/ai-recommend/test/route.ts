@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { modelParameters } from '@/lib/ai-agent/request.server';
+import {
+  chatCompletionsEndpoint,
+  modelParameters,
+  upstreamHeaders,
+} from '@/lib/ai-agent/request.server';
 import { assertPublicHttpUrl, safeFetch } from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
@@ -32,10 +36,7 @@ export async function POST(request: NextRequest) {
     ];
 
     // 调用AI API进行测试
-    const trimmedUrl = apiUrl.trim();
-    const testUrl = trimmedUrl.endsWith('/chat/completions')
-      ? trimmedUrl
-      : `${trimmedUrl.replace(/\/$/, '')}/chat/completions`;
+    const testUrl = chatCompletionsEndpoint(apiUrl);
 
     try {
       assertPublicHttpUrl(testUrl, { allowPrivateNetwork: true });
@@ -60,10 +61,7 @@ export async function POST(request: NextRequest) {
       maxRedirects: 0,
       method: 'POST',
       signal: AbortSignal.timeout(60000),
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: upstreamHeaders(apiKey),
       body: JSON.stringify({
         model: requestModel,
         messages: testMessages,

@@ -2,6 +2,9 @@
   "name": "klmtv",
   "version": "5.7.0-beta",
   "private": true,
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "pnpm gen:manifest && next dev -H 0.0.0.0",
     "build": "pnpm gen:manifest && next build",

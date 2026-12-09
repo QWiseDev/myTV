@@ -48,3 +48,32 @@ export async function readAiRequest<T>(
     reader?.releaseLock();
   }
 }
+
+// 统一拼接 OpenAI 兼容的 chat/completions 地址
+export function chatCompletionsEndpoint(apiUrl: string) {
+  const trimmed = apiUrl.trim();
+  return trimmed.endsWith('/chat/completions')
+    ? trimmed
+    : `${trimmed.replace(/\/$/, '')}/chat/completions`;
+}
+
+export function upstreamHeaders(apiKey: string, accept?: string) {
+  return {
+    'Content-Type': 'application/json',
+    ...(accept ? { Accept: accept } : {}),
+    Authorization: `Bearer ${apiKey}`,
+  };
+}
+
+// 超长对话统一截断旧消息：去掉 system，保留最近 max 条，并保证从 user 消息开始
+export function trimConversation<T extends { role: string }>(
+  messages: T[],
+  max = MAX_MESSAGES,
+): T[] {
+  const kept = messages.filter((m) => m.role !== 'system').slice(-max);
+  while (kept.length > 0 && kept[0].role !== 'user') kept.shift();
+  return kept;
+}
+
+export const TRUNCATED_NOTICE =
+  '\n\n（回复长度已达上限，内容可能不完整，可以让我继续说完。）';
