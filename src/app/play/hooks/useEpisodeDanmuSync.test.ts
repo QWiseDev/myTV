@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useEpisodeDanmuSync } from './useEpisodeDanmuSync';
 import type { DanmakuItemLike } from '../utils/danmakuRuntime';
+import { createPlaySessionTransitions } from '../utils/playSession';
 
 function createDeferred<T>() {
   let resolve: (value: T) => void = () => undefined;
@@ -37,13 +38,21 @@ function createParams(
     },
     currentEpisodeIndex: 0,
     updateVideoUrl: jest.fn(),
-    isSourceChangingRef: { current: false },
-    isEpisodeChangingRef: { current: false },
-    isSkipControllerTriggeredRef: { current: false },
-    videoEndedHandledRef: { current: false },
+    // 通过纯函数构造会话状态迁移方法，替代逐个注入裸 ref
+    transitions: createPlaySessionTransitions({
+      resumeTimeRef: { current: null },
+      isRestoringFromRecordRef: { current: false },
+      isSourceChangingRef: { current: false },
+      sourceChangeOwnerRef: { current: null },
+      isEpisodeChangingRef: { current: false },
+      isSkipControllerTriggeredRef: { current: false },
+      videoEndedHandledRef: { current: false },
+      switchPromiseRef: { current: null },
+      danmuOperationTimeoutRef: { current: null },
+      episodeSwitchTimeoutRef: { current: null },
+    }),
     lastDanmuLoadKeyRef: { current: '' },
     danmuLoadingRef: { current: false },
-    episodeSwitchTimeoutRef: { current: null },
     artPlayerRef: { current: art },
     danmuPluginStateRef: { current: null },
     externalDanmuEnabledRef: { current: enabled },
@@ -116,7 +125,7 @@ describe('useEpisodeDanmuSync', () => {
     renderHook(() => useEpisodeDanmuSync(params));
 
     expect(params.updateVideoUrl).toHaveBeenCalledTimes(1);
-    expect(params.episodeSwitchTimeoutRef.current).toBeNull();
+    expect(params.transitions.episodeSwitchTimer.get()).toBeNull();
     act(() => {
       jest.advanceTimersByTime(800);
     });

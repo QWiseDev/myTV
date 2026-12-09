@@ -139,7 +139,7 @@ export function useHomeData({
             current,
             result.data,
           );
-          homeDataRef.current = nextData;
+          // updater 必须保持纯函数：ref 由 useSyncedRef 在提交后同步，避免 StrictMode 双调用产生副作用
           return nextData;
         });
       }
@@ -150,7 +150,7 @@ export function useHomeData({
         patchHomeLoadingState(current, { [loadingKey]: false }),
       );
     },
-    [homeDataRef],
+    [],
   );
 
   const executeSections = useCallback(

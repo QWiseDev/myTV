@@ -1,5 +1,6 @@
 import type { ArtPlayerLike } from './danmakuRuntime';
 import { scheduleDanmakuLoadTask } from './danmakuScheduler';
+import { createRefTimerSlot } from './playSession';
 
 function createMockArt() {
   const plugin = {
@@ -39,7 +40,7 @@ describe('danmakuScheduler', () => {
 
     scheduleDanmakuLoadTask({
       delayMs: 500,
-      timerRef,
+      timer: createRefTimerSlot(timerRef),
       getArt: () => art,
       isEnabled: () => true,
       isStillValid: () => true,
@@ -67,7 +68,7 @@ describe('danmakuScheduler', () => {
 
     const cancel = scheduleDanmakuLoadTask({
       delayMs: 500,
-      timerRef,
+      timer: createRefTimerSlot(timerRef),
       getArt: () => art,
       isEnabled: () => true,
       isStillValid: () => true,

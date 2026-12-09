@@ -27,15 +27,17 @@ describe('usePlayerLifecycle', () => {
       },
     };
 
+    const transitions = {
+      clearPendingTimers: jest.fn(),
+      finishSourceSwitch: jest.fn(),
+    };
+
     const { unmount } = renderHook(() =>
       usePlayerLifecycle({
         artPlayerRef,
-        danmuOperationTimeoutRef: { current: null },
-        episodeSwitchTimeoutRef: { current: null },
         danmuPluginStateRef: { current: null },
         videoErrorHandlerRef: { current: null },
-        isSourceChangingRef: { current: false },
-        sourceChangeOwnerRef: { current: null },
+        transitions,
         switchPromiseRef: { current: null },
         isVideoLoading: false,
         setIsVideoLoading: jest.fn(),
@@ -48,5 +50,7 @@ describe('usePlayerLifecycle', () => {
 
     expect(order).toEqual(['save-with-player', 'destroy']);
     expect(artPlayerRef.current).toBeNull();
+    expect(transitions.clearPendingTimers).toHaveBeenCalled();
+    expect(transitions.finishSourceSwitch).toHaveBeenCalledTimes(1);
   });
 });

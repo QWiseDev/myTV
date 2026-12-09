@@ -21,11 +21,12 @@ import {
   DanmakuItemLike,
 } from '../utils/danmakuRuntime';
 import { scheduleDanmakuLoadTask } from '../utils/danmakuScheduler';
-import type {
-  SourceChangeOptions,
-  SourceChangeOwner,
-} from '../utils/playerTypes';
+import type { SourceChangeOptions } from '../utils/playerTypes';
 import { syncPlayRouteUrl } from '../utils/playRouteUrl';
+import {
+  createRefTimerSlot,
+  type PlaySessionTransitions,
+} from '../utils/playSession';
 import {
   findSourceByIdentity,
   hydrateSourceDetail,
@@ -44,14 +45,11 @@ interface UseSourceSwitcherParams {
   setIsVideoLoading: (loading: boolean) => void;
   lastDanmuLoadKeyRef: MutableRefObject<string>;
   danmuLoadingRef: MutableRefObject<boolean>;
-  danmuOperationTimeoutRef: MutableRefObject<NodeJS.Timeout | null>;
-  episodeSwitchTimeoutRef: MutableRefObject<NodeJS.Timeout | null>;
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
   currentSourceRef: MutableRefObject<string>;
   currentIdRef: MutableRefObject<string>;
   availableSources: SearchResult[];
   currentEpisodeIndex: number;
-  resumeTimeRef: MutableRefObject<number | null>;
   setVideoTitle: (title: string) => void;
   setVideoYear: (year: string) => void;
   setVideoCover: (cover: string) => void;
@@ -62,8 +60,8 @@ interface UseSourceSwitcherParams {
   setDetail: (detail: SearchResult | null) => void;
   setAvailableSources: Dispatch<SetStateAction<SearchResult[]>>;
   setCurrentEpisodeIndex: (index: number) => void;
-  isSourceChangingRef: MutableRefObject<boolean>;
-  sourceChangeOwnerRef: MutableRefObject<SourceChangeOwner | null>;
+  /** 会话状态迁移方法：换源标记、续播点、挂起定时器统一经由它修改 */
+  transitions: PlaySessionTransitions;
   externalDanmuEnabledRef: MutableRefObject<boolean>;
   loadExternalDanmu: () => Promise<DanmakuItemLike[]>;
   resetDanmuLoadState?: () => void;
@@ -74,14 +72,11 @@ export function useSourceSwitcher({
   setIsVideoLoading,
   lastDanmuLoadKeyRef,
   danmuLoadingRef,
-  danmuOperationTimeoutRef,
-  episodeSwitchTimeoutRef,
   artPlayerRef,
   currentSourceRef,
   currentIdRef,
   availableSources,
   currentEpisodeIndex,
-  resumeTimeRef,
   setVideoTitle,
   setVideoYear,
   setVideoCover,
@@ -92,8 +87,7 @@ export function useSourceSwitcher({
   setDetail,
   setAvailableSources,
   setCurrentEpisodeIndex,
-  isSourceChangingRef,
-  sourceChangeOwnerRef,
+  transitions,
   externalDanmuEnabledRef,
   loadExternalDanmu,
   resetDanmuLoadState,
@@ -111,15 +105,14 @@ export function useSourceSwitcher({
   useEffect(() => {
     return () => {
       operationGenerationRef.current += 1;
-      isSourceChangingRef.current = false;
-      sourceChangeOwnerRef.current = null;
+      transitions.finishSourceSwitch();
       setSwitchingSourceKey(null);
       if (deferredDanmuTimeoutRef.current) {
         clearTimeout(deferredDanmuTimeoutRef.current);
         deferredDanmuTimeoutRef.current = null;
       }
     };
-  }, [isSourceChangingRef, sourceChangeOwnerRef]);
+  }, [transitions]);
 
   // 换源失败时播放器实例基本都还活着（失败多发生在提交状态之前），
   // 用播放器内提示代替整页 ErrorScreen，保留当前正常播放。
@@ -141,26 +134,20 @@ export function useSourceSwitcher({
       options?: SourceChangeOptions,
     ) => {
       const initiatedBy = options?.initiatedBy ?? 'user';
+      const switchOwner = transitions.getSourceSwitchOwner();
       if (
-        isSourceChangingRef.current &&
-        sourceChangeOwnerRef.current?.source === newSource &&
-        sourceChangeOwnerRef.current?.id === newId
+        transitions.isSourceSwitching() &&
+        switchOwner?.source === newSource &&
+        switchOwner?.id === newId
       ) {
         // 正在切换至同一个目标源：忽略重复点击，避免反复取消并重启详情请求；
         // 若原先由自动换源发起而用户主动点击同一目标，则升级归属为 user。
-        if (
-          initiatedBy === 'user' &&
-          sourceChangeOwnerRef.current.by !== 'user'
-        ) {
-          sourceChangeOwnerRef.current = {
-            by: 'user',
-            source: newSource,
-            id: newId,
-          };
+        if (initiatedBy === 'user') {
+          transitions.claimSourceSwitchForUser(newSource, newId);
         }
         return;
       }
-      if (isSourceChangingRef.current && initiatedBy === 'auto') {
+      if (transitions.isSourceSwitching() && initiatedBy === 'auto') {
         // 自动换源不得打断进行中的切换（尤其是用户手动发起的换源）
         return;
       }
@@ -193,19 +180,13 @@ export function useSourceSwitcher({
         isCurrentOperation() && isStillOnSourcePage();
       const abandonOperation = () => {
         if (isCurrentOperation()) {
-          isSourceChangingRef.current = false;
-          sourceChangeOwnerRef.current = null;
+          transitions.finishSourceSwitch();
           setSwitchingSourceKey(null);
         }
       };
 
       try {
-        isSourceChangingRef.current = true;
-        sourceChangeOwnerRef.current = {
-          by: initiatedBy,
-          source: newSource,
-          id: newId,
-        };
+        transitions.beginSourceSwitch(initiatedBy, newSource, newId);
         setSwitchingSourceKey(targetSourceKey);
 
         setVideoLoadingStage('sourceChanging');
@@ -218,14 +199,7 @@ export function useSourceSwitcher({
           danmuLoadingRef.current = false;
         }
 
-        if (danmuOperationTimeoutRef.current) {
-          clearTimeout(danmuOperationTimeoutRef.current);
-          danmuOperationTimeoutRef.current = null;
-        }
-        if (episodeSwitchTimeoutRef.current) {
-          clearTimeout(episodeSwitchTimeoutRef.current);
-          episodeSwitchTimeoutRef.current = null;
-        }
+        transitions.clearPendingTimers();
         if (deferredDanmuTimeoutRef.current) {
           clearTimeout(deferredDanmuTimeoutRef.current);
           deferredDanmuTimeoutRef.current = null;
@@ -240,8 +214,7 @@ export function useSourceSwitcher({
           id: newId,
         });
         if (!newDetail) {
-          isSourceChangingRef.current = false;
-          sourceChangeOwnerRef.current = null;
+          transitions.finishSourceSwitch();
           setSwitchingSourceKey(null);
           setIsVideoLoading(false);
           showSwitchFailureNotice('未找到匹配结果');
@@ -285,12 +258,9 @@ export function useSourceSwitcher({
           throw new Error('目标播放源当前集没有可播放地址');
         }
         if (targetIndex !== activeEpisodeIndex) {
-          resumeTimeRef.current = 0;
-        } else if (
-          (!resumeTimeRef.current || resumeTimeRef.current === 0) &&
-          currentPlayTime > 1
-        ) {
-          resumeTimeRef.current = currentPlayTime;
+          transitions.setResumeTime(0);
+        } else if (!transitions.getResumeTime() && currentPlayTime > 1) {
+          transitions.setResumeTime(currentPlayTime);
         }
 
         const resolvedTitle = resolvedDetail.title || newTitle;
@@ -346,7 +316,7 @@ export function useSourceSwitcher({
         if (artBeforeSwitch) {
           scheduleDanmakuLoadTask({
             delayMs: 1000,
-            timerRef: deferredDanmuTimeoutRef,
+            timer: createRefTimerSlot(deferredDanmuTimeoutRef),
             getArt: () => artPlayerRef.current,
             expectedArt: artBeforeSwitch,
             isEnabled: () => externalDanmuEnabledRef.current,
@@ -363,8 +333,7 @@ export function useSourceSwitcher({
         }
       } catch (err) {
         if (!isCurrentOperation()) return;
-        isSourceChangingRef.current = false;
-        sourceChangeOwnerRef.current = null;
+        transitions.finishSourceSwitch();
         setSwitchingSourceKey(null);
         if (!isStillOnSourcePage()) return;
         setIsVideoLoading(false);
@@ -389,14 +358,10 @@ export function useSourceSwitcher({
       currentSourceRef,
       currentIdRef,
       danmuLoadingRef,
-      danmuOperationTimeoutRef,
-      episodeSwitchTimeoutRef,
       externalDanmuEnabledRef,
-      isSourceChangingRef,
       lastDanmuLoadKeyRef,
       loadExternalDanmu,
       resetDanmuLoadState,
-      resumeTimeRef,
       setCurrentEpisodeIndex,
       setCurrentId,
       setCurrentSource,
@@ -409,7 +374,7 @@ export function useSourceSwitcher({
       setVideoTitle,
       setVideoYear,
       showSwitchFailureNotice,
-      sourceChangeOwnerRef,
+      transitions,
       videoDoubanIdRef,
     ],
   );

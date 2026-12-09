@@ -5,6 +5,7 @@ import { danmakuMediaKey, saveDanmakuSelection } from '@/lib/danmaku';
 
 import { useDanmuController } from './useDanmuController';
 import { getDanmuCacheItem, setDanmuCacheItem } from '../utils/danmuCache';
+import { createRefTimerSlot } from '../utils/playSession';
 
 jest.mock('../utils/danmuCache', () => ({
   DANMU_CACHE_DURATION_SECONDS: 1800,
@@ -23,7 +24,7 @@ function createDeferred<T>() {
 function createControllerParams() {
   return {
     artPlayerRef: { current: null },
-    danmuOperationTimeoutRef: { current: null },
+    danmuOperationTimer: createRefTimerSlot({ current: null }),
     externalDanmuEnabledRef: { current: true },
     setExternalDanmuEnabled: jest.fn(),
     videoTitleRef: { current: '竞态测试' },
@@ -81,7 +82,7 @@ describe('useDanmuController', () => {
     const { result } = renderHook(() =>
       useDanmuController({
         artPlayerRef: { current: null },
-        danmuOperationTimeoutRef: { current: null },
+        danmuOperationTimer: createRefTimerSlot({ current: null }),
         externalDanmuEnabledRef: { current: true },
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },
@@ -146,7 +147,7 @@ describe('useDanmuController', () => {
     const { result } = renderHook(() =>
       useDanmuController({
         artPlayerRef: { current: null },
-        danmuOperationTimeoutRef: { current: null },
+        danmuOperationTimer: createRefTimerSlot({ current: null }),
         externalDanmuEnabledRef: { current: true },
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },
@@ -202,11 +203,11 @@ describe('useDanmuController', () => {
     };
     const artPlayerRef = { current: art };
     const externalDanmuEnabledRef = { current: false };
-    const danmuOperationTimeoutRef = { current: null };
+    const danmuOperationTimer = createRefTimerSlot({ current: null });
     const { result } = renderHook(() =>
       useDanmuController({
         artPlayerRef,
-        danmuOperationTimeoutRef,
+        danmuOperationTimer,
         externalDanmuEnabledRef,
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },
@@ -282,7 +283,7 @@ describe('useDanmuController', () => {
     const { result } = renderHook(() =>
       useDanmuController({
         artPlayerRef: { current: null },
-        danmuOperationTimeoutRef: { current: null },
+        danmuOperationTimer: createRefTimerSlot({ current: null }),
         externalDanmuEnabledRef: { current: true },
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },
@@ -397,7 +398,7 @@ describe('useDanmuController', () => {
     const { result } = renderHook(() =>
       useDanmuController({
         artPlayerRef: { current: null },
-        danmuOperationTimeoutRef: { current: null },
+        danmuOperationTimer: createRefTimerSlot({ current: null }),
         externalDanmuEnabledRef: { current: true },
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },
@@ -445,7 +446,7 @@ describe('useDanmuController', () => {
     const { result } = renderHook(() =>
       useDanmuController({
         artPlayerRef: artPlayerRef as never,
-        danmuOperationTimeoutRef: { current: null },
+        danmuOperationTimer: createRefTimerSlot({ current: null }),
         externalDanmuEnabledRef: { current: true },
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },
@@ -500,7 +501,7 @@ describe('useDanmuController', () => {
     const { result, unmount } = renderHook(() =>
       useDanmuController({
         artPlayerRef: { current: null },
-        danmuOperationTimeoutRef: { current: null },
+        danmuOperationTimer: createRefTimerSlot({ current: null }),
         externalDanmuEnabledRef: { current: true },
         setExternalDanmuEnabled: jest.fn(),
         videoTitleRef: { current: '测试剧' },

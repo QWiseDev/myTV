@@ -9,8 +9,8 @@ import type { PlayerMediaSwitchResult } from '../utils/playerSwitch';
 import type {
   DanmakuPluginSnapshot,
   PlayArtplayer,
-  SourceChangeOwner,
 } from '../utils/playerTypes';
+import type { PlaySessionTransitions } from '../utils/playSession';
 
 const VIDEO_HAVE_CURRENT_DATA = 2;
 
@@ -22,12 +22,13 @@ export type DanmakuPluginStateSnapshot = DanmakuPluginSnapshot;
  */
 export function usePlayerLifecycle(deps: {
   artPlayerRef: MutableRefObject<PlayArtplayer | null>;
-  danmuOperationTimeoutRef: MutableRefObject<NodeJS.Timeout | null>;
-  episodeSwitchTimeoutRef: MutableRefObject<NodeJS.Timeout | null>;
   danmuPluginStateRef: MutableRefObject<DanmakuPluginStateSnapshot | null>;
   videoErrorHandlerRef: MutableRefObject<((e: Event) => void) | null>;
-  isSourceChangingRef: MutableRefObject<boolean>;
-  sourceChangeOwnerRef: MutableRefObject<SourceChangeOwner | null>;
+  // 定时器清理与换源状态复位统一通过状态迁移方法完成
+  transitions: Pick<
+    PlaySessionTransitions,
+    'clearPendingTimers' | 'finishSourceSwitch'
+  >;
   switchPromiseRef: MutableRefObject<Promise<PlayerMediaSwitchResult> | null>;
   isVideoLoading: boolean;
   setIsVideoLoading: (loading: boolean) => void;
@@ -37,12 +38,9 @@ export function usePlayerLifecycle(deps: {
 }) {
   const {
     artPlayerRef,
-    danmuOperationTimeoutRef,
-    episodeSwitchTimeoutRef,
     danmuPluginStateRef,
     videoErrorHandlerRef,
-    isSourceChangingRef,
-    sourceChangeOwnerRef,
+    transitions,
     switchPromiseRef,
     isVideoLoading,
     setIsVideoLoading,
@@ -53,15 +51,8 @@ export function usePlayerLifecycle(deps: {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   const clearPendingSwitchTimers = useCallback(() => {
-    if (danmuOperationTimeoutRef.current) {
-      clearTimeout(danmuOperationTimeoutRef.current);
-      danmuOperationTimeoutRef.current = null;
-    }
-    if (episodeSwitchTimeoutRef.current) {
-      clearTimeout(episodeSwitchTimeoutRef.current);
-      episodeSwitchTimeoutRef.current = null;
-    }
-  }, [danmuOperationTimeoutRef, episodeSwitchTimeoutRef]);
+    transitions.clearPendingTimers();
+  }, [transitions]);
 
   const requestWakeLock = useCallback(async () => {
     try {
@@ -186,8 +177,7 @@ export function usePlayerLifecycle(deps: {
     return () => {
       runBeforeUnmount();
       clearPendingSwitchTimers();
-      isSourceChangingRef.current = false;
-      sourceChangeOwnerRef.current = null;
+      transitions.finishSourceSwitch();
       switchPromiseRef.current = null;
       void releaseWakeLock();
       cleanupPlayer();
@@ -195,11 +185,10 @@ export function usePlayerLifecycle(deps: {
   }, [
     cleanupPlayer,
     clearPendingSwitchTimers,
-    isSourceChangingRef,
     onBeforeUnmountRef,
     releaseWakeLock,
-    sourceChangeOwnerRef,
     switchPromiseRef,
+    transitions,
   ]);
 
   return {

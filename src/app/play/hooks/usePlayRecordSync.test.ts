@@ -7,6 +7,7 @@ import {
   usePlayRecordSync,
 } from './usePlayRecordSync';
 import type { ArtPlayerLike } from '../utils/danmakuRuntime';
+import { createPlaySessionTransitions } from '../utils/playSession';
 
 describe('shouldRestorePlayRecordTime', () => {
   test('restores same episode progress during initial episode bootstrap', () => {
@@ -74,6 +75,21 @@ describe('usePlayRecordSync cross-episode restoration', () => {
     const setCurrentEpisodeIndex = jest.fn();
     const resumeTimeRef = { current: null as number | null };
     const isRestoringFromRecordRef = { current: false };
+    const isEpisodeChangingRef = { current: false };
+    const isSourceChangingRef = { current: false };
+    // 与 Hook 共享同一组 ref，断言仍可直接读取 ref
+    const transitions = createPlaySessionTransitions({
+      resumeTimeRef,
+      isRestoringFromRecordRef,
+      isSourceChangingRef,
+      sourceChangeOwnerRef: { current: null },
+      isEpisodeChangingRef,
+      isSkipControllerTriggeredRef: { current: false },
+      videoEndedHandledRef: { current: false },
+      switchPromiseRef: { current: null },
+      danmuOperationTimeoutRef: { current: null },
+      episodeSwitchTimeoutRef: { current: null },
+    });
     const record: PlayRecord = {
       title: '测试剧集',
       source_name: '测试源',
@@ -94,14 +110,12 @@ describe('usePlayRecordSync cross-episode restoration', () => {
         totalEpisodes: 10,
         playRecords: { 'src-a+id-1': record },
         currentEpisodeIndexRef: { current: 0 },
-        isEpisodeChangingRef: { current: false },
-        isSourceChangingRef: { current: false },
+        isEpisodeChangingRef,
         setCurrentEpisodeIndex,
-        resumeTimeRef,
         playRecordKeyRef: { current: null },
         playRecordAppliedRef: { current: false },
         artPlayerRef: { current: player },
-        isRestoringFromRecordRef,
+        transitions,
       }),
     );
 

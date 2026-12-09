@@ -5,6 +5,7 @@ import type { PlayRecord } from '@/lib/types';
 
 import type { ArtPlayerLike } from '../utils/danmakuRuntime';
 import { clampRestoreTime } from '../utils/playerSwitch';
+import type { PlaySessionTransitions } from '../utils/playSession';
 
 interface UsePlayRecordSyncOptions {
   currentSource: string | null;
@@ -13,13 +14,19 @@ interface UsePlayRecordSyncOptions {
   playRecords: Record<string, PlayRecord> | null;
   currentEpisodeIndexRef: MutableRefObject<number>;
   isEpisodeChangingRef: MutableRefObject<boolean>;
-  isSourceChangingRef: MutableRefObject<boolean>;
   setCurrentEpisodeIndex: (index: number) => void;
-  resumeTimeRef: MutableRefObject<number | null>;
   playRecordKeyRef: MutableRefObject<string | null>;
   playRecordAppliedRef: MutableRefObject<boolean>;
   artPlayerRef?: MutableRefObject<ArtPlayerLike | null>;
-  isRestoringFromRecordRef: MutableRefObject<boolean>;
+  // 记录恢复标记与续播点统一通过状态迁移方法读写
+  transitions: Pick<
+    PlaySessionTransitions,
+    | 'beginRecordRestore'
+    | 'finishRecordRestore'
+    | 'endRecordRestoreFlag'
+    | 'isRestoringFromRecord'
+    | 'isSourceSwitching'
+  >;
 }
 
 interface ShouldRestorePlayRecordTimeOptions {
@@ -57,13 +64,11 @@ export const usePlayRecordSync = ({
   playRecords,
   currentEpisodeIndexRef,
   isEpisodeChangingRef,
-  isSourceChangingRef,
   setCurrentEpisodeIndex,
-  resumeTimeRef,
   playRecordKeyRef,
   playRecordAppliedRef,
   artPlayerRef,
-  isRestoringFromRecordRef,
+  transitions,
 }: UsePlayRecordSyncOptions) => {
   // 使用 useRef 来跟踪上次应用的播放记录，避免引用变化导致的重复处理
   const lastRecordRef = useRef<{ key: string; record: PlayRecord } | null>(
@@ -112,7 +117,7 @@ export const usePlayRecordSync = ({
         targetIndex === currentEpisodeIndexRef.current;
 
       if (isValidTargetEpisode && !isSameEpisodeRecord) {
-        isRestoringFromRecordRef.current = true;
+        transitions.beginRecordRestore();
         setCurrentEpisodeIndex(targetIndex);
       }
 
@@ -120,19 +125,19 @@ export const usePlayRecordSync = ({
       // 如果播放记录正好是当前集，仍应恢复进度，否则刷新首集会从头播放。
       const shouldRestoreTime = shouldRestorePlayRecordTime({
         targetTime,
-        isRestoringFromRecord: isRestoringFromRecordRef.current,
+        isRestoringFromRecord: transitions.isRestoringFromRecord(),
         isEpisodeChanging: isEpisodeChangingRef.current,
-        isSourceChanging: isSourceChangingRef.current,
+        isSourceChanging: transitions.isSourceSwitching(),
         isSameEpisodeRecord,
       });
 
       if (shouldRestoreTime) {
-        resumeTimeRef.current = targetTime;
-        isRestoringFromRecordRef.current = true;
+        // shouldRestoreTime 已保证 targetTime > 0，会同时写入续播点
+        transitions.beginRecordRestore(targetTime);
 
         // 仅当播放器当前已在播放目标集时才尝试即时 seek；
-        // 若即将切换到其他集，必须保留 resumeTimeRef 交由目标集的 video:canplay 消费，
-        // 避免误 seek 旧集并提前清空 resumeTimeRef 导致目标集从 00:00 起播。
+        // 若即将切换到其他集，必须保留续播点交由目标集的 video:canplay 消费，
+        // 避免误 seek 旧集并提前清空续播点导致目标集从 00:00 起播。
         if (isSameEpisodeRecord && artPlayerRef?.current) {
           const player = artPlayerRef.current;
 
@@ -155,8 +160,7 @@ export const usePlayRecordSync = ({
 
               const readyState = videoElement?.readyState || 0;
               if (readyState >= 2) {
-                resumeTimeRef.current = null;
-                isRestoringFromRecordRef.current = false;
+                transitions.finishRecordRestore();
               }
             } catch (error) {
               console.warn('即时恢复播放进度失败，将等待播放器事件:', error);
@@ -165,7 +169,7 @@ export const usePlayRecordSync = ({
         }
       } else if (isValidTargetEpisode && !isSameEpisodeRecord) {
         // 无有效续播时间时无需继续保持恢复标记
-        isRestoringFromRecordRef.current = false;
+        transitions.endRecordRestoreFlag();
       }
 
       playRecordAppliedRef.current = true;
@@ -179,12 +183,10 @@ export const usePlayRecordSync = ({
     totalEpisodes,
     currentEpisodeIndexRef,
     isEpisodeChangingRef,
-    isSourceChangingRef,
     setCurrentEpisodeIndex,
-    resumeTimeRef,
     playRecordKeyRef,
     playRecordAppliedRef,
     artPlayerRef,
-    isRestoringFromRecordRef,
+    transitions,
   ]);
 };

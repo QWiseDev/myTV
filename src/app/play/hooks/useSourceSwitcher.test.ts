@@ -5,6 +5,11 @@ import { deletePlayRecord } from '@/lib/db.client';
 import type { SearchResult } from '@/lib/types';
 
 import { useSourceSwitcher } from './useSourceSwitcher';
+import type { SourceChangeOwner } from '../utils/playerTypes';
+import {
+  createPlaySessionTransitions,
+  type PlaySessionStateRefs,
+} from '../utils/playSession';
 
 jest.mock('@/lib/api-cache.client', () => ({
   cachedGet: jest.fn(),
@@ -41,19 +46,29 @@ function createSource(
 }
 
 function createParams(availableSources: SearchResult[]) {
-  return {
+  // 测试自己持有会话 ref，并用它们生成 transitions；断言继续直接读这些 ref
+  const sessionRefs: PlaySessionStateRefs = {
+    resumeTimeRef: { current: null },
+    isRestoringFromRecordRef: { current: false },
+    isSourceChangingRef: { current: false },
+    sourceChangeOwnerRef: { current: null as SourceChangeOwner | null },
+    isEpisodeChangingRef: { current: false },
+    isSkipControllerTriggeredRef: { current: false },
+    videoEndedHandledRef: { current: false },
+    switchPromiseRef: { current: null },
+    danmuOperationTimeoutRef: { current: null },
+    episodeSwitchTimeoutRef: { current: null },
+  };
+  const hookParams = {
     setVideoLoadingStage: jest.fn(),
     setIsVideoLoading: jest.fn(),
     lastDanmuLoadKeyRef: { current: 'old-key' },
     danmuLoadingRef: { current: true },
-    danmuOperationTimeoutRef: { current: null },
-    episodeSwitchTimeoutRef: { current: null },
     artPlayerRef: { current: null },
     currentSourceRef: { current: 'source-a' },
     currentIdRef: { current: 'id-a' },
     availableSources,
     currentEpisodeIndex: 0,
-    resumeTimeRef: { current: null },
     setVideoTitle: jest.fn(),
     setVideoYear: jest.fn(),
     setVideoCover: jest.fn(),
@@ -64,11 +79,11 @@ function createParams(availableSources: SearchResult[]) {
     setDetail: jest.fn(),
     setAvailableSources: jest.fn(),
     setCurrentEpisodeIndex: jest.fn(),
-    isSourceChangingRef: { current: false },
-    sourceChangeOwnerRef: { current: null },
+    transitions: createPlaySessionTransitions(sessionRefs),
     externalDanmuEnabledRef: { current: false },
     loadExternalDanmu: jest.fn(async () => []),
   } as Parameters<typeof useSourceSwitcher>[0];
+  return { ...hookParams, ...sessionRefs };
 }
 
 describe('useSourceSwitcher', () => {
