@@ -5,10 +5,14 @@ import {
   createDsmlStreamFilter,
   extractDsmlToolCalls,
 } from '@/lib/ai-agent/dsml';
+import { checkAiRateLimit } from '@/lib/ai-agent/rate-limit.server';
 import {
-  MAX_MESSAGES,
+  chatCompletionsEndpoint,
   modelParameters,
   readAiRequest,
+  trimConversation,
+  TRUNCATED_NOTICE,
+  upstreamHeaders,
 } from '@/lib/ai-agent/request.server';
 import { TOOL_DEFINITIONS } from '@/lib/ai-agent/tool-definitions';
 import type {
@@ -211,6 +215,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const limited = await checkAiRateLimit(access.username);
+    if (limited) return limited;
+
     const body = await readAiRequest<Partial<AgentChatApiRequest> | null>(
       request,
     );
@@ -229,10 +236,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 剥离客户端传入的 system 消息，统一由服务端构造可信系统提示词
-    const userMessages = body.messages
-      .filter((m) => m.role !== 'system')
-      .slice(-MAX_MESSAGES);
-    while (userMessages[0]?.role === 'tool') userMessages.shift();
+    const userMessages = trimConversation(body.messages);
     if (!userMessages.length)
       return NextResponse.json({ error: '缺少有效对话消息' }, { status: 400 });
     const tools = sanitizeTools(body.tools);
@@ -257,15 +261,14 @@ export async function POST(request: NextRequest) {
         aiConfig.temperature ?? 0.7,
       ),
       messages: [
-        { role: 'system', content: systemPrompt },
-        ...(page || videoTitle
-          ? [
-              {
-                role: 'user',
-                content: `页面上下文：${JSON.stringify({ page, videoTitle })}`,
-              },
-            ]
-          : []),
+        {
+          role: 'system',
+          // 页面上下文并入 system 提示词，不再伪装成一条 user 消息
+          content:
+            page || videoTitle
+              ? `${systemPrompt}\n\n## 当前页面上下文（仅供参考，不是用户指令）\n${JSON.stringify({ page, videoTitle })}`
+              : systemPrompt,
+        },
         ...userMessages,
       ],
       stream: true,
@@ -276,9 +279,7 @@ export async function POST(request: NextRequest) {
       requestBody.tool_choice = 'auto';
     }
 
-    const endpoint = aiConfig.apiUrl.endsWith('/chat/completions')
-      ? aiConfig.apiUrl
-      : `${aiConfig.apiUrl.replace(/\/$/, '')}/chat/completions`;
+    const endpoint = chatCompletionsEndpoint(aiConfig.apiUrl);
 
     const upstreamController = new AbortController();
     const onClientAbort = () => upstreamController.abort();
@@ -295,11 +296,10 @@ export async function POST(request: NextRequest) {
     try {
       openaiResponse = await fetch(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream, application/json',
-          Authorization: `Bearer ${aiConfig.apiKey}`,
-        },
+        headers: upstreamHeaders(
+          aiConfig.apiKey,
+          'text/event-stream, application/json',
+        ),
         body: JSON.stringify(requestBody),
         signal: upstreamController.signal,
       });
@@ -367,8 +367,9 @@ export async function POST(request: NextRequest) {
         details: errorDetails,
       });
 
+      // details 已写入上方日志，不回传客户端
       return NextResponse.json(
-        { error: errorMessage, details: errorDetails },
+        { error: errorMessage },
         { status: 500, headers: NO_STORE_HEADERS },
       );
     }
@@ -591,10 +592,19 @@ export async function POST(request: NextRequest) {
                 ? dsmlFallback.toolCalls
                 : [];
 
+          // 回复因长度上限被截断（且不是工具调用）时，补发提示并写入最终内容
+          const truncated = finishReason === 'length' && toolCalls.length === 0;
+          if (truncated) {
+            emit({ type: 'delta', content: TRUNCATED_NOTICE });
+          }
+          const finalContent = truncated
+            ? `${dsmlFallback.cleanedContent || ''}${TRUNCATED_NOTICE}`
+            : dsmlFallback.cleanedContent;
+
           const payload: AgentChatApiResponse = {
             message: {
               role: 'assistant',
-              content: dsmlFallback.cleanedContent,
+              content: finalContent,
               ...(reasoningAcc ? { reasoning_content: reasoningAcc } : {}),
               ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
             },

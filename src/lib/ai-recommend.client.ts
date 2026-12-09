@@ -100,36 +100,7 @@ export async function getAIRecommendHistory(): Promise<{
   return response.json();
 }
 
-/**
- * 检查AI推荐功能是否可用
- */
-export async function checkAIRecommendAvailable(): Promise<boolean> {
-  try {
-    const response = await fetch('/api/ai-recommend', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        messages: [{ role: 'user', content: '测试' }],
-      }),
-    });
-
-    // 如果是403错误，说明功能未启用
-    if (response.status === 403) {
-      return false;
-    }
-
-    if (response.status === 401) {
-      return false;
-    }
-
-    return response.ok;
-  } catch (error) {
-    // 静默处理错误
-    return false;
-  }
-}
+// 已移除 checkAIRecommendAvailable：它会发起真实 LLM 请求计费，可用性请改用 /api/ai-recommend/status
 
 /**
  * 生成推荐相关的预设问题

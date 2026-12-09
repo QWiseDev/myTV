@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { aiCacheDigest } from '@/lib/ai-agent/request.server';
 import type { WebSearchResultItem } from '@/lib/ai-agent/types';
 import { getConfig } from '@/lib/config';
@@ -16,6 +18,9 @@ const REXAR_HEADERS = {
   Referer: 'https://movie.douban.com/explore',
   Origin: 'https://movie.douban.com',
 };
+
+// 请求级取消信号，经 AsyncLocalStorage 透传到底层 fetch，避免逐层改函数签名
+const mediaSearchSignal = new AsyncLocalStorage<AbortSignal | undefined>();
 
 export interface MediaSearchParams {
   query?: string;
@@ -182,6 +187,11 @@ async function fetchJsonWithTimeout<T>(
 ): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  // 合并请求级取消信号：客户端断开时立即中止豆瓣/TMDB 请求
+  const requestSignal = mediaSearchSignal.getStore();
+  const onAbort = () => controller.abort();
+  if (requestSignal?.aborted) controller.abort();
+  else requestSignal?.addEventListener('abort', onAbort, { once: true });
   try {
     const response = useDoubanFetcher
       ? await fetchDoubanWithVerification(url, {
@@ -198,6 +208,7 @@ async function fetchJsonWithTimeout<T>(
     return null;
   } finally {
     clearTimeout(timer);
+    requestSignal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -691,7 +702,14 @@ async function searchTmdbMedia(
 /**
  * 聚合检索豆瓣（评分、简介、演职员、热门短评）与 TMDB（中文详情、角色表、分集简介、演员作品）。
  */
-export async function performMediaSearch(
+export function performMediaSearch(
+  params: MediaSearchParams,
+  signal?: AbortSignal,
+): Promise<MediaSearchResponse> {
+  return mediaSearchSignal.run(signal, () => performMediaSearchInner(params));
+}
+
+async function performMediaSearchInner(
   params: MediaSearchParams,
 ): Promise<MediaSearchResponse> {
   const rawQuery = (params.query || '').trim().slice(0, 120);

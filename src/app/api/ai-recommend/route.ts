@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAiUser } from '@/lib/ai-agent/access.server';
+import { checkAiRateLimit } from '@/lib/ai-agent/rate-limit.server';
 import {
   aiCacheDigest,
-  MAX_MESSAGES,
+  chatCompletionsEndpoint,
   modelParameters,
   readAiRequest,
+  trimConversation,
+  TRUNCATED_NOTICE,
+  upstreamHeaders,
 } from '@/lib/ai-agent/request.server';
 import { toDateKey } from '@/lib/date-utils';
 import { db } from '@/lib/db';
@@ -64,7 +68,6 @@ export async function POST(request: NextRequest) {
     if (body instanceof NextResponse) return body;
     if (
       !Array.isArray(body?.messages) ||
-      body.messages.length > MAX_MESSAGES ||
       !body.messages.every(
         (m) =>
           m &&
@@ -77,9 +80,10 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
-    const messages = body.messages
-      .filter((m) => m.role !== 'system')
-      .map(({ role, content }) => ({ role, content }));
+    // 与 Agent 接口一致：超长对话截断旧消息，而不是直接拒绝
+    const messages = trimConversation(body.messages).map(
+      ({ role, content }) => ({ role, content }),
+    );
     if (!messages.some((m) => m.role === 'user'))
       return NextResponse.json({ error: '缺少用户消息' }, { status: 400 });
     // 优化缓存策略 - 只对简单的单轮问答进行短时缓存
@@ -102,6 +106,10 @@ export async function POST(request: NextRequest) {
     if (cachedResponse) {
       return NextResponse.json(cachedResponse);
     }
+
+    // 命中缓存不计数，仅真实调用上游前限流
+    const limited = await checkAiRateLimit(username);
+    if (limited) return limited;
 
     // 结合当前日期的结构化推荐系统提示词
     const currentDate = toDateKey();
@@ -245,17 +253,13 @@ ${
 
     // 调用AI API
     const openaiResponse = await fetch(
-      aiConfig.apiUrl.endsWith('/chat/completions')
-        ? aiConfig.apiUrl
-        : `${aiConfig.apiUrl.replace(/\/$/, '')}/chat/completions`,
+      chatCompletionsEndpoint(aiConfig.apiUrl),
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${aiConfig.apiKey}`,
-        },
+        headers: upstreamHeaders(aiConfig.apiKey),
         body: JSON.stringify(requestBody),
-        signal: AbortSignal.timeout(60000),
+        // 客户端断开时同步中止上游请求，避免无效计费
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(60000)]),
       },
     );
 
@@ -287,10 +291,14 @@ ${
         errorMessage = 'AI服务器错误，请稍后重试';
       }
 
+      // 上游详情仅记录日志，不回传客户端（可能含内部地址/余额等敏感信息）
+      console.error('[ai-recommend] upstream non-OK:', {
+        status: openaiResponse.status,
+        details: errorDetails,
+      });
       return NextResponse.json(
         {
           error: errorMessage,
-          details: errorDetails,
           status: openaiResponse.status,
         },
         { status: 500 },
@@ -309,16 +317,16 @@ ${
       return NextResponse.json(
         {
           error: 'AI服务响应格式异常，请稍后重试',
-          details: `响应结构异常: ${JSON.stringify(aiResult).substring(
-            0,
-            200,
-          )}...`,
         },
         { status: 500 },
       );
     }
 
-    const aiContent = aiResult.choices[0].message.content;
+    // 回复因长度上限被截断时，追加提示让用户知道内容可能不完整
+    const aiContent =
+      aiResult.choices[0].finish_reason === 'length'
+        ? `${aiResult.choices[0].message.content || ''}${TRUNCATED_NOTICE}`
+        : (aiResult.choices[0].message.content ?? '');
 
     // 处理视频链接解析
     if (hasVideoLinks) {
@@ -391,15 +399,16 @@ ${
     }
 
     // 检测是否为YouTube视频推荐（参考alpha逻辑）
-    const isYouTubeRecommendation =
-      youtubeEnabled &&
-      youtubeConfig.apiKey &&
-      aiContent.includes('【') &&
-      aiContent.includes('】');
+    // 仅当回复中存在行首「【标题】 - 描述」格式（提示词约定的 YouTube 推荐格式）时才触发，
+    // 避免影视推荐或正文中零散出现的【】误触发 YouTube 搜索、浪费配额
+    const searchKeywords =
+      youtubeEnabled && youtubeConfig.apiKey
+        ? extractYouTubeSearchKeywords(aiContent)
+        : [];
+    const isYouTubeRecommendation = searchKeywords.length > 0;
 
-    if (isYouTubeRecommendation) {
+    if (isYouTubeRecommendation && youtubeConfig) {
       try {
-        const searchKeywords = extractYouTubeSearchKeywords(aiContent);
         const youtubeVideos = await searchYouTubeVideos(
           searchKeywords,
           youtubeConfig,
@@ -479,9 +488,8 @@ ${
       } else if (error.message.includes('JSON')) {
         errorMessage = 'AI服务响应格式错误';
         errorDetails = '服务器返回了无效的数据格式';
-      } else {
-        errorDetails = error.message;
       }
+      // 其他异常的原始 message 仅写日志，不回传客户端
     }
 
     return NextResponse.json(
@@ -604,11 +612,14 @@ function buildChatResponse(
 // 从AI回复中提取YouTube搜索关键词（参考alpha逻辑）
 function extractYouTubeSearchKeywords(content: string): string[] {
   const keywords: string[] = [];
-  const videoPattern = /【([^】]+)】/g;
+  // 行首（允许列表符号/序号前缀）的【标题】，后接 - / – / — / ： 分隔的描述
+  const videoPattern =
+    /^[ \t]*(?:[-*•]|\d+[.、)])?[ \t]*【([^】\n]{1,80})】[ \t]*[-–—:：]/gm;
   let match;
 
   while ((match = videoPattern.exec(content)) !== null && keywords.length < 4) {
-    keywords.push(match[1].trim());
+    const keyword = match[1].trim();
+    if (keyword && !keywords.includes(keyword)) keywords.push(keyword);
   }
 
   return keywords;
@@ -629,7 +640,11 @@ async function searchYouTubeVideos(
   // 使用真实YouTube API（关键词最多 4 个，按关键词顺序并发搜索，取前 4 个命中结果）
   const searchResults = await Promise.allSettled(
     keywords.map(async (keyword) => {
+      // 按关键词缓存 24 小时：search.list 每次消耗 100 配额单位
+      const ytCacheKey = `ai-yt-search-${aiCacheDigest(keyword.toLowerCase())}`;
       try {
+        const cachedVideo = await db.getCache(ytCacheKey);
+        if (cachedVideo) return cachedVideo;
         const searchUrl = new URL(
           'https://www.googleapis.com/youtube/v3/search',
         );
@@ -648,7 +663,7 @@ async function searchYouTubeVideos(
           const data = await response.json();
           if (data.items && data.items.length > 0) {
             const video = data.items[0];
-            return {
+            const item = {
               id: video.id.videoId,
               title: video.snippet.title,
               description: video.snippet.description,
@@ -658,6 +673,10 @@ async function searchYouTubeVideos(
               channelTitle: video.snippet.channelTitle,
               publishedAt: video.snippet.publishedAt,
             };
+            await db
+              .setCache(ytCacheKey, item, 24 * 3600)
+              .catch(() => undefined);
+            return item;
           }
         }
         return null;

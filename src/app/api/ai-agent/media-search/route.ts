@@ -69,15 +69,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await performMediaSearch({
-      query,
-      doubanId,
-      year,
-      mediaType,
-      seasonNumber,
-      episodeNumber,
-      includeComments: body.includeComments === true,
-    });
+    const result = await performMediaSearch(
+      {
+        query,
+        doubanId,
+        year,
+        mediaType,
+        seasonNumber,
+        episodeNumber,
+        includeComments: body.includeComments === true,
+      },
+      request.signal,
+    );
 
     return NextResponse.json(result, { headers: NO_STORE_HEADERS });
   } catch (error) {
