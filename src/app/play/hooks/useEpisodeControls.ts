@@ -6,6 +6,7 @@ import { SearchResult } from '@/lib/types';
 
 import { useEpisodeKeyboardShortcuts } from './useEpisodeShortcuts';
 import type { ArtPlayerLike } from '../utils/danmakuRuntime';
+import type { PlaySessionTransitions } from '../utils/playSession';
 
 interface EpisodeControlsOptions {
   totalEpisodes: number;
@@ -24,7 +25,8 @@ interface EpisodeControlsOptions {
   setCurrentEpisodeIndex: (index: number) => void;
   detailRef: MutableRefObject<SearchResult | null>;
   currentEpisodeIndexRef: MutableRefObject<number>;
-  isSkipControllerTriggeredRef: MutableRefObject<boolean>;
+  // 跳过片头片尾标记统一通过状态迁移方法写入
+  transitions: Pick<PlaySessionTransitions, 'markSkipControllerTriggered'>;
 }
 
 export function useEpisodeControls({
@@ -34,7 +36,7 @@ export function useEpisodeControls({
   setCurrentEpisodeIndex,
   detailRef,
   currentEpisodeIndexRef,
-  isSkipControllerTriggeredRef,
+  transitions,
 }: EpisodeControlsOptions) {
   const handleEpisodeChange = useCallback(
     (episodeNumber: number) => {
@@ -77,16 +79,16 @@ export function useEpisodeControls({
       if (artPlayerRef.current && !artPlayerRef.current.paused) {
         saveCurrentPlayProgress({ reason: 'episode' });
       }
-      isSkipControllerTriggeredRef.current = true;
+      transitions.markSkipControllerTriggered();
       setCurrentEpisodeIndex(idx + 1);
     }
   }, [
     artPlayerRef,
     currentEpisodeIndexRef,
     detailRef,
-    isSkipControllerTriggeredRef,
     saveCurrentPlayProgress,
     setCurrentEpisodeIndex,
+    transitions,
   ]);
 
   const handleKeyboardShortcuts = useCallback(

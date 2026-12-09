@@ -217,7 +217,11 @@ function PlayPageClient() {
     }
   }, [handleToggleFavorite, analytics]);
 
-  const { refs: session, finishRecordRestore } = usePlaySessionCoordinator();
+  const {
+    refs: session,
+    transitions,
+    finishRecordRestore,
+  } = usePlaySessionCoordinator();
   const beforeUnmountProgressSaveRef = useRef<(() => void) | null>(null);
 
   const updateVideoUrl = useCallback(
@@ -313,7 +317,7 @@ function PlayPageClient() {
     resetDanmakuSettings,
   } = useDanmuController({
     artPlayerRef: session.artPlayerRef,
-    danmuOperationTimeoutRef: session.danmuOperationTimeoutRef,
+    danmuOperationTimer: transitions.danmuOperationTimer,
     externalDanmuEnabledRef,
     setExternalDanmuEnabled,
     videoTitleRef,
@@ -335,12 +339,9 @@ function PlayPageClient() {
   const { requestWakeLock, releaseWakeLock, cleanupPlayer } =
     usePlayerLifecycle({
       artPlayerRef: session.artPlayerRef,
-      danmuOperationTimeoutRef: session.danmuOperationTimeoutRef,
-      episodeSwitchTimeoutRef: session.episodeSwitchTimeoutRef,
       danmuPluginStateRef: session.danmuPluginStateRef,
       videoErrorHandlerRef: session.videoErrorHandlerRef,
-      isSourceChangingRef: session.isSourceChangingRef,
-      sourceChangeOwnerRef: session.sourceChangeOwnerRef,
+      transitions,
       switchPromiseRef: session.switchPromiseRef,
       isVideoLoading,
       setIsVideoLoading: actions.setIsVideoLoading,
@@ -352,13 +353,9 @@ function PlayPageClient() {
     detail,
     currentEpisodeIndex,
     updateVideoUrl,
-    isSourceChangingRef: session.isSourceChangingRef,
-    isEpisodeChangingRef: session.isEpisodeChangingRef,
-    isSkipControllerTriggeredRef: session.isSkipControllerTriggeredRef,
-    videoEndedHandledRef: session.videoEndedHandledRef,
+    transitions,
     lastDanmuLoadKeyRef: session.lastDanmuLoadKeyRef,
     danmuLoadingRef: session.danmuLoadingRef,
-    episodeSwitchTimeoutRef: session.episodeSwitchTimeoutRef,
     artPlayerRef: session.artPlayerRef,
     danmuPluginStateRef: session.danmuPluginStateRef,
     externalDanmuEnabledRef,
@@ -373,13 +370,11 @@ function PlayPageClient() {
     playRecords,
     currentEpisodeIndexRef,
     isEpisodeChangingRef: session.isEpisodeChangingRef,
-    isSourceChangingRef: session.isSourceChangingRef,
     setCurrentEpisodeIndex: actions.setEpisode,
-    resumeTimeRef: session.resumeTimeRef,
     playRecordKeyRef: session.playRecordKeyRef,
     playRecordAppliedRef: session.playRecordAppliedRef,
     artPlayerRef: session.artPlayerRef,
-    isRestoringFromRecordRef: session.isRestoringFromRecordRef,
+    transitions,
   });
 
   const { handleSourceChange, switchingSourceKey } = useSourceSwitcher({
@@ -387,14 +382,11 @@ function PlayPageClient() {
     setIsVideoLoading: actions.setIsVideoLoading,
     lastDanmuLoadKeyRef: session.lastDanmuLoadKeyRef,
     danmuLoadingRef: session.danmuLoadingRef,
-    danmuOperationTimeoutRef: session.danmuOperationTimeoutRef,
-    episodeSwitchTimeoutRef: session.episodeSwitchTimeoutRef,
     artPlayerRef: session.artPlayerRef,
     currentSourceRef,
     currentIdRef,
     availableSources,
     currentEpisodeIndex,
-    resumeTimeRef: session.resumeTimeRef,
     setVideoTitle,
     setVideoYear,
     setVideoCover,
@@ -405,8 +397,7 @@ function PlayPageClient() {
     setDetail: actions.setDetail,
     setAvailableSources: actions.setAvailableSources,
     setCurrentEpisodeIndex: actions.setEpisode,
-    isSourceChangingRef: session.isSourceChangingRef,
-    sourceChangeOwnerRef: session.sourceChangeOwnerRef,
+    transitions,
     externalDanmuEnabledRef,
     loadExternalDanmu,
     resetDanmuLoadState,
@@ -444,7 +435,7 @@ function PlayPageClient() {
     setCurrentEpisodeIndex: actions.setEpisode,
     detailRef,
     currentEpisodeIndexRef,
-    isSkipControllerTriggeredRef: session.isSkipControllerTriggeredRef,
+    transitions,
   });
 
   const { playerInstanceId } = usePlayerInitializer({
@@ -502,6 +493,72 @@ function PlayPageClient() {
     videoErrorHandlerRef: session.videoErrorHandlerRef,
     cleanupPlayer,
   });
+
+  // 稳定子组件 props 引用：避免 duration 每秒更新时弹幕面板/AI 助手整棵子树无谓重渲染
+  // 注意：必须位于下方 loading/error 提前返回之前，保持 Hook 调用顺序稳定
+  const danmakuProps = useMemo(
+    () => ({
+      mediaKey: danmakuMediaKey(videoTitle, videoYear, videoDoubanId),
+      title: videoTitle,
+      episodeIndex: currentEpisodeIndex,
+      enabled: externalDanmuEnabled,
+      onToggle: handleDanmuOperationOptimized,
+      onResetDisplaySettings: resetDanmakuSettings,
+      canUseSharedCache: isLoggedIn,
+    }),
+    [
+      videoTitle,
+      videoYear,
+      videoDoubanId,
+      currentEpisodeIndex,
+      externalDanmuEnabled,
+      handleDanmuOperationOptimized,
+      resetDanmakuSettings,
+      isLoggedIn,
+    ],
+  );
+
+  const aiAssistantProps = useMemo(
+    () => ({
+      enabled: isLoggedIn && aiAssistantEnabled,
+      contextSource: {
+        videoTitle,
+        videoYear,
+        videoDoubanId,
+        currentSource,
+        currentId,
+        currentEpisodeIndex,
+        totalEpisodes,
+        videoDuration,
+        detail,
+        movieDetails,
+        bangumiDetails,
+        availableSources,
+        favorited,
+        playRecords,
+        artPlayerRef: session.artPlayerRef,
+      },
+    }),
+    [
+      isLoggedIn,
+      aiAssistantEnabled,
+      videoTitle,
+      videoYear,
+      videoDoubanId,
+      currentSource,
+      currentId,
+      currentEpisodeIndex,
+      totalEpisodes,
+      videoDuration,
+      detail,
+      movieDetails,
+      bangumiDetails,
+      availableSources,
+      favorited,
+      playRecords,
+      session.artPlayerRef,
+    ],
+  );
 
   if (loading) {
     return (
@@ -580,35 +637,8 @@ function PlayPageClient() {
               onNetDiskSearch: handleNetDiskSearch,
               videoDoubanId: videoDoubanId || 0,
             }}
-            danmakuProps={{
-              mediaKey: danmakuMediaKey(videoTitle, videoYear, videoDoubanId),
-              title: videoTitle,
-              episodeIndex: currentEpisodeIndex,
-              enabled: externalDanmuEnabled,
-              onToggle: handleDanmuOperationOptimized,
-              onResetDisplaySettings: resetDanmakuSettings,
-              canUseSharedCache: isLoggedIn,
-            }}
-            aiAssistantProps={{
-              enabled: isLoggedIn && aiAssistantEnabled,
-              contextSource: {
-                videoTitle,
-                videoYear,
-                videoDoubanId,
-                currentSource,
-                currentId,
-                currentEpisodeIndex,
-                totalEpisodes,
-                videoDuration,
-                detail,
-                movieDetails,
-                bangumiDetails,
-                availableSources,
-                favorited,
-                playRecords,
-                artPlayerRef: session.artPlayerRef,
-              },
-            }}
+            danmakuProps={danmakuProps}
+            aiAssistantProps={aiAssistantProps}
           />
         </div>
       </div>

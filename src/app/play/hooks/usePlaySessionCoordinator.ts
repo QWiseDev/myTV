@@ -1,29 +1,31 @@
 'use client';
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 
-import type { DanmakuItemLike } from '../utils/danmakuRuntime';
 import type { PlayerMediaSwitchResult } from '../utils/playerSwitch';
 import type {
   DanmakuPluginSnapshot,
   PlayArtplayer,
-  SourceChangeInitiator,
   SourceChangeOwner,
 } from '../utils/playerTypes';
+import {
+  createPlaySessionTransitions,
+  type PlaySessionTransitions,
+} from '../utils/playSession';
 
-export type PlaySessionPhase =
-  | 'idle'
-  | 'switching-source'
-  | 'switching-episode'
-  | 'restoring-record';
+// 阶段类型统一定义在 playSession.ts，此处再导出以兼容既有导入路径
+export type {
+  PlaySessionPhase,
+  PlaySessionTransitions,
+} from '../utils/playSession';
 
 /**
  * 播放页会话状态机与协调器：
- * 集中管理播放器实例引用、切换阶段显式迁移、续播点与定时器，
- * 取代分散在各 Hook 间互相踩踏的 7 个裸布尔锁与 23 个零散 ref。
+ * 集中管理播放器实例引用、切换阶段显式迁移、续播点与定时器。
+ * 状态迁移逻辑下沉到纯函数 createPlaySessionTransitions，便于 utils 层与测试直接复用。
  */
 export function usePlaySessionCoordinator() {
-  const beforeUnmountProgressSaveRef = useRef<(() => void) | null>(null);
+  // 卸载前保存进度回调由 PlayPageClient 持有（usePlayerLifecycle 消费），此处不再重复定义
   const resumeTimeRef = useRef<number | null>(null);
   const lastVolumeRef = useRef<number>(0.7);
   const lastPlaybackRateRef = useRef<number>(1.0);
@@ -34,9 +36,7 @@ export function usePlaySessionCoordinator() {
 
   const danmuLoadingRef = useRef<boolean>(false);
   const lastDanmuLoadKeyRef = useRef<string>('');
-  const loadExternalDanmuRef = useRef<
-    (() => Promise<DanmakuItemLike[]>) | null
-  >(null);
+  // loadExternalDanmuRef 由 PlayPageClient 通过 useSyncedRef 维护，此处移除未被使用的副本
   const danmuOperationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const episodeSwitchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const danmuPluginStateRef = useRef<DanmakuPluginSnapshot | null>(null);
@@ -54,73 +54,8 @@ export function usePlaySessionCoordinator() {
   const artRef = useRef<HTMLDivElement | null>(null);
   const videoErrorHandlerRef = useRef<((e: Event) => void) | null>(null);
 
-  const getPhase = useCallback((): PlaySessionPhase => {
-    if (isSourceChangingRef.current) return 'switching-source';
-    if (isEpisodeChangingRef.current) return 'switching-episode';
-    if (isRestoringFromRecordRef.current) return 'restoring-record';
-    return 'idle';
-  }, []);
-
-  const beginSourceSwitch = useCallback(
-    (by: SourceChangeInitiator, source: string, id: string) => {
-      isSourceChangingRef.current = true;
-      sourceChangeOwnerRef.current = { by, source, id };
-    },
-    [],
-  );
-
-  const finishSourceSwitch = useCallback(() => {
-    isSourceChangingRef.current = false;
-    sourceChangeOwnerRef.current = null;
-  }, []);
-
-  const beginEpisodeSwitch = useCallback(() => {
-    if (isSourceChangingRef.current) return;
-    isEpisodeChangingRef.current = true;
-    isSkipControllerTriggeredRef.current = false;
-    videoEndedHandledRef.current = false;
-  }, []);
-
-  const finishEpisodeSwitch = useCallback(() => {
-    isEpisodeChangingRef.current = false;
-  }, []);
-
-  const beginRecordRestore = useCallback((resumeTime?: number | null) => {
-    isRestoringFromRecordRef.current = true;
-    if (typeof resumeTime === 'number' && resumeTime > 0) {
-      resumeTimeRef.current = resumeTime;
-    }
-  }, []);
-
-  const finishRecordRestore = useCallback(() => {
-    isRestoringFromRecordRef.current = false;
-    resumeTimeRef.current = null;
-  }, []);
-
-  const clearPendingTimers = useCallback(() => {
-    if (danmuOperationTimeoutRef.current) {
-      clearTimeout(danmuOperationTimeoutRef.current);
-      danmuOperationTimeoutRef.current = null;
-    }
-    if (episodeSwitchTimeoutRef.current) {
-      clearTimeout(episodeSwitchTimeoutRef.current);
-      episodeSwitchTimeoutRef.current = null;
-    }
-  }, []);
-
-  const resetTransitionFlags = useCallback(() => {
-    isSourceChangingRef.current = false;
-    sourceChangeOwnerRef.current = null;
-    isEpisodeChangingRef.current = false;
-    isSkipControllerTriggeredRef.current = false;
-    videoEndedHandledRef.current = false;
-    isRestoringFromRecordRef.current = false;
-    switchPromiseRef.current = null;
-  }, []);
-
   const refs = useMemo(
     () => ({
-      beforeUnmountProgressSaveRef,
       resumeTimeRef,
       lastVolumeRef,
       lastPlaybackRateRef,
@@ -130,7 +65,6 @@ export function usePlaySessionCoordinator() {
       lastSaveTimeRef,
       danmuLoadingRef,
       lastDanmuLoadKeyRef,
-      loadExternalDanmuRef,
       danmuOperationTimeoutRef,
       episodeSwitchTimeoutRef,
       danmuPluginStateRef,
@@ -147,16 +81,24 @@ export function usePlaySessionCoordinator() {
     [],
   );
 
+  // refs 引用恒定，transitions 在组件生命周期内同样稳定，可安全放入依赖数组
+  const transitions = useMemo<PlaySessionTransitions>(
+    () => createPlaySessionTransitions(() => refs),
+    [refs],
+  );
+
   return {
     refs,
-    getPhase,
-    beginSourceSwitch,
-    finishSourceSwitch,
-    beginEpisodeSwitch,
-    finishEpisodeSwitch,
-    beginRecordRestore,
-    finishRecordRestore,
-    clearPendingTimers,
-    resetTransitionFlags,
+    transitions,
+    // 以下平铺字段保留向后兼容（现有测试与调用方按名解构）
+    getPhase: transitions.getPhase,
+    beginSourceSwitch: transitions.beginSourceSwitch,
+    finishSourceSwitch: transitions.finishSourceSwitch,
+    beginEpisodeSwitch: transitions.beginEpisodeSwitch,
+    finishEpisodeSwitch: transitions.finishEpisodeSwitch,
+    beginRecordRestore: transitions.beginRecordRestore,
+    finishRecordRestore: transitions.finishRecordRestore,
+    clearPendingTimers: transitions.clearPendingTimers,
+    resetTransitionFlags: transitions.resetTransitionFlags,
   };
 }

@@ -20,10 +20,12 @@ import {
 } from '../utils/danmakuRuntime';
 import { runDanmakuLoadAndRender } from '../utils/danmakuScheduler';
 import { writeExternalDanmuPref } from '../utils/danmuPreference';
+import type { TimerSlot } from '../utils/playSession';
 
 interface UseDanmuControllerParams {
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
-  danmuOperationTimeoutRef: MutableRefObject<NodeJS.Timeout | null>;
+  /** 弹幕开关防抖定时器槽（来自 transitions.danmuOperationTimer） */
+  danmuOperationTimer: TimerSlot;
   externalDanmuEnabledRef: MutableRefObject<boolean>;
   setExternalDanmuEnabled: (enabled: boolean) => void;
   videoTitleRef: MutableRefObject<string>;
@@ -44,7 +46,7 @@ interface UseDanmuControllerParams {
 
 export function useDanmuController({
   artPlayerRef,
-  danmuOperationTimeoutRef,
+  danmuOperationTimer,
   externalDanmuEnabledRef,
   setExternalDanmuEnabled,
   videoTitleRef,
@@ -197,9 +199,7 @@ export function useDanmuController({
 
   const handleDanmuOperationOptimized = useCallback(
     (nextState: boolean) => {
-      if (danmuOperationTimeoutRef.current) {
-        clearTimeout(danmuOperationTimeoutRef.current);
-      }
+      danmuOperationTimer.clear();
 
       const wasEnabled = externalDanmuEnabledRef.current;
       loadGenerationRef.current += 1;
@@ -216,35 +216,37 @@ export function useDanmuController({
 
       writeExternalDanmuPref(nextState);
 
-      danmuOperationTimeoutRef.current = setTimeout(async () => {
-        const art = artPlayerRef.current;
-        const plugin = art?.plugins?.artplayerPluginDanmuku;
-        if (!plugin) return;
+      danmuOperationTimer.set(
+        setTimeout(async () => {
+          const art = artPlayerRef.current;
+          const plugin = art?.plugins?.artplayerPluginDanmuku;
+          if (!plugin) return;
 
-        if (!nextState) {
-          resetDanmuLoadState();
-          clearDanmakuDisplay(art, { hide: true });
-          if (art.notice) {
-            art.notice.show = '外部弹幕已关闭';
+          if (!nextState) {
+            resetDanmuLoadState();
+            clearDanmakuDisplay(art, { hide: true });
+            if (art.notice) {
+              art.notice.show = '外部弹幕已关闭';
+            }
+            return;
           }
-          return;
-        }
 
-        await runDanmakuLoadAndRender({
-          getArt: () => artPlayerRef.current,
-          expectedArt: art,
-          isEnabled: () => externalDanmuEnabledRef.current,
-          isStillValid: () => true,
-          loadDanmaku: loadExternalDanmu,
-          preserveHidden: wasEnabled,
-          showNotice: true,
-          errorLogPrefix: '弹幕开关操作失败:',
-        });
-      }, 300);
+          await runDanmakuLoadAndRender({
+            getArt: () => artPlayerRef.current,
+            expectedArt: art,
+            isEnabled: () => externalDanmuEnabledRef.current,
+            isStillValid: () => true,
+            loadDanmaku: loadExternalDanmu,
+            preserveHidden: wasEnabled,
+            showNotice: true,
+            errorLogPrefix: '弹幕开关操作失败:',
+          });
+        }, 300),
+      );
     },
     [
       artPlayerRef,
-      danmuOperationTimeoutRef,
+      danmuOperationTimer,
       loadExternalDanmu,
       resetDanmuLoadState,
       setExternalDanmuEnabled,

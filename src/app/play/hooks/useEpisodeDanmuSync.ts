@@ -11,6 +11,7 @@ import {
   DanmakuPluginLike,
 } from '../utils/danmakuRuntime';
 import { scheduleDanmakuLoadTask } from '../utils/danmakuScheduler';
+import type { PlaySessionTransitions } from '../utils/playSession';
 
 type DanmakuPluginStateSnapshot = Pick<
   DanmakuPluginLike,
@@ -24,13 +25,13 @@ interface UseEpisodeDanmuSyncParams {
     detailData: SearchResult | null,
     episodeIndex: number,
   ) => void | Promise<void>;
-  isSourceChangingRef: MutableRefObject<boolean>;
-  isEpisodeChangingRef: MutableRefObject<boolean>;
-  isSkipControllerTriggeredRef: MutableRefObject<boolean>;
-  videoEndedHandledRef: MutableRefObject<boolean>;
+  // 会话状态统一通过状态迁移方法读写，不再直接接收裸 ref
+  transitions: Pick<
+    PlaySessionTransitions,
+    'beginEpisodeSwitch' | 'isSourceSwitching' | 'episodeSwitchTimer'
+  >;
   lastDanmuLoadKeyRef: MutableRefObject<string>;
   danmuLoadingRef: MutableRefObject<boolean>;
-  episodeSwitchTimeoutRef: MutableRefObject<NodeJS.Timeout | null>;
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
   danmuPluginStateRef: MutableRefObject<DanmakuPluginStateSnapshot | null>;
   externalDanmuEnabledRef: MutableRefObject<boolean>;
@@ -42,13 +43,9 @@ export function useEpisodeDanmuSync({
   detail,
   currentEpisodeIndex,
   updateVideoUrl,
-  isSourceChangingRef,
-  isEpisodeChangingRef,
-  isSkipControllerTriggeredRef,
-  videoEndedHandledRef,
+  transitions,
   lastDanmuLoadKeyRef,
   danmuLoadingRef,
-  episodeSwitchTimeoutRef,
   artPlayerRef,
   danmuPluginStateRef,
   externalDanmuEnabledRef,
@@ -65,12 +62,9 @@ export function useEpisodeDanmuSync({
     () => () => {
       syncGenerationRef.current += 1;
       lastSyncedMediaKeyRef.current = null;
-      if (episodeSwitchTimeoutRef.current) {
-        clearTimeout(episodeSwitchTimeoutRef.current);
-        episodeSwitchTimeoutRef.current = null;
-      }
+      transitions.episodeSwitchTimer.clear();
     },
-    [episodeSwitchTimeoutRef],
+    [transitions],
   );
 
   useEffect(() => {
@@ -87,20 +81,14 @@ export function useEpisodeDanmuSync({
     const generation = ++syncGenerationRef.current;
     const isCurrentGeneration = () => syncGenerationRef.current === generation;
 
-    if (episodeSwitchTimeoutRef.current) {
-      clearTimeout(episodeSwitchTimeoutRef.current);
-      episodeSwitchTimeoutRef.current = null;
-    }
+    transitions.episodeSwitchTimer.clear();
 
-    if (!isSourceChangingRef.current) {
-      isEpisodeChangingRef.current = true;
-      isSkipControllerTriggeredRef.current = false;
-      videoEndedHandledRef.current = false;
-    }
+    // 换源进行中时 beginEpisodeSwitch 为空操作（返回 false），与原先的守卫语义一致
+    transitions.beginEpisodeSwitch();
 
     updateVideoUrl(detail, currentEpisodeIndex);
 
-    if (isSourceChangingRef.current) {
+    if (transitions.isSourceSwitching()) {
       return;
     }
 
@@ -127,7 +115,7 @@ export function useEpisodeDanmuSync({
 
       scheduleDanmakuLoadTask({
         delayMs: 800,
-        timerRef: episodeSwitchTimeoutRef,
+        timer: transitions.episodeSwitchTimer,
         getArt: () => artPlayerRef.current,
         isEnabled: () => externalDanmuEnabledRef.current,
         isStillValid: isCurrentGeneration,
@@ -143,15 +131,11 @@ export function useEpisodeDanmuSync({
     danmuLoadingRef,
     danmuPluginStateRef,
     detail,
-    episodeSwitchTimeoutRef,
     externalDanmuEnabledRef,
-    isEpisodeChangingRef,
-    isSkipControllerTriggeredRef,
-    isSourceChangingRef,
     lastDanmuLoadKeyRef,
     loadExternalDanmu,
     resetDanmuLoadState,
+    transitions,
     updateVideoUrl,
-    videoEndedHandledRef,
   ]); // loadExternalDanmu 必须在依赖中，否则会使用过期的闭包导致请求错误集数的弹幕
 }

@@ -1,5 +1,3 @@
-import type { MutableRefObject } from 'react';
-
 import {
   type ArtPlayerLike,
   type DanmakuItemLike,
@@ -7,6 +5,7 @@ import {
   renderDanmakuList,
   showDanmakuErrorNotice,
 } from './danmakuRuntime';
+import type { TimerSlot } from './playSession';
 
 export interface RunDanmakuLoadOptions {
   getArt: () => ArtPlayerLike | null;
@@ -74,7 +73,7 @@ export async function runDanmakuLoadAndRender(
 
 export interface ScheduleDanmakuLoadOptions extends RunDanmakuLoadOptions {
   delayMs: number;
-  timerRef?: MutableRefObject<ReturnType<typeof setTimeout> | null>;
+  timer?: TimerSlot;
   beforeLoad?: (art: ArtPlayerLike) => void;
 }
 
@@ -84,12 +83,9 @@ export interface ScheduleDanmakuLoadOptions extends RunDanmakuLoadOptions {
 export function scheduleDanmakuLoadTask(
   options: ScheduleDanmakuLoadOptions,
 ): () => void {
-  const { delayMs, timerRef, beforeLoad, ...runOptions } = options;
+  const { delayMs, timer, beforeLoad, ...runOptions } = options;
 
-  if (timerRef?.current) {
-    clearTimeout(timerRef.current);
-    timerRef.current = null;
-  }
+  timer?.clear();
 
   let cancelled = false;
   let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -97,8 +93,8 @@ export function scheduleDanmakuLoadTask(
   timerId = setTimeout(async () => {
     const firedId = timerId;
     timerId = null;
-    if (timerRef && timerRef.current === firedId) {
-      timerRef.current = null;
+    if (timer && timer.get() === firedId) {
+      timer.set(null);
     }
     if (cancelled) return;
 
@@ -119,16 +115,14 @@ export function scheduleDanmakuLoadTask(
     });
   }, delayMs);
 
-  if (timerRef) {
-    timerRef.current = timerId;
-  }
+  timer?.set(timerId);
 
   return () => {
     cancelled = true;
     if (timerId) {
       clearTimeout(timerId);
-      if (timerRef && timerRef.current === timerId) {
-        timerRef.current = null;
+      if (timer && timer.get() === timerId) {
+        timer.set(null);
       }
       timerId = null;
     }
