@@ -105,7 +105,7 @@ describe('proxy', () => {
         '/api/sources',
         '/api/parse?url=https%3A%2F%2Fv.qq.com%2Fx%2Fpage%2Ftest.html',
         '/api/tvbox-config',
-        '/api/tvbox/health',
+        '/api/tvbox/smart-health',
       ];
       for (const path of paths) {
         const request = new NextRequest(`http://localhost${path}`);
