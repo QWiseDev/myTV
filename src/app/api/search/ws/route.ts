@@ -9,7 +9,6 @@ import {
   normalizeSearchQuery,
   resolveSearchSites,
 } from '@/lib/search-service';
-import type { SearchResult } from '@/lib/types';
 
 export async function GET(request: NextRequest) {
   await markRequestScoped();
@@ -93,7 +92,8 @@ export async function GET(request: NextRequest) {
         }
 
         let completedSources = 0;
-        const allResults: SearchResult[] = [];
+        // 仅需结果总数，用计数器代替全量结果数组
+        let totalResults = 0;
 
         if (apiSites.length === 0) {
           if (
@@ -139,9 +139,7 @@ export async function GET(request: NextRequest) {
               return;
             }
 
-            if (filteredResults.length > 0) {
-              allResults.push(...filteredResults);
-            }
+            totalResults += filteredResults.length;
           } catch (error) {
             if (streamClosed || abortController.signal.aborted) {
               return;
@@ -165,7 +163,7 @@ export async function GET(request: NextRequest) {
           if (
             enqueueEvent({
               type: 'complete',
-              totalResults: allResults.length,
+              totalResults,
               completedSources,
               timestamp: Date.now(),
             })

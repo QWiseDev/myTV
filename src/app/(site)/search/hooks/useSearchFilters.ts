@@ -120,19 +120,14 @@ export function useSearchFilters({
       ...(hasUnknown ? [{ label: '未知', value: 'unknown' }] : []),
     ];
 
-    const categoriesAll: SearchFilterCategory[] = [
+    // 聚合与非聚合视图的筛选项完全一致，共用同一份数组
+    const categories: SearchFilterCategory[] = [
       { key: 'source', label: '来源', options: sourceOptions },
       { key: 'title', label: '标题', options: titleOptions },
       { key: 'year', label: '年份', options: yearOptions },
     ];
 
-    const categoriesAgg: SearchFilterCategory[] = [
-      { key: 'source', label: '来源', options: sourceOptions },
-      { key: 'title', label: '标题', options: titleOptions },
-      { key: 'year', label: '年份', options: yearOptions },
-    ];
-
-    return { categoriesAll, categoriesAgg };
+    return { categoriesAll: categories, categoriesAgg: categories };
   }, [searchResults]);
 
   // 非聚合：应用筛选与排序

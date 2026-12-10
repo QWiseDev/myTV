@@ -27,7 +27,7 @@ import {
 } from './sourceSearch';
 import type { SpeedTestProgress } from '../types';
 
-export function buildSourceRouteSignature(params: {
+function buildSourceRouteSignature(params: {
   currentSource: string;
   currentId: string;
   fallbackSource?: string;
@@ -47,7 +47,7 @@ export function buildSourceRouteSignature(params: {
   ].join('\u0000');
 }
 
-export async function fetchSourceDetailById(
+async function fetchSourceDetailById(
   source: string,
   id: string,
   options?: {
@@ -101,7 +101,7 @@ export async function fetchSourceDetailById(
   }
 }
 
-export async function searchMatchingSources(params: {
+async function searchMatchingSources(params: {
   query: string;
   referenceTitle: string;
   year?: string;
@@ -171,7 +171,7 @@ export async function searchMatchingSources(params: {
  * - 已有完整多源列表时保持既有顺序（避免换源后把当前源强行顶到第一行）；
  * - 首次补齐时优先源紧跟当前源之后置顶，并跳过同身份源以免覆盖已补全的 currentDetail。
  */
-export function mergeEnrichedSources(
+function mergeEnrichedSources(
   existingSources: SearchResult[],
   currentDetail: SearchResult,
   searchedSources: SearchResult[],
@@ -234,7 +234,7 @@ export interface SourceInitHost {
   errorHandler: { handleError: (error: Error | unknown) => void };
 }
 
-export interface SourceInitPipelineContext {
+interface SourceInitPipelineContext {
   getHost: () => SourceInitHost;
   isActive: () => boolean;
   appliedRouteSignatureRef: MutableRefObject<string | null>;
