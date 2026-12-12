@@ -1,8 +1,8 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- 与原搜索页实现逐字一致 */
 'use client';
 
 import { useMemo } from 'react';
 
+import { makeMediaGroupKey, normalizeSearchYear } from '@/lib/search-match';
 import { SearchResult } from '@/lib/types';
 
 import { SearchFilterCategory } from '@/components/SearchResultFilter';
@@ -15,32 +15,47 @@ export interface SearchFilterValues {
 }
 
 // 简化的年份排序：unknown/空值始终在最后
-const compareYear = (
+export const compareYear = (
   aYear: string,
   bYear: string,
-  order: 'none' | 'asc' | 'desc',
+  order: 'asc' | 'desc',
 ) => {
-  // 如果是无排序状态，返回0（保持原顺序）
-  if (order === 'none') return 0;
-
-  // 处理空值和unknown
-  const aIsEmpty = !aYear || aYear === 'unknown';
-  const bIsEmpty = !bYear || bYear === 'unknown';
-
-  if (aIsEmpty && bIsEmpty) return 0;
-  if (aIsEmpty) return 1; // a 在后
-  if (bIsEmpty) return -1; // b 在后
-
-  // 都是有效年份，按数字比较
-  const aNum = parseInt(aYear, 10);
-  const bNum = parseInt(bYear, 10);
+  const aNum = Number.parseInt(normalizeSearchYear(aYear), 10);
+  const bNum = Number.parseInt(normalizeSearchYear(bYear), 10);
+  if (Number.isNaN(aNum)) return Number.isNaN(bNum) ? 0 : 1;
+  if (Number.isNaN(bNum)) return -1;
 
   return order === 'asc' ? aNum - bNum : bNum - aNum;
 };
 
+function matchesFilters(item: SearchResult, filters: SearchFilterValues) {
+  const { source, title, year } = filters;
+  return (
+    (source === 'all' || item.source === source) &&
+    (title === 'all' || item.title === title) &&
+    (year === 'all' || (normalizeSearchYear(item.year) || 'unknown') === year)
+  );
+}
+
+function compareResults(
+  first: SearchResult,
+  second: SearchResult,
+  order: 'asc' | 'desc',
+  query: string,
+) {
+  const byYear = compareYear(first.year, second.year, order);
+  if (byYear) return byYear;
+  const byMatch =
+    Number(second.title === query) - Number(first.title === query);
+  if (byMatch) return byMatch;
+  return order === 'asc'
+    ? first.title.localeCompare(second.title)
+    : second.title.localeCompare(first.title);
+}
+
 /**
  * 影视搜索的筛选与聚合：聚合分组、筛选选项构建、非聚合/聚合两组
- * 筛选排序，逐字拆分自搜索页原 useMemo,依赖与排序语义原样保留。
+ * 筛选排序。
  */
 export function useSearchFilters({
   searchResults,
@@ -56,28 +71,17 @@ export function useSearchFilters({
   // 聚合后的结果（按标题和年份分组）
   const aggregatedResults = useMemo(() => {
     const map = new Map<string, SearchResult[]>();
-    const keyOrder: string[] = []; // 记录键出现的顺序
 
     searchResults.forEach((item) => {
-      // 使用 title + year + type 作为键，year 必然存在，但依然兜底 'unknown'
-      const key = `${item.title.replaceAll(' ', '')}-${
-        item.year || 'unknown'
-      }-${item.episodes.length === 1 ? 'movie' : 'tv'}`;
-      const arr = map.get(key) || [];
-
-      // 如果是新的键，记录其顺序
-      if (arr.length === 0) {
-        keyOrder.push(key);
-      }
-
-      arr.push(item);
-      map.set(key, arr);
+      const type = item.episodes.length === 1 ? 'movie' : 'tv';
+      const key = `${makeMediaGroupKey(item.title, item.year)}:${type}`;
+      const group = map.get(key);
+      if (group) group.push(item);
+      else map.set(key, [item]);
     });
 
     // 按出现顺序返回聚合结果
-    return keyOrder.map(
-      (key) => [key, map.get(key)!] as [string, SearchResult[]],
-    );
+    return Array.from(map.entries());
   }, [searchResults]);
 
   // 构建筛选选项
@@ -91,7 +95,7 @@ export function useSearchFilters({
         sourcesSet.set(item.source, item.source_name);
       }
       if (item.title) titlesSet.add(item.title);
-      if (item.year) yearsSet.add(item.year);
+      yearsSet.add(normalizeSearchYear(item.year) || 'unknown');
     });
 
     const sourceOptions: { label: string; value: string }[] = [
@@ -112,7 +116,7 @@ export function useSearchFilters({
     const years = Array.from(yearsSet.values());
     const knownYears = years
       .filter((y) => y !== 'unknown')
-      .sort((a, b) => parseInt(b) - parseInt(a));
+      .sort((first, second) => compareYear(first, second, 'desc'));
     const hasUnknown = years.includes('unknown');
     const yearOptions: { label: string; value: string }[] = [
       { label: '全部年份', value: 'all' },
@@ -120,99 +124,53 @@ export function useSearchFilters({
       ...(hasUnknown ? [{ label: '未知', value: 'unknown' }] : []),
     ];
 
-    const categoriesAll: SearchFilterCategory[] = [
+    // 聚合与非聚合视图的筛选项完全一致，共用同一份数组
+    const categories: SearchFilterCategory[] = [
       { key: 'source', label: '来源', options: sourceOptions },
       { key: 'title', label: '标题', options: titleOptions },
       { key: 'year', label: '年份', options: yearOptions },
     ];
 
-    const categoriesAgg: SearchFilterCategory[] = [
-      { key: 'source', label: '来源', options: sourceOptions },
-      { key: 'title', label: '标题', options: titleOptions },
-      { key: 'year', label: '年份', options: yearOptions },
-    ];
-
-    return { categoriesAll, categoriesAgg };
+    return { categoriesAll: categories, categoriesAgg: categories };
   }, [searchResults]);
 
   // 非聚合：应用筛选与排序
   const filteredAllResults = useMemo(() => {
-    const { source, title, year, yearOrder } = filterAll;
-    const filtered = searchResults.filter((item) => {
-      if (source !== 'all' && item.source !== source) return false;
-      if (title !== 'all' && item.title !== title) return false;
-      if (year !== 'all' && item.year !== year) return false;
-      return true;
-    });
+    const { yearOrder } = filterAll;
+    const filtered = searchResults.filter((item) =>
+      matchesFilters(item, filterAll),
+    );
 
     // 如果是无排序状态，直接返回过滤后的原始顺序
     if (yearOrder === 'none') {
       return filtered;
     }
 
-    // 简化排序：1. 年份排序，2. 年份相同时精确匹配在前，3. 标题排序
-    return filtered.sort((a, b) => {
-      // 首先按年份排序
-      const yearComp = compareYear(a.year, b.year, yearOrder);
-      if (yearComp !== 0) return yearComp;
-
-      // 年份相同时，精确匹配在前
-      const aExactMatch = a.title === searchQuery.trim();
-      const bExactMatch = b.title === searchQuery.trim();
-      if (aExactMatch && !bExactMatch) return -1;
-      if (!aExactMatch && bExactMatch) return 1;
-
-      // 最后按标题排序，正序时字母序，倒序时反字母序
-      return yearOrder === 'asc'
-        ? a.title.localeCompare(b.title)
-        : b.title.localeCompare(a.title);
-    });
+    const query = searchQuery.trim();
+    return filtered.sort((first, second) =>
+      compareResults(first, second, yearOrder, query),
+    );
   }, [searchResults, filterAll, searchQuery]);
 
   // 聚合：应用筛选与排序
   const filteredAggResults = useMemo(() => {
-    const { source, title, year, yearOrder } = filterAgg as any;
-    const filtered = aggregatedResults.filter(([_, group]) => {
-      const gTitle = group[0]?.title ?? '';
-      const gYear = group[0]?.year ?? 'unknown';
-      const hasSource =
-        source === 'all' ? true : group.some((item) => item.source === source);
-      if (!hasSource) return false;
-      if (title !== 'all' && gTitle !== title) return false;
-      if (year !== 'all' && gYear !== year) return false;
-      return true;
-    });
+    const { yearOrder } = filterAgg;
+    const filtered = aggregatedResults.filter(([, group]) =>
+      group.some((item) => matchesFilters(item, filterAgg)),
+    );
 
     // 如果是无排序状态，保持按关键字+年份+类型出现的原始顺序
     if (yearOrder === 'none') {
       return filtered;
     }
 
-    // 简化排序：1. 年份排序，2. 年份相同时精确匹配在前，3. 标题排序
-    return filtered.sort((a, b) => {
-      // 首先按年份排序
-      const aYear = a[1][0].year;
-      const bYear = b[1][0].year;
-      const yearComp = compareYear(aYear, bYear, yearOrder);
-      if (yearComp !== 0) return yearComp;
-
-      // 年份相同时，精确匹配在前
-      const aExactMatch = a[1][0].title === searchQuery.trim();
-      const bExactMatch = b[1][0].title === searchQuery.trim();
-      if (aExactMatch && !bExactMatch) return -1;
-      if (!aExactMatch && bExactMatch) return 1;
-
-      // 最后按标题排序，正序时字母序，倒序时反字母序
-      const aTitle = a[1][0].title;
-      const bTitle = b[1][0].title;
-      return yearOrder === 'asc'
-        ? aTitle.localeCompare(bTitle)
-        : bTitle.localeCompare(aTitle);
-    });
+    const query = searchQuery.trim();
+    return filtered.sort((first, second) =>
+      compareResults(first[1][0], second[1][0], yearOrder, query),
+    );
   }, [aggregatedResults, filterAgg, searchQuery]);
 
   return {
-    aggregatedResults,
     filterOptions,
     filteredAllResults,
     filteredAggResults,

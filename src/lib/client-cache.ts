@@ -1,9 +1,11 @@
+import { dedupeInFlight } from './dedupe-in-flight';
+
 export class ClientCache {
   private static memory = new Map<
     string,
     { data: unknown; expireAt: number }
   >();
-  private static pendingGets = new Map<string, Promise<unknown | null>>();
+  private static pendingGets = new Map<string, Promise<unknown>>();
   private static readonly DEFAULT_MEMORY_EXPIRE = 60 * 1000;
 
   static clearMemory(): void {
@@ -21,16 +23,9 @@ export class ClientCache {
       this.memory.delete(key);
     }
 
-    const pending = this.pendingGets.get(key);
-    if (pending) {
-      return pending as Promise<T | null>;
-    }
-
-    const request = this.fetchAndCache<T>(key).finally(() => {
-      this.pendingGets.delete(key);
-    });
-    this.pendingGets.set(key, request);
-    return request;
+    return dedupeInFlight(this.pendingGets, key, () =>
+      this.fetchAndCache<T>(key),
+    );
   }
 
   private static async fetchAndCache<T = unknown>(

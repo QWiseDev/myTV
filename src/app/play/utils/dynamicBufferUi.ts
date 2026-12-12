@@ -1,11 +1,10 @@
 import type {
-  BufferStrategy,
   DynamicBufferArtLike,
   DynamicBufferHlsLike,
-  DynamicBufferPlan,
 } from './dynamicBuffer';
+import type { BufferStrategy, DynamicBufferPlan } from './dynamicBufferPolicy';
 
-export const BUFFER_SETTING_NAME = 'dynamic-buffer';
+const BUFFER_SETTING_NAME = 'dynamic-buffer';
 
 /** 注册 Artplayer 设置项中的「动态缓冲」模式切换器 */
 export function registerDynamicBufferSetting(params: {

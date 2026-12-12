@@ -137,5 +137,3 @@ export const useResponsiveGrid = (
 
   return dimensions;
 };
-
-export default useResponsiveGrid;

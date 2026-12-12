@@ -48,7 +48,7 @@ const PREFERRED_SEARCH_SOURCE_KEYS = new Set(['dyttzyapi.com']);
 const PREFERRED_SEARCH_SOURCE_NAMES = ['电影天堂'];
 
 /** 搜索源打分权重：定时核验通过的优质分类源获得显著加权 */
-export const SEARCH_SITE_SCORE_WEIGHTS = {
+const SEARCH_SITE_SCORE_WEIGHTS = {
   VERIFIED_CATEGORY_BONUS: 50,
   INVALID_CATEGORY_PENALTY: -20,
   COOLDOWN_CATEGORY_PENALTY: -40,
@@ -60,7 +60,7 @@ export const SEARCH_SITE_SCORE_WEIGHTS = {
   BENCHED_PENALTY: -100,
 } as const;
 
-export type SearchAuthResult =
+type SearchAuthResult =
   | { username: string; timestamp?: number }
   /** 访客（未登录）：已通过访客限速，源范围由 resolveSearchSites 限定为访客源集合 */
   | { username: null }
@@ -242,6 +242,10 @@ export async function prioritizeSearchSites<
     .map((entry) => entry.site);
 }
 
+export function getRegularSearchSites(username: string | null) {
+  return username ? getAvailableApiSites(username) : getGuestSources();
+}
+
 /** 统一解析候选源（区分成人源分组、按需排除 forSource 并按优质源打分排序）：
  * 访客（username 为空）仅允许访客源集合，且不参与成人源搜索 */
 export async function resolveSearchSites(params: {
@@ -263,11 +267,10 @@ export async function resolveSearchSites(params: {
   const isAdultSearch =
     Boolean(username) && (group === 'adult' || isAdultSource);
 
-  const candidateSites = username
-    ? isAdultSearch
+  const candidateSites =
+    username && isAdultSearch
       ? await getAdultApiSites(username)
-      : await getAvailableApiSites(username)
-    : await getGuestSources();
+      : await getRegularSearchSites(username);
   const filteredSites = normalizedForSource
     ? candidateSites.filter((site) => site.key !== normalizedForSource)
     : candidateSites;
@@ -276,10 +279,20 @@ export async function resolveSearchSites(params: {
   return { isAdultSearch, apiSites };
 }
 
-export interface SingleSiteSearchOutcome {
+interface SingleSiteSearchOutcome {
   skipped: boolean;
   results: SearchResult[];
   error?: unknown;
+}
+
+interface SiteSearchOptions {
+  signal?: AbortSignal;
+  maxPages?: number;
+  skipVariants?: boolean;
+  fast?: boolean;
+  requestTimeoutMs?: number;
+  outerTimeoutMs?: number;
+  throwOnError?: boolean;
 }
 
 /**
@@ -288,51 +301,68 @@ export interface SingleSiteSearchOutcome {
  * - half_open：当前请求 0 等待跳过，并触发 1 路后台异步探活；
  * - closed：按需对历史慢源收紧超时，外层保留兜底超时并捕获异常。
  */
-export async function executeSingleSiteSearch(
+function startSiteSearch(
   site: ApiSite,
   query: string,
-  options: {
-    tightenSlowTimeout?: boolean;
-    signal?: AbortSignal;
-    throwOnError?: boolean;
-  } = {},
-): Promise<SingleSiteSearchOutcome> {
+  options: SiteSearchOptions,
+): Promise<SingleSiteSearchOutcome> | null {
   const decision = shouldSkipSiteSearch(site.key);
   if (decision.skip) {
     if (decision.shouldBackgroundProbe) {
       void probeSiteSearchHealth(site);
     }
-    return { skipped: true, results: [] };
+    return null;
   }
 
-  const requestTimeoutMs = options.tightenSlowTimeout
-    ? getSiteSearchTimeoutMs(site.key, DEFAULT_DOWNSTREAM_TIMEOUT_MS)
-    : DEFAULT_DOWNSTREAM_TIMEOUT_MS;
-  const outerTimeoutMs = options.tightenSlowTimeout
-    ? getSiteSearchTimeoutMs(site.key, SEARCH_SITE_TIMEOUT_MS)
-    : SEARCH_SITE_TIMEOUT_MS;
+  const resolveTimeout = (value: number | undefined, fallback: number) => {
+    const base = value && value > 0 ? value : fallback;
+    return getSiteSearchTimeoutMs(site.key, base);
+  };
+  const timeoutMs = resolveTimeout(
+    options.requestTimeoutMs,
+    DEFAULT_DOWNSTREAM_TIMEOUT_MS,
+  );
+  return withAbortableTimeout(
+    (signal) =>
+      searchFromApi(site, query, {
+        signal,
+        ...(timeoutMs < DEFAULT_DOWNSTREAM_TIMEOUT_MS && { timeoutMs }),
+        ...(typeof options.maxPages === 'number' && {
+          maxPages: options.maxPages,
+        }),
+        ...(options.fast && { fast: true }),
+        ...(options.skipVariants && { skipVariants: true }),
+      }),
+    resolveTimeout(options.outerTimeoutMs, SEARCH_SITE_TIMEOUT_MS),
+    options.signal,
+  ).then(
+    (results) => ({ skipped: false, results }),
+    (error) => {
+      if (!options.signal?.aborted) {
+        if (!options.fast && isSearchTimeoutError(error)) {
+          markSiteSearchFailure(site.key, 'timeout');
+        }
+        if (!options.throwOnError) {
+          console.warn(
+            `搜索失败 ${site.name}:`,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      }
+      if (options.throwOnError) throw error;
+      return { skipped: false, results: [], error };
+    },
+  );
+}
 
-  try {
-    const results = (await withAbortableTimeout(
-      (signal) =>
-        searchFromApi(site, query, { timeoutMs: requestTimeoutMs, signal }),
-      outerTimeoutMs,
-      options.signal,
-    )) as SearchResult[];
-    return { skipped: false, results };
-  } catch (error) {
-    if (isSearchTimeoutError(error)) {
-      markSiteSearchFailure(site.key, 'timeout');
-    }
-    if (options.throwOnError) {
-      throw error;
-    }
-    console.warn(
-      `搜索失败 ${site.name}:`,
-      error instanceof Error ? error.message : String(error),
-    );
-    return { skipped: false, results: [], error };
-  }
+export async function executeSingleSiteSearch(
+  site: ApiSite,
+  query: string,
+  options: Pick<SiteSearchOptions, 'signal' | 'throwOnError'> = {},
+): Promise<SingleSiteSearchOutcome> {
+  return (
+    startSiteSearch(site, query, options) ?? { skipped: true, results: [] }
+  );
 }
 
 /**
@@ -342,17 +372,11 @@ export async function executeSingleSiteSearch(
 export async function runAggregatedSearch(
   apiSites: ApiSite[],
   query: string,
-  options: {
+  options: Omit<SiteSearchOptions, 'throwOnError'> & {
     isAdultSearch?: boolean;
     disableYellowFilter?: boolean;
     softDeadline?: SoftDeadlineOptions;
-    signal?: AbortSignal;
-    maxPages?: number;
     maxSites?: number;
-    skipVariants?: boolean;
-    fast?: boolean;
-    requestTimeoutMs?: number;
-    outerTimeoutMs?: number;
     exactMatch?: StrictSourceMatchContext;
   } = {},
 ): Promise<{ results: SearchResult[]; earlyReturned: boolean }> {
@@ -361,67 +385,14 @@ export async function runAggregatedSearch(
     typeof options.maxSites === 'number' && options.maxSites > 0
       ? Math.floor(options.maxSites)
       : Infinity;
-  const baseRequestTimeoutMs =
-    typeof options.requestTimeoutMs === 'number' && options.requestTimeoutMs > 0
-      ? options.requestTimeoutMs
-      : DEFAULT_DOWNSTREAM_TIMEOUT_MS;
-  const baseOuterTimeoutMs =
-    typeof options.outerTimeoutMs === 'number' && options.outerTimeoutMs > 0
-      ? options.outerTimeoutMs
-      : SEARCH_SITE_TIMEOUT_MS;
 
   for (const site of apiSites) {
     if (activeTasks.length >= maxSites) {
       break;
     }
 
-    const decision = shouldSkipSiteSearch(site.key);
-    if (decision.skip) {
-      if (decision.shouldBackgroundProbe) {
-        void probeSiteSearchHealth(site);
-      }
-      continue;
-    }
-
-    const requestTimeoutMs = getSiteSearchTimeoutMs(
-      site.key,
-      baseRequestTimeoutMs,
-    );
-    const outerTimeoutMs = getSiteSearchTimeoutMs(site.key, baseOuterTimeoutMs);
-    const searchOptions: {
-      timeoutMs?: number;
-      maxPages?: number;
-      skipVariants?: boolean;
-      fast?: boolean;
-    } = {};
-    if (options.fast) searchOptions.fast = true;
-    if (requestTimeoutMs < DEFAULT_DOWNSTREAM_TIMEOUT_MS) {
-      searchOptions.timeoutMs = requestTimeoutMs;
-    }
-    if (typeof options.maxPages === 'number') {
-      searchOptions.maxPages = options.maxPages;
-    }
-    if (options.skipVariants) {
-      searchOptions.skipVariants = true;
-    }
-
-    const task = withAbortableTimeout(
-      (signal) => searchFromApi(site, query, { ...searchOptions, signal }),
-      outerTimeoutMs,
-      options.signal,
-    ).catch((err) => {
-      if (options.signal?.aborted) return [];
-      if (!options.fast && isSearchTimeoutError(err)) {
-        markSiteSearchFailure(site.key, 'timeout');
-      }
-      console.warn(
-        `搜索失败 ${site.name}:`,
-        err instanceof Error ? err.message : String(err),
-      );
-      return [] as SearchResult[];
-    });
-
-    activeTasks.push(task);
+    const task = startSiteSearch(site, query, options);
+    if (task) activeTasks.push(task.then(({ results }) => results));
   }
 
   const { results: collectedResults, earlyReturned } =

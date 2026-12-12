@@ -1,8 +1,6 @@
-import {
-  calculateSourceScore,
-  filterAdsFromM3U8,
-  parseSpeedToKBps,
-} from './helpers';
+import { filterAdsFromM3U8 } from '@/lib/ad-filter';
+
+import { calculateSourceScore, parseSpeedToKBps } from './helpers';
 
 describe('helpers', () => {
   test('filterAdsFromM3U8 preserves discontinuity tags and manifest content', () => {

@@ -1,4 +1,4 @@
-import { SmartCache } from './smartCache';
+import { SmartCache } from '@/lib/media/smart-cache';
 
 describe('SmartCache', () => {
   it('isolates cache entries per normalized full URL on the same CDN host', () => {

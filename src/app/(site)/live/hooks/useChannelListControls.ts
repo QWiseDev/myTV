@@ -6,7 +6,7 @@ import {
   useState,
 } from 'react';
 
-import { debounce } from '@/lib/channel-search';
+import { debounce } from '@/lib/debounce';
 
 import type { LiveChannel } from './useLiveSources';
 

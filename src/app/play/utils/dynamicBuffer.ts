@@ -21,19 +21,12 @@ import {
   classifySourceSpeedTier,
   computeDynamicBufferTarget,
   computeRebufferTargetSeconds,
-  type DynamicBufferInput,
   type DynamicBufferPlan,
   formatThroughput,
-  getForwardBufferedSeconds,
-  getNavigatorConnection,
   getStrategyLabel,
-  type NetworkHint,
   readBufferStrategyPreference,
-  readNetworkHint,
-  type RebufferTargetInput,
   saveBufferStrategyPreference,
   type SourceSpeedTier,
-  type SpeedClassificationInput,
 } from './dynamicBufferPolicy';
 import { createRebufferHoldManager } from './dynamicBufferRebuffer';
 import {
@@ -45,6 +38,11 @@ import {
   registerDynamicBufferSetting,
   updateDynamicBufferSettingTooltip,
 } from './dynamicBufferUi';
+import {
+  getForwardBufferedSeconds,
+  getNavigatorConnection,
+  readNetworkHint,
+} from './playbackPrimitives';
 
 export {
   classifySourceSpeedTier,
@@ -53,22 +51,11 @@ export {
   computeRebufferTargetSeconds,
   getForwardBufferedSeconds,
   readBufferStrategyPreference,
-  readNetworkHint,
   saveBufferStrategyPreference,
 };
-export type {
-  BufferDeviceInfo,
-  BufferMemoryPressure,
-  BufferStrategy,
-  DynamicBufferInput,
-  DynamicBufferPlan,
-  NetworkHint,
-  RebufferTargetInput,
-  SourceSpeedTier,
-  SpeedClassificationInput,
-};
+export type { BufferMemoryPressure };
 
-export interface DynamicBufferTelemetrySnapshot {
+interface DynamicBufferTelemetrySnapshot {
   strategy: BufferStrategy;
   speedTier: SourceSpeedTier;
   sampleCount: number;
@@ -87,7 +74,7 @@ export interface DynamicBufferTelemetrySnapshot {
   plan: DynamicBufferPlan;
 }
 
-export interface DynamicBufferHlsConfigLike {
+interface DynamicBufferHlsConfigLike {
   maxBufferLength?: number;
   maxMaxBufferLength?: number;
   maxBufferSize?: number;
@@ -138,7 +125,7 @@ export interface DynamicBufferArtLike {
   off?: (event: string, listener: (...args: unknown[]) => void) => void;
 }
 
-export interface InstallDynamicBufferOptions {
+interface InstallDynamicBufferOptions {
   deviceInfo: BufferDeviceInfo;
   getMemoryPressure?: () => BufferMemoryPressure;
   getSourceKey?: () => string;

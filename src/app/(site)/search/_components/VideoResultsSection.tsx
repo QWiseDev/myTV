@@ -118,7 +118,7 @@ const computeGroupStats = (group: SearchResult[]) => {
   return { episodes, source_names, douban_id };
 };
 
-export interface VideoResultsSectionProps {
+interface VideoResultsSectionProps {
   viewMode: 'agg' | 'all';
   setViewMode: (mode: 'agg' | 'all') => void;
   filterAll: SearchFilterValues;
@@ -133,9 +133,6 @@ export interface VideoResultsSectionProps {
   filteredAggResults: [string, SearchResult[]][];
   searchQuery: string;
   isLoading: boolean;
-  totalSources: number;
-  completedSources: number;
-  useFluidSearch: boolean;
 }
 
 /* eslint-disable @next/next/no-img-element -- 片源海报为远程任意域，沿用站内通用 img 方案 */
@@ -430,9 +427,9 @@ export function VideoResultsSection({
         </p>
       ) : (
         <div className='divide-y divide-[#eef0f4] dark:divide-[#292c33]'>
-          {shown.map((item, index) => {
+          {shown.map((item) => {
             if (isAgg) {
-              const [, group] = item as [string, SearchResult[]];
+              const [groupKey, group] = item as [string, SearchResult[]];
               const head = group[0];
               const stats = computeGroupStats(group);
               const desc = group.find((g) => g.desc?.trim())?.desc?.trim();
@@ -449,7 +446,7 @@ export function VideoResultsSection({
                 });
               return (
                 <div
-                  key={`agg-${head?.title}-${head?.year}-${index}`}
+                  key={`agg-${groupKey}`}
                   className='group flex gap-4 py-4 sm:py-5'
                 >
                   <button

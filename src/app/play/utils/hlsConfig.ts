@@ -608,15 +608,3 @@ export function initAdaptiveHls(
 
   return hls;
 }
-
-/**
- * 初始化 HLS 实例
- */
-export function initHls(
-  video: HTMLVideoElement,
-  url: string,
-  options: HlsConfigOptions,
-  onError?: (event: unknown, data: HlsErrorData) => void,
-): HlsRuntimeInstance | null {
-  return initAdaptiveHls(video, url, options, undefined, onError);
-}

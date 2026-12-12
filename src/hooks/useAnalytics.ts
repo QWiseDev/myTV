@@ -1,12 +1,31 @@
-import { useCallback, useEffect } from 'react';
+import { useEffect } from 'react';
 
-import {
-  analytics,
-  BusinessEvent,
-  SearchEvent,
-  UserEvent,
-  VideoEvent,
-} from '@/lib/analytics';
+import { analytics } from '@/lib/analytics';
+
+const analyticsActions = {
+  trackVideoPlay: analytics.trackVideoPlay.bind(analytics),
+  trackVideoPause: analytics.trackVideoPause.bind(analytics),
+  trackVideoComplete: analytics.trackVideoComplete.bind(analytics),
+  trackVideoFavorite: analytics.trackVideoFavorite.bind(analytics),
+  trackVideoShare: analytics.trackVideoShare.bind(analytics),
+  trackVideoDownload: analytics.trackVideoDownload.bind(analytics),
+  trackUserRegistration: analytics.trackUserRegistration.bind(analytics),
+  trackUserLogin: analytics.trackUserLogin.bind(analytics),
+  trackUserLogout: analytics.trackUserLogout.bind(analytics),
+  trackSearch: analytics.trackSearch.bind(analytics),
+  trackPageView: analytics.trackPageView.bind(analytics),
+  trackCategoryView: analytics.trackCategoryView.bind(analytics),
+  trackPageLoadTime: analytics.trackPageLoadTime.bind(analytics),
+  trackVideoLoadTime: analytics.trackVideoLoadTime.bind(analytics),
+  trackApiPerformance: analytics.trackApiPerformance.bind(analytics),
+  trackError: analytics.trackError.bind(analytics),
+  trackConversion: analytics.trackConversion.bind(analytics),
+  trackUserRetention: analytics.trackUserRetention.bind(analytics),
+  trackFeatureUsage: analytics.trackFeatureUsage.bind(analytics),
+  setUserId: analytics.setUserId.bind(analytics),
+  setUserType: analytics.setUserType.bind(analytics),
+  isReady: analytics.isReady.bind(analytics),
+};
 
 /**
  * React Hook for Analytics
@@ -19,169 +38,7 @@ export function useAnalytics() {
     analytics.init();
   }, []);
 
-  // ==================== 视频相关埋点 ====================
-
-  const trackVideoPlay = useCallback((event: VideoEvent) => {
-    analytics.trackVideoPlay(event);
-  }, []);
-
-  const trackVideoPause = useCallback((event: VideoEvent) => {
-    analytics.trackVideoPause(event);
-  }, []);
-
-  const trackVideoComplete = useCallback((event: VideoEvent) => {
-    analytics.trackVideoComplete(event);
-  }, []);
-
-  const trackVideoFavorite = useCallback((event: VideoEvent) => {
-    analytics.trackVideoFavorite(event);
-  }, []);
-
-  const trackVideoShare = useCallback(
-    (event: VideoEvent & { platform: string }) => {
-      analytics.trackVideoShare(event);
-    },
-    [],
-  );
-
-  const trackVideoDownload = useCallback((event: VideoEvent) => {
-    analytics.trackVideoDownload(event);
-  }, []);
-
-  // ==================== 用户行为埋点 ====================
-
-  const trackUserRegistration = useCallback(
-    (event: UserEvent & { method: string }) => {
-      analytics.trackUserRegistration(event);
-    },
-    [],
-  );
-
-  const trackUserLogin = useCallback(
-    (event: UserEvent & { method: string }) => {
-      analytics.trackUserLogin(event);
-    },
-    [],
-  );
-
-  const trackUserLogout = useCallback((event: UserEvent) => {
-    analytics.trackUserLogout(event);
-  }, []);
-
-  const trackSearch = useCallback((event: SearchEvent) => {
-    analytics.trackSearch(event);
-  }, []);
-
-  const trackPageView = useCallback(
-    (page: string, title?: string, metadata?: Record<string, unknown>) => {
-      analytics.trackPageView(page, title, metadata);
-    },
-    [],
-  );
-
-  const trackCategoryView = useCallback(
-    (category: string, subcategory?: string) => {
-      analytics.trackCategoryView(category, subcategory);
-    },
-    [],
-  );
-
-  // ==================== 性能监控埋点 ====================
-
-  const trackPageLoadTime = useCallback((loadTime: number, page?: string) => {
-    analytics.trackPageLoadTime(loadTime, page);
-  }, []);
-
-  const trackVideoLoadTime = useCallback(
-    (loadTime: number, videoId: string, quality?: string) => {
-      analytics.trackVideoLoadTime(loadTime, videoId, quality);
-    },
-    [],
-  );
-
-  const trackApiPerformance = useCallback(
-    (apiEndpoint: string, responseTime: number, statusCode: number) => {
-      analytics.trackApiPerformance(apiEndpoint, responseTime, statusCode);
-    },
-    [],
-  );
-
-  const trackError = useCallback(
-    (
-      errorType: string,
-      errorMessage: string,
-      context?: Record<string, unknown>,
-    ) => {
-      analytics.trackError(errorType, errorMessage, context);
-    },
-    [],
-  );
-
-  // ==================== 业务分析埋点 ====================
-
-  const trackConversion = useCallback((event: BusinessEvent) => {
-    analytics.trackConversion(event);
-  }, []);
-
-  const trackUserRetention = useCallback((dayCount: number) => {
-    analytics.trackUserRetention(dayCount);
-  }, []);
-
-  const trackFeatureUsage = useCallback(
-    (featureName: string, used = true, metadata?: Record<string, unknown>) => {
-      analytics.trackFeatureUsage(featureName, used, metadata);
-    },
-    [],
-  );
-
-  // ==================== 用户管理 ====================
-
-  const setUserId = useCallback((userId: string) => {
-    analytics.setUserId(userId);
-  }, []);
-
-  const setUserType = useCallback(
-    (userType: 'guest' | 'registered' | 'premium') => {
-      analytics.setUserType(userType);
-    },
-    [],
-  );
-
-  return {
-    // 视频相关
-    trackVideoPlay,
-    trackVideoPause,
-    trackVideoComplete,
-    trackVideoFavorite,
-    trackVideoShare,
-    trackVideoDownload,
-
-    // 用户行为
-    trackUserRegistration,
-    trackUserLogin,
-    trackUserLogout,
-    trackSearch,
-    trackPageView,
-    trackCategoryView,
-
-    // 性能监控
-    trackPageLoadTime,
-    trackVideoLoadTime,
-    trackApiPerformance,
-    trackError,
-
-    // 业务分析
-    trackConversion,
-    trackUserRetention,
-    trackFeatureUsage,
-
-    // 用户管理
-    setUserId,
-    setUserType,
-
-    // 工具方法
-    isReady: () => analytics.isReady(),
-  };
+  return analyticsActions;
 }
 
 /**

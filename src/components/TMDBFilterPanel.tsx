@@ -110,7 +110,7 @@ const SORT_OPTIONS = [
   { value: 'episode_count', label: '集数', icon: TagIcon, tvOnly: true },
 ];
 
-export const TMDBFilterPanel: React.FC<TMDBFilterPanelProps> = ({
+const TMDBFilterPanel: React.FC<TMDBFilterPanelProps> = ({
   filters,
   onFiltersChange,
   contentType,

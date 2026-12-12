@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 
 import artplayerPluginChromecast from '@/lib/artplayer-plugin-chromecast';
+import { appendSourceFragmentParam } from '@/lib/media/fragment-url-params';
 
 import type { DisposableBag } from './disposableBag';
 import {
@@ -11,7 +12,6 @@ import {
   createFragmentPrefetcher,
   type FragmentPrefetcher,
 } from './fragmentPrefetcher';
-import { appendSourceFragmentParam } from './fragmentUrlParams';
 import { createAdFilterHlsLoader } from './hlsAdFilterLoader';
 import type { HlsRuntimeInstance } from './hlsConfig';
 import {

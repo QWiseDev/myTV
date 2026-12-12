@@ -766,6 +766,19 @@ describe('useSourceInitialization', () => {
     expect(nextParams.setVideoDoubanId).toHaveBeenLastCalledWith(0);
   });
 
+  test('按标题交接时兼容大小写和空格差异，但不把已知年份错配给翻拍版', async () => {
+    const { clearPlayHandoffForTests, consumePlayHandoff, seedPlayHandoff } =
+      await import('@/lib/play-handoff.client');
+    clearPlayHandoffForTests();
+    seedPlayHandoff({ title: '影片 ABC', year: '2020', detail });
+    expect(consumePlayHandoff({ title: '影片abc', year: '2020' })?.detail).toBe(
+      detail,
+    );
+    expect(consumePlayHandoff({ title: '影片 ABC', year: '2026' })).toBeNull();
+    expect(consumePlayHandoff({ title: '影片 ABC' })?.detail).toBe(detail);
+    clearPlayHandoffForTests();
+  });
+
   test('consumes play handoff cache on title navigation without firing /api/search or /api/detail', async () => {
     const { clearPlayHandoffForTests, seedPlayHandoff } =
       await import('@/lib/play-handoff.client');

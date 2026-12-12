@@ -1,4 +1,5 @@
 import { getConfig } from '@/lib/config';
+import { generateSearchVariants } from '@/lib/media/search-variants';
 import { clearSearchCache, getCachedSearchPage } from '@/lib/search-cache';
 import { getSiteHealthSnapshot, resetSiteHealth } from '@/lib/site-health';
 
@@ -41,6 +42,14 @@ function mockTextResponse(html: string, ok = true, status = 200) {
     text: async () => html,
   } as Response);
 }
+
+test('带书名号和冒号的标题保留原始搜索和两级回退顺序', () => {
+  expect(generateSearchVariants(' 《片名：副题》 ').slice(0, 3)).toEqual([
+    '《片名：副题》',
+    '片名：副题',
+    '片名 副题',
+  ]);
+});
 
 describe('getDetailFromApi', () => {
   const originalFetch = global.fetch;

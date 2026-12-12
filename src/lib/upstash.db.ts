@@ -1,6 +1,7 @@
 import { Redis } from '@upstash/redis';
 
 import { KvPipeline, KvStorageBase } from './kv-storage-base.db';
+import { createStorageRetry } from './storage-retry';
 import { isConnectionError } from './storage-shared';
 
 type UpstashBatch = ReturnType<Redis['pipeline']>;
@@ -83,33 +84,7 @@ function wrapUpstashPipeline(pipeline: UpstashBatch): KvPipeline {
   return wrapper;
 }
 
-// 添加 Upstash Redis 操作重试包装器
-async function withRetry<T>(
-  operation: () => Promise<T>,
-  maxRetries = 3,
-): Promise<T> {
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      return await operation();
-    } catch (err: unknown) {
-      const isLastAttempt = i === maxRetries - 1;
-
-      if (isConnectionError(err, true) && !isLastAttempt) {
-        console.error(
-          'Error:',
-          err instanceof Error ? err.message : String(err),
-        );
-
-        await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
-        continue;
-      }
-
-      throw err;
-    }
-  }
-
-  throw new Error('Max retries exceeded');
-}
+const withRetry = createStorageRetry((error) => isConnectionError(error, true));
 
 export class UpstashRedisStorage extends KvStorageBase {
   protected readonly clientName = 'Upstash';

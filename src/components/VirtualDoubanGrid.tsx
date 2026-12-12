@@ -43,7 +43,7 @@ const INITIAL_BATCH_SIZE = 25;
 const LOAD_MORE_BATCH_SIZE = 25;
 const LOAD_MORE_THRESHOLD = 3; // 恢复原来的阈值，避免过度触发
 
-export const VirtualDoubanGrid: React.FC<VirtualDoubanGridProps> = ({
+const VirtualDoubanGrid: React.FC<VirtualDoubanGridProps> = ({
   doubanData,
   hasMore,
   isLoadingMore,

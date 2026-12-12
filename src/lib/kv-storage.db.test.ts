@@ -424,6 +424,31 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     expect(warnSpy).toHaveBeenCalled();
   });
 
+  it('Redis 连接失败后按 1 秒和 2 秒退避，重连失败仍重试操作', async () => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'error').mockImplementation();
+    try {
+      const { client } = createRedisMock();
+      client.isOpen = false;
+      client.connect.mockRejectedValueOnce(new Error('offline'));
+      client.hGet
+        .mockRejectedValueOnce(new Error('Connection lost'))
+        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+        .mockResolvedValueOnce(JSON.stringify(makePlayRecord()));
+      Reflect.set(globalThis, REDIS_SYMBOL, client);
+      const result = new RedisStorage().getPlayRecord('alice', 'src+1');
+      await jest.advanceTimersByTimeAsync(999);
+      expect(client.hGet).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(client.hGet).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toEqual(makePlayRecord());
+      expect(client.connect).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('Upstash 命令级 UpstashError 不触发重试，防止非幂等 Pipeline 重复执行', async () => {
     const upstashMock = createUpstashMock();
     const cmdErr = new Error('Command 2 [ EXPIRE ] failed: ERR syntax error');

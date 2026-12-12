@@ -1,9 +1,9 @@
+import type { DynamicBufferArtLike } from './dynamicBuffer';
 import type {
   BufferMemoryPressure,
   BufferStrategy,
-  DynamicBufferArtLike,
   DynamicBufferPlan,
-} from './dynamicBuffer';
+} from './dynamicBufferPolicy';
 
 const BUFFERING_NOTICE_DELAY_MS = 1_500;
 const REBUFFER_TRIGGER_FORWARD_THRESHOLD_SEC = 2;
@@ -12,7 +12,7 @@ const REBUFFER_MAX_HOLD_MS = 15_000;
 const REBUFFER_COOLDOWN_MS = 20_000;
 const REBUFFER_USER_OVERRIDE_COOLDOWN_MS = 45_000;
 
-export interface RebufferHoldManager {
+interface RebufferHoldManager {
   isHoldActive: () => boolean;
   isProgrammaticPause: () => boolean;
   isProgrammaticPlay: () => boolean;

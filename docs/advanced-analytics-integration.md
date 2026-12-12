@@ -140,29 +140,6 @@ const handleAutoQualityAdjust = useCallback(
   },
   [analytics],
 );
-
-// 弹幕系统集成
-const handleDanmuInteraction = useCallback(
-  (danmuData: DanmuData[]) => {
-    const { trackDanmuSend, trackDanmuToggle, trackDanmuSearch } =
-      useDanmuAnalytics(videoId, videoTitle);
-
-    // 发送弹幕
-    const sendDanmu = (content: string, position: number) => {
-      trackDanmuSend(content, position);
-      // 实际发送逻辑...
-    };
-
-    // 搜索弹幕
-    const searchDanmu = (keyword: string) => {
-      trackDanmuSearch(keyword);
-      // 实际搜索逻辑...
-    };
-
-    return { sendDanmu, searchDanmu };
-  },
-  [videoId, videoTitle],
-);
 ```
 
 ## 搜索页面埋点

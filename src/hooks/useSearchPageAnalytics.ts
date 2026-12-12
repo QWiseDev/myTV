@@ -169,20 +169,6 @@ export function useSearchPageAnalytics(
     [trackSearchFilter, trackFeatureUsage],
   );
 
-  const handleFilterRemove = useCallback(
-    (filterType: string, filterValue: string) => {
-      trackFeatureUsage('search_filter_remove', true, {
-        search_session_id: searchSessionIdRef.current,
-        filter_type: filterType,
-        filter_value: filterValue,
-        remaining_filters: filterHistoryRef.current.filter(
-          (f) => !(f.filter === filterType && f.value === filterValue),
-        ).length,
-      });
-    },
-    [trackFeatureUsage],
-  );
-
   const handleFilterClear = useCallback(() => {
     const clearedCount = filterHistoryRef.current.length;
     filterHistoryRef.current = [];
@@ -247,17 +233,6 @@ export function useSearchPageAnalytics(
         sort_by: sortBy,
         sort_order: sortOrder,
         current_query: lastSearchQueryRef.current,
-      });
-    },
-    [trackFeatureUsage],
-  );
-
-  const handleViewModeChange = useCallback(
-    (viewMode: 'grid' | 'list') => {
-      trackFeatureUsage('search_view_mode_change', true, {
-        search_session_id: searchSessionIdRef.current,
-        view_mode: viewMode,
-        results_per_page: viewMode === 'grid' ? 12 : 10,
       });
     },
     [trackFeatureUsage],
@@ -371,25 +346,16 @@ export function useSearchPageAnalytics(
 
     // 过滤器
     handleFilterChange,
-    handleFilterRemove,
     handleFilterClear,
 
     // 结果互动
     handleResultClick,
     handleSortChange,
-    handleViewModeChange,
     handleLoadMore,
 
     // 错误和空结果
     handleSearchError,
     handleEmptyResults,
-
-    // 会话统计
-    getSearchSessionId: () => searchSessionIdRef.current,
-    getSearchCount: () => searchCountRef.current,
-    getLastQuery: () => lastSearchQueryRef.current,
-    getResultClicks: () => resultClicksRef.current.length,
-    trackSearchSessionEnd,
   };
 }
 

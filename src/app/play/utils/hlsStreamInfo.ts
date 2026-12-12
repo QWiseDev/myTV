@@ -1,5 +1,5 @@
-import type { HLSLevel } from './smartCache';
-import { smartCache } from './smartCache';
+import type { HLSLevel } from '@/lib/media/smart-cache';
+import { smartCache } from '@/lib/media/smart-cache';
 
 export interface StreamInfo {
   level: number;

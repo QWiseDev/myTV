@@ -3,6 +3,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
+import { canAccessAdultModule } from '@/lib/config';
 import { resolveAuthenticatedUserFromCookieHeader } from '@/lib/guest-access.server';
 import { isGuestModeEnabled } from '@/lib/guest-source';
 
@@ -15,6 +16,7 @@ jest.mock('next/navigation', () => ({
     throw new Error('redirect');
   }),
 }));
+jest.mock('@/lib/config', () => ({ canAccessAdultModule: jest.fn() }));
 jest.mock('@/lib/guest-source', () => ({ isGuestModeEnabled: jest.fn() }));
 jest.mock('@/lib/user-access', () => ({}));
 jest.mock('@/lib/guest-access.server', () => ({
@@ -68,12 +70,23 @@ describe('片源库页面访问', () => {
     );
   });
 
-  it('访客关闭时仍允许有效登录用户进入成人片源库', async () => {
+  it('访客关闭时仍允许有权限的登录用户进入成人片源库', async () => {
     jest.mocked(resolveAuthenticatedUserFromCookieHeader).mockResolvedValue({
       username: 'viewer',
     });
     jest.mocked(isGuestModeEnabled).mockResolvedValue(false);
+    jest.mocked(canAccessAdultModule).mockResolvedValueOnce(true);
     const page = await renderPage({ group: 'adult' });
+    expect(canAccessAdultModule).toHaveBeenCalledWith('viewer');
     expect(page.type).toBe(SourceBrowserPageClient);
+  });
+
+  it('已登录但未授权时跳转到常规片源库', async () => {
+    jest.mocked(resolveAuthenticatedUserFromCookieHeader).mockResolvedValue({
+      username: 'viewer',
+    });
+    jest.mocked(canAccessAdultModule).mockResolvedValueOnce(false);
+    await expect(renderPage({ group: 'adult' })).rejects.toThrow('redirect');
+    expect(redirect).toHaveBeenCalledWith('/source-browser');
   });
 });

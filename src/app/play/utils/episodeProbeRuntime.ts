@@ -1,9 +1,7 @@
-import { appendSourceFragmentParam } from './fragmentUrlParams';
-import {
-  filterAdsFromM3U8,
-  filterAdsFromM3U8Async,
-  parseSpeedToKBps,
-} from './helpers';
+import { filterAdsFromM3U8, filterAdsFromM3U8Async } from '@/lib/ad-filter';
+import { appendSourceFragmentParam } from '@/lib/media/fragment-url-params';
+
+import { parseSpeedToKBps } from './helpers';
 
 export interface ProbeHlsLoaderContext {
   type?: string;

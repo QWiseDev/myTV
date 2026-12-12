@@ -5,6 +5,8 @@
 const mockRequireUser = jest.fn();
 const mockEnsureUserAccessOrResponse = jest.fn();
 const mockGetAvailableApiSites = jest.fn();
+const mockGetGuestSources = jest.fn();
+const mockSiteTimeout = jest.fn();
 const mockGetAdultApiSites = jest.fn();
 const mockGetCacheTime = jest.fn();
 const mockGetConfig = jest.fn();
@@ -18,6 +20,12 @@ jest.mock('@/lib/auth', () => ({
 
 jest.mock('@/lib/user-access', () => ({
   ensureUserAccessOrResponse: mockEnsureUserAccessOrResponse,
+}));
+
+jest.mock('@/lib/guest-source', () => ({
+  getGuestSources: mockGetGuestSources,
+  requireGuestAccessOrResponse: async () => null,
+  checkGuestRateLimit: () => null,
 }));
 
 jest.mock('@/lib/config', () => ({
@@ -47,7 +55,7 @@ jest.mock('@/lib/site-health', () => ({
     consecutiveFailures: 0,
     ewmaLatencyMs: null,
   })),
-  getSiteSearchTimeoutMs: jest.fn((_key: string, base: number) => base),
+  getSiteSearchTimeoutMs: mockSiteTimeout,
   isSearchTimeoutError: jest.fn(() => false),
   markSiteSearchFailure: jest.fn(),
   SEARCH_SITE_TIMEOUT_MS: 8000,
@@ -100,6 +108,8 @@ describe('GET /api/search 源分组与隔离', () => {
     mockGetAvailableApiSites
       .mockReset()
       .mockResolvedValue([NORMAL_SITE, NORMAL_SITE_2]);
+    mockGetGuestSources.mockReset().mockResolvedValue([NORMAL_SITE]);
+    mockSiteTimeout.mockReset().mockImplementation((_key, base) => base);
     mockShouldSkipSiteSearch.mockReset().mockReturnValue({
       skip: false,
       shouldBackgroundProbe: false,
@@ -122,6 +132,74 @@ describe('GET /api/search 源分组与隔离', () => {
 
   const makeRequest = (query: string) =>
     new NextRequest(`http://localhost/api/search?${query}`);
+
+  it('流式和普通搜索都按慢源历史收紧超时', async () => {
+    const { GET: streamSearch } = await import('./ws/route');
+    mockGetAvailableApiSites.mockResolvedValue([NORMAL_SITE]);
+    mockSiteTimeout.mockReturnValue(5000);
+    await GET(makeRequest('q=测试'));
+    await (await streamSearch(makeRequest('q=测试'))).text();
+    expect(
+      mockSearchFromApi.mock.calls.map((call) => call[2].timeoutMs),
+    ).toEqual([5000, 5000]);
+  });
+
+  it('访客的资源列表和单源搜索使用同一范围，不可指定其他片源', async () => {
+    const { GET: list } = await import('./resources/route');
+    const { GET: single } = await import('./one/route');
+    mockRequireUser.mockResolvedValue({ authInfo: null });
+    const response = await list(makeRequest(''));
+    await expect(response.json()).resolves.toEqual([NORMAL_SITE]);
+    const denied = await single(makeRequest('q=测试&resourceId=normal2'));
+    expect(denied.status).toBe(404);
+    expect(mockSearchFromApi).not.toHaveBeenCalled();
+    expect(mockGetAvailableApiSites).not.toHaveBeenCalled();
+    expect(mockGetAdultApiSites).not.toHaveBeenCalled();
+  });
+
+  it('单源兼容接口只返回精确标题，不能通过分组参数扩大范围', async () => {
+    const { GET: single } = await import('./one/route');
+    mockSearchFromApi.mockResolvedValue([
+      { title: '测试' },
+      { title: '测试 2' },
+    ]);
+    const response = await single(
+      makeRequest('q=测试&resourceId=normal1&group=adult'),
+    );
+    await expect(response.json()).resolves.toEqual({
+      results: [{ title: '测试' }],
+    });
+    expect(mockGetAvailableApiSites).toHaveBeenCalledWith('alice');
+    expect(mockGetAdultApiSites).not.toHaveBeenCalled();
+  });
+
+  it('流式搜索保留跳过源和失败源的进度，且每个源只检查一次', async () => {
+    const { GET: streamSearch } = await import('./ws/route');
+    mockShouldSkipSiteSearch.mockReturnValueOnce({
+      skip: true,
+      shouldBackgroundProbe: true,
+    });
+    mockSearchFromApi.mockRejectedValueOnce(new Error('源不可用'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation();
+    try {
+      const response = await streamSearch(makeRequest('q=测试'));
+      const events = (await response.text())
+        .trim()
+        .split('\n\n')
+        .map((line) => JSON.parse(line.slice('data: '.length)));
+      expect(events).toMatchObject([
+        { type: 'start', totalSources: 2 },
+        { type: 'source_result', source: NORMAL_SITE.key, results: [] },
+        { type: 'source_error', source: NORMAL_SITE_2.key, error: '源不可用' },
+        { type: 'complete', completedSources: 2, totalResults: 0 },
+      ]);
+      expect(mockShouldSkipSiteSearch).toHaveBeenCalledTimes(2);
+      expect(mockProbeSiteSearchHealth).toHaveBeenCalledTimes(1);
+      expect(mockSearchFromApi).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it('never searches regular sources when forSource is an adult source like jp98.vip', async () => {
     const response = await GET(

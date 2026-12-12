@@ -37,4 +37,27 @@ describe('ClientCache', () => {
     expect(second).toEqual(['one']);
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('清空后旧请求的 401 不会移除同键的新请求', async () => {
+    let finish!: (response: Response) => void;
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const previous = ClientCache.get('key');
+    ClientCache.clearMemory();
+    const current = ClientCache.get('key');
+    await expect(previous).resolves.toBeNull();
+    const shared = ClientCache.get('key');
+    finish(Response.json({ data: 'fresh' }));
+    await expect(Promise.all([current, shared])).resolves.toEqual([
+      'fresh',
+      'fresh',
+    ]);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
 });

@@ -3,6 +3,10 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import {
+  LIVE_MEDIA_CORS_HEADERS,
+  resolveLiveProxySource,
+} from '@/lib/live-proxy';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   PayloadTooLargeError,
@@ -70,13 +74,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
-  const config = await getConfig();
-  const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
-  if (!liveSource || liveSource.disabled) {
+  const liveSource = resolveLiveProxySource(await getConfig(), source);
+  if (!liveSource) {
     keyStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
+  const { ua } = liveSource;
 
   const targetUrl = url.trim();
   try {
@@ -108,10 +111,7 @@ export async function GET(request: Request) {
     return new Response(cached.data, {
       headers: {
         'Content-Type': 'application/octet-stream',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD',
-        'Access-Control-Allow-Headers':
-          'Content-Type, Range, Origin, Accept, User-Agent',
+        ...LIVE_MEDIA_CORS_HEADERS,
         'Cache-Control': 'public, max-age=300, s-maxage=300',
         'X-Cache': 'HIT',
         'Content-Length': cached.data.byteLength.toString(),
@@ -208,10 +208,7 @@ export async function GET(request: Request) {
     return new Response(keyData, {
       headers: {
         'Content-Type': 'application/octet-stream',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD',
-        'Access-Control-Allow-Headers':
-          'Content-Type, Range, Origin, Accept, User-Agent',
+        ...LIVE_MEDIA_CORS_HEADERS,
         'Cache-Control': 'public, max-age=300, s-maxage=300',
         'X-Cache': 'MISS',
         'Content-Length': keyData.byteLength.toString(),

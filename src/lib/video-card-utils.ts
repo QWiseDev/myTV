@@ -305,7 +305,7 @@ export const PRIORITY_SOURCES = [
 /**
  * 按优先级排序播放源
  */
-export function sortSourcesByPriority(sources: string[]): string[] {
+export function sortSourceNamesByPriority(sources: string[]): string[] {
   return [...sources].sort((a, b) => {
     const aIndex = PRIORITY_SOURCES.indexOf(a);
     const bIndex = PRIORITY_SOURCES.indexOf(b);

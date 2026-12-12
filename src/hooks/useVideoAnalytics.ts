@@ -30,7 +30,6 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
   const isPlayingRef = useRef<boolean>(false);
   const hasTrackedCompleteRef = useRef<boolean>(false);
   const totalWatchTimeRef = useRef<number>(0);
-  const sessionStartTimeRef = useRef<number>(0);
 
   const { videoId, videoTitle, videoType, source, duration } = options;
 
@@ -39,7 +38,6 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     (position = 0, quality?: string) => {
       if (!isPlayingRef.current) {
         startTimeRef.current = Date.now();
-        sessionStartTimeRef.current = Date.now();
         isPlayingRef.current = true;
 
         trackVideoPlay({
@@ -76,6 +74,15 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     [videoId, videoTitle, videoType, trackVideoPause],
   );
 
+  const getCurrentSessionTime = useCallback(
+    () => (isPlayingRef.current ? Date.now() - startTimeRef.current : 0),
+    [],
+  );
+  const getTotalWatchTime = useCallback(
+    () => totalWatchTimeRef.current + getCurrentSessionTime(),
+    [getCurrentSessionTime],
+  );
+
   // 追踪视频完成
   const trackComplete = useCallback(() => {
     if (!hasTrackedCompleteRef.current) {
@@ -85,11 +92,10 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
         videoId,
         videoTitle,
         videoType,
-        duration:
-          totalWatchTimeRef.current + (Date.now() - startTimeRef.current),
+        duration: getTotalWatchTime(),
       });
     }
-  }, [videoId, videoTitle, videoType, trackVideoComplete]);
+  }, [videoId, videoTitle, videoType, trackVideoComplete, getTotalWatchTime]);
 
   // 追踪视频收藏
   const trackFavorite = useCallback(() => {
@@ -204,94 +210,8 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     trackProgress,
 
     // 统计信息
-    getTotalWatchTime: () =>
-      totalWatchTimeRef.current +
-      (isPlayingRef.current ? Date.now() - startTimeRef.current : 0),
-    getCurrentSessionTime: () =>
-      isPlayingRef.current ? Date.now() - sessionStartTimeRef.current : 0,
+    getTotalWatchTime,
+    getCurrentSessionTime,
     isPlaying: () => isPlayingRef.current,
-  };
-}
-
-/**
- * 视频质量分析 Hook
- */
-export function useVideoQualityAnalytics(videoId: string, videoTitle: string) {
-  const { trackError, trackFeatureUsage } = useAnalytics();
-
-  const trackQualityChange = useCallback(
-    (fromQuality: string, toQuality: string, auto = false) => {
-      trackFeatureUsage('video_quality_change', true, {
-        video_id: videoId,
-        video_title: videoTitle,
-        from_quality: fromQuality,
-        to_quality: toQuality,
-        auto_switch: auto,
-      });
-    },
-    [videoId, videoTitle, trackFeatureUsage],
-  );
-
-  const trackQualityIssue = useCallback(
-    (quality: string, issue: string) => {
-      trackError('video_quality_issue', issue, {
-        video_id: videoId,
-        video_title: videoTitle,
-        quality,
-      });
-    },
-    [videoId, videoTitle, trackError],
-  );
-
-  return {
-    trackQualityChange,
-    trackQualityIssue,
-  };
-}
-
-/**
- * 弹幕分析 Hook
- */
-export function useDanmuAnalytics(videoId: string, videoTitle: string) {
-  const { trackFeatureUsage, trackSearch } = useAnalytics();
-
-  const trackDanmuSend = useCallback(
-    (content: string, position: number) => {
-      trackFeatureUsage('danmu_send', true, {
-        video_id: videoId,
-        video_title: videoTitle,
-        content_length: content.length,
-        position,
-      });
-    },
-    [videoId, videoTitle, trackFeatureUsage],
-  );
-
-  const trackDanmuToggle = useCallback(
-    (enabled: boolean) => {
-      trackFeatureUsage('danmu_toggle', true, {
-        video_id: videoId,
-        video_title: videoTitle,
-        enabled,
-      });
-    },
-    [videoId, videoTitle, trackFeatureUsage],
-  );
-
-  const trackDanmuSearch = useCallback(
-    (keyword: string) => {
-      trackSearch({
-        query: keyword,
-        category: 'danmu',
-        searchType: 'general',
-      });
-    },
-    [trackSearch],
-  );
-
-  return {
-    trackDanmuSend,
-    trackDanmuToggle,
-    trackDanmuSearch,
   };
 }

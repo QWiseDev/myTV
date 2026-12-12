@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { resolveLiveProxySource } from '@/lib/live-proxy';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   PayloadTooLargeError,
@@ -154,13 +155,12 @@ export async function GET(request: Request) {
     );
   }
 
-  const config = await getConfig();
-  const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
-  if (!liveSource || liveSource.disabled) {
+  const liveSource = resolveLiveProxySource(await getConfig(), source);
+  if (!liveSource) {
     logoStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
+  const { ua } = liveSource;
 
   const targetUrl = imageUrl.trim();
   try {

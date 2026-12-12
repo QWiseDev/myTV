@@ -1,6 +1,8 @@
 import type Artplayer from 'artplayer';
 import type Hls from 'hls.js';
 
+import { dedupeInFlight } from '@/lib/dedupe-in-flight';
+
 export type HlsConstructor = typeof Hls;
 
 export type ArtplayerCdnConstructor = (new (
@@ -190,15 +192,7 @@ export async function loadCdnLibraryWithFallback<T>(
     return existing;
   }
 
-  const cacheKey = descriptor.id;
-  if (!options.cdnBases && !options.scriptLoader) {
-    const pending = inflightCdnLoads.get(cacheKey);
-    if (pending) {
-      return pending as Promise<T>;
-    }
-  }
-
-  const task = (async (): Promise<T> => {
+  const load = async (): Promise<T> => {
     const shouldTryCdn =
       canUseDomScriptLoader() &&
       (process.env.NODE_ENV !== 'test' ||
@@ -230,20 +224,11 @@ export async function loadCdnLibraryWithFallback<T>(
       descriptor.writeGlobal(localValue);
     }
     return localValue;
-  })();
+  };
 
-  if (!options.cdnBases && !options.scriptLoader) {
-    inflightCdnLoads.set(cacheKey, task);
-    void task
-      .catch(() => undefined)
-      .finally(() => {
-        if (inflightCdnLoads.get(cacheKey) === task) {
-          inflightCdnLoads.delete(cacheKey);
-        }
-      });
-  }
-
-  return task;
+  return options.cdnBases || options.scriptLoader
+    ? load()
+    : dedupeInFlight(inflightCdnLoads, descriptor.id, load);
 }
 
 export const ARTPLAYER_CDN_DESCRIPTOR: CdnLibraryDescriptor<ArtplayerCdnConstructor> =

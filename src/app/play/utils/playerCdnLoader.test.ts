@@ -5,7 +5,7 @@ import {
   preconnectPlayerCdn,
   resetPlayerCdnLoaderForTests,
   resolvePlayerCdnBases,
-} from './playerCdnLoader';
+} from '@/lib/media/player-cdn-loader';
 
 describe('playerCdnLoader', () => {
   beforeEach(() => {
