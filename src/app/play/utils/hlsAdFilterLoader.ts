@@ -1,13 +1,13 @@
 import type { HlsConfig } from 'hls.js';
 
 import { filterAdsFromM3U8, filterAdsFromM3U8Async } from '@/lib/ad-filter';
+import { appendSourceFragmentParam } from '@/lib/media/fragment-url-params';
 
 import {
   consumePrefetchedManifest,
   consumePrefetchedSegment,
 } from './episodePrefetch';
 import type { PrefetchClaim } from './fragmentPrefetcher';
-import { appendSourceFragmentParam } from './fragmentUrlParams';
 import {
   type LoaderProtectionRuntime,
   type LoaderWatchersState,

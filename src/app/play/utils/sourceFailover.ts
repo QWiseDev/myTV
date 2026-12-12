@@ -1,7 +1,7 @@
+import { smartCache } from '@/lib/media/smart-cache';
 import type { SearchResult } from '@/lib/types';
 
 import { parseSpeedToKBps } from './helpers';
-import { smartCache } from './smartCache';
 
 type SourceIdentity = Pick<SearchResult, 'source' | 'id'>;
 

@@ -8,6 +8,8 @@ import { getBaseUrl, resolveUrl } from '@/lib/live';
 import {
   buildExternalSegmentUrl,
   buildFetchViaProxyUrl,
+  LIVE_MEDIA_CORS_HEADERS,
+  resolveLiveProxySource,
   resolveSegmentProxy,
   SegmentProxyConfig,
 } from '@/lib/live-proxy';
@@ -51,14 +53,12 @@ export async function GET(request: Request) {
   }
 
   const config = await getConfig();
-  const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
-  if (!liveSource || liveSource.disabled) {
+  const liveSource = resolveLiveProxySource(config, source);
+  if (!liveSource) {
     stats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
-  // 直连判定：仅按源配置 direct（管理后台按源开启）
-  const allowDirect = liveSource.direct === true;
+  const { ua, direct: allowDirect } = liveSource;
   // 独立分片代理（管理后台配置优先，回落环境变量）：分片与播放列表均经其转发
   const segProxy = resolveSegmentProxy(config);
 
@@ -184,16 +184,10 @@ export async function GET(request: Request) {
         segProxy,
       );
 
-      const headers = new Headers();
+      const headers = new Headers(LIVE_MEDIA_CORS_HEADERS);
       headers.set(
         'Content-Type',
         contentType || 'application/vnd.apple.mpegurl',
-      );
-      headers.set('Access-Control-Allow-Origin', '*');
-      headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD');
-      headers.set(
-        'Access-Control-Allow-Headers',
-        'Content-Type, Range, Origin, Accept, User-Agent',
       );
       headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       headers.set('Pragma', 'no-cache');
@@ -217,19 +211,10 @@ export async function GET(request: Request) {
     }
 
     // 直接代理非M3U8内容
-    const responseHeaders = new Headers();
+    const responseHeaders = new Headers(LIVE_MEDIA_CORS_HEADERS);
     responseHeaders.set(
       'Content-Type',
       response.headers.get('Content-Type') || 'application/vnd.apple.mpegurl',
-    );
-    responseHeaders.set('Access-Control-Allow-Origin', '*');
-    responseHeaders.set(
-      'Access-Control-Allow-Methods',
-      'GET, POST, OPTIONS, HEAD',
-    );
-    responseHeaders.set(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Range, Origin, Accept, User-Agent',
     );
     responseHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
     responseHeaders.set(

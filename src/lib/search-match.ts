@@ -33,6 +33,13 @@ export function normalizeSearchYear(year?: string): string {
   return !trimmed || trimmed === 'unknown' ? '' : trimmed;
 }
 
+export function makeMediaGroupKey(title: string, year?: string): string {
+  return JSON.stringify([
+    title.replace(/\s+/g, '').toLowerCase(),
+    normalizeSearchYear(year),
+  ]);
+}
+
 function stripPunctAndSpace(value: string): string {
   return value.trim().toLowerCase().replace(PUNCT_AND_SPACE_PATTERN, '');
 }
@@ -314,7 +321,7 @@ export function isUpstreamResultRelevantToQuery(
   return false;
 }
 
-export interface SanitizedUpstreamPage {
+interface SanitizedUpstreamPage {
   results: SearchResult[];
   effectivePageCount: number;
   isCatalogDump: boolean;

@@ -3,6 +3,10 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import {
+  LIVE_MEDIA_CORS_HEADERS,
+  resolveLiveProxySource,
+} from '@/lib/live-proxy';
 import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
 import { requireActiveUser } from '@/lib/user-access';
@@ -30,13 +34,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
-  const config = await getConfig();
-  const liveSource = config.LiveConfig?.find((s: any) => s.key === source);
-  if (!liveSource || liveSource.disabled) {
+  const liveSource = resolveLiveProxySource(await getConfig(), source);
+  if (!liveSource) {
     segmentStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const ua = liveSource.ua || 'AptvPlayer/1.4.10';
+  const { ua } = liveSource;
 
   const targetUrl = url.trim();
   try {
@@ -81,7 +84,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const headers = new Headers();
+    const headers = new Headers(LIVE_MEDIA_CORS_HEADERS);
 
     // 设置内容类型
     const originalContentType = response.headers.get('Content-Type');
@@ -91,12 +94,6 @@ export async function GET(request: Request) {
       headers.set('Content-Type', 'video/mp2t');
     }
 
-    headers.set('Access-Control-Allow-Origin', '*');
-    headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD');
-    headers.set(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Range, Origin, Accept, User-Agent',
-    );
     headers.set(
       'Access-Control-Expose-Headers',
       'Content-Length, Content-Range, Content-Type, Accept-Ranges',

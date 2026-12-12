@@ -13,6 +13,25 @@
 
 import type { AdminConfig } from './admin.types';
 
+export const LIVE_MEDIA_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Range, Origin, Accept, User-Agent',
+} as const;
+
+export function resolveLiveProxySource(
+  config: Pick<AdminConfig, 'LiveConfig'>,
+  key: string | null,
+) {
+  const source = config.LiveConfig?.find((item) => item.key === key);
+  if (!source || source.disabled) return null;
+  return {
+    ua: source.ua || 'AptvPlayer/1.4.10',
+    direct: source.direct === true,
+  };
+}
+
 export interface SegmentProxyConfig {
   baseUrl: string;
   token: string;

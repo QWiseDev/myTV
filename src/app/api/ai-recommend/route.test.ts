@@ -28,7 +28,11 @@ jest.mock('@/lib/config', () => ({
   }),
 }));
 jest.mock('@/lib/db', () => ({
-  db: { getCache: jest.fn(), setCache: jest.fn() },
+  db: {
+    getCache: jest.fn(),
+    setCache: jest.fn(),
+    incrementRateLimit: jest.fn().mockResolvedValue(1),
+  },
 }));
 
 afterEach(() => jest.restoreAllMocks());
@@ -39,7 +43,10 @@ it('uses admin parameters, strips system messages and preserves the augmented fi
     .mockResolvedValueOnce(
       Response.json({
         choices: [
-          { message: { content: '【预告片】' }, finish_reason: 'stop' },
+          {
+            message: { content: '【预告片】 - 新片速览' },
+            finish_reason: 'stop',
+          },
         ],
       }),
     )
@@ -64,10 +71,32 @@ it('uses admin parameters, strips system messages and preserves the augmented fi
   expect(body.max_tokens).toBeUndefined();
   expect(body.messages).toHaveLength(2);
   expect(body.messages[0].content).not.toContain('客户端设定');
+  expect(upstream).toHaveBeenCalledTimes(2);
+  expect(new URL(String(upstream.mock.calls[1][0])).searchParams.get('q')).toBe(
+    '预告片',
+  );
   expect((await response.json()).choices[0].message.content).toContain(
     '没有找到相关',
   );
   expect(db.getCache).toHaveBeenCalledWith(
     expect.stringMatching(/^ai-recommend-simple-[a-f0-9]{64}$/),
   );
+});
+
+it('单独的括号标题不触发 YouTube 搜索', async () => {
+  const upstream = jest
+    .spyOn(global, 'fetch')
+    .mockResolvedValueOnce(
+      Response.json({ choices: [{ message: { content: '【预告片】' } }] }),
+    );
+  const response = await POST(
+    new NextRequest('http://localhost/api/ai-recommend', {
+      method: 'POST',
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: '推荐个预告片' }],
+      }),
+    }),
+  );
+  expect((await response.json()).choices[0].message.content).toBe('【预告片】');
+  expect(upstream).toHaveBeenCalledTimes(1);
 });

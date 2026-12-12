@@ -8,12 +8,12 @@ import {
 
 import { ensureVideoSource } from '@/lib/hls-playback';
 import { type HlsKeyLoadErrorCounters, m3u8Loader } from '@/lib/live-hls';
-
-import { setupArtplayerGlobals } from '@/app/play/utils/artplayerConfig';
 import {
   loadArtplayerModule,
   loadHlsModule,
-} from '@/app/play/utils/playerCdnLoader';
+} from '@/lib/media/player-cdn-loader';
+
+import { setupArtplayerGlobals } from '@/app/play/utils/artplayerConfig';
 
 import type { LiveChannel, LiveSource } from './useLiveSources';
 

@@ -1,5 +1,6 @@
 import {
   type GuestHomeCategoryRow,
+  mergeSourceVideoItemsByLatest,
   pickGuestHomeRowCategoryGroups,
   selectGuestHeroCandidates,
   sortSourceVideoItemsByLatest,
@@ -111,6 +112,19 @@ describe('sortSourceVideoItemsByLatest 最新更新排序', () => {
     type_name: '电影',
     remarks: '',
     ...(updatedAt ? { updatedAt } : {}),
+  });
+
+  it('同一分区跨源合并片名异写，未知年份取更新项，不覆盖其他年份', () => {
+    const original = { ...item('a'), title: '片名 ABC', year: '' };
+    const newer = {
+      ...item('b', '2026-11-28 10:00:00'),
+      title: '片名abc',
+      year: 'Unknown',
+    };
+    const remake = { ...item('c'), title: '片名abc' };
+    expect(
+      mergeSourceVideoItemsByLatest([[original], [newer, remake]]),
+    ).toEqual([newer, remake]);
   });
 
   it('按 updatedAt 降序排列', () => {

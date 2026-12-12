@@ -1,6 +1,7 @@
 import { createClient, RedisClientType } from 'redis';
 
 import { KvPipeline, KvStorageBase } from './kv-storage-base.db';
+import { createStorageRetry } from './storage-retry';
 import { isConnectionError } from './storage-shared';
 
 // 连接配置接口
@@ -87,46 +88,6 @@ function wrapNodeRedisMulti(multi: NodeRedisMulti): KvPipeline {
   return wrapper;
 }
 
-// 添加 Redis 操作重试包装器
-function createRetryWrapper(getClient: () => RedisClientType) {
-  return async function withRetry<T>(
-    operation: () => Promise<T>,
-    maxRetries = 3,
-  ): Promise<T> {
-    for (let i = 0; i < maxRetries; i++) {
-      try {
-        return await operation();
-      } catch (err: unknown) {
-        const isLastAttempt = i === maxRetries - 1;
-
-        if (isConnectionError(err) && !isLastAttempt) {
-          console.error(
-            'Error:',
-            err instanceof Error ? err.message : String(err),
-          );
-
-          await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)));
-
-          try {
-            const client = getClient();
-            if (!client.isOpen) {
-              await client.connect();
-            }
-          } catch (reconnectErr) {
-            console.error('Failed to reconnect:', reconnectErr);
-          }
-
-          continue;
-        }
-
-        throw err;
-      }
-    }
-
-    throw new Error('Max retries exceeded');
-  };
-}
-
 // 创建客户端的工厂函数
 export function createRedisClient(
   config: RedisConnectionConfig,
@@ -181,10 +142,13 @@ export abstract class BaseRedisStorage extends KvStorageBase {
   protected client: RedisClientType;
   protected config: RedisConnectionConfig;
   protected readonly clientName: string;
-  protected withRetry: <T>(
-    operation: () => Promise<T>,
-    maxRetries?: number,
-  ) => Promise<T>;
+  protected withRetry = createStorageRetry(isConnectionError, async () => {
+    try {
+      if (!this.client.isOpen) await this.client.connect();
+    } catch (error) {
+      console.error('Failed to reconnect:', error);
+    }
+  });
 
   // EXPIRE NX 支持探测（redis ≥7.0 / kvrocks 视版本可能不支持），false 时走两步回退逻辑
   private expireNxUsable: boolean | null = null;
@@ -194,7 +158,6 @@ export abstract class BaseRedisStorage extends KvStorageBase {
     this.config = config;
     this.clientName = config.clientName;
     this.client = createRedisClient(config, globalSymbol);
-    this.withRetry = createRetryWrapper(() => this.client);
   }
 
   /**

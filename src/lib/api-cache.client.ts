@@ -3,10 +3,11 @@
  * 用于优化重复请求，如 /api/detail 被多次调用的问题
  */
 
+import { dedupeInFlight } from './dedupe-in-flight';
+
 interface CacheEntry<T> {
   data: T;
   timestamp: number;
-  promise?: Promise<T>; // 用于请求去重
 }
 
 // 缓存配置
@@ -179,7 +180,8 @@ export async function cachedFetch<T = unknown>(
   params?: Record<string, unknown>,
 ): Promise<T> {
   // 先检查缓存（只对 GET 请求启用缓存）
-  if (!options || options.method === 'GET' || !options.method) {
+  const isGet = !options?.method || options.method === 'GET';
+  if (isGet) {
     const cached = getFromCache<T>(url, params);
     if (cached) {
       return cached;
@@ -188,46 +190,21 @@ export async function cachedFetch<T = unknown>(
 
   // 检查是否已有正在进行的相同请求（去重）
   const cacheKey = generateCacheKey(url, params);
-  const pending = pendingRequests.get(cacheKey);
-  if (pending) {
-    return pending as Promise<T>;
-  }
-
-  // 创建新的请求
-  const requestPromise = (async () => {
-    try {
-      const response = await fetch(url, options);
-
-      if (!response.ok) {
-        const message = await extractErrorMessage(response);
-        throw new Error(
-          message
-            ? `HTTP error! status: ${response.status} - ${message}`
-            : `HTTP error! status: ${response.status}`,
-        );
-      }
-
-      const data = await response.json();
-
-      // 对成功的 GET 请求结果进行缓存
-      if (
-        response.ok &&
-        (!options || options.method === 'GET' || !options.method)
-      ) {
-        saveToCache(url, data, params);
-      }
-
-      return data as T;
-    } finally {
-      // 清理 pending 请求
-      pendingRequests.delete(cacheKey);
+  return dedupeInFlight(pendingRequests, cacheKey, async () => {
+    const response = await fetch(url, options);
+    if (!response.ok) {
+      const message = await extractErrorMessage(response);
+      throw new Error(
+        message
+          ? `HTTP error! status: ${response.status} - ${message}`
+          : `HTTP error! status: ${response.status}`,
+      );
     }
-  })();
 
-  // 保存 pending 请求
-  pendingRequests.set(cacheKey, requestPromise);
-
-  return requestPromise;
+    const data = await response.json();
+    if (isGet) saveToCache(url, data, params);
+    return data as T;
+  });
 }
 
 /**

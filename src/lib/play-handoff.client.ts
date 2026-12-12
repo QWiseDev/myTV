@@ -1,5 +1,6 @@
 'use client';
 
+import { makeMediaGroupKey } from '@/lib/search-match';
 import type { SearchResult } from '@/lib/types';
 
 export interface PlayHandoffEntry {
@@ -25,13 +26,6 @@ function pruneMap(map: Map<string, PlayHandoffEntry>, now: number): void {
     if (oldestKey === undefined) break;
     map.delete(oldestKey);
   }
-}
-
-function makeTitleKey(title: string, year?: string): string {
-  const normalizedTitle = title.trim().toLowerCase();
-  const normalizedYear =
-    year && year.trim() && year.trim() !== 'unknown' ? year.trim() : '';
-  return `${normalizedTitle}::${normalizedYear}`;
 }
 
 /**
@@ -67,15 +61,10 @@ export function seedPlayHandoff(params: {
   const title = (params.title || params.detail?.title || '').trim();
   if (title) {
     const year = params.year || params.detail?.year;
-    const tKey = makeTitleKey(title, year);
-    if (titleHandoffMap.has(tKey)) titleHandoffMap.delete(tKey);
-    titleHandoffMap.set(tKey, entry);
-    if (year) {
-      const noYearKey = makeTitleKey(title);
-      if (!titleHandoffMap.has(noYearKey)) {
-        titleHandoffMap.set(noYearKey, entry);
-      }
-    }
+    const titleKey = makeMediaGroupKey(title, year);
+    titleHandoffMap.delete(titleKey);
+    titleHandoffMap.set(titleKey, entry);
+    if (year) titleHandoffMap.set(makeMediaGroupKey(title), entry);
     pruneMap(titleHandoffMap, now);
   }
 }
@@ -103,10 +92,8 @@ export function consumePlayHandoff(query: {
 
   const title = (query.title || '').trim();
   if (title) {
-    const exactKey = makeTitleKey(title, query.year);
-    const fallbackKey = makeTitleKey(title);
-    const hit =
-      titleHandoffMap.get(exactKey) ?? titleHandoffMap.get(fallbackKey);
+    const exactKey = makeMediaGroupKey(title, query.year);
+    const hit = titleHandoffMap.get(exactKey);
     if (hit) {
       if (hit.expiresAt > now) {
         return { detail: hit.detail, sources: hit.sources };

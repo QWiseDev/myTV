@@ -1,10 +1,10 @@
 import { filterAdsFromM3U8Async } from '@/lib/ad-filter';
+import { appendSourceFragmentParam } from '@/lib/media/fragment-url-params';
 
 import {
   isLikelyHlsUrl,
   readLocalAdFilterSettings,
 } from './episodeSourceCheck';
-import { appendSourceFragmentParam } from './fragmentUrlParams';
 
 export interface PrefetchNextEpisodeOptions {
   sourceKey?: string;
@@ -181,18 +181,6 @@ export function consumePrefetchedSegment(
 export function clearEpisodePrefetchCache(): void {
   manifestCache.clear();
   segmentCache.clear();
-}
-
-export function getEpisodePrefetchCacheStats(): {
-  manifests: number;
-  segments: number;
-  segmentBytes: number;
-} {
-  return {
-    manifests: manifestCache.size,
-    segments: segmentCache.size,
-    segmentBytes: totalSegmentCacheBytes(),
-  };
 }
 
 function pickInitialMediaSegments(

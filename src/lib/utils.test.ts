@@ -244,7 +244,7 @@ describe('getVideoResolutionFromM3u8', () => {
   });
 
   it('treats 404/403 manifests and non-m3u8 HTML pages as failures without poisoning smartCache', async () => {
-    const { smartCache } = await import('@/app/play/utils/smartCache');
+    const { smartCache } = await import('@/lib/media/smart-cache');
     const bad404 = 'https://cdn.test/broken-404/index.m3u8';
     const html200 = 'https://cdn.test/soft-404/index.m3u8';
     const forbiddenSegMaster = 'https://cdn.test/bad-seg/index.m3u8';

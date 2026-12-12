@@ -36,10 +36,17 @@ test.each([200, 206])('透传 Range 和源站实际响应 %i', async (status) =>
   expect(safeFetch).toHaveBeenCalledWith(
     expect.any(String),
     expect.objectContaining({
-      headers: expect.objectContaining({ Range: 'bytes=1-2' }),
+      headers: expect.objectContaining({
+        Range: 'bytes=1-2',
+        'User-Agent': 'AptvPlayer/1.4.10',
+      }),
     }),
   );
   expect(response.status).toBe(status);
+  expect(response.headers.get('Access-Control-Allow-Headers')).toContain(
+    'Range',
+  );
+  expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
   expect(response.headers.get('Content-Range')).toBe(
     partial ? 'bytes 1-2/4' : null,
   );

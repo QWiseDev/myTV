@@ -1,6 +1,6 @@
+import { smartCache } from '@/lib/media/smart-cache';
 import type { SearchResult } from '@/lib/types';
 
-import { smartCache } from './smartCache';
 import { markSourceFailedAndFindNext } from './sourceFailover';
 
 function createSource(overrides: Partial<SearchResult>): SearchResult {

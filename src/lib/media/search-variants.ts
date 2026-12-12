@@ -1,7 +1,7 @@
 /**
  * 生成中文标点符号的搜索变体（跨全站搜索预热与播放页搜源共用）
  */
-export const generateChinesePunctuationVariants = (query: string): string[] => {
+const generateChinesePunctuationVariants = (query: string): string[] => {
   const variants: string[] = [];
 
   const chinesePunctuation = /[：；，。！？、""''（）【】《》]/;
@@ -13,6 +13,9 @@ export const generateChinesePunctuationVariants = (query: string): string[] => {
   const withoutBookMarks = query.replace(/[《》]/g, '').trim();
   if (withoutBookMarks && withoutBookMarks !== query) {
     variants.push(withoutBookMarks);
+    if (withoutBookMarks.includes('：')) {
+      variants.push(withoutBookMarks.replace(/：/g, ' '));
+    }
   }
 
   if (query.includes('：')) {
@@ -42,10 +45,6 @@ export const generateChinesePunctuationVariants = (query: string): string[] => {
   cleanedQuery = cleanedQuery.replace(/。/g, '.');
   cleanedQuery = cleanedQuery.replace(/！/g, '!');
   cleanedQuery = cleanedQuery.replace(/？/g, '?');
-  cleanedQuery = cleanedQuery.replace(/"/g, '"');
-  cleanedQuery = cleanedQuery.replace(/"/g, '"');
-  cleanedQuery = cleanedQuery.replace(/'/g, "'");
-  cleanedQuery = cleanedQuery.replace(/'/g, "'");
   cleanedQuery = cleanedQuery.replace(/（/g, '(');
   cleanedQuery = cleanedQuery.replace(/）/g, ')');
   cleanedQuery = cleanedQuery.replace(/【/g, '[');

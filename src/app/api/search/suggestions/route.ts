@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { AdminConfig } from '@/lib/admin.types';
-import { getAvailableApiSites, getConfig } from '@/lib/config';
+import { getConfig } from '@/lib/config';
 import { searchFromApi } from '@/lib/downstream';
-import { getGuestSources } from '@/lib/guest-source';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   authenticateSearchRequest,
   filterSearchResults,
+  getRegularSearchSites,
   normalizeSearchQuery,
   prioritizeSearchSites,
 } from '@/lib/search-service';
@@ -60,9 +60,8 @@ async function generateSuggestions(
 > {
   const queryLower = query.toLowerCase();
 
-  // 访客（username 为空）联想仅限访客源集合；登录用户沿用原源范围
   const apiSites = await prioritizeSearchSites(
-    username ? await getAvailableApiSites(username) : await getGuestSources(),
+    await getRegularSearchSites(username),
   );
   let realKeywords: string[] = [];
 

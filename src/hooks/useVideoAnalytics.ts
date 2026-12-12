@@ -30,7 +30,6 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
   const isPlayingRef = useRef<boolean>(false);
   const hasTrackedCompleteRef = useRef<boolean>(false);
   const totalWatchTimeRef = useRef<number>(0);
-  const sessionStartTimeRef = useRef<number>(0);
 
   const { videoId, videoTitle, videoType, source, duration } = options;
 
@@ -39,7 +38,6 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     (position = 0, quality?: string) => {
       if (!isPlayingRef.current) {
         startTimeRef.current = Date.now();
-        sessionStartTimeRef.current = Date.now();
         isPlayingRef.current = true;
 
         trackVideoPlay({
@@ -76,6 +74,15 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     [videoId, videoTitle, videoType, trackVideoPause],
   );
 
+  const getCurrentSessionTime = useCallback(
+    () => (isPlayingRef.current ? Date.now() - startTimeRef.current : 0),
+    [],
+  );
+  const getTotalWatchTime = useCallback(
+    () => totalWatchTimeRef.current + getCurrentSessionTime(),
+    [getCurrentSessionTime],
+  );
+
   // 追踪视频完成
   const trackComplete = useCallback(() => {
     if (!hasTrackedCompleteRef.current) {
@@ -85,11 +92,10 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
         videoId,
         videoTitle,
         videoType,
-        duration:
-          totalWatchTimeRef.current + (Date.now() - startTimeRef.current),
+        duration: getTotalWatchTime(),
       });
     }
-  }, [videoId, videoTitle, videoType, trackVideoComplete]);
+  }, [videoId, videoTitle, videoType, trackVideoComplete, getTotalWatchTime]);
 
   // 追踪视频收藏
   const trackFavorite = useCallback(() => {
@@ -204,11 +210,8 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     trackProgress,
 
     // 统计信息
-    getTotalWatchTime: () =>
-      totalWatchTimeRef.current +
-      (isPlayingRef.current ? Date.now() - startTimeRef.current : 0),
-    getCurrentSessionTime: () =>
-      isPlayingRef.current ? Date.now() - sessionStartTimeRef.current : 0,
+    getTotalWatchTime,
+    getCurrentSessionTime,
     isPlaying: () => isPlayingRef.current,
   };
 }

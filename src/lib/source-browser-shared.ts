@@ -1,3 +1,5 @@
+import { makeMediaGroupKey } from './search-match';
+
 export interface SourceSiteItem {
   key: string;
   name: string;
@@ -219,7 +221,7 @@ export function mergeSourceVideoItemsByLatest(
   const best = new Map<string, SourceVideoItem>();
   for (const items of groups) {
     for (const item of items) {
-      const key = `${item.title}|${item.year || ''}`;
+      const key = makeMediaGroupKey(item.title, item.year);
       const existing = best.get(key);
       if (!existing) {
         best.set(key, item);

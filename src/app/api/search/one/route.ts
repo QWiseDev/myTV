@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getAvailableApiSites, getCacheTime, getConfig } from '@/lib/config';
-import { getGuestSources } from '@/lib/guest-source';
+import { getCacheTime, getConfig } from '@/lib/config';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   authenticateSearchRequest,
   executeSingleSiteSearch,
   filterSearchResults,
+  getRegularSearchSites,
   normalizeSearchQuery,
 } from '@/lib/search-service';
 
@@ -35,8 +35,7 @@ export async function GET(request: NextRequest) {
   try {
     const [config, apiSites] = await Promise.all([
       getConfig(),
-      // 访客（未登录）仅限访客源集合；登录用户沿用原源范围
-      auth.username ? getAvailableApiSites(auth.username) : getGuestSources(),
+      getRegularSearchSites(auth.username),
     ]);
 
     const targetSite = apiSites.find((site) => site.key === resourceId);
@@ -50,7 +49,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { results } = await executeSingleSiteSearch(targetSite, query);
+    const { results } = await executeSingleSiteSearch(targetSite, query, {
+      signal: request.signal,
+    });
     const exactMatches = filterSearchResults(
       results.filter((r) => r.title === query),
       { disableYellowFilter: config.SiteConfig.DisableYellowFilter },

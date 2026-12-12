@@ -1,7 +1,8 @@
 import {
   appendSourceFragmentParam,
   FRAGMENT_URL_SUFFIX_BY_SOURCE,
-} from './fragmentUrlParams';
+} from '@/lib/media/fragment-url-params';
+
 import { createAdFilterHlsLoader } from './hlsAdFilterLoader';
 
 describe('appendSourceFragmentParam', () => {

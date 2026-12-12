@@ -1,5 +1,7 @@
 'use client';
 
+import { dedupeInFlight } from './dedupe-in-flight';
+
 /**
  * 豆瓣预告片客户端缓存：按 doubanId 记忆「代理播放路径 / 确认无预告片」，
  * 仅缓存服务端成功响应，失败不落缓存以便帧位回切时重试（与 TMDB 横图客户端同策略）。
@@ -25,10 +27,7 @@ export async function fetchDoubanTrailer(
   const cached = trailerMemoryCache.get(doubanId);
   if (cached !== undefined) return cached;
 
-  const inflight = inflightTrailerLookups.get(doubanId);
-  if (inflight) return inflight;
-
-  const task = (async () => {
+  return dedupeInFlight(inflightTrailerLookups, doubanId, async () => {
     try {
       const response = await fetch(
         `/api/douban/trailer?id=${encodeURIComponent(doubanId)}`,
@@ -43,11 +42,6 @@ export async function fetchDoubanTrailer(
     } catch {
       // 网络失败：不落缓存，下次帧位激活时重试
       return null;
-    } finally {
-      inflightTrailerLookups.delete(doubanId);
     }
-  })();
-
-  inflightTrailerLookups.set(doubanId, task);
-  return task;
+  });
 }

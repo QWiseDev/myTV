@@ -1,11 +1,10 @@
-import type { SearchResult } from '@/lib/types';
-
 import {
   fuzzyMatchSources,
   matchesSourceStrictly,
   normalizeTitleForMatch,
   titlesMatchStrictly,
-} from './sourceSearch';
+} from '@/lib/search-match';
+import type { SearchResult } from '@/lib/types';
 
 function createResult(overrides: Partial<SearchResult>): SearchResult {
   return {

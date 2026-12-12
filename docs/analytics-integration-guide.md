@@ -113,68 +113,7 @@ function VideoPlayer({ video }) {
 
 ### 2. 视频质量分析
 
-```tsx
-import { useVideoQualityAnalytics } from '@/hooks/useVideoAnalytics';
-
-function VideoQualityControl({ videoId, videoTitle }) {
-  const { trackQualityChange, trackQualityIssue } = useVideoQualityAnalytics(
-    videoId,
-    videoTitle,
-  );
-
-  const handleQualityChange = (newQuality) => {
-    trackQualityChange(currentQuality, newQuality, false); // 手动切换
-  };
-
-  const handleQualityProblem = (issue) => {
-    trackQualityIssue('720p', issue);
-  };
-
-  return (
-    <div>
-      <select onChange={(e) => handleQualityChange(e.target.value)}>
-        <option value='360p'>360p</option>
-        <option value='720p'>720p</option>
-        <option value='1080p'>1080p</option>
-      </select>
-    </div>
-  );
-}
-```
-
-### 3. 弹幕分析
-
-```tsx
-import { useDanmuAnalytics } from '@/hooks/useVideoAnalytics';
-
-function DanmuSystem({ videoId, videoTitle }) {
-  const { trackDanmuSend, trackDanmuToggle, trackDanmuSearch } =
-    useDanmuAnalytics(videoId, videoTitle);
-
-  const sendDanmu = (content, position) => {
-    trackDanmuSend(content, position);
-    // 发送弹幕逻辑...
-  };
-
-  const toggleDanmu = (enabled) => {
-    trackDanmuToggle(enabled);
-    // 切换弹幕显示逻辑...
-  };
-
-  const searchDanmu = (keyword) => {
-    trackDanmuSearch(keyword);
-    // 搜索弹幕逻辑...
-  };
-
-  return (
-    <div>
-      <input type='text' placeholder='发送弹幕' onSend={sendDanmu} />
-      <button onClick={() => toggleDanmu(true)}>显示弹幕</button>
-      <input type='text' placeholder='搜索弹幕' onSearch={searchDanmu} />
-    </div>
-  );
-}
-```
+播放页通过 `usePlayPageAnalytics` 返回的 `handleQualityChange(fromQuality, toQuality, auto)` 上报清晰度切换。手动切换时传 `false`，自动切换时传 `true`。示例见[播放页面埋点](./advanced-analytics-integration.md#播放页面埋点)。
 
 ## 用户行为埋点
 

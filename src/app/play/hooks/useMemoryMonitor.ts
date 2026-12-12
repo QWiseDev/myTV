@@ -208,80 +208,6 @@ export function useMemoryMonitor(options: MemoryMonitorOptions = {}) {
     return suggestions;
   }, [memoryInfo]);
 
-  // 获取适配配置
-  const getAdaptiveConfig = useCallback(() => {
-    if (!memoryInfo) return null;
-
-    const { pressure } = memoryInfo;
-
-    return {
-      video: {
-        maxBufferLength:
-          pressure === 'critical'
-            ? 3
-            : pressure === 'high'
-              ? 5
-              : pressure === 'medium'
-                ? 10
-                : 15,
-        backBufferLength:
-          pressure === 'critical'
-            ? 1
-            : pressure === 'high'
-              ? 3
-              : pressure === 'medium'
-                ? 5
-                : Infinity,
-        maxBufferSize:
-          pressure === 'critical'
-            ? 10 * 1000 * 1000
-            : pressure === 'high'
-              ? 20 * 1000 * 1000
-              : pressure === 'medium'
-                ? 30 * 1000 * 1000
-                : 60 * 1000 * 1000,
-      },
-      danmaku: {
-        maxCount:
-          pressure === 'critical'
-            ? 500
-            : pressure === 'high'
-              ? 800
-              : pressure === 'medium'
-                ? 1200
-                : 2000,
-        opacity:
-          pressure === 'critical' ? 0.6 : pressure === 'high' ? 0.7 : 1.0,
-        fontSize: pressure === 'critical' ? 20 : pressure === 'high' ? 22 : 25,
-        filterRate:
-          pressure === 'critical' ? 0.5 : pressure === 'high' ? 0.7 : 1.0, // 弹幕过滤比例
-      },
-      ui: {
-        enableAnimations: pressure !== 'critical',
-        enableShadows: pressure !== 'critical',
-        enableBlur: pressure === 'low',
-      },
-      cache: {
-        maxSize:
-          pressure === 'critical'
-            ? 20
-            : pressure === 'high'
-              ? 30
-              : pressure === 'medium'
-                ? 40
-                : 50,
-        ttl:
-          pressure === 'critical'
-            ? 5 * 60 * 1000
-            : pressure === 'high'
-              ? 10 * 60 * 1000
-              : pressure === 'medium'
-                ? 15 * 60 * 1000
-                : 30 * 60 * 1000,
-      },
-    };
-  }, [memoryInfo]);
-
   // 检查支持性
   useEffect(() => {
     if (!isSupported) {
@@ -308,7 +234,6 @@ export function useMemoryMonitor(options: MemoryMonitorOptions = {}) {
     pressure: memoryInfo?.pressure || 'low',
     usage: memoryInfo?.usage || 0,
     optimizations: getOptimizations(),
-    adaptiveConfig: getAdaptiveConfig(),
     triggerCleanup: triggerMemoryCleanup,
     autoCleanupTriggered,
   };

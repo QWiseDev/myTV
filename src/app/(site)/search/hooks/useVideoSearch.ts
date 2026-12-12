@@ -1,12 +1,14 @@
-/* eslint-disable react-hooks/exhaustive-deps, @typescript-eslint/no-explicit-any, no-empty */
+/* eslint-disable react-hooks/exhaustive-deps, no-empty */
 'use client';
 
-import { startTransition, useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { safeJsonParse } from '@/lib/safe-storage';
 import { SearchResult } from '@/lib/types';
 import { useSearchPageAnalytics } from '@/hooks/useSearchPageAnalytics';
+
+import { compareYear } from './useSearchFilters';
 
 interface VideoSearchCacheEntry {
   results: SearchResult[];
@@ -66,13 +68,13 @@ interface VideoSearchFilterState {
   yearOrder: 'none' | 'asc' | 'desc';
 }
 
-export interface UseVideoSearchOptions {
+interface UseVideoSearchOptions {
   viewMode: 'agg' | 'all';
   filterAgg: VideoSearchFilterState;
   filterAll: VideoSearchFilterState;
   query: string;
   revision: number;
-  analytics: ReturnType<typeof useSearchPageAnalytics>;
+  analytics: Pick<ReturnType<typeof useSearchPageAnalytics>, 'handleSearch'>;
 }
 
 function readFluidSearchPref(): boolean {
@@ -130,13 +132,10 @@ export function useVideoSearch({
     revision: number;
   } | null>(initialState.emptySearch);
   const [isLoading, setIsLoading] = useState(initialState.isLoading);
-  const eventSourceRef = useRef<EventSource | null>(null);
   const [totalSources, setTotalSources] = useState(initialState.totalSources);
   const [completedSources, setCompletedSources] = useState(
     initialState.completedSources,
   );
-  const pendingResultsRef = useRef<SearchResult[]>([]);
-  const flushTimerRef = useRef<number | null>(null);
   const [useFluidSearch, setUseFluidSearch] = useState(
     initialState.useFluidSearch,
   );
@@ -159,22 +158,17 @@ export function useVideoSearch({
   }
 
   // 在“无排序”场景用于每个源批次的预排序：完全匹配标题优先，其次年份倒序，未知年份最后
-  const sortBatchForNoOrder = (items: SearchResult[]) => {
-    const q = query.trim();
+  const prepareStreamBatch = (items: SearchResult[]) => {
+    const filter = viewMode === 'agg' ? filterAgg : filterAll;
+    if (filter.yearOrder !== 'none') return items;
+    const title = query.trim();
     return items.slice().sort((a, b) => {
-      const aExact = (a.title || '').trim() === q;
-      const bExact = (b.title || '').trim() === q;
+      const aExact = (a.title || '').trim() === title;
+      const bExact = (b.title || '').trim() === title;
       if (aExact && !bExact) return -1;
       if (!aExact && bExact) return 1;
 
-      const aNum = Number.parseInt(a.year as any, 10);
-      const bNum = Number.parseInt(b.year as any, 10);
-      const aValid = !Number.isNaN(aNum);
-      const bValid = !Number.isNaN(bNum);
-      if (aValid && !bValid) return -1;
-      if (!aValid && bValid) return 1;
-      if (aValid && bValid) return bNum - aNum; // 年份倒序
-      return 0;
+      return compareYear(a.year, b.year, 'desc');
     });
   };
 
@@ -186,24 +180,34 @@ export function useVideoSearch({
     }
 
     const controller = new AbortController();
-    // 清理缓冲
-    pendingResultsRef.current = [];
-    if (flushTimerRef.current) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-
-    const currentFluidSearch = readFluidSearchPref();
-
-    if (currentFluidSearch) {
+    if (readFluidSearchPref()) {
       // 流式搜索：打开新的流式连接
       const es = new EventSource(
         `/api/search/ws?q=${encodeURIComponent(trimmed)}`,
       );
-      eventSourceRef.current = es;
       let streamTotalSources = 0;
       let streamCompletedSources = 0;
       const accumulatedResults: SearchResult[] = [];
+      let pending: SearchResult[] = [];
+      let flushTimer: number | undefined;
+
+      const flush = () => {
+        window.clearTimeout(flushTimer);
+        flushTimer = undefined;
+        if (!pending.length) return;
+        const batch = pending;
+        pending = [];
+        startTransition(() => {
+          setSearchResults((previous) => previous.concat(batch));
+        });
+      };
+
+      const close = () => {
+        if (controller.signal.aborted) return;
+        controller.abort();
+        window.clearTimeout(flushTimer);
+        es.close();
+      };
 
       es.onmessage = (event) => {
         if (!event.data) return;
@@ -225,26 +229,10 @@ export function useVideoSearch({
                 payload.results.length > 0
               ) {
                 // 缓冲新增结果，节流刷入，避免频繁重渲染导致闪烁
-                const activeYearOrder =
-                  viewMode === 'agg'
-                    ? filterAgg.yearOrder
-                    : filterAll.yearOrder;
-                const incoming: SearchResult[] =
-                  activeYearOrder === 'none'
-                    ? sortBatchForNoOrder(payload.results as SearchResult[])
-                    : (payload.results as SearchResult[]);
+                const incoming = prepareStreamBatch(payload.results);
                 accumulatedResults.push(...incoming);
-                pendingResultsRef.current.push(...incoming);
-                if (!flushTimerRef.current) {
-                  flushTimerRef.current = window.setTimeout(() => {
-                    const toAppend = pendingResultsRef.current;
-                    pendingResultsRef.current = [];
-                    startTransition(() => {
-                      setSearchResults((prev) => prev.concat(toAppend));
-                    });
-                    flushTimerRef.current = null;
-                  }, 80);
-                }
+                pending.push(...incoming);
+                flushTimer ??= window.setTimeout(flush, 80);
               }
               break;
             }
@@ -266,17 +254,7 @@ export function useVideoSearch({
                 useFluidSearch: true,
               });
               // 完成前确保将缓冲写入
-              if (pendingResultsRef.current.length > 0) {
-                const toAppend = pendingResultsRef.current;
-                pendingResultsRef.current = [];
-                if (flushTimerRef.current) {
-                  clearTimeout(flushTimerRef.current);
-                  flushTimerRef.current = null;
-                }
-                startTransition(() => {
-                  setSearchResults((prev) => prev.concat(toAppend));
-                });
-              }
+              flush();
               // 📊 分析埋点：流式搜索完成（使用累计全量数组，避免闭包读到空数组）
               if (query) {
                 analytics.handleSearch(query, accumulatedResults, 0, {
@@ -286,12 +264,7 @@ export function useVideoSearch({
                 });
               }
               setIsLoading(false);
-              try {
-                es.close();
-              } catch {}
-              if (eventSourceRef.current === es) {
-                eventSourceRef.current = null;
-              }
+              close();
               break;
             }
           }
@@ -301,25 +274,10 @@ export function useVideoSearch({
       es.onerror = () => {
         if (controller.signal.aborted) return;
         setIsLoading(false);
-        // 错误时也清空缓冲
-        if (pendingResultsRef.current.length > 0) {
-          const toAppend = pendingResultsRef.current;
-          pendingResultsRef.current = [];
-          if (flushTimerRef.current) {
-            clearTimeout(flushTimerRef.current);
-            flushTimerRef.current = null;
-          }
-          startTransition(() => {
-            setSearchResults((prev) => prev.concat(toAppend));
-          });
-        }
-        try {
-          es.close();
-        } catch {}
-        if (eventSourceRef.current === es) {
-          eventSourceRef.current = null;
-        }
+        flush();
+        close();
       };
+      return close;
     } else {
       // 传统搜索：使用普通接口
       fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
@@ -332,22 +290,15 @@ export function useVideoSearch({
         .then((data) => {
           if (controller.signal.aborted) return;
 
-          if (data.results && Array.isArray(data.results)) {
-            const activeYearOrder =
-              viewMode === 'agg' ? filterAgg.yearOrder : filterAll.yearOrder;
-            const results: SearchResult[] =
-              activeYearOrder === 'none'
-                ? sortBatchForNoOrder(data.results as SearchResult[])
-                : (data.results as SearchResult[]);
+          if (Array.isArray(data.results)) {
+            const results: SearchResult[] = data.results;
 
             setSearchResults(results);
             if (results.length === 0) setEmptySearch({ query, revision });
-            setTotalSources(1);
-            setCompletedSources(1);
             setCachedVideoSearch(trimmed, {
               results,
-              totalSources: 1,
-              completedSources: 1,
+              totalSources: 0,
+              completedSources: 0,
               useFluidSearch: false,
             });
 
@@ -364,20 +315,7 @@ export function useVideoSearch({
           if (!controller.signal.aborted) setIsLoading(false);
         });
     }
-    return () => {
-      controller.abort();
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      pendingResultsRef.current = [];
-    };
+    return () => controller.abort();
   }, [query, revision]);
 
   return {

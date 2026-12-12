@@ -2,6 +2,12 @@ import type { MutableRefObject } from 'react';
 
 import { cachedGet } from '@/lib/api-cache.client';
 import { consumePlayHandoff } from '@/lib/play-handoff.client';
+import {
+  fuzzyMatchSources,
+  matchesSourceLoosely,
+  matchesSourceStrictly,
+  normalizeSearchYear,
+} from '@/lib/search-match';
 import type { SearchResult } from '@/lib/types';
 import { selectUsableImageUrl } from '@/lib/utils';
 
@@ -18,13 +24,7 @@ import {
   resolveDoubanId,
 } from './sourceDetails';
 import { preferBestSource, sortSourcesByPriority } from './sourcePreference';
-import {
-  fuzzyMatchSources,
-  matchesSourceLoosely,
-  matchesSourceStrictly,
-  normalizeSearchYear,
-  searchSourcesByTitle,
-} from './sourceSearch';
+import { searchSourcesByTitle } from './sourceSearch';
 import type { SpeedTestProgress } from '../types';
 
 function buildSourceRouteSignature(params: {

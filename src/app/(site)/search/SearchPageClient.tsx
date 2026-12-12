@@ -507,9 +507,6 @@ function SearchPageClient() {
                       filteredAggResults={filteredAggResults}
                       searchQuery={searchQuery}
                       isLoading={isLoading}
-                      totalSources={totalSources}
-                      completedSources={completedSources}
-                      useFluidSearch={useFluidSearch}
                     />
                     {canIdentify && aiEnabled && (
                       <AiPageAction

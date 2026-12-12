@@ -4,7 +4,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { detectNetworkEnvironment } from '@/lib/networkDetection';
 import { markRequestScoped } from '@/lib/request-scope';
-import { getSpiderJar, getSpiderStatus } from '@/lib/spiderJar';
+import {
+  getAllCandidates,
+  getSpiderJar,
+  getSpiderStatus,
+} from '@/lib/spiderJar';
 
 /**
  * 智能TVBox健康检查API
@@ -160,12 +164,11 @@ export async function GET(request: NextRequest) {
     const freshSpider = await getSpiderJar(true);
 
     // 测试关键源的可达性（使用实际验证过的源）
+    const { domestic, international, proxy } = getAllCandidates();
     const testSources = [
-      'https://raw.iqiq.io/FongMi/CatVodSpider/main/jar/custom_spider.jar',
-      'https://raw.githubusercontent.com/FongMi/CatVodSpider/main/jar/custom_spider.jar',
-      'https://raw.githubusercontent.com/qlql765/CatVodTVSpider-by-zhixc/main/jar/custom_spider.jar',
-      'https://raw.githubusercontent.com/gaotianliuyun/gao/master/jar/custom_spider.jar',
-      'https://cors.isteed.cc/github.com/FongMi/CatVodSpider/raw/main/jar/custom_spider.jar',
+      ...domestic,
+      ...international,
+      ...proxy.filter((url) => new URL(url).hostname === 'cors.isteed.cc'),
     ];
 
     // 并发测试多个源的可达性

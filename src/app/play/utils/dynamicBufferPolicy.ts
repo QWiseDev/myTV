@@ -10,15 +10,7 @@ import {
 } from '@/lib/media/play-storage';
 
 import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
-import {
-  getForwardBufferedSeconds,
-  getNavigatorConnection,
-  type NetworkHint,
-  readNetworkHint,
-} from './playbackPrimitives';
-
-export { getForwardBufferedSeconds, getNavigatorConnection, readNetworkHint };
-export type { NetworkHint };
+import type { NetworkHint } from './playbackPrimitives';
 
 export type BufferStrategy = 'auto' | 'aggressive' | 'balanced';
 
@@ -34,7 +26,7 @@ export interface BufferDeviceInfo {
   deviceMemoryGB?: number;
 }
 
-export interface SpeedClassificationInput {
+interface SpeedClassificationInput {
   ewmaSpeedRatio: number | null;
   inFlightSlowRatio: number | null;
   ewmaTtfbMs: number | null;
@@ -44,7 +36,7 @@ export interface SpeedClassificationInput {
   networkHint?: NetworkHint;
 }
 
-export interface DynamicBufferInput {
+interface DynamicBufferInput {
   strategy: BufferStrategy;
   deviceInfo: BufferDeviceInfo;
   speedTier: SourceSpeedTier;
@@ -71,7 +63,7 @@ export interface DynamicBufferPlan {
   tooltip: string;
 }
 
-export interface RebufferTargetInput {
+interface RebufferTargetInput {
   speedTier: SourceSpeedTier;
   strategy: BufferStrategy;
   playbackRate: number;

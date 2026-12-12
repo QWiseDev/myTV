@@ -1,8 +1,8 @@
 import type {
   DynamicBufferArtLike,
   DynamicBufferHlsLike,
-  DynamicBufferPlan,
 } from './dynamicBuffer';
+import type { DynamicBufferPlan } from './dynamicBufferPolicy';
 import { asRecord } from './playbackPrimitives';
 
 const MIN_REAL_LOAD_SAMPLE_MS = 5;
@@ -23,7 +23,7 @@ const HLS_ERROR_DETAILS = {
   FRAG_LOAD_TIMEOUT: 'fragLoadTimeOut',
 } as const;
 
-export interface InFlightFragState {
+interface InFlightFragState {
   sn: string | number;
   startedAt: number;
   durationSec: number;

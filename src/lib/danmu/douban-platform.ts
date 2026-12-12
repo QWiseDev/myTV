@@ -1,3 +1,4 @@
+import { getRandomUserAgent } from '@/lib/douban';
 import { fetchDoubanWithVerification } from '@/lib/douban-anti-crawler';
 import {
   bypassDoubanPowChallenge,
@@ -7,20 +8,9 @@ import { withAbortableTimeout } from '@/lib/promise-timeout';
 
 import type { PlatformUrl } from './types';
 
-// 用户代理池 - 防止被封IP
-const USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-];
-
 // 请求限制器 - 防止被封IP（预约槽位，避免并发请求同时唤醒）
 let lastDoubanRequestTime = 0;
 const MIN_DOUBAN_REQUEST_INTERVAL = 1000; // 1秒最小间隔
-
-function getRandomUserAgent(): string {
-  return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-}
 
 function randomDelay(min = 500, max = 1500): Promise<void> {
   const delay = Math.floor(Math.random() * (max - min + 1)) + min;

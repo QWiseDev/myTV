@@ -27,7 +27,7 @@ export function clearDynamicBufferSpeedHints(): void {
   sourceSpeedHints.clear();
 }
 
-export function resolveSpeedHintKey(
+function resolveSpeedHintKey(
   sourceKey?: string,
   streamUrl?: string,
 ): string | null {

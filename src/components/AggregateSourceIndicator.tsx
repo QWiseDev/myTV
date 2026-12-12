@@ -5,7 +5,7 @@ import { memo } from 'react';
 import {
   noSelectStyle,
   preventContextMenu,
-  sortSourcesByPriority,
+  sortSourceNamesByPriority,
 } from '@/lib/video-card-utils';
 
 interface AggregateSourceIndicatorProps {
@@ -18,7 +18,7 @@ interface AggregateSourceIndicatorProps {
 /**
  * 聚合播放源指示器 - 显示可用播放源数量和悬浮详情
  */
-export const AggregateSourceIndicator = memo(function AggregateSourceIndicator({
+const AggregateSourceIndicator = memo(function AggregateSourceIndicator({
   href,
   sourceNames,
   title,
@@ -28,7 +28,7 @@ export const AggregateSourceIndicator = memo(function AggregateSourceIndicator({
 
   const uniqueSources = Array.from(new Set(sourceNames));
   const sourceCount = uniqueSources.length;
-  const sortedSources = sortSourcesByPriority(uniqueSources);
+  const sortedSources = sortSourceNamesByPriority(uniqueSources);
   const displaySources = sortedSources.slice(0, maxDisplayCount);
   const hasMore = sortedSources.length > maxDisplayCount;
   const remainingCount = sortedSources.length - maxDisplayCount;

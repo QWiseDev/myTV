@@ -179,7 +179,7 @@ async function getProbeHls(video: HTMLVideoElement, url: string) {
       navigator.maxTouchPoints > 2);
   if (isIPad && supportsNativeHls(video)) return null;
 
-  const { loadHlsModule } = await import('./playerCdnLoader');
+  const { loadHlsModule } = await import('@/lib/media/player-cdn-loader');
   const Hls = await loadHlsModule();
   const mode = getHlsPlaybackMode(Hls, video);
   if (mode === 'unsupported') {

@@ -1,20 +1,8 @@
 import { cachedGet } from '@/lib/api-cache.client';
+import { generateSearchVariants } from '@/lib/media/search-variants';
 import type { SearchResult } from '@/lib/types';
 
-import { generateSearchVariants } from './helpers';
-
-export {
-  filterExactSourceMatches,
-  fuzzyMatchSources,
-  matchesSourceLoosely,
-  matchesSourceStrictly,
-  normalizeSearchYear,
-  normalizeTitleForMatch,
-  type StrictSourceMatchContext,
-  titlesMatchStrictly,
-} from '@/lib/search-match';
-
-export interface SearchApiResponse {
+interface SearchApiResponse {
   results: SearchResult[];
 }
 
@@ -24,7 +12,7 @@ export interface SearchApiResponse {
  * 命中数达到 minMatchesToStop 即提前停止。单个变体失败不影响后续变体。
  * 注：mode=exact 时服务端已执行变体兜底与精确筛选，首轮命中即停，不再串行重发二次聚合搜索。
  */
-export interface SearchSourcesByTitleOptions {
+interface SearchSourcesByTitleOptions {
   /** 生成搜索变体的原始标题 */
   query: string;
   /** 每条结果是否命中（宽松/严格由调用方决定） */
@@ -37,7 +25,7 @@ export interface SearchSourcesByTitleOptions {
   extraSearchParams?: Record<string, string>;
 }
 
-export interface SearchSourcesByTitleResult {
+interface SearchSourcesByTitleResult {
   /** 全部变体返回的原始结果并集（供二次模糊匹配使用） */
   allResults: SearchResult[];
   /** 最后一个产生命中的变体的过滤结果 */

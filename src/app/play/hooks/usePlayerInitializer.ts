@@ -4,6 +4,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
 import { getHlsPlaybackMode } from '@/lib/hls-playback';
+import { loadHlsModule } from '@/lib/media/player-cdn-loader';
 import { SearchResult } from '@/lib/types';
 import { useSyncedRef } from '@/hooks/useSyncedRef';
 
@@ -23,7 +24,6 @@ import { isLikelyHlsUrl } from '../utils/episodeSourceCheck';
 import type { FragmentPrefetcher } from '../utils/fragmentPrefetcher';
 import type { PlaybackQualityMonitor } from '../utils/playbackQualityMonitor';
 import { detectPlayerBrowserSupport } from '../utils/playerBrowserSupport';
-import { loadHlsModule } from '../utils/playerCdnLoader';
 import { bindPlayerEvents } from '../utils/playerEventBindings';
 import {
   createAdaptiveHlsRuntime,

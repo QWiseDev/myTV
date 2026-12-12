@@ -303,8 +303,7 @@ export function usePlayTester({
     if (isHlsStream) {
       let Hls: typeof import('hls.js').default;
       try {
-        const { loadHlsModule } =
-          await import('@/app/play/utils/playerCdnLoader');
+        const { loadHlsModule } = await import('@/lib/media/player-cdn-loader');
         Hls = await loadHlsModule();
       } catch (error) {
         if (!isActivePlaySession()) return;

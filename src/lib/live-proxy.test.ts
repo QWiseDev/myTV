@@ -2,10 +2,37 @@ import {
   buildExternalSegmentUrl,
   buildFetchViaProxyUrl,
   getSegmentProxyConfig,
+  resolveLiveProxySource,
   resolveSegmentProxy,
 } from './live-proxy';
 
 describe('live-proxy', () => {
+  it('只接受启用的直播源，保留自定义 UA 和直连开关', () => {
+    const base = {
+      key: 'live',
+      name: '直播',
+      url: 'https://example.org',
+      from: 'custom' as const,
+    };
+    const config = {
+      LiveConfig: [
+        base,
+        { ...base, key: 'disabled', disabled: true },
+        { ...base, key: 'custom', ua: 'CustomAgent', direct: true },
+      ],
+    };
+    expect(resolveLiveProxySource(config, null)).toBeNull();
+    expect(resolveLiveProxySource(config, 'disabled')).toBeNull();
+    expect(resolveLiveProxySource(config, 'live')).toEqual({
+      ua: 'AptvPlayer/1.4.10',
+      direct: false,
+    });
+    expect(resolveLiveProxySource(config, 'custom')).toEqual({
+      ua: 'CustomAgent',
+      direct: true,
+    });
+  });
+
   describe('resolveSegmentProxy', () => {
     it('管理后台配置优先于环境变量', () => {
       const resolved = resolveSegmentProxy(

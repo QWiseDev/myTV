@@ -12,7 +12,7 @@ const USER_AGENTS = [
 let nextRequestSlotAt = 0;
 const MIN_REQUEST_INTERVAL = 500; // 减少到500ms，更快响应
 
-function getRandomUserAgent(): string {
+export function getRandomUserAgent(): string {
   return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 }
 
