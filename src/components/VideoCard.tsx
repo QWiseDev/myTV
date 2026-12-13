@@ -102,6 +102,7 @@ const VideoCard = memo(function VideoCard({
     null,
   );
   const showMobileActions = actionSheetPhase === 'open';
+  const renderActionSheet = actionSheetPhase !== 'closed';
 
   const subjectUrl = buildVideoCardSubjectUrl(douban_id, isBangumi);
   const actualSearchType = getVideoCardSearchType({
@@ -302,13 +303,14 @@ const VideoCard = memo(function VideoCard({
   const isLiveCard = origin === 'live';
   const actionSheetSources = useMemo(
     () =>
-      isAggregate && source_names
+      renderActionSheet && isAggregate && source_names
         ? Array.from(new Set(source_names))
         : undefined,
-    [isAggregate, source_names],
+    [renderActionSheet, isAggregate, source_names],
   );
 
   const mobileActions = useMobileActions({
+    enabled: renderActionSheet,
     config,
     from,
     origin,
@@ -534,7 +536,7 @@ const VideoCard = memo(function VideoCard({
         />
       </div>
 
-      {actionSheetPhase !== 'closed' && (
+      {renderActionSheet && (
         <MobileActionSheet
           isOpen={showMobileActions}
           onClose={closeMobileActions}

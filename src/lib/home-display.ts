@@ -18,11 +18,7 @@ export function isHomeRecordUnfinished(
     return true;
   }
 
-  if (record.total_time <= 0) {
-    return false;
-  }
-
-  if (record.play_time <= 0) {
+  if (record.total_time <= 0 || record.play_time <= 0) {
     return false;
   }
 
@@ -43,26 +39,24 @@ export function sortHomeContinueWatchingRecords<T extends HomePlayRecord>(
   latestTotalEpisodesByKey?: ReadonlyMap<string, number>,
   priorityByKey?: ReadonlyMap<string, number>,
 ): T[] {
-  return [...records].sort((left, right) => {
-    const leftHasNewEpisode = priorityByKey?.get(left.key) === 0;
-    const rightHasNewEpisode = priorityByKey?.get(right.key) === 0;
-    if (leftHasNewEpisode !== rightHasNewEpisode) {
-      return leftHasNewEpisode ? -1 : 1;
-    }
-
-    const leftUnfinished = isHomeRecordUnfinished(
-      left,
-      latestTotalEpisodesByKey?.get(left.key),
-    );
-    const rightUnfinished = isHomeRecordUnfinished(
-      right,
-      latestTotalEpisodesByKey?.get(right.key),
-    );
-
-    if (leftUnfinished !== rightUnfinished) {
-      return leftUnfinished ? -1 : 1;
-    }
-
-    return (right.save_time || 0) - (left.save_time || 0);
-  });
+  // 每条记录只查一次追更和进度，排序时直接比较已算好的值。
+  return records
+    .map((record) => ({
+      record,
+      hasUpdate: Number(priorityByKey?.get(record.key) === 0),
+      unfinished: Number(
+        isHomeRecordUnfinished(
+          record,
+          latestTotalEpisodesByKey?.get(record.key),
+        ),
+      ),
+      savedAt: record.save_time || 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.hasUpdate - a.hasUpdate ||
+        b.unfinished - a.unfinished ||
+        b.savedAt - a.savedAt,
+    )
+    .map(({ record }) => record);
 }

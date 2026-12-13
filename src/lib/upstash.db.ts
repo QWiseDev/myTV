@@ -177,10 +177,6 @@ export class UpstashRedisStorage extends KvStorageBase {
     return exists === 1;
   }
 
-  protected async kvExpire(key: string, seconds: number): Promise<void> {
-    await withRetry(() => this.client.expire(key, seconds));
-  }
-
   protected kvHGet(key: string, field: string): Promise<unknown> {
     return withRetry(() => this.client.hget(key, field));
   }

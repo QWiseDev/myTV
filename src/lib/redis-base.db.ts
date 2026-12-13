@@ -245,10 +245,6 @@ export abstract class BaseRedisStorage extends KvStorageBase {
     return exists === 1;
   }
 
-  protected async kvExpire(key: string, seconds: number): Promise<void> {
-    await this.withRetry(() => this.client.expire(key, seconds));
-  }
-
   protected kvHGet(key: string, field: string): Promise<unknown> {
     return this.withRetry(() => this.client.hGet(key, field));
   }

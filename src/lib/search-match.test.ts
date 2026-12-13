@@ -24,6 +24,27 @@ function makeResult(
 }
 
 describe('search-match upstream catalog dump guard', () => {
+  test('简介允许完整短查询和长分词，排除两字分词误匹配', () => {
+    const item = makeResult('1', '别名', { desc: '《星际》与流浪地球' });
+    expect(isUpstreamResultRelevantToQuery(item, ' 星·际 ')).toBe(true);
+    expect(isUpstreamResultRelevantToQuery(item, '星际 第三季')).toBe(false);
+    expect(isUpstreamResultRelevantToQuery(item, '流浪地球 第三季')).toBe(true);
+    expect(isUpstreamResultRelevantToQuery(item, '《 》')).toBe(true);
+  });
+
+  test('英文兜底允许缺年份的首集，排除年份冲突及词覆盖率不足的结果', () => {
+    const first = makeResult('1', 'Blue Moon', { episodes: ['1'], year: '' });
+    const wrongYear = makeResult('2', 'Blue Moon', { year: '2023' });
+    const other = makeResult('3', 'Blue Moon over the River Valley');
+    expect(
+      filterExactSourceMatches([first, wrongYear, other], {
+        queryTitle: 'The Blue Moon',
+        year: '2026',
+        searchType: 'tv',
+      }),
+    ).toEqual([first]);
+  });
+
   test('drops all unrelated results when a broken MacCMS site ignores wd and dumps catalog', () => {
     const dumpItems = Array.from({ length: 20 }, (_, i) =>
       makeResult(`junk-${i}`, `完全无关的最新电影${i}`),

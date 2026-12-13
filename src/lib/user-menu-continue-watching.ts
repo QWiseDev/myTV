@@ -21,7 +21,7 @@ export function calculatePlayRecordProgress(record: PlayRecord): number {
 }
 
 function shouldShowContinueWatchingRecord(
-  record: UserMenuContinueWatchingRecord,
+  record: PlayRecord,
   options: UserMenuContinueWatchingOptions,
 ): boolean {
   const minPlayTimeSeconds =
@@ -44,11 +44,10 @@ export function buildUserMenuContinueWatchingRecords(
   options: UserMenuContinueWatchingOptions,
 ): UserMenuContinueWatchingRecord[] {
   return Object.entries(records)
-    .map(([key, record]) => ({
-      ...record,
-      key,
-    }))
-    .filter((record) => shouldShowContinueWatchingRecord(record, options))
-    .sort((left, right) => (right.save_time || 0) - (left.save_time || 0))
-    .slice(0, options.limit ?? USER_MENU_CONTINUE_WATCHING_LIMIT);
+    .filter(([, record]) => shouldShowContinueWatchingRecord(record, options))
+    .sort(
+      ([, left], [, right]) => (right.save_time || 0) - (left.save_time || 0),
+    )
+    .slice(0, options.limit ?? USER_MENU_CONTINUE_WATCHING_LIMIT)
+    .map(([key, record]) => ({ ...record, key }));
 }

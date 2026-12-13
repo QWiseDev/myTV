@@ -1,5 +1,6 @@
 import { API_CONFIG, type ApiSite } from '@/lib/config';
 import { db } from '@/lib/db';
+import { dedupeInFlight } from '@/lib/dedupe-in-flight';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import {
   pickDefaultSourceCategory,
@@ -84,7 +85,7 @@ export class SourceUpstreamError extends Error {
  *    → { data: SourceVideoListResult, freshUntil }
  *    仅缓存非空列表，前台支持 SWR 后台刷新
  *
- * 两个 hash 整 key 滑动 EXPIRE；进程内仅保留列表并发合并与失败冷却两张协调表（非缓存）。
+ * 两个 hash 整 key 滑动 EXPIRE；进程内合并并发读和刷新，保留失败冷却及分类短缓存。
  * ──────────────────────────────────────────────────────────────────────────── */
 
 const CATEGORIES_HASH_KEY = 'source-browser:categories';
@@ -120,12 +121,6 @@ interface CategoryCacheEnvelope extends CacheEnvelope<SourceCategoryItem[]> {
   skipProbeUntil?: number;
 }
 
-interface CacheEntry<T> {
-  value: T;
-  freshUntil: number;
-  isStale: boolean;
-}
-
 export interface CachedSourceCategoryRecord {
   categories: SourceCategoryItem[];
   /** 服务端缓存下次软刷新时间，用于派生浏览器 Cache-Control */
@@ -146,7 +141,11 @@ export interface ProbeCapabilitiesOptions {
 const ALL_CATEGORIES_MEM_TTL_MS = 60 * 1000;
 const ALL_CATEGORIES_MEM_STALE_MS = 10 * 60 * 1000;
 
-const inflightRefreshes = new Map<string, Promise<CacheEntry<unknown>>>();
+const inflightReads = new Map<
+  string,
+  Promise<SourceVideoListMetaResult | null>
+>();
+const inflightRefreshes = new Map<string, Promise<SourceVideoListMetaResult>>();
 const backgroundRefreshFailedUntil = new Map<string, number>();
 let cachedAllCategories: Map<string, CachedSourceCategoryRecord> | null = null;
 let cachedAllCategoriesLoadedAt = 0;
@@ -157,43 +156,13 @@ let allCategoriesGeneration = 0;
 
 /** 清理进程内运行态（并发合并/冷却表/分类短缓存，供单元测试使用；缓存本体在 Redis） */
 export function clearSourceBrowserMemoryCache(): void {
+  inflightReads.clear();
   inflightRefreshes.clear();
   backgroundRefreshFailedUntil.clear();
   allCategoriesGeneration += 1;
   cachedAllCategories = null;
   cachedAllCategoriesLoadedAt = 0;
   allCategoriesInflight = null;
-}
-
-function parseCacheEnvelope<T>(
-  raw: unknown,
-  isCacheable: (value: T) => boolean,
-): CacheEntry<T> | null {
-  if (raw === null || raw === undefined) return null;
-
-  if (
-    typeof raw === 'object' &&
-    'data' in raw &&
-    'freshUntil' in raw &&
-    typeof (raw as CacheEnvelope<T>).freshUntil === 'number'
-  ) {
-    const envelope = raw as CacheEnvelope<T>;
-    if (!isCacheable(envelope.data)) return null;
-    return {
-      value: envelope.data,
-      freshUntil: envelope.freshUntil,
-      isStale: Date.now() >= envelope.freshUntil,
-    };
-  }
-
-  // 兼容旧版无信封包装的缓存结构，视为新鲜命中，避免无谓二次回源
-  const legacyValue = raw as T;
-  if (!isCacheable(legacyValue)) return null;
-  return {
-    value: legacyValue,
-    freshUntil: Date.now() + 60_000,
-    isStale: false,
-  };
 }
 
 function parseCategoryRecord(raw: unknown): CachedSourceCategoryRecord | null {
@@ -240,134 +209,54 @@ function parseCategoryRecord(raw: unknown): CachedSourceCategoryRecord | null {
   return null;
 }
 
-async function readHashEntry<T>(
-  storeKey: string,
+function readCachedList(
   field: string,
-  isCacheable: (value: T) => boolean,
-): Promise<CacheEntry<T> | null> {
-  try {
-    const raw = await withAbortableTimeout(
-      () => db.getCacheHashField(storeKey, field),
-      DB_READ_TIMEOUT_MS,
-    );
-    return parseCacheEnvelope<T>(raw, isCacheable);
-  } catch {
-    return null;
-  }
-}
-
-async function writeHashEntry<T>(
-  storeKey: string,
-  field: string,
-  value: T,
-  softFreshMs: number,
-  ttlSeconds: number,
-): Promise<number> {
-  const freshUntil = Date.now() + softFreshMs;
-  const envelope: CacheEnvelope<T> = { data: value, freshUntil };
-  try {
-    await db.setCacheHashField(storeKey, field, envelope, ttlSeconds);
-  } catch {
-    // 写失败不阻塞调用方返回
-  }
-  return freshUntil;
-}
-
-const runtimeKey = (storeKey: string, field: string) => `${storeKey}|${field}`;
-
-function refreshHashEntry<T>(config: {
-  storeKey: string;
-  field: string;
-  softFreshMs: number;
-  ttlSeconds: number;
-  loader: () => Promise<T>;
-  isCacheable: (value: T) => boolean;
-}): Promise<CacheEntry<T>> {
-  const key = runtimeKey(config.storeKey, config.field);
-  const existing = inflightRefreshes.get(key);
-  if (existing) {
-    return existing as Promise<CacheEntry<T>>;
-  }
-
-  const task = (async () => {
-    const value = await config.loader();
-    if (!config.isCacheable(value)) {
-      // 不可缓存（如空列表页）：只返回，不落库
-      return { value, freshUntil: 0, isStale: true } as CacheEntry<T>;
-    }
-    const freshUntil = await writeHashEntry(
-      config.storeKey,
-      config.field,
-      value,
-      config.softFreshMs,
-      config.ttlSeconds,
-    );
-    backgroundRefreshFailedUntil.delete(key);
-    return { value, freshUntil, isStale: false };
-  })().finally(() => {
-    if (inflightRefreshes.get(key) === task) {
-      inflightRefreshes.delete(key);
+): Promise<SourceVideoListMetaResult | null> {
+  return dedupeInFlight(inflightReads, field, async () => {
+    try {
+      const raw = await withAbortableTimeout(
+        () => db.getCacheHashField(LISTS_HASH_KEY, field),
+        DB_READ_TIMEOUT_MS,
+      );
+      if (!raw || typeof raw !== 'object') return null;
+      // 旧版直接存列表，沿用一分钟新鲜期。
+      const { data, freshUntil } =
+        'data' in raw &&
+        'freshUntil' in raw &&
+        typeof raw.freshUntil === 'number'
+          ? (raw as CacheEnvelope<SourceVideoListResult>)
+          : {
+              data: raw as SourceVideoListResult,
+              freshUntil: Date.now() + 60_000,
+            };
+      return data?.items?.length ? { result: data, freshUntil } : null;
+    } catch {
+      return null;
     }
   });
-
-  inflightRefreshes.set(key, task);
-  return task;
 }
 
-function triggerBackgroundRefresh<T>(config: {
-  storeKey: string;
-  field: string;
-  softFreshMs: number;
-  ttlSeconds: number;
-  loader: () => Promise<T>;
-  isCacheable: (value: T) => boolean;
-}): void {
-  const key = runtimeKey(config.storeKey, config.field);
-  const failedUntil = backgroundRefreshFailedUntil.get(key) ?? 0;
-  if (Date.now() < failedUntil) {
-    return;
-  }
-
-  void refreshHashEntry(config)
-    .then((entry) => {
-      if (!config.isCacheable(entry.value)) {
-        backgroundRefreshFailedUntil.set(
-          key,
-          Date.now() + BACKGROUND_REFRESH_COOLDOWN_MS,
-        );
-      }
-    })
-    .catch(() => {
-      backgroundRefreshFailedUntil.set(
-        key,
-        Date.now() + BACKGROUND_REFRESH_COOLDOWN_MS,
+function refreshList(
+  field: string,
+  loader: () => Promise<SourceVideoListResult>,
+) {
+  return dedupeInFlight(inflightRefreshes, field, async () => {
+    const result = await loader();
+    if (!result.items.length) return { result, freshUntil: 0 };
+    const freshUntil = Date.now() + LIST_SOFT_FRESH_MS;
+    try {
+      await db.setCacheHashField(
+        LISTS_HASH_KEY,
+        field,
+        { data: result, freshUntil },
+        LIST_KEY_TTL_SECONDS,
       );
-    });
-}
-
-async function readThroughHashEntry<T>(config: {
-  storeKey: string;
-  field: string;
-  softFreshMs: number;
-  ttlSeconds: number;
-  loader: () => Promise<T>;
-  isCacheable: (value: T) => boolean;
-  forceRefresh?: boolean;
-}): Promise<CacheEntry<T>> {
-  if (!config.forceRefresh) {
-    const entry = await readHashEntry<T>(
-      config.storeKey,
-      config.field,
-      config.isCacheable,
-    );
-    if (entry) {
-      if (entry.isStale) {
-        triggerBackgroundRefresh(config);
-      }
-      return entry;
+    } catch {
+      // 写失败不影响返回已获取的影片。
     }
-  }
-  return refreshHashEntry(config);
+    backgroundRefreshFailedUntil.delete(field);
+    return { result, freshUntil };
+  });
 }
 
 /**
@@ -612,16 +501,27 @@ export async function fetchSourceVideoListMeta(
   page: number,
   options?: SourceFetchOptions,
 ): Promise<SourceVideoListMetaResult> {
-  const entry = await readThroughHashEntry<SourceVideoListResult>({
-    storeKey: LISTS_HASH_KEY,
-    field: `${source.key}|${typeId}|${page}`,
-    softFreshMs: LIST_SOFT_FRESH_MS,
-    ttlSeconds: LIST_KEY_TTL_SECONDS,
-    forceRefresh: options?.forceRefresh,
-    loader: () => loadVideoListFromUpstream(source, typeId, page),
-    isCacheable: (result) => result.items.length > 0,
-  });
-  return { result: entry.value, freshUntil: entry.freshUntil };
+  const field = `${source.key}|${typeId}|${page}`;
+  const loader = () => loadVideoListFromUpstream(source, typeId, page);
+  const cached = options?.forceRefresh ? null : await readCachedList(field);
+  if (!cached) return refreshList(field, loader);
+
+  const now = Date.now();
+  if (
+    now >= cached.freshUntil &&
+    now >= (backgroundRefreshFailedUntil.get(field) ?? 0)
+  ) {
+    const cooldown = () => {
+      backgroundRefreshFailedUntil.set(
+        field,
+        Date.now() + BACKGROUND_REFRESH_COOLDOWN_MS,
+      );
+    };
+    void refreshList(field, loader).then(({ result }) => {
+      if (!result.items.length) cooldown();
+    }, cooldown);
+  }
+  return cached;
 }
 
 export async function fetchSourceVideoList(
@@ -653,6 +553,15 @@ async function runWithConcurrency<T>(
   );
 }
 
+function uniqueSourceTargets(targets: SourceWarmTarget[]) {
+  const sources = new Map<string, SourceWarmTarget>();
+  for (const target of targets) {
+    const { key, api } = target.source;
+    if (api?.trim() && !sources.has(key)) sources.set(key, target);
+  }
+  return sources;
+}
+
 /**
  * 定时能力探测（cron 每小时调用，分类缓存的唯一写入入口）：
  * - 逐源执行「分类非空 + 首分类第 1 页有内容」双核验，结果写回分类 hash；
@@ -664,24 +573,13 @@ export async function probeSourceCapabilities(
   targets: SourceWarmTarget[],
   options?: ProbeCapabilitiesOptions,
 ): Promise<void> {
-  const seenKeys = new Set<string>();
-  const uniqueTargets = targets.filter((t) => {
-    if (!t.source.api?.trim() || seenKeys.has(t.source.key)) {
-      return false;
-    }
-    seenKeys.add(t.source.key);
-    return true;
-  });
-
-  let existingRaw: Record<string, unknown> = {};
-  try {
-    existingRaw = await db.getCacheHash(CATEGORIES_HASH_KEY);
-  } catch {
-    existingRaw = {};
-  }
+  const sources = uniqueSourceTargets(targets);
+  const existingRaw: Record<string, unknown> = await db
+    .getCacheHash(CATEGORIES_HASH_KEY)
+    .catch(() => ({}));
 
   await runWithConcurrency(
-    uniqueTargets,
+    Array.from(sources.values()),
     CATEGORY_PROBE_CONCURRENCY,
     async ({ source }) => {
       const prev = parseCategoryRecord(existingRaw[source.key]);
@@ -730,9 +628,7 @@ export async function probeSourceCapabilities(
     },
   );
 
-  await cleanupSourceBrowserStores(
-    new Set(uniqueTargets.map((t) => t.source.key)),
-  );
+  await cleanupSourceBrowserStores(sources, Object.keys(existingRaw));
   allCategoriesGeneration += 1;
   cachedAllCategories = null;
   cachedAllCategoriesLoadedAt = 0;
@@ -743,19 +639,16 @@ export async function probeSourceCapabilities(
  * 存储清理：孤儿源 field、过期列表 field、旧版零散 string key（含旧版 tvbox 分类 key）
  */
 async function cleanupSourceBrowserStores(
-  validKeys: Set<string>,
+  sources: ReadonlyMap<string, SourceWarmTarget>,
+  categoryFields: string[],
 ): Promise<void> {
-  try {
-    const categories = await db.getCacheHash(CATEGORIES_HASH_KEY);
-    for (const field of Object.keys(categories)) {
-      if (!validKeys.has(field)) {
-        await db
-          .deleteCacheHashField(CATEGORIES_HASH_KEY, field)
-          .catch(() => undefined);
-      }
+  // 核验只写当前源，复用核验前的分类快照即可找到孤儿字段。
+  for (const field of categoryFields) {
+    if (!sources.has(field)) {
+      await db
+        .deleteCacheHashField(CATEGORIES_HASH_KEY, field)
+        .catch(() => undefined);
     }
-  } catch {
-    // 清理失败不影响主流程
   }
 
   try {
@@ -768,7 +661,7 @@ async function cleanupSourceBrowserStores(
         raw && typeof raw === 'object'
           ? (raw as CacheEnvelope<unknown>).freshUntil
           : 0;
-      if (!validKeys.has(owner) || !freshUntil || freshUntil < cutoff) {
+      if (!sources.has(owner) || !freshUntil || freshUntil < cutoff) {
         await db
           .deleteCacheHashField(LISTS_HASH_KEY, field)
           .catch(() => undefined);
@@ -778,20 +671,11 @@ async function cleanupSourceBrowserStores(
     // 清理失败不影响主流程
   }
 
-  // 旧版按源/按页拆分的 string key 一次性收敛清理（含旧版 tvbox:cats:*）。
-  // 注意：keys 返回的是带 cache: 前缀的原始 Redis key，deleteCache 会再拼前缀，需先剥离
-  for (const pattern of ['cache:source-browser-*', 'cache:tvbox:cats:*']) {
-    try {
-      const legacyKeys = await db.keys(pattern);
-      await Promise.allSettled(
-        legacyKeys.map((k) =>
-          db.deleteCache(k.startsWith('cache:') ? k.slice('cache:'.length) : k),
-        ),
-      );
-    } catch {
-      // 清理失败不影响主流程
-    }
-  }
+  // 旧版前缀为连字符，当前 Hash 使用冒号。
+  await Promise.allSettled([
+    db.clearCacheByPrefix('source-browser-'),
+    db.clearCacheByPrefix('tvbox:cats:'),
+  ]);
 }
 
 /**
@@ -801,14 +685,7 @@ async function cleanupSourceBrowserStores(
 export async function warmSourceBrowserSources(
   targets: SourceWarmTarget[],
 ): Promise<void> {
-  const seenKeys = new Set<string>();
-  const uniqueTargets = targets.filter((t) => {
-    if (!t.source.api?.trim() || seenKeys.has(t.source.key)) {
-      return false;
-    }
-    seenKeys.add(t.source.key);
-    return true;
-  });
+  const uniqueTargets = Array.from(uniqueSourceTargets(targets).values());
   if (uniqueTargets.length === 0) return;
 
   const cachedCategoriesMap = await readAllCachedSourceCategories();

@@ -326,6 +326,33 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     });
   });
 
+  it('Upstash 缓存写入与续期共用事务，无 TTL 时只写字段', async () => {
+    const { client, multi } = createUpstashMock();
+    Reflect.set(globalThis, UPSTASH_SYMBOL, client);
+    const storage = new UpstashRedisStorage();
+    await storage.setCacheHashField('lists', 'a', [1], 60);
+    expect(multi.hset).toHaveBeenCalledWith('cache:lists', { a: '[1]' });
+    expect(multi.expire).toHaveBeenCalledWith('cache:lists', 60);
+    await storage.setCacheHashField('lists', 'b', [2]);
+    expect(client.hset).toHaveBeenCalledWith('cache:lists', { b: '[2]' });
+    expect(multi.exec).toHaveBeenCalledTimes(1);
+  });
+
+  it('索引清理不可用时仍按分数补齐有效排行', async () => {
+    const { client, pipeline } = createUpstashMock();
+    Reflect.set(globalThis, UPSTASH_SYMBOL, client);
+    client.zrange
+      .mockResolvedValueOnce(['a', 9])
+      .mockResolvedValueOnce(['a', 9, 'b', 8]);
+    pipeline.exec
+      .mockResolvedValueOnce([null])
+      .mockResolvedValueOnce([null, { coins: 8 }]);
+    client.eval.mockRejectedValue(new Error('unsupported'));
+    expect(
+      await new UpstashRedisStorage().getSlotLeaderboard('coins', 1),
+    ).toEqual([{ username: 'b', coins: 8 }]);
+  });
+
   it('setSlotUserData 在 Redis 与 Upstash 中分别使用 value / member 写入 ZSET', async () => {
     const slotData = { coins: 500, biggestWin: 200, totalWins: 3 };
 

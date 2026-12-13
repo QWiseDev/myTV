@@ -185,12 +185,16 @@ describe('db.client favorites 缓存优先读（redis 模式）', () => {
     ) as unknown as typeof fetch;
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const globalErrors = listen('globalError');
-    const { getAllFavorites } = await import('./db.client');
+    const { getAllFavorites, isFavorited } = await import('./db.client');
 
     await expect(getAllFavorites()).rejects.toThrow(
       '请求 /api/favorites 失败: 500',
     );
-    expect(globalErrors).toEqual([{ message: '获取收藏失败' }]);
+    await expect(isFavorited('src', '1')).resolves.toBe(false);
+    expect(globalErrors).toEqual([
+      { message: '获取收藏失败' },
+      { message: '检查收藏状态失败' },
+    ]);
   });
 
   it('isFavorited 基于缓存返回布尔投影', async () => {

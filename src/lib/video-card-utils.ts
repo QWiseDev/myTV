@@ -243,50 +243,20 @@ export function getVideoCardConfig(
   from: string,
   rate?: string,
 ): VideoCardConfig {
-  const configs: Record<string, VideoCardConfig> = {
-    playrecord: {
-      showSourceName: true,
-      showProgress: true,
-      showPlayButton: true,
-      showHeart: true,
-      showCheckCircle: true,
-      showDoubanLink: false,
-      showRating: false,
-      showYear: false,
-    },
-    favorite: {
-      showSourceName: true,
-      showProgress: false,
-      showPlayButton: true,
-      showHeart: true,
-      showCheckCircle: false,
-      showDoubanLink: false,
-      showRating: false,
-      showYear: false,
-    },
-    search: {
-      showSourceName: true,
-      showProgress: false,
-      showPlayButton: true,
-      showHeart: true,
-      showCheckCircle: false,
-      showDoubanLink: true,
-      showRating: false,
-      showYear: true,
-    },
-    douban: {
-      showSourceName: false,
-      showProgress: false,
-      showPlayButton: true,
-      showHeart: false,
-      showCheckCircle: false,
-      showDoubanLink: true,
-      showRating: !!rate,
-      showYear: false,
-    },
+  const isRecord = from === 'playrecord';
+  const isDouban = from === 'douban';
+  // 未知来源沿用搜索卡片的展示规则。
+  const isSearch = !isRecord && !isDouban && from !== 'favorite';
+  return {
+    showSourceName: !isDouban,
+    showProgress: isRecord,
+    showPlayButton: true,
+    showHeart: !isDouban,
+    showCheckCircle: isRecord,
+    showDoubanLink: isDouban || isSearch,
+    showRating: isDouban && !!rate,
+    showYear: isSearch,
   };
-
-  return configs[from] || configs.search;
 }
 
 /**

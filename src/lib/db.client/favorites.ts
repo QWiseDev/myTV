@@ -23,7 +23,9 @@ function getFavoritesUserScope(): string {
   return cacheManager.getCurrentUsername() || '__guest__';
 }
 
-function readFavoritesThroughCache(): Promise<Record<string, Favorite>> {
+function readFavoritesThroughCache(
+  errorMessage = '获取收藏失败',
+): Promise<Record<string, Favorite>> {
   const scope = getFavoritesUserScope();
   return readThroughCache<Record<string, Favorite>>({
     readCache: () => cacheManager.getCachedFavorites(),
@@ -43,8 +45,8 @@ function readFavoritesThroughCache(): Promise<Record<string, Favorite>> {
       triggerGlobalError('后台同步收藏失败');
     },
     handleFetchFailure: (err) => {
-      console.error('获取收藏失败:', err);
-      triggerGlobalError('获取收藏失败');
+      console.error(`${errorMessage}:`, err);
+      triggerGlobalError(errorMessage);
     },
   });
 }
@@ -175,31 +177,8 @@ export async function isFavorited(
     }
   }
 
-  const scope = getFavoritesUserScope();
-
   try {
-    const favorites = await readThroughCache<Record<string, Favorite>>({
-      readCache: () => cacheManager.getCachedFavorites(),
-      writeCache: (data) => cacheManager.cacheFavorites(data),
-      fetchFromServer: () =>
-        fetchFromApi<Record<string, Favorite>>(`/api/favorites`),
-      backgroundSyncKey: `favorites-background-sync:${scope}`,
-      initialFetchKey: `favorites-initial-fetch:${scope}`,
-      dispatchUpdated: (data) =>
-        window.dispatchEvent(
-          new CustomEvent('favoritesUpdated', {
-            detail: data,
-          }),
-        ),
-      warnSyncFailure: (err) => {
-        console.warn('后台同步收藏失败:', err);
-        triggerGlobalError('后台同步收藏失败');
-      },
-      handleFetchFailure: (err) => {
-        console.error('检查收藏状态失败:', err);
-        triggerGlobalError('检查收藏状态失败');
-      },
-    });
+    const favorites = await readFavoritesThroughCache('检查收藏状态失败');
     return !!favorites[key];
   } catch {
     return false;

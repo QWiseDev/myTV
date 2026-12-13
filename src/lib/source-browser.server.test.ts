@@ -6,8 +6,7 @@ const mockDbGetCacheHashField = jest.fn();
 const mockDbSetCacheHashField = jest.fn();
 const mockDbGetCacheHash = jest.fn();
 const mockDbDeleteCacheHashField = jest.fn();
-const mockDbKeys = jest.fn();
-const mockDbDeleteCache = jest.fn();
+const mockClearCacheByPrefix = jest.fn();
 
 jest.mock('@/lib/db', () => ({
   db: {
@@ -16,8 +15,7 @@ jest.mock('@/lib/db', () => ({
     getCacheHash: (...args: unknown[]) => mockDbGetCacheHash(...args),
     deleteCacheHashField: (...args: unknown[]) =>
       mockDbDeleteCacheHashField(...args),
-    keys: (...args: unknown[]) => mockDbKeys(...args),
-    deleteCache: (...args: unknown[]) => mockDbDeleteCache(...args),
+    clearCacheByPrefix: (...args: unknown[]) => mockClearCacheByPrefix(...args),
   },
 }));
 
@@ -71,6 +69,7 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
   });
 
   beforeEach(() => {
+    jest.clearAllMocks();
     clearSourceBrowserMemoryCache();
     global.fetch = jest.fn();
     hashStore = new Map();
@@ -98,8 +97,7 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
         hashStore.delete(`${key}|${field}`);
       },
     );
-    mockDbKeys.mockResolvedValue([]);
-    mockDbDeleteCache.mockResolvedValue(undefined);
+    mockClearCacheByPrefix.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -204,6 +202,30 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
   });
 
   describe('fetchSourceVideoList（列表 SWR 缓存）', () => {
+    it('兼容旧列表，强制刷新绕过缓存且空结果不覆盖已有数据', async () => {
+      const legacy = { items: [{ id: 'legacy' }], meta: {} };
+      hashStore.set(`${LISTS_KEY}|test-site|1|1`, legacy);
+      mockCmsSource({ listItems: [] });
+      const [cached, forced] = await Promise.all([
+        fetchSourceVideoList(sampleSource, '1', 1),
+        fetchSourceVideoList(sampleSource, '1', 1, { forceRefresh: true }),
+      ]);
+      expect(cached).toEqual(legacy);
+      expect(forced.items).toEqual([]);
+      expect(mockDbGetCacheHashField).toHaveBeenCalledTimes(1);
+      expect(mockDbSetCacheHashField).not.toHaveBeenCalled();
+    });
+
+    it('后台刷新失败进入冷却，过期数据继续可读', async () => {
+      const data = { items: [{ id: 'old' }], meta: {} };
+      hashStore.set(`${LISTS_KEY}|test-site|1|1`, { data, freshUntil: 1 });
+      mockCmsSource({ listOk: false });
+      expect(await fetchSourceVideoList(sampleSource, '1', 1)).toEqual(data);
+      await flushMicrotasks();
+      expect(await fetchSourceVideoList(sampleSource, '1', 1)).toEqual(data);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('解析上游 vod_time 为 updatedAt 字段供最新排序使用', async () => {
       (global.fetch as jest.Mock).mockResolvedValue({
         ok: true,
@@ -269,6 +291,7 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
 
       expect(first.items[0].id).toBe('old');
       expect(second.items[0].id).toBe('old');
+      expect(mockDbGetCacheHashField).toHaveBeenCalledTimes(1);
       // 并发命中过期条目只触发一次后台刷新
       expect(global.fetch).toHaveBeenCalledTimes(1);
 
@@ -472,15 +495,7 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
         data: { items: [{}], meta: {} },
         freshUntil: Date.now(),
       });
-      mockDbKeys.mockImplementation(async (pattern: string) => {
-        if (pattern === 'cache:source-browser-*') {
-          return ['cache:source-browser-list-v1:x'];
-        }
-        if (pattern === 'cache:tvbox:cats:*') {
-          return ['cache:tvbox:cats:https://legacy.example/vod'];
-        }
-        return [];
-      });
+      mockClearCacheByPrefix.mockRejectedValueOnce(new Error('清理失败'));
 
       await probeSourceCapabilities([{ source: sampleSource }]);
 
@@ -500,14 +515,12 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
         LISTS_KEY,
         'test-site|2|1',
       );
-      expect(mockDbKeys).toHaveBeenCalledWith('cache:source-browser-*');
-      expect(mockDbKeys).toHaveBeenCalledWith('cache:tvbox:cats:*');
-      expect(mockDbDeleteCache).toHaveBeenCalledWith(
-        'source-browser-list-v1:x',
-      );
-      expect(mockDbDeleteCache).toHaveBeenCalledWith(
-        'tvbox:cats:https://legacy.example/vod',
-      );
+      expect(mockDbGetCacheHash.mock.calls).toEqual([
+        [CATEGORIES_KEY],
+        [LISTS_KEY],
+      ]);
+      expect(mockClearCacheByPrefix).toHaveBeenCalledWith('source-browser-');
+      expect(mockClearCacheByPrefix).toHaveBeenCalledWith('tvbox:cats:');
     });
   });
 

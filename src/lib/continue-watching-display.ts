@@ -88,11 +88,9 @@ function buildProgressText({
   isUnfinished: boolean;
   remainingTimeLabel: string | null;
 }): string {
-  const isMultiEpisode = latestTotalEpisodes > 1;
-
-  if (isMultiEpisode) {
+  if (latestTotalEpisodes > 1) {
     const epPrefix = `第 ${record.index} 集`;
-    if (remainingTimeLabel && progress > 0 && progress < 95) {
+    if (remainingTimeLabel) {
       return `${epPrefix} · ${remainingTimeLabel}`;
     }
     if (newEpisodesCount > 0) {
@@ -117,84 +115,46 @@ function buildProgressText({
   return progress > 0 ? `已看 ${progress}%` : '继续播放';
 }
 
-function toHomeRecords(
+function prepareContinueWatching(
   playRecords: Record<string, PlayRecord> | null,
-): HomePlayRecord[] {
-  return playRecords
-    ? Object.entries(playRecords)
-        .map(([key, record]) => ({
-          ...record,
-          key,
-        }))
-        .sort((a, b) => (b.save_time || 0) - (a.save_time || 0))
-    : [];
-}
-
-function buildWatchingUpdateIndexes(
   watchingUpdates?: WatchingUpdatesCache | null,
 ) {
-  const updatedSeries = watchingUpdates?.updatedSeries || [];
-  const seriesList = updatedSeries.filter((series) => Boolean(series.videoId));
-
+  const records = Object.entries(playRecords ?? {}).map(([key, record]) => ({
+    ...record,
+    key,
+  }));
+  const newEpisodeSeries: WatchingUpdateSeries[] = [];
+  const continueWatchingSeries: WatchingUpdateSeries[] = [];
+  const continueWatchingKeys = new Set<string>();
   const watchingUpdatesMap = new Map<string, WatchingUpdateSeries>();
   const latestTotalEpisodesByKey = new Map<string, number>();
   const priorityByKey = new Map<string, number>();
 
-  updatedSeries.forEach((series) => {
+  for (const series of watchingUpdates?.updatedSeries ?? []) {
     const key = generateStorageKey(series.sourceKey, series.videoId);
     watchingUpdatesMap.set(key, series);
     if (series.hasNewEpisode) {
       priorityByKey.set(key, 0);
+      if (series.videoId) newEpisodeSeries.push(series);
     } else if (series.hasContinueWatching) {
       priorityByKey.set(key, 1);
+      if (series.videoId) {
+        continueWatchingSeries.push(series);
+        continueWatchingKeys.add(key);
+      }
     }
     if (series.totalEpisodes > 0) {
       latestTotalEpisodesByKey.set(key, series.totalEpisodes);
     }
-  });
+  }
 
-  const newEpisodeSeries = seriesList.filter((series) => series.hasNewEpisode);
-  const continueWatchingSeries = seriesList.filter(
-    (series) => series.hasContinueWatching && !series.hasNewEpisode,
-  );
-  const continueWatchingMap = new Map<string, WatchingUpdateSeries>();
-
-  continueWatchingSeries.forEach((series) => {
-    continueWatchingMap.set(
-      generateStorageKey(series.sourceKey, series.videoId),
-      series,
-    );
-  });
-
-  return {
-    continueWatchingMap,
-    continueWatchingSeries,
-    latestTotalEpisodesByKey,
-    newEpisodeSeries,
-    priorityByKey,
-    watchingUpdatesMap,
-  };
-}
-
-export function buildContinueWatchingDisplayState(
-  playRecords: Record<string, PlayRecord> | null,
-  watchingUpdates?: WatchingUpdatesCache | null,
-): ContinueWatchingDisplayState {
-  const records = toHomeRecords(playRecords);
-  const {
-    continueWatchingMap,
-    continueWatchingSeries,
-    latestTotalEpisodesByKey,
-    newEpisodeSeries,
-    priorityByKey,
-    watchingUpdatesMap,
-  } = buildWatchingUpdateIndexes(watchingUpdates);
-
-  const displayItems = sortHomeContinueWatchingRecords(
+  const orderedRecords = sortHomeContinueWatchingRecords(
     records,
     latestTotalEpisodesByKey,
     priorityByKey,
-  ).map((record) => {
+  );
+
+  function buildItem(record: HomePlayRecord): ContinueWatchingDisplayItem {
     const { source, id } = parseStorageKey(record.key) || {
       id: '',
       source: '',
@@ -202,9 +162,7 @@ export function buildContinueWatchingDisplayState(
     const key = generateStorageKey(source, id);
     const matchedSeries = watchingUpdatesMap.get(key);
     const latestTotalEpisodes =
-      matchedSeries && matchedSeries.totalEpisodes
-        ? matchedSeries.totalEpisodes
-        : record.total_episodes;
+      matchedSeries?.totalEpisodes || record.total_episodes;
     const newEpisodesCount = matchedSeries?.hasNewEpisode
       ? matchedSeries.newEpisodes || 0
       : 0;
@@ -240,7 +198,7 @@ export function buildContinueWatchingDisplayState(
       record,
       showContinueWatchingBadge:
         newEpisodesCount === 0 &&
-        (continueWatchingMap.has(key) || isUnfinished),
+        (continueWatchingKeys.has(key) || isUnfinished),
       source,
       isUnfinished,
       isFinished: !isUnfinished && newEpisodesCount === 0,
@@ -260,20 +218,42 @@ export function buildContinueWatchingDisplayState(
           : record.year || null,
       playHref,
     };
-  });
+  }
 
-  const newEpisodeItemCount = displayItems.filter(
-    (item) => item.newEpisodesCount > 0,
-  ).length;
-  const unfinishedItemCount = displayItems.filter(
-    (item) => item.isUnfinished || item.newEpisodesCount > 0,
-  ).length;
+  return {
+    records,
+    orderedRecords,
+    buildItem,
+    continueWatchingSeries,
+    newEpisodeSeries,
+  };
+}
+
+export function buildContinueWatchingDisplayState(
+  playRecords: Record<string, PlayRecord> | null,
+  watchingUpdates?: WatchingUpdatesCache | null,
+): ContinueWatchingDisplayState {
+  const {
+    records,
+    orderedRecords,
+    buildItem,
+    continueWatchingSeries,
+    newEpisodeSeries,
+  } = prepareContinueWatching(playRecords, watchingUpdates);
+  let newEpisodeItemCount = 0;
+  let unfinishedItemCount = 0;
+  const displayItems = orderedRecords.map((record) => {
+    const item = buildItem(record);
+    if (item.newEpisodesCount > 0) newEpisodeItemCount++;
+    if (item.isUnfinished || item.newEpisodesCount > 0) unfinishedItemCount++;
+    return item;
+  });
 
   return {
     continueWatchingSeries,
     displayItems,
     newEpisodeSeries,
-    records,
+    records: records.sort((a, b) => (b.save_time || 0) - (a.save_time || 0)),
     newEpisodeItemCount,
     unfinishedItemCount,
   };
@@ -293,38 +273,37 @@ export function buildHeroContinueItems(
     return [];
   }
 
-  const { displayItems } = buildContinueWatchingDisplayState(
+  const { orderedRecords, buildItem } = prepareContinueWatching(
     playRecords,
     watchingUpdates,
   );
   const items: HeroContinueDisplayItem[] = [];
   const seenTitles = new Set<string>();
 
-  for (const item of displayItems) {
-    if (items.length >= limit) break;
-    if (item.isFinished) continue;
-
-    const title = item.record.title?.trim();
-    if (!title || !item.record.cover || !item.playHref) continue;
-    if (seenTitles.has(title)) continue;
+  for (const record of orderedRecords) {
+    const title = record.title?.trim();
+    if (!title || !record.cover || seenTitles.has(title)) continue;
+    const item = buildItem(record);
+    if (item.isFinished || !item.playHref) continue;
 
     seenTitles.add(title);
     items.push({
-      key: item.record.key,
-      title: item.record.title,
-      poster: item.record.cover,
-      year: item.record.year,
-      doubanId: item.record.douban_id || undefined,
+      key: record.key,
+      title: record.title,
+      poster: record.cover,
+      year: record.year,
+      doubanId: record.douban_id || undefined,
       episodeLabel:
         item.newEpisodesCount > 0
-          ? `第 ${item.record.index} 集 · 更新至 ${item.latestTotalEpisodes} 集 (+${item.newEpisodesCount})`
+          ? `第 ${record.index} 集 · 更新至 ${item.latestTotalEpisodes} 集 (+${item.newEpisodesCount})`
           : item.latestTotalEpisodes > 1
-            ? `看到第 ${item.record.index} 集 / 共 ${item.latestTotalEpisodes} 集`
+            ? `看到第 ${record.index} 集 / 共 ${item.latestTotalEpisodes} 集`
             : item.remainingTimeLabel
               ? `已看 ${item.progress}% · ${item.remainingTimeLabel}`
               : undefined,
       href: item.playHref,
     });
+    if (items.length >= limit) break;
   }
 
   return items;

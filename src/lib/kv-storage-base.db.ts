@@ -40,6 +40,20 @@ import {
   UserPlayStat,
 } from './types';
 
+const SLOT_BATCH_SIZE = 64;
+
+// 读取后用户可能已重新进入游戏，必须在清理索引的同一脚本内复查数据键。
+const PRUNE_EXPIRED_SLOT_USERS = `
+local ranks = cjson.decode(ARGV[3])
+for i = 4, #ARGV do
+  local user = ARGV[i]
+  if redis.call('EXISTS', ARGV[1] .. user) == 0 then
+    redis.call('SREM', ARGV[2], user)
+    for _, rank in ipairs(ranks) do redis.call('ZREM', rank, user) end
+  end
+end
+return 1`;
+
 /**
  * 跨 Redis（node-redis）与 Upstash REST 客户端统一的批量命令构造器。
  * 子类把具体客户端的 pipeline / multi 适配为此接口，基类不依赖具体 SDK 命名差异。
@@ -90,7 +104,6 @@ export abstract class KvStorageBase implements IStorage {
   protected abstract kvSetNx(key: string, value: string): Promise<boolean>;
   protected abstract kvDel(keys: string | string[]): Promise<number>;
   protected abstract kvExists(key: string): Promise<boolean>;
-  protected abstract kvExpire(key: string, seconds: number): Promise<void>;
 
   protected abstract kvHGet(key: string, field: string): Promise<unknown>;
   protected abstract kvHGetAll(
@@ -681,10 +694,16 @@ export abstract class KvStorageBase implements IStorage {
   ): Promise<void> {
     try {
       const cacheKey = this.cacheKey(key);
-      await this.kvHSet(cacheKey, field, JSON.stringify(data));
-      if (expireSeconds !== undefined && expireSeconds > 0) {
-        await this.kvExpire(cacheKey, Math.floor(expireSeconds));
+      const value = JSON.stringify(data);
+      if (!expireSeconds || expireSeconds <= 0) {
+        await this.kvHSet(cacheKey, field, value);
+        return;
       }
+      await this.kvTransaction((pipe) => {
+        pipe
+          .hSet(cacheKey, field, value)
+          .expire(cacheKey, Math.floor(expireSeconds));
+      });
     } catch (error) {
       console.error(
         `${this.clientName} setCacheHashField error (key: ${key}, field: ${field}):`,
@@ -754,10 +773,10 @@ export abstract class KvStorageBase implements IStorage {
   private async getSlotUsersBatched(
     userNames: string[],
   ): Promise<Array<SlotUserData & { username: string }>> {
-    const BATCH_SIZE = 64;
     const result: Array<SlotUserData & { username: string }> = [];
-    for (let i = 0; i < userNames.length; i += BATCH_SIZE) {
-      const batch = userNames.slice(i, i + BATCH_SIZE);
+    const expired: string[] = [];
+    for (let i = 0; i < userNames.length; i += SLOT_BATCH_SIZE) {
+      const batch = userNames.slice(i, i + SLOT_BATCH_SIZE);
       const hashDatas = await this.kvPipeline<Record<string, unknown> | null>(
         (pipe) => {
           for (const userName of batch) {
@@ -770,10 +789,29 @@ export abstract class KvStorageBase implements IStorage {
         const hashData = hashDatas?.[index];
         if (hashData && Object.keys(hashData).length > 0) {
           result.push({ username: userName, ...decodeHashObject(hashData) });
+        } else {
+          expired.push(userName);
         }
       });
     }
+    await this.pruneExpiredSlotUsers(expired);
     return result;
+  }
+
+  private async pruneExpiredSlotUsers(expired: string[]) {
+    for (let i = 0; i < expired.length; i += SLOT_BATCH_SIZE) {
+      try {
+        await this.kvEval(PRUNE_EXPIRED_SLOT_USERS, [
+          slotUserKey(''),
+          slotUsersKey(),
+          JSON.stringify(SLOT_RANK_TYPES.map(slotRankKey)),
+          ...expired.slice(i, i + SLOT_BATCH_SIZE),
+        ]);
+      } catch {
+        // 只读实例或不支持脚本的后端仍可正常返回排行。
+        return;
+      }
+    }
   }
 
   async listSlotUsers(): Promise<Array<SlotUserData & { username: string }>> {
@@ -786,12 +824,17 @@ export abstract class KvStorageBase implements IStorage {
     limit = 10,
   ): Promise<Array<SlotUserData & { username: string }>> {
     const rankType = SLOT_RANK_TYPES.includes(type) ? type : 'coins';
-    const raw = await this.kvZRevRangeWithScores(
-      slotRankKey(rankType),
-      0,
-      Math.max(0, limit - 1),
-    );
-    return this.getSlotUsersBatched(parseRankMembers(raw));
+    const key = slotRankKey(rankType);
+    const count = Math.max(1, limit);
+    // 清理后名次会前移，重新取榜首，避免并发清理时按偏移量翻页漏人。
+    // 逐轮扩大候选范围，脚本不可用时也能跳过失效成员。
+    for (let size = count; ; size *= 2) {
+      const raw = await this.kvZRevRangeWithScores(key, 0, size - 1);
+      const members = parseRankMembers(raw);
+      const result = await this.getSlotUsersBatched(members);
+      if (result.length >= count || members.length < size)
+        return result.slice(0, count);
+    }
   }
 
   // ---------- 限流 ----------

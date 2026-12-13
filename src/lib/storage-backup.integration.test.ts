@@ -75,6 +75,35 @@ try {
     await client.set('cache:keep', 'live', { EX: 3600 });
   });
 
+  it('排行榜跳过过期用户并补足名额，同时清理用户集合和三个排行索引', async () => {
+    await storage.setSlotUserData('expired', { coins: 100 });
+    await storage.setSlotUserData('active', { coins: 50 });
+    await storage.setSlotUserData('other', { coins: 20 });
+    await client.del('slot:user:expired');
+
+    expect(await storage.getSlotLeaderboard('coins', 2)).toEqual([
+      { username: 'active', coins: 50 },
+      { username: 'other', coins: 20 },
+    ]);
+    expect(await client.sIsMember('slot:users', 'expired')).toBe(0);
+    for (const rank of ['coins', 'biggestWin', 'totalWins']) {
+      expect(await client.zCard(`slot:rank:${rank}`)).toBe(2);
+    }
+  });
+
+  it('缓存字段写入时续期，批量清理旧前缀保留当前 Hash', async () => {
+    const key = 'source-browser:lists';
+    await storage.setCacheHashField(key, 'a', { page: 1 }, 30);
+    await storage.setCacheHashField(key, 'b', { page: 2 }, 3600);
+    await storage.setCache('source-browser-old', 'legacy');
+    expect(await storage.clearCacheByPrefix('source-browser-')).toBe(1);
+    expect(await client.ttl(`cache:${key}`)).toBeGreaterThan(3500);
+    expect(await storage.getCacheHash(key)).toEqual({
+      a: { page: 1 },
+      b: { page: 2 },
+    });
+  });
+
   it('恢复分集设置、登录统计、排行榜及剩余 TTL，并保留业务范围外的键', async () => {
     await client.set('u:alice:episodeskip:src+1', '{"intro":8}');
     await client.hSet('slot:user:alice', 'coins', '42');

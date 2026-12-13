@@ -7,7 +7,10 @@ import {
 } from 'lucide-react';
 import React, { useMemo } from 'react';
 
-import { VideoCardConfig } from '@/lib/video-card-utils';
+import {
+  buildVideoCardSubjectUrl,
+  type VideoCardConfig,
+} from '@/lib/video-card-utils';
 
 export interface MobileAction {
   id: string;
@@ -19,6 +22,7 @@ export interface MobileAction {
 }
 
 interface UseMobileActionsParams {
+  enabled?: boolean;
   config: VideoCardConfig;
   from: string;
   origin?: 'vod' | 'live';
@@ -39,6 +43,7 @@ interface UseMobileActionsParams {
  * 生成移动端操作菜单配置的 Hook
  */
 export function useMobileActions({
+  enabled = true,
   config,
   from,
   origin = 'vod',
@@ -55,6 +60,7 @@ export function useMobileActions({
 }: UseMobileActionsParams): MobileAction[] {
   return useMemo(() => {
     const actions: MobileAction[] = [];
+    if (!enabled) return actions;
 
     // 播放操作
     if (config.showPlayButton) {
@@ -79,30 +85,14 @@ export function useMobileActions({
     if (config.showHeart && from !== 'douban' && source && id) {
       const currentFavorited = from === 'search' ? searchFavorited : favorited;
 
-      if (from === 'search') {
-        if (searchFavorited !== null) {
-          actions.push({
-            id: 'favorite',
-            label: currentFavorited ? '取消收藏' : '添加收藏',
-            icon: currentFavorited ? (
-              <Heart size={20} className='fill-red-600 stroke-red-600' />
-            ) : (
-              <Heart size={20} className='fill-transparent stroke-red-500' />
-            ),
-            onClick: () => {
-              void onToggleFavorite();
-            },
-            color: currentFavorited ? 'danger' : 'default',
-          });
-        } else {
-          actions.push({
-            id: 'favorite-loading',
-            label: '收藏加载中...',
-            icon: <Heart size={20} />,
-            onClick: () => undefined,
-            disabled: true,
-          });
-        }
+      if (currentFavorited === null) {
+        actions.push({
+          id: 'favorite-loading',
+          label: '收藏加载中...',
+          icon: <Heart size={20} />,
+          onClick: () => undefined,
+          disabled: true,
+        });
       } else {
         actions.push({
           id: 'favorite',
@@ -134,16 +124,14 @@ export function useMobileActions({
     }
 
     // 豆瓣/Bangumi 链接
-    if (config.showDoubanLink && doubanId && doubanId !== 0) {
+    const subjectUrl = buildVideoCardSubjectUrl(doubanId, isBangumi);
+    if (config.showDoubanLink && subjectUrl) {
       actions.push({
         id: 'douban',
         label: isBangumi ? 'Bangumi 详情' : '豆瓣详情',
         icon: <Link size={20} />,
         onClick: () => {
-          const url = isBangumi
-            ? `https://bgm.tv/subject/${doubanId}`
-            : `https://movie.douban.com/subject/${doubanId}`;
-          window.open(url, '_blank', 'noopener,noreferrer');
+          window.open(subjectUrl, '_blank', 'noopener,noreferrer');
         },
         color: 'default',
       });
@@ -151,6 +139,7 @@ export function useMobileActions({
 
     return actions;
   }, [
+    enabled,
     config,
     from,
     origin,

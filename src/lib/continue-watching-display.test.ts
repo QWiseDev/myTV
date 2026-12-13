@@ -112,6 +112,11 @@ describe('buildContinueWatchingDisplayState', () => {
       ]),
     );
 
+    expect(state.records.map((record) => record.key)).toEqual([
+      'source+finished',
+      'source+id+with-plus',
+      'source+continue',
+    ]);
     expect(state.displayItems.map((item) => item.record.key)).toEqual([
       'source+id+with-plus',
       'source+continue',
@@ -216,6 +221,20 @@ describe('buildContinueWatchingDisplayState', () => {
       title: '在追剧集',
       episodeLabel: '第 4 集 · 更新至 12 集 (+2)',
     });
+  });
+
+  it('轮播跳过缺封面、无效链接和重复片名，按可播放条数截断', () => {
+    const records = toRecordMap([
+      createRecord('source+missing', { play_time: 20, cover: '' }),
+      createRecord('invalid', { play_time: 20, title: '同名' }),
+      createRecord('source+a', { play_time: 20, title: '同名' }),
+      createRecord('source+b', { play_time: 30, title: ' 同名 ' }),
+      createRecord('source+c', { play_time: 10 }),
+      createRecord('source+d', { play_time: 50 }),
+    ]);
+    expect(
+      buildHeroContinueItems(records, null, 2).map((item) => item.key),
+    ).toEqual(['source+a', 'source+c']);
   });
 
   it('formats remaining watch time cleanly', () => {

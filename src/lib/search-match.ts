@@ -140,19 +140,16 @@ export function matchesSourceStrictly(
   result: SearchResult,
   context: StrictSourceMatchContext,
 ): boolean {
-  const titleMatch = titlesMatchStrictly(context.queryTitle, result.title);
-
   const normalizedYear = normalizeSearchYear(context.year);
-  const normalizedResultYear = normalizeSearchYear(result.year);
-  const yearMatch = normalizedYear
-    ? normalizedResultYear === normalizedYear
-    : true;
-  const typeMatch = context.searchType
-    ? (context.searchType === 'tv' && result.episodes.length > 1) ||
-      (context.searchType === 'movie' && result.episodes.length === 1)
-    : true;
-
-  return titleMatch && yearMatch && typeMatch;
+  if (normalizedYear && normalizeSearchYear(result.year) !== normalizedYear) {
+    return false;
+  }
+  const { searchType } = context;
+  const typeMatch =
+    !searchType ||
+    (searchType === 'tv' && result.episodes.length > 1) ||
+    (searchType === 'movie' && result.episodes.length === 1);
+  return typeMatch && titlesMatchStrictly(context.queryTitle, result.title);
 }
 
 function extractSignificantEnglishWords(title: string): string[] {
@@ -181,10 +178,13 @@ export function fuzzyMatchSources(
   const englishChars = (normalizedQueryTitle.match(/[a-z\s]/g) || []).length;
   const chineseChars = (normalizedQueryTitle.match(/[\u4e00-\u9fff]/g) || [])
     .length;
-  const isEnglishQuery = englishChars > chineseChars;
+  const queryWords =
+    englishChars > chineseChars
+      ? extractSignificantEnglishWords(normalizedQueryTitle)
+      : [];
   const queryYear = normalizeSearchYear(context.year);
 
-  const isCompatibleMetadata = (result: SearchResult): boolean => {
+  return candidates.filter((result) => {
     const resultYear = normalizeSearchYear(result.year);
     if (queryYear && resultYear && queryYear !== resultYear) {
       return false;
@@ -195,44 +195,19 @@ export function fuzzyMatchSources(
     if (context.searchType === 'tv' && result.episodes.length === 0) {
       return false;
     }
-    return true;
-  };
+    if (titlesMatchStrictly(queryTitle, result.title)) return true;
+    if (!queryWords.length) return false;
 
-  // 两分支全覆盖，无需初始化
-  let relevantMatches: SearchResult[];
-
-  if (isEnglishQuery) {
-    const queryWords = extractSignificantEnglishWords(normalizedQueryTitle);
-    relevantMatches = candidates.filter((result) => {
-      if (!isCompatibleMetadata(result)) {
-        return false;
-      }
-      if (titlesMatchStrictly(queryTitle, result.title)) {
-        return true;
-      }
-      if (queryWords.length === 0) {
-        return false;
-      }
-      const resultWords = extractSignificantEnglishWords(result.title);
-      if (resultWords.length === 0) {
-        return false;
-      }
-      const matchedQueryWords = queryWords.filter((word) =>
-        resultWords.includes(word),
-      );
-      const coverageOnQuery = matchedQueryWords.length / queryWords.length;
-      const coverageOnResult = matchedQueryWords.length / resultWords.length;
-      return coverageOnQuery >= 0.8 && coverageOnResult >= 0.6;
-    });
-  } else {
-    relevantMatches = candidates.filter(
-      (result) =>
-        isCompatibleMetadata(result) &&
-        titlesMatchStrictly(queryTitle, result.title),
+    const resultWords = extractSignificantEnglishWords(result.title);
+    if (!resultWords.length) return false;
+    let matches = 0;
+    for (const word of queryWords) {
+      if (resultWords.includes(word)) matches++;
+    }
+    return (
+      matches / queryWords.length >= 0.8 && matches / resultWords.length >= 0.6
     );
-  }
-
-  return relevantMatches;
+  });
 }
 
 /** 播放页精准找源过滤器：先严格匹配，若为空再降级到兼容年份/类型的标题对齐兜底 */
@@ -246,52 +221,35 @@ export function filterExactSourceMatches(
   if (strictMatches.length > 0) {
     return strictMatches;
   }
-  return fuzzyMatchSources(candidates, context.queryTitle, {
-    year: context.year,
-    searchType: context.searchType,
-  });
+  return fuzzyMatchSources(candidates, context.queryTitle, context);
 }
 
-function extractUpstreamRelevanceTokens(query: string): {
-  compactQuery: string;
-  tokens: string[];
-} {
-  const compactQuery = stripPunctAndSpace(query);
-  const rawParts = query
-    .trim()
-    .toLowerCase()
-    .split(/[\s《》<>""''「」『』()（）[\]【】：:·\-—_,，.。!！?？、]+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
+function createUpstreamRelevanceMatcher(query: string) {
+  const parts = query.toLowerCase().split(PUNCT_AND_SPACE_PATTERN);
+  const compactQuery = parts.join('');
+  if (!compactQuery) return () => true;
 
-  const tokenSet = new Set<string>();
-  for (const part of rawParts) {
-    if (PURE_SEASON_TOKEN_PATTERN.test(part)) {
-      continue;
-    }
-    if (part.length >= 2 && !ENGLISH_STOP_WORDS.has(part)) {
-      tokenSet.add(part);
-    }
-    const stem = part.replace(TRAILING_SEASON_SUFFIX_PATTERN, '').trim();
-    if (stem.length >= 2 && stem !== part) {
-      tokenSet.add(stem);
-    }
+  const tokens = new Set([compactQuery]);
+  for (const part of parts) {
+    if (part.length < 2 || PURE_SEASON_TOKEN_PATTERN.test(part)) continue;
+    if (!ENGLISH_STOP_WORDS.has(part)) tokens.add(part);
+    const stem = part.replace(TRAILING_SEASON_SUFFIX_PATTERN, '');
+    if (stem.length >= 2 && stem !== part) tokens.add(stem);
   }
+  const compactStem = compactQuery.replace(TRAILING_SEASON_SUFFIX_PATTERN, '');
+  if (compactStem.length >= 2) tokens.add(compactStem);
 
-  const compactStem = compactQuery
-    .replace(TRAILING_SEASON_SUFFIX_PATTERN, '')
-    .trim();
-  if (compactStem.length >= 2) {
-    tokenSet.add(compactStem);
-  }
-
-  if (tokenSet.size === 0 && compactQuery.length > 0) {
-    tokenSet.add(compactQuery);
-  }
-
-  return {
-    compactQuery,
-    tokens: Array.from(tokenSet),
+  // 简介只匹配完整查询或至少三个字符的分词，避免短词误命中。
+  const titleTokens = Array.from(tokens);
+  const descTokens = titleTokens.filter(
+    (token) => token === compactQuery || token.length >= 3,
+  );
+  return (result: SearchResult) => {
+    const title = stripPunctAndSpace(result.title || '');
+    if (titleTokens.some((token) => title.includes(token))) return true;
+    if (!result.desc) return false;
+    const desc = stripPunctAndSpace(result.desc);
+    return descTokens.some((token) => desc.includes(token));
   };
 }
 
@@ -299,26 +257,7 @@ export function isUpstreamResultRelevantToQuery(
   result: SearchResult,
   query: string,
 ): boolean {
-  const { compactQuery, tokens } = extractUpstreamRelevanceTokens(query);
-  if (!compactQuery) return true;
-
-  const normTitle = stripPunctAndSpace(result.title || '');
-  const normDesc = stripPunctAndSpace(result.desc || '');
-
-  if (normTitle.includes(compactQuery) || normDesc.includes(compactQuery)) {
-    return true;
-  }
-
-  for (const token of tokens) {
-    if (normTitle.includes(token)) {
-      return true;
-    }
-    if (token.length >= 3 && normDesc.includes(token)) {
-      return true;
-    }
-  }
-
-  return false;
+  return createUpstreamRelevanceMatcher(query)(result);
 }
 
 interface SanitizedUpstreamPage {
@@ -344,9 +283,7 @@ export function sanitizeUpstreamSearchPage(
   }
 
   const normalizedPageCount = Math.max(1, Number(pageCount) || 1);
-  const relevant = results.filter((item) =>
-    isUpstreamResultRelevantToQuery(item, query),
-  );
+  const relevant = results.filter(createUpstreamRelevanceMatcher(query));
   const matchRatio = relevant.length / results.length;
 
   const isCatalogDump =
