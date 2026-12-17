@@ -2,24 +2,40 @@
  * 直播频道健康检查：刷新频道列表时并发探测频道地址，自动剔除死链。
  *
  * 环境变量（每次调用时读取）：
- *   LIVE_HEALTH_CHECK        设为 off 关闭（默认开启）
- *   LIVE_HEALTH_TIMEOUT      单频道探测超时毫秒数（默认 5000）
- *   LIVE_HEALTH_CONCURRENCY  并发探测数（默认 20）
+ *   LIVE_HEALTH_CHECK             设为 off 关闭（默认开启）
+ *   LIVE_HEALTH_TIMEOUT           单频道探测超时毫秒数（默认 5000）
+ *   LIVE_HEALTH_CONCURRENCY       并发探测数（默认 20）
+ *   LIVE_HEALTH_DEAD_COOLDOWN_MS  死链冷却毫秒数（默认 24 小时，设为 0 关闭冷却）
  *
  * 剔除规则：
- *   - 探测超时/连接失败/DNS 失败/4xx-5xx → 死链剔除
+ *   - 探测超时/连接失败/DNS 失败/4xx-5xx → 死链剔除，并进入冷却期
  *   - 非 http(s) 地址（rtp:// 等，网页播放器不支持）直接剔除
- *   - 相同 URL 只探测一次
- * 每次刷新都会重新全量探测：临时抖动被误杀的源会在下次刷新时自愈。
+ *   - 相同 URL 只探测一次；冷却期内的死链直接跳过，不再重复请求代理/源站
+ *   - 冷却期满后自动重新探测，临时抖动被误杀的源可自愈
  */
 
 import { getBaseUrl, resolveUrl } from './url-resolve';
 
+const DEFAULT_DEAD_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const deadChannelCooldowns = new Map<string, number>();
+
+export function clearDeadChannelCooldowns(): void {
+  deadChannelCooldowns.clear();
+}
+
 function readConfig() {
+  const rawCooldown = process.env.LIVE_HEALTH_DEAD_COOLDOWN_MS;
+  const parsedCooldown =
+    rawCooldown !== undefined ? parseInt(rawCooldown, 10) : NaN;
+  const deadCooldownMs =
+    Number.isFinite(parsedCooldown) && parsedCooldown >= 0
+      ? parsedCooldown
+      : DEFAULT_DEAD_COOLDOWN_MS;
   return {
     enabled: process.env.LIVE_HEALTH_CHECK !== 'off',
     timeoutMs: parseInt(process.env.LIVE_HEALTH_TIMEOUT || '5000', 10),
     concurrency: parseInt(process.env.LIVE_HEALTH_CONCURRENCY || '20', 10),
+    deadCooldownMs,
   };
 }
 
@@ -29,19 +45,29 @@ export interface HealthCheckOptions {
    * 使探测路径与真实播放路径（播放器 → 分片代理 → 源）一致。
    */
   probeUrl?: (url: string) => string;
+  /** 忽略死链冷却期，强制重测全部频道 */
+  ignoreCooldown?: boolean;
 }
 
 export async function filterAliveChannels<T extends { url: string }>(
   channels: T[],
   ua: string,
   opts?: HealthCheckOptions,
-): Promise<{ alive: T[]; deadRemoved: number }> {
+): Promise<{ alive: T[]; deadRemoved: number; cooldownSkipped: number }> {
   const config = readConfig();
   if (!config.enabled) {
-    return { alive: channels, deadRemoved: 0 };
+    return { alive: channels, deadRemoved: 0, cooldownSkipped: 0 };
   }
 
-  const probeTargets = Array.from(
+  const now = Date.now();
+  // 顺手清理已过期的冷却记录，避免长期运行内存增长
+  for (const [url, expiresAt] of deadChannelCooldowns) {
+    if (expiresAt <= now) {
+      deadChannelCooldowns.delete(url);
+    }
+  }
+
+  const uniqueHttpUrls = Array.from(
     new Set(
       channels
         .map((c) => c.url)
@@ -51,12 +77,27 @@ export async function filterAliveChannels<T extends { url: string }>(
     ),
   );
 
+  const useCooldown = !opts?.ignoreCooldown && config.deadCooldownMs > 0;
+  const probeTargets: string[] = [];
+  let cooldownSkipped = 0;
+  for (const url of uniqueHttpUrls) {
+    if (useCooldown) {
+      const expiresAt = deadChannelCooldowns.get(url);
+      if (expiresAt !== undefined && expiresAt > now) {
+        cooldownSkipped++;
+        continue;
+      }
+    }
+    probeTargets.push(url);
+  }
+
   const aliveUrls = new Set<string>();
   let cursor = 0;
 
   async function worker() {
     while (cursor < probeTargets.length) {
       const url = probeTargets[cursor++];
+      let isAlive = false;
       try {
         const resp = await fetch(opts?.probeUrl ? opts.probeUrl(url) : url, {
           headers: { 'User-Agent': ua, Accept: '*/*' },
@@ -65,11 +106,18 @@ export async function filterAliveChannels<T extends { url: string }>(
         });
         // 200-299（含 206 Range）视为存活；4xx/5xx（含代理回传的上游错误码）→ 死链
         if (resp.ok || resp.status === 206) {
+          isAlive = true;
           aliveUrls.add(url);
         }
         resp.body?.cancel().catch(() => undefined);
       } catch {
         // 超时/连接失败/DNS 失败 → 死链
+      }
+
+      if (isAlive) {
+        deadChannelCooldowns.delete(url);
+      } else if (config.deadCooldownMs > 0) {
+        deadChannelCooldowns.set(url, Date.now() + config.deadCooldownMs);
       }
     }
   }
@@ -82,7 +130,11 @@ export async function filterAliveChannels<T extends { url: string }>(
   ).then(() => undefined);
 
   const alive = channels.filter((c) => aliveUrls.has(c.url));
-  return { alive, deadRemoved: channels.length - alive.length };
+  return {
+    alive,
+    deadRemoved: channels.length - alive.length,
+    cooldownSkipped,
+  };
 }
 
 /* ==================== 频道测速 ==================== */

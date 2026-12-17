@@ -22,6 +22,7 @@ import {
   groupHistoryEntriesByRecency,
   type HistoryEntry,
 } from '@/lib/history-entries';
+import { LIVE_BADGE_LABEL } from '@/lib/live-play-record';
 import { openLoginModal } from '@/lib/login-modal';
 import { processImageUrl } from '@/lib/utils';
 
@@ -368,15 +369,29 @@ function HistoryRow({
       className='flex items-center gap-3.5 px-5 py-2.5 transition-colors hover:bg-white/[0.06]'
       onClick={onNavigate}
     >
-      <div className='relative w-[152px] shrink-0'>
+      <div
+        className={`relative w-[152px] shrink-0 overflow-hidden rounded-md ${
+          entry.isLive ? 'bg-[#121316]' : ''
+        }`}
+      >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={processImageUrl(entry.poster)}
           alt=''
           referrerPolicy='no-referrer'
-          className='h-[86px] w-[152px] rounded-md object-cover'
+          className={
+            entry.isLive
+              ? 'h-[86px] w-[152px] rounded-md object-contain p-2'
+              : 'h-[86px] w-[152px] rounded-md object-cover'
+          }
           loading='lazy'
         />
+        {entry.isLive && (
+          <span className='absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded bg-rose-500/90 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white shadow-sm ring-1 ring-white/20'>
+            <span className='h-1.5 w-1.5 rounded-full bg-white' />
+            {LIVE_BADGE_LABEL}
+          </span>
+        )}
         {/* 图片底部进度条（爱奇艺式贴图下边缘） */}
         {entry.progress > 0 && (
           <div className='absolute inset-x-0 bottom-0 h-[3px] overflow-hidden rounded-b-md bg-white/20'>

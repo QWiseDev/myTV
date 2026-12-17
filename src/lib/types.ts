@@ -16,6 +16,7 @@ export interface PlayRecord {
   save_time?: number; // 记录保存时间（服务端打点生成；客户端不传，仅本地乐观快照临时补齐用于排序）
   search_title: string; // 搜索时使用的标题
   remarks?: string; // 备注信息（如"已完结"、"更新至20集"等）
+  origin?: 'vod' | 'live'; // 内容来源类型（缺省为点播 vod；直播为 live）
 }
 
 export interface PlayRecordsPageOptions {

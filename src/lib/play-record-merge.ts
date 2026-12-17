@@ -12,6 +12,11 @@ export interface PlayRecordMergeCandidate {
  * - 否则标题一致（trim 后精确相等）且年份兼容（任一缺省或相等）视为同一作品。
  */
 function isSameShow(a: PlayRecord, b: PlayRecord): boolean {
+  // 直播频道与点播影视不跨类型合并，避免频道名与片名恰好重名时互相覆盖
+  if ((a.origin === 'live') !== (b.origin === 'live')) {
+    return false;
+  }
+
   const doubanA = a.douban_id ? Number(a.douban_id) : 0;
   const doubanB = b.douban_id ? Number(b.douban_id) : 0;
   if (doubanA > 0 && doubanB > 0) {

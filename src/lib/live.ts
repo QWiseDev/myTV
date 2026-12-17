@@ -133,16 +133,19 @@ export async function getCachedLiveChannels(
   return cachedLiveChannels[key] || null;
 }
 
-export async function refreshLiveChannels(liveInfo: {
-  key: string;
-  name: string;
-  url: string;
-  ua?: string;
-  epg?: string;
-  from: 'config' | 'custom';
-  channelNumber?: number;
-  disabled?: boolean;
-}): Promise<number> {
+export async function refreshLiveChannels(
+  liveInfo: {
+    key: string;
+    name: string;
+    url: string;
+    ua?: string;
+    epg?: string;
+    from: 'config' | 'custom';
+    channelNumber?: number;
+    disabled?: boolean;
+  },
+  options?: { ignoreCooldown?: boolean },
+): Promise<number> {
   if (cachedLiveChannels[liveInfo.key]) {
     delete cachedLiveChannels[liveInfo.key];
   }
@@ -164,17 +167,22 @@ export async function refreshLiveChannels(liveInfo: {
   // 配置了独立分片代理时经其 /fetch 通道探测，使探活路径与真实播放路径一致
   // （主站探活通过但分片代理与源不通的频道，同样会被剔除）。
   const segProxy = resolveSegmentProxy(await getConfig());
-  const healthOpts = segProxy
-    ? { probeUrl: (url: string) => buildFetchViaProxyUrl(segProxy, url, ua) }
-    : undefined;
-  const { alive: aliveChannels, deadRemoved } = await filterAliveChannels(
-    result.channels,
-    ua,
-    healthOpts,
-  );
+  const healthOpts = {
+    ...(segProxy
+      ? { probeUrl: (url: string) => buildFetchViaProxyUrl(segProxy, url, ua) }
+      : {}),
+    ignoreCooldown: options?.ignoreCooldown,
+  };
+  const {
+    alive: aliveChannels,
+    deadRemoved,
+    cooldownSkipped,
+  } = await filterAliveChannels(result.channels, ua, healthOpts);
   if (deadRemoved > 0) {
+    const cooldownNote =
+      cooldownSkipped > 0 ? `（冷却跳过 ${cooldownSkipped} 个）` : '';
     console.log(
-      `[LIVE] ${liveInfo.name || liveInfo.key} 频道健康检查: 共 ${result.channels.length} 个，剔除失效 ${deadRemoved} 个，保留 ${aliveChannels.length} 个${segProxy ? '（经分片代理探测）' : ''}`,
+      `[LIVE] ${liveInfo.name || liveInfo.key} 频道健康检查: 共 ${result.channels.length} 个，剔除失效 ${deadRemoved} 个${cooldownNote}，保留 ${aliveChannels.length} 个${segProxy ? '（经分片代理探测）' : ''}`,
     );
   }
   result.channels = aliveChannels;
@@ -204,7 +212,10 @@ export async function refreshLiveChannels(liveInfo: {
   return result.channels.length;
 }
 
-export async function refreshEnabledLiveChannels(config: AdminConfig): Promise<{
+export async function refreshEnabledLiveChannels(
+  config: AdminConfig,
+  options?: { ignoreCooldown?: boolean },
+): Promise<{
   totalCount: number;
   successCount: number;
   failedCount: number;
@@ -218,7 +229,7 @@ export async function refreshEnabledLiveChannels(config: AdminConfig): Promise<{
   await Promise.all(
     enabledSources.map(async (liveInfo) => {
       try {
-        const nums = await refreshLiveChannels(liveInfo);
+        const nums = await refreshLiveChannels(liveInfo, options);
         liveInfo.channelNumber = nums;
         successCount++;
       } catch (error) {

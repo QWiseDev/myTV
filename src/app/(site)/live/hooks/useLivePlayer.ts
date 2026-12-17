@@ -298,6 +298,7 @@ export function useLivePlayer({
 
   return {
     artRef,
+    artPlayerRef,
     unsupportedType,
     setUnsupportedType,
     cleanupPlayer,

@@ -3,12 +3,14 @@ import {
   type FavoriteRecord,
   type UserMenuFavoriteRecord,
 } from './favorite-items';
+import { formatLiveWatchDuration, isLivePlayRecord } from './live-play-record';
 import { parseStorageKey } from './storage-key';
 import type { PlayRecord } from './types';
 import {
   buildUserMenuContinueWatchingRecords,
   calculatePlayRecordProgress,
 } from './user-menu-continue-watching';
+import { IMAGE_PLACEHOLDER_URL } from './utils';
 import { buildPlayUrl } from './video-card-utils';
 
 /** 历史页/下拉面板共用的条目结构（爱奇艺式大横图行） */
@@ -25,6 +27,8 @@ export interface HistoryEntry {
   /** 记录保存时间戳（「今天/更早」分组） */
   savedAt: number;
   href: string;
+  /** 是否为直播频道记录（用于渲染「直播TV」角标与台标适配） */
+  isLive?: boolean;
 }
 
 /**
@@ -71,29 +75,35 @@ export function buildHistoryEntries(
         id: '',
         source: '',
       };
-      const progress = calculatePlayRecordProgress(record);
+      const isLive = isLivePlayRecord(record, source);
+      const progress = isLive ? 0 : calculatePlayRecordProgress(record);
       const title = record.title || record.search_title || '';
-      const isMulti = record.total_episodes > 1;
+      const isMulti = !isLive && record.total_episodes > 1;
       const pct = Math.round(progress);
       return {
         key: record.key,
         title,
-        poster: record.cover,
-        badge: isMulti
-          ? record.index >= record.total_episodes
-            ? `${record.total_episodes}集全`
-            : `共 ${record.total_episodes} 集`
-          : record.total_time > record.play_time
-            ? formatRemainingClock(record.total_time - record.play_time)
-            : '',
-        watchLabel: isMulti
-          ? `第${record.index}集 已看${pct}%`
-          : progress > 0
-            ? `已看 ${pct}%`
-            : '待观看',
+        poster: record.cover || (isLive ? IMAGE_PLACEHOLDER_URL : ''),
+        badge: isLive
+          ? ''
+          : isMulti
+            ? record.index >= record.total_episodes
+              ? `${record.total_episodes}集全`
+              : `共 ${record.total_episodes} 集`
+            : record.total_time > record.play_time
+              ? formatRemainingClock(record.total_time - record.play_time)
+              : '',
+        watchLabel: isLive
+          ? `已观看 ${formatLiveWatchDuration(record.play_time)}`
+          : isMulti
+            ? `第${record.index}集 已看${pct}%`
+            : progress > 0
+              ? `已看 ${pct}%`
+              : '待观看',
         progress,
         savedAt: record.save_time || 0,
         href: buildPlayUrl({
+          origin: isLive ? 'live' : 'vod',
           from: 'playrecord',
           source,
           id,
@@ -102,6 +112,7 @@ export function buildHistoryEntries(
           doubanId: record.douban_id,
           query: record.search_title,
         }),
+        isLive,
       };
     })
     .filter((entry) => entry.title && entry.poster && entry.href);
@@ -121,20 +132,25 @@ export function buildWatchingEntries(
         id: '',
         source: '',
       };
+      const isLive = favorite.origin === 'live' || source.startsWith('live_');
       return {
         key: favorite.key,
         title: favorite.title,
-        poster: favorite.cover,
+        poster: favorite.cover || (isLive ? IMAGE_PLACEHOLDER_URL : ''),
         badge:
-          favorite.total_episodes > 1 ? `共 ${favorite.total_episodes} 集` : '',
-        watchLabel:
-          favorite.year ||
-          (favorite.total_episodes > 1
+          !isLive && favorite.total_episodes > 1
             ? `共 ${favorite.total_episodes} 集`
-            : ''),
+            : '',
+        watchLabel: isLive
+          ? favorite.source_name || '直播频道'
+          : favorite.year ||
+            (favorite.total_episodes > 1
+              ? `共 ${favorite.total_episodes} 集`
+              : ''),
         progress: 0,
         savedAt: favorite.save_time,
         href: buildPlayUrl({
+          origin: isLive ? 'live' : 'vod',
           from: 'playrecord',
           source,
           id,
@@ -142,6 +158,7 @@ export function buildWatchingEntries(
           year: favorite.year,
           query: favorite.search_title,
         }),
+        isLive,
       };
     })
     .filter((entry) => entry.title && entry.poster && entry.href);

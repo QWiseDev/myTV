@@ -3,6 +3,11 @@ import {
   isHomeRecordUnfinished,
   sortHomeContinueWatchingRecords,
 } from './home-display';
+import {
+  formatLiveWatchDuration,
+  isLivePlayRecord,
+  LIVE_PLAY_RECORD_MIN_SECONDS,
+} from './live-play-record';
 import { generateStorageKey, parseStorageKey } from './storage-key';
 import type { PlayRecord } from './types';
 import { buildPlayUrl } from './video-card-utils';
@@ -25,6 +30,7 @@ export interface ContinueWatchingDisplayItem {
   progressText: string;
   episodeBadgeText: string | null;
   playHref: string;
+  isLive: boolean;
 }
 
 export interface ContinueWatchingDisplayState {
@@ -119,10 +125,18 @@ function prepareContinueWatching(
   playRecords: Record<string, PlayRecord> | null,
   watchingUpdates?: WatchingUpdatesCache | null,
 ) {
-  const records = Object.entries(playRecords ?? {}).map(([key, record]) => ({
-    ...record,
-    key,
-  }));
+  const records = Object.entries(playRecords ?? {})
+    .filter(([key, record]) => {
+      const parsed = parseStorageKey(key);
+      if (isLivePlayRecord(record, parsed?.source)) {
+        return (record.play_time || 0) >= LIVE_PLAY_RECORD_MIN_SECONDS;
+      }
+      return true;
+    })
+    .map(([key, record]) => ({
+      ...record,
+      key,
+    }));
   const newEpisodeSeries: WatchingUpdateSeries[] = [];
   const continueWatchingSeries: WatchingUpdateSeries[] = [];
   const continueWatchingKeys = new Set<string>();
@@ -159,17 +173,18 @@ function prepareContinueWatching(
       id: '',
       source: '',
     };
+    const isLive = isLivePlayRecord(record, source);
     const key = generateStorageKey(source, id);
-    const matchedSeries = watchingUpdatesMap.get(key);
+    const matchedSeries = isLive ? undefined : watchingUpdatesMap.get(key);
     const latestTotalEpisodes =
       matchedSeries?.totalEpisodes || record.total_episodes;
     const newEpisodesCount = matchedSeries?.hasNewEpisode
       ? matchedSeries.newEpisodes || 0
       : 0;
-    const progress = getProgress(record);
+    const progress = isLive ? 0 : getProgress(record);
     const isUnfinished = isHomeRecordUnfinished(record, latestTotalEpisodes);
     const remainingSeconds =
-      record.total_time > 0 && record.play_time < record.total_time
+      !isLive && record.total_time > 0 && record.play_time < record.total_time
         ? Math.max(0, record.total_time - record.play_time)
         : 0;
     const remainingTimeLabel =
@@ -180,6 +195,7 @@ function prepareContinueWatching(
     const playHref =
       source && id
         ? buildPlayUrl({
+            origin: isLive ? 'live' : 'vod',
             from: 'playrecord',
             source,
             id,
@@ -204,19 +220,23 @@ function prepareContinueWatching(
       isFinished: !isUnfinished && newEpisodesCount === 0,
       remainingSeconds,
       remainingTimeLabel,
-      progressText: buildProgressText({
-        record,
-        progress,
-        latestTotalEpisodes,
-        newEpisodesCount,
-        isUnfinished,
-        remainingTimeLabel,
-      }),
-      episodeBadgeText:
-        latestTotalEpisodes > 1
+      progressText: isLive
+        ? `已观看 ${formatLiveWatchDuration(record.play_time)}`
+        : buildProgressText({
+            record,
+            progress,
+            latestTotalEpisodes,
+            newEpisodesCount,
+            isUnfinished,
+            remainingTimeLabel,
+          }),
+      episodeBadgeText: isLive
+        ? null
+        : latestTotalEpisodes > 1
           ? `第 ${record.index}/${latestTotalEpisodes} 集`
           : record.year || null,
       playHref,
+      isLive,
     };
   }
 
@@ -284,7 +304,7 @@ export function buildHeroContinueItems(
     const title = record.title?.trim();
     if (!title || !record.cover || seenTitles.has(title)) continue;
     const item = buildItem(record);
-    if (item.isFinished || !item.playHref) continue;
+    if (item.isLive || item.isFinished || !item.playHref) continue;
 
     seenTitles.add(title);
     items.push({

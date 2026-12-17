@@ -12,6 +12,7 @@ import {
   buildContinueWatchingDisplayState,
   type ContinueWatchingDisplayItem,
 } from '@/lib/continue-watching-display';
+import { LIVE_BADGE_LABEL } from '@/lib/live-play-record';
 import {
   fetchTMDBHeroInfoBatch,
   peekCachedTMDBHeroInfo,
@@ -228,9 +229,15 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
           aria-hidden
         />
 
-        {/* 顶部栏：左侧来源/集数胶囊 + 右侧新集提醒与快捷移除按钮 */}
+        {/* 顶部栏：左侧来源/直播TV/集数胶囊 + 右侧新集提醒与快捷移除按钮 */}
         <div className='pointer-events-none absolute inset-x-2.5 top-2.5 z-30 flex items-center justify-between gap-2'>
           <div className='flex min-w-0 items-center gap-1.5'>
+            {item.isLive && (
+              <span className='inline-flex shrink-0 items-center gap-1 rounded-md bg-rose-500/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm ring-1 ring-white/20 backdrop-blur-md'>
+                <span className='h-1.5 w-1.5 rounded-full bg-white' />
+                {LIVE_BADGE_LABEL}
+              </span>
+            )}
             {record.source_name && (
               <span className='truncate rounded-md bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white/90 ring-1 ring-white/15 backdrop-blur-md'>
                 {record.source_name}
@@ -287,7 +294,13 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
           </div>
 
           {!effectiveBackdrop && record.cover && (
-            <div className='relative hidden aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-md shadow-md ring-1 ring-white/25 sm:block'>
+            <div
+              className={`relative hidden shrink-0 overflow-hidden rounded-md shadow-md ring-1 ring-white/25 sm:block ${
+                item.isLive
+                  ? 'h-11 w-14 bg-white/10 p-1 backdrop-blur-sm'
+                  : 'aspect-[2/3] w-11'
+              }`}
+            >
               <Image
                 src={posterSrc}
                 alt={title}
@@ -296,7 +309,7 @@ const ContinueWatchingCard = memo(function ContinueWatchingCard({
                 referrerPolicy='no-referrer'
                 sizes='64px'
                 onError={handlePosterError}
-                className='object-cover'
+                className={item.isLive ? 'object-contain p-1' : 'object-cover'}
               />
             </div>
           )}
@@ -405,10 +418,11 @@ export default function ContinueWatching({
     };
   }, [confirmingClear]);
 
-  // 批量获取首屏可见卡片的 TMDB 横图（与 HeroCarousel 共享内存缓存，同名零重复请求）
+  // 批量获取首屏可见卡片的 TMDB 横图（与 HeroCarousel 共享内存缓存，同名零重复请求；跳过直播频道）
   const lookupSignature = useMemo(
     () =>
       displayItems
+        .filter((item) => !item.isLive)
         .slice(0, 12)
         .map(
           (item) =>
@@ -421,10 +435,14 @@ export default function ContinueWatching({
   useEffect(() => {
     if (loading || displayItems.length === 0) return undefined;
 
-    const candidates = displayItems.slice(0, 12).map((item) => ({
-      title: (item.record.title || item.record.search_title || '').trim(),
-      year: item.record.year,
-    }));
+    const candidates = displayItems
+      .filter((item) => !item.isLive)
+      .slice(0, 12)
+      .map((item) => ({
+        title: (item.record.title || item.record.search_title || '').trim(),
+        year: item.record.year,
+      }));
+    if (candidates.length === 0) return undefined;
 
     const controller = new AbortController();
     fetchTMDBHeroInfoBatch(candidates)

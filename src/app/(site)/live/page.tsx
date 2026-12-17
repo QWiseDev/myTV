@@ -14,6 +14,7 @@ import {
 import { useLiveAutoRefresh } from './hooks/useLiveAutoRefresh';
 import { useLiveFavorite } from './hooks/useLiveFavorite';
 import { useLivePlayer } from './hooks/useLivePlayer';
+import { useLivePlayProgress } from './hooks/useLivePlayProgress';
 import type { LiveChannel, LiveSource } from './hooks/useLiveSources';
 import { useLiveSources } from './hooks/useLiveSources';
 
@@ -68,6 +69,7 @@ function LivePageClient() {
   // 播放器生命周期与快捷键
   const {
     artRef,
+    artPlayerRef,
     unsupportedType,
     setUnsupportedType,
     cleanupPlayer,
@@ -80,6 +82,13 @@ function LivePageClient() {
     loading,
     setError,
     setIsVideoLoading,
+  });
+
+  // 直播播放时长追踪（满 3 分钟写入播放记录，同步至播放统计、观看历史与继续观看）
+  useLivePlayProgress({
+    artPlayerRef,
+    currentSource,
+    currentChannel,
   });
 
   // 收藏、自动刷新、搜索与分组条居中

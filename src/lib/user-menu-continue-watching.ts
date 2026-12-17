@@ -1,3 +1,8 @@
+import {
+  isLivePlayRecord,
+  LIVE_PLAY_RECORD_MIN_SECONDS,
+} from './live-play-record';
+import { parseStorageKey } from './storage-key';
 import type { PlayRecord } from './types';
 
 export const USER_MENU_CONTINUE_WATCHING_LIMIT = 12;
@@ -21,9 +26,15 @@ export function calculatePlayRecordProgress(record: PlayRecord): number {
 }
 
 function shouldShowContinueWatchingRecord(
+  key: string,
   record: PlayRecord,
   options: UserMenuContinueWatchingOptions,
 ): boolean {
+  const parsed = parseStorageKey(key);
+  if (isLivePlayRecord(record, parsed?.source)) {
+    return (record.play_time || 0) >= LIVE_PLAY_RECORD_MIN_SECONDS;
+  }
+
   const minPlayTimeSeconds =
     options.minPlayTimeSeconds ?? USER_MENU_MIN_PLAY_TIME_SECONDS;
   if (record.play_time < minPlayTimeSeconds) {
@@ -44,7 +55,9 @@ export function buildUserMenuContinueWatchingRecords(
   options: UserMenuContinueWatchingOptions,
 ): UserMenuContinueWatchingRecord[] {
   return Object.entries(records)
-    .filter(([, record]) => shouldShowContinueWatchingRecord(record, options))
+    .filter(([key, record]) =>
+      shouldShowContinueWatchingRecord(key, record, options),
+    )
     .sort(
       ([, left], [, right]) => (right.save_time || 0) - (left.save_time || 0),
     )

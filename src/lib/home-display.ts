@@ -1,3 +1,8 @@
+import {
+  isLivePlayRecord,
+  LIVE_PLAY_RECORD_MIN_SECONDS,
+} from './live-play-record';
+import { parseStorageKey } from './storage-key';
 import type { PlayRecord } from './types';
 
 export type HomePlayRecord = PlayRecord & { key: string };
@@ -9,6 +14,11 @@ export function isHomeRecordUnfinished(
   record: HomePlayRecord,
   latestTotalEpisodes?: number,
 ): boolean {
+  const parsed = parseStorageKey(record.key);
+  if (isLivePlayRecord(record, parsed?.source)) {
+    return (record.play_time || 0) >= LIVE_PLAY_RECORD_MIN_SECONDS;
+  }
+
   const totalEpisodes = Math.max(
     record.total_episodes || 0,
     latestTotalEpisodes || 0,

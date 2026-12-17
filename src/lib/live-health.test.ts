@@ -1,12 +1,15 @@
 /**
  * @jest-environment node
  */
-import { filterAliveChannels } from './live-health';
+import { clearDeadChannelCooldowns, filterAliveChannels } from './live-health';
 
 describe('filterAliveChannels 频道健康检查', () => {
   const channel = (name: string, url: string) => ({ name, url });
 
   afterEach(() => {
+    clearDeadChannelCooldowns();
+    delete process.env.LIVE_HEALTH_CHECK;
+    delete process.env.LIVE_HEALTH_DEAD_COOLDOWN_MS;
     jest.restoreAllMocks();
     delete (global as { fetch?: unknown }).fetch;
   });
@@ -100,5 +103,53 @@ describe('filterAliveChannels 频道健康检查', () => {
     expect(alive).toHaveLength(1);
     expect(deadRemoved).toBe(0);
     delete process.env.LIVE_HEALTH_CHECK;
+  });
+
+  it('死链进入冷却期后再次刷新直接跳过探测，ignoreCooldown 可强制重测', async () => {
+    let deadRecovered = false;
+    const fetchMock = jest.fn((url: string | URL) => {
+      const s = String(url);
+      if (s.includes('dead') && !deadRecovered) {
+        return Promise.resolve({
+          ok: false,
+          status: 502,
+          body: { cancel: jest.fn().mockResolvedValue(undefined) },
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        body: { cancel: jest.fn().mockResolvedValue(undefined) },
+      });
+    }) as unknown as typeof fetch;
+    (global as { fetch: unknown }).fetch = fetchMock;
+
+    const channels = [
+      channel('ok', 'http://x/ok.m3u8'),
+      channel('dead', 'http://x/dead.m3u8'),
+    ];
+
+    const first = await filterAliveChannels(channels, 'ua');
+    expect(first.alive.map((c) => c.name)).toEqual(['ok']);
+    expect(first.deadRemoved).toBe(1);
+    expect(first.cooldownSkipped).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // 第二次刷新：死链处于冷却期，不再发 fetch
+    const second = await filterAliveChannels(channels, 'ua');
+    expect(second.alive.map((c) => c.name)).toEqual(['ok']);
+    expect(second.deadRemoved).toBe(1);
+    expect(second.cooldownSkipped).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3); // 只探测了 ok
+
+    // 死链恢复后，使用 ignoreCooldown 强制重测可自愈并解除冷却
+    deadRecovered = true;
+    const third = await filterAliveChannels(channels, 'ua', {
+      ignoreCooldown: true,
+    });
+    expect(third.alive.map((c) => c.name)).toEqual(['ok', 'dead']);
+    expect(third.deadRemoved).toBe(0);
+    expect(third.cooldownSkipped).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 });

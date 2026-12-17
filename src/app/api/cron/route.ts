@@ -232,10 +232,36 @@ async function runSourceCapabilityProbe(options: {
   lastCapabilityProbeAt = Date.now();
 }
 
-async function refreshAllLiveChannels() {
+// 直播源定时刷新节流闸门：默认每 12 小时刷新一次（留 5 分钟余量，避免与 60 分钟 cron 碰撞），
+// 避免每小时全量探活经分片代理产生大量失效源噪声；可通过 LIVE_REFRESH_INTERVAL_HOURS 覆盖。
+let lastLiveRefreshAt = 0;
+
+function getLiveRefreshIntervalMs(): number {
+  const parsed = parseFloat(process.env.LIVE_REFRESH_INTERVAL_HOURS || '12');
+  const hours = Number.isFinite(parsed) && parsed >= 0 ? parsed : 12;
+  return Math.max(0, hours * 60 * 60 * 1000 - 5 * 60 * 1000);
+}
+
+async function refreshAllLiveChannels(options?: {
+  skipThrottle?: boolean;
+  ignoreCooldown?: boolean;
+}) {
+  const intervalMs = getLiveRefreshIntervalMs();
+  if (
+    !options?.skipThrottle &&
+    lastLiveRefreshAt > 0 &&
+    Date.now() - lastLiveRefreshAt < intervalMs
+  ) {
+    return;
+  }
   const config = await getConfig();
-  await refreshEnabledLiveChannels(config);
+  const summary = await refreshEnabledLiveChannels(config, {
+    ignoreCooldown: options?.ignoreCooldown,
+  });
   await db.saveAdminConfig(config);
+  if (summary.totalCount === 0 || summary.successCount > 0) {
+    lastLiveRefreshAt = Date.now();
+  }
 }
 
 async function refreshConfig() {

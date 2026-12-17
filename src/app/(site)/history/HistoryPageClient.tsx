@@ -27,6 +27,7 @@ import {
   groupHistoryEntriesByRecency,
   type HistoryEntry,
 } from '@/lib/history-entries';
+import { LIVE_BADGE_LABEL } from '@/lib/live-play-record';
 import { openLoginModal } from '@/lib/login-modal';
 import { processImageUrl } from '@/lib/utils';
 import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
@@ -427,15 +428,29 @@ function HistoryCard({
   onToggle: () => void;
 }) {
   const image = (
-    <div className='relative aspect-[16/9] w-full overflow-hidden rounded-lg bg-[#eef0f4] dark:bg-[#292c33]'>
+    <div
+      className={`relative aspect-[16/9] w-full overflow-hidden rounded-lg ${
+        entry.isLive ? 'bg-[#18191c]' : 'bg-[#eef0f4] dark:bg-[#292c33]'
+      }`}
+    >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={processImageUrl(entry.poster)}
         alt={entry.title}
         referrerPolicy='no-referrer'
-        className='h-full w-full object-cover'
+        className={
+          entry.isLive
+            ? 'h-full w-full object-contain p-3'
+            : 'h-full w-full object-cover'
+        }
         loading='lazy'
       />
+      {entry.isLive && (
+        <span className='absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-rose-500/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm ring-1 ring-white/20 backdrop-blur-md'>
+          <span className='h-1.5 w-1.5 rounded-full bg-white' />
+          {LIVE_BADGE_LABEL}
+        </span>
+      )}
       {entry.progress > 0 && (
         <div className='absolute inset-x-0 bottom-0 h-[3px] bg-white/20'>
           <div
