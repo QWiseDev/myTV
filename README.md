@@ -24,7 +24,7 @@
 ![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.4.0-ff6b6b)
 ![HLS.js](https://img.shields.io/badge/HLS.js-1.7.4-ec407a)
 ![Docker Ready](https://img.shields.io/badge/Docker-ready-blue?logo=docker)
-![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey)
+![License](https://img.shields.io/badge/License-MIT-green.svg)
 
 </div>
 
@@ -52,7 +52,7 @@
 - 部署后是**空壳应用**，不内置影视播放源和直播源，需要自行配置。
 - 推荐使用 Docker / Docker Compose / Dockge / Portainer / Komodo 等 Docker 方式部署。
 - 弹幕接口不内置公共服务地址。如需外部弹幕，请在后台配置自建 [huangxd-/danmu_api](https://github.com/huangxd-/danmu_api) 服务地址。
-- 本项目仅供学习和个人使用，禁止商业化使用和公开传播实例。
+- 请勿公开传播个人实例链接。
 
 ---
 
@@ -465,8 +465,6 @@ services:
 
 ### 免责声明
 
-- 本项目仅供学习和个人使用。
-- 请勿用于商业用途或公开服务。
 - 本项目不存储任何视频资源，所有内容来自第三方网站。
 - 使用者应自行确认使用行为符合当地法律法规。
 - 公开分享实例导致的法律问题由使用者自行承担。
@@ -476,14 +474,9 @@ services:
 
 ## License
 
-[![CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+[![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-本项目采用 [CC BY-NC-SA 4.0 协议](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 开源。
-
-- 可以自由分享、复制和修改本项目。
-- 必须保留署名和许可协议链接。
-- 不得用于商业目的。
-- 修改或衍生项目必须以相同许可协议分发。
+本项目采用 [MIT 许可证](LICENSE) 开源。
 
 © 2025 卡拉米影视 (KLMTV) & Contributors
 

@@ -23,7 +23,7 @@
 ![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.17-38bdf8?logo=tailwindcss)
 ![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.4.0-ff6b6b)
 ![HLS.js](https://img.shields.io/badge/HLS.js-1.7.4-ec407a)
-![License](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey)
+![License](https://img.shields.io/badge/License-MIT-green.svg)
 ![Docker Ready](https://img.shields.io/badge/Docker-ready-blue?logo=docker)
 ![Version](https://img.shields.io/badge/Version-5.7.0--beta-orange)
 
@@ -116,12 +116,7 @@ This project offers **50+ major feature modules** and **300+ detailed optimizati
 
 ### 📜 Open Source License
 
-This project is licensed under **CC BY-NC-SA 4.0**, with the following terms:
-
-- ❌ **Commercial use is prohibited**
-- ✅ **Personal learning and use is allowed**
-- ✅ **Derivative works and distribution are allowed**
-- ⚠️ **Any derivative projects must retain this project's address and be open-sourced under the same license**
+This project is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 ---
 
@@ -727,13 +722,11 @@ View [Complete Changelog](CHANGELOG) for all version changes.
 
 1. **Set Strong Password**: Use a complex `PASSWORD` environment variable
 2. **Disable Public Registration**: Close user registration in admin panel
-3. **Personal Use Only**: Do not publicly share or distribute your instance link
+3. **Keep Your Instance Private**: Do not publicly share or distribute your instance link
 4. **Comply with Local Laws**: Ensure usage complies with local laws and regulations
 
 ### 📋 Disclaimer
 
-- This project is for educational and personal use only
-- Do not use for commercial purposes or public services
 - All content comes from third-party websites, this site stores no video resources
 - Users are solely responsible for legal issues arising from public sharing
 - Project developers assume no legal responsibility for user actions
@@ -743,16 +736,9 @@ View [Complete Changelog](CHANGELOG) for all version changes.
 
 ## 📄 License
 
-[![CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+[![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-This project is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
-
-**This means**:
-
-- ✅ You are free to share, copy, and modify this project
-- ✅ You must give appropriate credit, provide a link to the license
-- ❌ You may not use this project for commercial purposes
-- ⚠️ If you remix, transform, or build upon the material, you must distribute your contributions under the same license
+This project is licensed under the [MIT License](LICENSE).
 
 © 2025 卡拉米影视 (KLMTV) & Contributors
 
