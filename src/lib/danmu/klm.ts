@@ -8,6 +8,7 @@ import {
   extractEpisodeNumber,
   extractEpisodeSplitDirection,
   extractEpisodeVariant,
+  numberedVariantEpisode,
   scoreEpisodeCandidate,
 } from './episode-match';
 import { isSupportedDanmuPlatformUrl } from './platform-url';
@@ -285,7 +286,7 @@ async function resolveEpisodeViaAnimeSearch(
     softYearFilter?: boolean;
     allEpisodes?: boolean;
     preferVariant?: string;
-    splitEpisode?: boolean;
+    strictMatch?: boolean;
   } = {},
 ): Promise<KlmEpisodeMatch[]> {
   if (!title.trim()) return [];
@@ -296,7 +297,7 @@ async function resolveEpisodeViaAnimeSearch(
   }>(
     `${apiBaseUrl}/api/v2/search/anime?keyword=${encodeURIComponent(title)}`,
     {},
-    options.splitEpisode ? 5000 : 10000,
+    options.strictMatch ? 5000 : 10000,
   );
   if (!searchData?.success || !Array.isArray(searchData.animes)) return [];
 
@@ -340,7 +341,7 @@ async function resolveEpisodeViaAnimeSearch(
           String(anime.animeId),
         )}`,
         {},
-        options.splitEpisode ? 4000 : 8000,
+        options.strictMatch ? 4000 : 8000,
       ).then((data) => ({
         animeTitle: anime.animeTitle,
         episodes: data?.bangumi?.episodes || [],
@@ -370,6 +371,42 @@ async function resolveEpisodeViaAnimeSearch(
   }
 
   return candidates;
+}
+
+// 有些来源仅标注「20261218(加更版)」。每个来源独立按播出日期计期，
+// 同日重复条目只计一次，避免把不同来源的加更混在一起计数。
+function selectNumberedVariant(
+  candidates: KlmEpisodeMatch[],
+  target: EpisodeMatchTarget,
+): KlmEpisodeMatch[] {
+  const exact: KlmEpisodeMatch[] = [];
+  const bySource = new Map<string, Map<string, KlmEpisodeMatch[]>>();
+  for (const item of candidates) {
+    const label = item.episodeTitle || '';
+    const source = item.animeTitle || '';
+    if (extractEpisodeVariant(`${source} ${label}`) !== target.variant)
+      continue;
+    // 前几期可能是整期，后续才拆成上下段。先按日期计期，再校验方向。
+    const samePart =
+      extractEpisodeSplitDirection(label) === target.splitDirection;
+    const number = extractEpisodeNumber(label);
+    if (samePart && number === target.episodeNum) exact.push(item);
+    const date = extractEpisodeDate(label, target.year);
+    if (!date) continue;
+    const dates = bySource.get(source) ?? new Map<string, KlmEpisodeMatch[]>();
+    const entries = dates.get(date) ?? [];
+    if (samePart && number === null) entries.push(item);
+    dates.set(date, entries);
+    bySource.set(source, dates);
+  }
+
+  if (exact.length) return exact;
+  const inferred: KlmEpisodeMatch[] = [];
+  for (const dates of bySource.values()) {
+    const date = [...dates.keys()].sort()[target.episodeNum - 1];
+    if (date) inferred.push(...(dates.get(date) ?? []));
+  }
+  return inferred;
 }
 
 function selectScoringPool(
@@ -457,12 +494,13 @@ async function resolveEpisodeByScoring(
   const variant = extractEpisodeVariant(localTitle);
   const date = extractEpisodeDate(localTitle, year);
   const globalEpisodeNum = Number.parseInt(episode || '', 10) || 0;
-  // 衍生版（沉浸版/加更等）在 danmu_api 里通常是独立条目、自己从头编号，
-  // 目标序数要换成「同版式内的序数」；正片由路由优先传入明确的期号。
+  const variantNumber = numberedVariantEpisode(localTitle, year);
+  // 旧客户端会按片源中已有的加更条数计数，缺期时以集名为准。
   const episodeNum =
-    variant !== '正片' && meta.variantEpisode > 0
+    variantNumber ??
+    (variant !== '正片' && meta.variantEpisode > 0
       ? meta.variantEpisode
-      : globalEpisodeNum;
+      : globalEpisodeNum);
 
   const target: EpisodeMatchTarget = {
     title,
@@ -472,15 +510,16 @@ async function resolveEpisodeByScoring(
     variant,
     splitDirection: extractEpisodeSplitDirection(localTitle),
   };
-  // 分段正片需要同时匹配期号和方向。首轮最多等 8 秒，给备用检索和弹幕下载留时间。
+  // 分段正片和带期号的衍生版需要精确匹配，给备用检索和弹幕下载留时间。
   const splitEpisode = Boolean(
     target.splitDirection &&
     variant === '正片' &&
     !date &&
     extractEpisodeNumber(localTitle),
   );
-  const searchTimeout = splitEpisode ? 8000 : 15000;
-  const commentTimeout = splitEpisode ? 10000 : 15000;
+  const strictMatch = splitEpisode || Boolean(variantNumber);
+  const searchTimeout = strictMatch ? 8000 : 15000;
+  const commentTimeout = strictMatch ? 10000 : 15000;
 
   const candidates: KlmEpisodeMatch[] = [];
   const triedEpisodeIds = new Set<string>();
@@ -508,9 +547,13 @@ async function resolveEpisodeByScoring(
   if (matchCandidate) pushAll([matchCandidate]);
   pushAll(searchCandidates);
 
-  const stage1Pool = selectScoringPool(candidates, target).filter((item) =>
-    matchesEpisodeMetadata(item, target, false),
-  );
+  const matchingCandidates = (allowMissing: boolean) =>
+    variantNumber
+      ? selectNumberedVariant(candidates, target)
+      : selectScoringPool(candidates, target).filter((item) =>
+          matchesEpisodeMetadata(item, target, allowMissing),
+        );
+  const stage1Pool = matchingCandidates(false);
   if (stage1Pool.length > 0) {
     const rankedStage1 = [...stage1Pool].sort(
       (a, b) =>
@@ -536,16 +579,14 @@ async function resolveEpisodeByScoring(
       softYearFilter: true,
       allEpisodes: true,
       preferVariant: variant,
-      splitEpisode,
+      strictMatch,
     }),
   );
   if (candidates.length === 0) {
     return { danmu: [], resolvedEpisode: null };
   }
 
-  const pool = selectScoringPool(candidates, target).filter((item) =>
-    matchesEpisodeMetadata(item, target, !splitEpisode),
-  );
+  const pool = matchingCandidates(!strictMatch);
   if (pool.length === 0) {
     return { danmu: [], resolvedEpisode: null };
   }

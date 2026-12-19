@@ -158,6 +158,19 @@ export function extractEpisodeNumber(episodeTitle: string): number | null {
   return null;
 }
 
+/** 片源可能缺期，衍生版有明确期号时优先使用，日期版仍按播出日期匹配。 */
+export function numberedVariantEpisode(
+  title: string,
+  year?: string | null,
+): number | null {
+  if (
+    extractEpisodeVariant(title) === '正片' ||
+    extractEpisodeDate(title, year)
+  )
+    return null;
+  return extractEpisodeNumber(title);
+}
+
 /** 综艺集名在本地列表中按同版式计数的序号（沉浸版第几期等），从 1 起 */
 export function computeVariantOrdinal(
   episodes: string[],

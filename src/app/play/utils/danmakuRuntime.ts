@@ -1,7 +1,10 @@
 'use client';
 
 import { matchesDanmakuFilters, readDanmakuFilters } from '@/lib/danmaku';
-import { hasEpisodeSplitMark } from '@/lib/danmu/episode-match';
+import {
+  hasEpisodeSplitMark,
+  numberedVariantEpisode,
+} from '@/lib/danmu/episode-match';
 import { isSupportedDanmuPlatformUrl } from '@/lib/danmu/platform-url';
 
 import {
@@ -145,8 +148,13 @@ export function createDanmakuRequest(
   if (trimmedEpisodeTitle) {
     params.set('episode_title', trimmedEpisodeTitle.slice(0, 100));
   }
-  if (input.variantEpisode && input.variantEpisode > 0) {
-    params.set('variant_episode', String(input.variantEpisode));
+  const variantNumber = numberedVariantEpisode(
+    trimmedEpisodeTitle || '',
+    input.videoYear,
+  );
+  const variantEpisode = variantNumber ?? input.variantEpisode;
+  if (variantEpisode && variantEpisode > 0) {
+    params.set('variant_episode', String(variantEpisode));
   }
   if (episode > 0) {
     params.set('episode', String(episode));
@@ -171,8 +179,11 @@ export function createDanmakuRequest(
     if (trimmedEpisodeTitle) {
       keyParts.push(trimmedEpisodeTitle.slice(0, 100));
     }
-    if (input.variantEpisode && input.variantEpisode > 0) {
-      keyParts.push(`v:${input.variantEpisode}`);
+    if (variantEpisode && variantEpisode > 0) {
+      // 带期号的衍生版使用独立标记，跳过旧算法可能错绑的非空缓存。
+      keyParts.push(
+        variantNumber ? `issue:${variantNumber}` : `v:${variantEpisode}`,
+      );
     }
   }
 
@@ -275,10 +286,12 @@ export class DanmakuLoadManager {
     throwIfDanmakuLoadAborted(signal);
     const now = this.now();
 
-    // 拆分集的上游匹配可能暂时失败，重新打开弹幕时允许立即重试。
+    // 分段和衍生版的上游匹配可能暂时失败，重新打开弹幕时允许立即重试。
+    const label = request.params.get('episode_title') || '';
     const retryEmpty =
       !request.params.has('manual_episode_id') &&
-      hasEpisodeSplitMark(request.params.get('episode_title') || '');
+      (hasEpisodeSplitMark(label) ||
+        Boolean(numberedVariantEpisode(label, request.params.get('year'))));
     const cacheTtl =
       cached && cached.data.length > 0
         ? DANMU_CACHE_DURATION_SECONDS

@@ -111,6 +111,22 @@ describe('danmakuRuntime', () => {
     expect(request).toBeNull();
   });
 
+  test('加更版缺期时发送明确期号并跳过旧版弹幕缓存', () => {
+    const request = createDanmakuRequest({
+      enabled: true,
+      videoTitle: '后会友期',
+      videoYear: '2026',
+      videoDoubanId: 37100984,
+      episodeIndex: 49,
+      episodeOffset: 0,
+      episodeTitle: '加更版第9期',
+      variantEpisode: 8,
+    });
+    expect(request?.params.get('episode')).toBe('50');
+    expect(request?.params.get('variant_episode')).toBe('9');
+    expect(request?.key).toContain('加更版第9期_issue:9');
+  });
+
   test('returns fresh cached danmaku without fetching', async () => {
     (getDanmuCacheItem as jest.Mock).mockResolvedValue({
       data: [{ text: 'cached', time: 1 }],

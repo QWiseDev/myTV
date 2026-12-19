@@ -76,6 +76,104 @@ const XML_BODY =
   '<d p="5,1,16777215,16777215">你好世界</d><d p="8,1,16777215,16777215">晚安玛卡巴卡</d>';
 
 describe('GET /api/danmu-external', () => {
+  describe('加更版第9期', () => {
+    const dates = [
+      '1023',
+      '1030',
+      '1106',
+      '1113',
+      '1120',
+      '1127',
+      '1204',
+      '1211',
+      '1218',
+    ];
+    const bonuses = dates.map((date, index) => ({
+      episodeId: 101 + index,
+      episodeTitle: `【aiyifan】 2026${date}(加更版)`,
+    }));
+
+    async function loadBonus(
+      episodes: typeof bonuses,
+      episodeTitle = '加更版第9期',
+    ) {
+      fetchMock.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('/search/episodes'))
+          return jsonResponse({
+            success: true,
+            animes: [
+              {
+                animeTitle: '后会友期(2026) from 360',
+                episodes: [
+                  { episodeId: 22, episodeTitle: '加更版 2026-10-22期' },
+                  { episodeId: 23, episodeTitle: '第9期上' },
+                ],
+              },
+              { animeTitle: '后会友期(2026) from aiyifan', episodes },
+            ],
+          });
+        if (url.includes('/comment/'))
+          return jsonResponse({ comments: [{ m: '弹幕', t: 1 }] });
+        return jsonResponse({}, false);
+      });
+      const params = new URLSearchParams({
+        title: '后会友期',
+        year: '2026',
+        douban_id: '37100984',
+        episode: '50',
+        variant_episode: '8',
+        episode_title: episodeTitle,
+      });
+      const response = await GET(
+        new NextRequest(`http://localhost/api/danmu-external?${params}`),
+      );
+      return response.json();
+    }
+
+    it('优先使用集名期号，同源同版式按播出日期去重排序', async () => {
+      const result = await loadBonus([
+        bonuses[0],
+        { episodeId: 90, episodeTitle: '加更版 2026-10-23期' },
+        { episodeId: 91, episodeTitle: '20261024(抢鲜版)' },
+        ...bonuses.slice(1).reverse(),
+      ]);
+      expect(result.platforms[0]?.episodeId).toBe('109');
+      expect(mockFetchDoubanWithVerification).not.toHaveBeenCalled();
+    });
+
+    it('上游标有期号时直接匹配，排除同版式第8期', async () => {
+      const result = await loadBonus([
+        ...bonuses,
+        { episodeId: 8, episodeTitle: '加更版第8期' },
+        { episodeId: 9, episodeTitle: '加更版第9期' },
+      ]);
+      expect(result.platforms[0]?.episodeId).toBe('9');
+    });
+
+    it('前两期为整期，第三期才拆分时按完整日期序列定位下段', async () => {
+      const result = await loadBonus(
+        [
+          { episodeId: 31, episodeTitle: '沉浸版 2026-10-22期' },
+          { episodeId: 32, episodeTitle: '沉浸版 2026-10-23期' },
+          { episodeId: 33, episodeTitle: '沉浸版上：节目 2026-10-30期' },
+          { episodeId: 34, episodeTitle: '沉浸版下：节目 2026-10-30期' },
+        ],
+        '沉浸版第3期下',
+      );
+      expect(result.platforms[0]?.episodeId).toBe('34');
+    });
+
+    it('缺少目标期时不回退到第一期、其他期或混排位置', async () => {
+      const result = await loadBonus(bonuses.slice(0, 8));
+      expect(result.total).toBe(0);
+      expect(mockFetchDoubanWithVerification).not.toHaveBeenCalled();
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes('/comment/')),
+      ).toBe(false);
+    });
+  });
+
   it.each(['第三集', '03', 'S01E03'])(
     '片源缺集时用集名 %s 匹配实际集号',
     async (episodeTitle) => {

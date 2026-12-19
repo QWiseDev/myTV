@@ -7,6 +7,7 @@ import {
   extractEpisodeNumber,
   extractEpisodeSplitDirection,
   extractEpisodeVariant,
+  numberedVariantEpisode,
 } from '@/lib/danmu/episode-match';
 import {
   fetchDanmuFromKlmAPI,
@@ -68,6 +69,7 @@ export async function GET(request: NextRequest) {
     rawVideoUrl && rawVideoUrl.length <= 2048 ? rawVideoUrl : null;
   // 本地集名与同版式内序数：综艺智能匹配（日期/版式/序数综合打分）用
   const episodeTitle = searchParams.get('episode_title')?.slice(0, 100) || null;
+  const variantNumber = numberedVariantEpisode(episodeTitle || '', year);
   // 混排列表中的第 48、49 项可能同属第 10 期，按集名取期号并单独核对上下段。
   const titleNumber =
     episodeTitle &&
@@ -159,8 +161,8 @@ export async function GET(request: NextRequest) {
 
     let platformUrls: PlatformUrl[] = [];
 
-    // 豆瓣链接仅有位置，无法区分同一期的上下段。此时直接查有集名的采集源。
-    if (doubanId && (!title || !splitDirection)) {
+    // 豆瓣链接仅有位置，无法区分同一期的上下段和衍生版本。
+    if (doubanId && !variantNumber && (!title || !splitDirection)) {
       platformUrls = await extractPlatformUrls(
         doubanId,
         splitDirection ? searchParams.get('episode') : episode,
@@ -171,8 +173,8 @@ export async function GET(request: NextRequest) {
     if (platformUrls.length === 0 && title) {
       const caijiUrls = await searchFromCaijiAPI(
         title,
-        episode,
-        splitDirection,
+        variantNumber ? String(variantNumber) : episode,
+        variantNumber || splitDirection ? episodeTitle : null,
       );
       if (caijiUrls.length > 0) {
         platformUrls = caijiUrls;
