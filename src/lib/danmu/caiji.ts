@@ -2,7 +2,11 @@
 
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 
-import { extractEpisodeNumber } from './episode-match';
+import {
+  extractEpisodeNumber,
+  extractEpisodeSplitDirection,
+  extractEpisodeVariant,
+} from './episode-match';
 import type { PlatformUrl } from './types';
 
 const CAIJI_REQUEST_TIMEOUT_MS = 10000;
@@ -43,6 +47,7 @@ function matchesEpisodeEntry(label: string, episodeNum: number): boolean {
 async function searchFromCaijiAPI(
   title: string,
   episode?: string | null,
+  splitDirection?: '上' | '下' | null,
 ): Promise<PlatformUrl[]> {
   try {
     const searchTitles = [
@@ -114,7 +119,11 @@ async function searchFromCaijiAPI(
       const selectedResult = exactMatch || bestMatch;
 
       if (selectedResult) {
-        return await processSelectedResult(selectedResult, episode);
+        return await processSelectedResult(
+          selectedResult,
+          episode,
+          splitDirection,
+        );
       }
     }
 
@@ -129,6 +138,7 @@ async function searchFromCaijiAPI(
 async function processSelectedResult(
   selectedResult: any,
   episode?: string | null,
+  splitDirection?: '上' | '下' | null,
 ): Promise<PlatformUrl[]> {
   try {
     const detailUrl = `https://www.caiji.cyou/api.php/provide/vod/?ac=detail&ids=${encodeURIComponent(
@@ -170,7 +180,12 @@ async function processSelectedResult(
       if (episodeNum) {
         targetEntry = playUrls.find((entry) => {
           const [label] = entry.split('$');
-          return label ? matchesEpisodeEntry(label, episodeNum) : false;
+          if (!label || !matchesEpisodeEntry(label, episodeNum)) return false;
+          return (
+            !splitDirection ||
+            (extractEpisodeSplitDirection(label) === splitDirection &&
+              extractEpisodeVariant(label) === '正片')
+          );
         });
       } else {
         targetEntry = playUrls[0];

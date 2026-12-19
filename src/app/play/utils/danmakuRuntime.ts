@@ -1,6 +1,7 @@
 'use client';
 
 import { matchesDanmakuFilters, readDanmakuFilters } from '@/lib/danmaku';
+import { hasEpisodeSplitMark } from '@/lib/danmu/episode-match';
 import { isSupportedDanmuPlatformUrl } from '@/lib/danmu/platform-url';
 
 import {
@@ -274,13 +275,20 @@ export class DanmakuLoadManager {
     throwIfDanmakuLoadAborted(signal);
     const now = this.now();
 
-    // 空结果使用短 TTL，避免上游弹幕源修复后长时间读到缓存的空数据
+    // 拆分集的上游匹配可能暂时失败，重新打开弹幕时允许立即重试。
+    const retryEmpty =
+      !request.params.has('manual_episode_id') &&
+      hasEpisodeSplitMark(request.params.get('episode_title') || '');
     const cacheTtl =
       cached && cached.data.length > 0
         ? DANMU_CACHE_DURATION_SECONDS
         : DANMU_EMPTY_CACHE_DURATION_SECONDS;
 
-    if (cached && now - cached.timestamp < cacheTtl * 1000) {
+    if (
+      cached &&
+      (cached.data.length || !retryEmpty) &&
+      now - cached.timestamp < cacheTtl * 1000
+    ) {
       return cached.data;
     }
 
@@ -298,7 +306,9 @@ export class DanmakuLoadManager {
         signal,
       });
       throwIfDanmakuLoadAborted(signal);
-      await setDanmuCacheItem(request.key, danmaku);
+      if (danmaku.length || !retryEmpty) {
+        await setDanmuCacheItem(request.key, danmaku);
+      }
       throwIfDanmakuLoadAborted(signal);
       return danmaku;
     } catch (error) {

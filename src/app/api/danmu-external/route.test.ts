@@ -110,6 +110,144 @@ describe('GET /api/danmu-external', () => {
     },
   );
 
+  it.each([
+    ['48', '上', '10036'],
+    ['49', '下', '10037'],
+  ])('混排第 %s 项按第10期%s匹配弹幕', async (index, part, id) => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/search/episodes')) {
+        return jsonResponse({
+          success: true,
+          animes: [
+            {
+              animeTitle: '后会友期 2026',
+              episodes: [
+                { episodeId: 1, episodeTitle: `第${index}期${part}` },
+                { episodeId: 2, episodeTitle: `第10期${part}：加更` },
+                {
+                  episodeId: 10036,
+                  episodeTitle: '【aiyifan】 20261217(第10期上)',
+                },
+                {
+                  episodeId: 10037,
+                  episodeTitle: '【imgo】 2026-12-17 第10期下：正片',
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.includes('/comment/')) {
+        return jsonResponse({ comments: [{ m: '正片弹幕', t: 1 }] });
+      }
+      return jsonResponse({}, false);
+    });
+    const params = new URLSearchParams({
+      title: '后会友期',
+      year: '2026',
+      douban_id: '37100984',
+      episode: index,
+      variant_episode: index,
+      episode_title: `第10期${part}`,
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    const data = await response.json();
+    expect(data.platforms[0]?.episodeId).toBe(id);
+    expect(data.danmu[0].text).toBe('正片弹幕');
+    expect(mockFetchDoubanWithVerification).not.toHaveBeenCalled();
+  });
+
+  it('分集检索超时后按期号和方向从番剧详情补全', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/search/episodes')) {
+        throw Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+      }
+      if (url.includes('/search/anime'))
+        return jsonResponse({
+          success: true,
+          animes: [{ animeId: 7, animeTitle: '后会友期' }],
+        });
+      if (url.includes('/bangumi/7'))
+        return jsonResponse({
+          bangumi: {
+            episodes: [
+              { episodeId: 1, episodeTitle: '第10期上' },
+              { episodeId: 2, episodeTitle: '第10期下' },
+            ],
+          },
+        });
+      if (url.includes('/comment/'))
+        return jsonResponse({ comments: [{ m: '备用弹幕', t: 1 }] });
+      return jsonResponse({}, false);
+    });
+    const params = new URLSearchParams({
+      title: '后会友期',
+      episode: '49',
+      episode_title: '第十期下',
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    expect((await response.json()).platforms[0]?.episodeId).toBe('2');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/match'),
+      expect.objectContaining({
+        body: JSON.stringify({ fileName: '后会友期 第10集' }),
+      }),
+    );
+  });
+
+  it('上游只有整期和上段时，采集兜底精确选择正片下段', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/search/episodes'))
+        return jsonResponse({
+          success: true,
+          animes: [
+            {
+              animeTitle: '测试综艺',
+              episodes: [
+                { episodeId: 1, episodeTitle: '第10期上' },
+                { episodeId: 2, episodeTitle: '第10期' },
+              ],
+            },
+          ],
+        });
+      if (url.includes('wd='))
+        return jsonResponse({ list: [{ vod_name: '测试综艺', vod_id: 1 }] });
+      if (url.includes('ac=detail'))
+        return jsonResponse({
+          list: [
+            {
+              vod_play_url:
+                '第10期上$https://v.qq.com/1#第10期下：加更$https://v.qq.com/2#第10期下$https://v.qq.com/3',
+            },
+          ],
+        });
+      if (url.includes('/comment'))
+        return jsonResponse({ comments: [{ m: '弹幕', t: 1 }] });
+      return jsonResponse({}, false);
+    });
+    const params = new URLSearchParams({
+      title: '测试综艺',
+      douban_id: '123',
+      episode: '49',
+      episode_title: '第10期下',
+    });
+    const response = await GET(
+      new NextRequest(`http://localhost/api/danmu-external?${params}`),
+    );
+    expect((await response.json()).platforms[0]?.url).toBe(
+      'https://v.qq.com/3',
+    );
+    expect(mockFetchDoubanWithVerification).not.toHaveBeenCalled();
+  });
+
   it('采集兜底也使用集名的明确集号', async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);

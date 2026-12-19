@@ -116,7 +116,7 @@ async function fetchKlmJson<T>(
       error instanceof Error &&
       (error.name === 'TimeoutError' || error.name === 'AbortError')
     ) {
-      console.error(`❌ 自建弹幕API请求超时 (${timeout / 1000}秒):`, apiUrl);
+      console.error(`❌ 自建弹幕API请求超时 (${timeout / 1000}秒)`);
     } else {
       console.error('❌ 自建弹幕API请求失败:', error);
     }
@@ -140,6 +140,7 @@ async function matchKlmEpisodeByFileName(
   title: string,
   year?: string | null,
   episode?: string | null,
+  timeout = 15000,
 ): Promise<KlmResolvedEpisode | null> {
   const episodeNum = Number.parseInt(episode || '1', 10) || 1;
   const fileName = `${title}${year ? ` ${year}` : ''} 第${episodeNum}集`;
@@ -152,7 +153,7 @@ async function matchKlmEpisodeByFileName(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fileName }),
     },
-    15000,
+    timeout,
   );
 
   if (!data?.success || !data.isMatched || !Array.isArray(data.matches)) {
@@ -216,15 +217,14 @@ async function searchKlmEpisode(
 async function searchKlmEpisodeCandidates(
   apiBaseUrl: string,
   title: string,
-  episode?: string | null,
+  timeout = 15000,
 ): Promise<KlmEpisodeMatch[]> {
   const params = new URLSearchParams({ anime: title });
-  if (episode) params.set('episode', episode);
 
   const data = await fetchKlmJson<KlmSearchEpisodesResponse>(
     `${apiBaseUrl}/api/v2/search/episodes?${params}`,
     {},
-    15000,
+    timeout,
   );
 
   if (!data?.success || !Array.isArray(data.animes)) return [];
@@ -285,6 +285,7 @@ async function resolveEpisodeViaAnimeSearch(
     softYearFilter?: boolean;
     allEpisodes?: boolean;
     preferVariant?: string;
+    splitEpisode?: boolean;
   } = {},
 ): Promise<KlmEpisodeMatch[]> {
   if (!title.trim()) return [];
@@ -295,7 +296,7 @@ async function resolveEpisodeViaAnimeSearch(
   }>(
     `${apiBaseUrl}/api/v2/search/anime?keyword=${encodeURIComponent(title)}`,
     {},
-    10000,
+    options.splitEpisode ? 5000 : 10000,
   );
   if (!searchData?.success || !Array.isArray(searchData.animes)) return [];
 
@@ -339,7 +340,7 @@ async function resolveEpisodeViaAnimeSearch(
           String(anime.animeId),
         )}`,
         {},
-        8000,
+        options.splitEpisode ? 4000 : 8000,
       ).then((data) => ({
         animeTitle: anime.animeTitle,
         episodes: data?.bangumi?.episodes || [],
@@ -385,7 +386,7 @@ function selectScoringPool(
     }
 
     // 常规剧集无日期时严禁错绑其他集数；仅当目标为第 1 集/电影且存在无集号条目时允许匹配
-    if (target.episodeNum === 1) {
+    if (target.episodeNum === 1 && !target.splitDirection) {
       return candidates.filter(
         (item) => extractEpisodeNumber(item.episodeTitle || '') === null,
       );
@@ -457,7 +458,7 @@ async function resolveEpisodeByScoring(
   const date = extractEpisodeDate(localTitle, year);
   const globalEpisodeNum = Number.parseInt(episode || '', 10) || 0;
   // 衍生版（沉浸版/加更等）在 danmu_api 里通常是独立条目、自己从头编号，
-  // 目标序数要换成「同版式内的序数」；正片仍用全局集数
+  // 目标序数要换成「同版式内的序数」；正片由路由优先传入明确的期号。
   const episodeNum =
     variant !== '正片' && meta.variantEpisode > 0
       ? meta.variantEpisode
@@ -471,6 +472,15 @@ async function resolveEpisodeByScoring(
     variant,
     splitDirection: extractEpisodeSplitDirection(localTitle),
   };
+  // 分段正片需要同时匹配期号和方向。首轮最多等 8 秒，给备用检索和弹幕下载留时间。
+  const splitEpisode = Boolean(
+    target.splitDirection &&
+    variant === '正片' &&
+    !date &&
+    extractEpisodeNumber(localTitle),
+  );
+  const searchTimeout = splitEpisode ? 8000 : 15000;
+  const commentTimeout = splitEpisode ? 10000 : 15000;
 
   const candidates: KlmEpisodeMatch[] = [];
   const triedEpisodeIds = new Set<string>();
@@ -491,8 +501,9 @@ async function resolveEpisodeByScoring(
       title,
       year,
       String(episodeNum || episode || '1'),
+      searchTimeout,
     ),
-    searchKlmEpisodeCandidates(apiBaseUrl, title, null),
+    searchKlmEpisodeCandidates(apiBaseUrl, title, searchTimeout),
   ]);
   if (matchCandidate) pushAll([matchCandidate]);
   pushAll(searchCandidates);
@@ -509,7 +520,11 @@ async function resolveEpisodeByScoring(
       const resolved = normalizeKlmEpisode(candidate);
       if (!resolved) continue;
       triedEpisodeIds.add(resolved.episodeId);
-      const danmu = await fetchKlmCommentDanmu(apiBaseUrl, resolved.episodeId);
+      const danmu = await fetchKlmCommentDanmu(
+        apiBaseUrl,
+        resolved.episodeId,
+        commentTimeout,
+      );
       if (danmu.length > 0) {
         return { danmu, resolvedEpisode: resolved };
       }
@@ -521,6 +536,7 @@ async function resolveEpisodeByScoring(
       softYearFilter: true,
       allEpisodes: true,
       preferVariant: variant,
+      splitEpisode,
     }),
   );
   if (candidates.length === 0) {
@@ -528,7 +544,7 @@ async function resolveEpisodeByScoring(
   }
 
   const pool = selectScoringPool(candidates, target).filter((item) =>
-    matchesEpisodeMetadata(item, target, true),
+    matchesEpisodeMetadata(item, target, !splitEpisode),
   );
   if (pool.length === 0) {
     return { danmu: [], resolvedEpisode: null };
@@ -543,7 +559,11 @@ async function resolveEpisodeByScoring(
     const resolved = normalizeKlmEpisode(candidate);
     if (!resolved || triedEpisodeIds.has(resolved.episodeId)) continue;
     triedEpisodeIds.add(resolved.episodeId);
-    const danmu = await fetchKlmCommentDanmu(apiBaseUrl, resolved.episodeId);
+    const danmu = await fetchKlmCommentDanmu(
+      apiBaseUrl,
+      resolved.episodeId,
+      commentTimeout,
+    );
     if (danmu.length > 0) {
       return { danmu, resolvedEpisode: resolved };
     }
