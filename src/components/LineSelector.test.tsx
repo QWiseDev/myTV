@@ -103,6 +103,34 @@ test('后台首次发布线路后立即显示，停用后移除旧偏好', async
   await waitFor(() => expect(localStorage.getItem('mytv:line')).toBe(''));
   expect(screen.queryByRole('button', { name: '访问线路' })).toBeNull();
 });
+test.each([
+  ['默认开启', initialDeployment.routing, 1],
+  ['站长关闭', { ...initialDeployment.routing, auto: false }, 0],
+] as const)('自动切站%s时按配置处理更快的线路', async (_, routing, prompts) => {
+  const values = [300, 80, 150].map((ms) => ({
+    ms,
+    success: 3,
+    attempts: 3,
+    failures: 0,
+    at: Date.now(),
+  }));
+  localStorage.setItem('mytv:latency', JSON.stringify({ version: 1, values }));
+  jest.mocked(global.fetch).mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ version: 1, lines, routing }),
+  } as Response);
+  jest
+    .mocked(getAuthInfoFromBrowserCookie)
+    .mockReturnValue({ username: 'user' });
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<LineSelector />);
+  fireEvent.click(await screen.findByRole('button', { name: '访问线路' }));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: '重新测速' })).toBeEnabled(),
+  );
+  expect(confirm).toHaveBeenCalledTimes(prompts);
+  expect(calls).toBe(prompts);
+});
 test('抵达后清除标记，登录用户拒绝跨站时保留偏好', async () => {
   history.replaceState(null, '', '/?tv_line=0&tv_fixed=1');
   jest

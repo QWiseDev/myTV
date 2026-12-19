@@ -101,7 +101,7 @@ export const initialDeployment: Deployment = {
   proxies: [],
   lines: [],
   routing: {
-    auto: false,
+    auto: true,
     strategy: 'speed',
     samples: 3,
     timeout: 3000,

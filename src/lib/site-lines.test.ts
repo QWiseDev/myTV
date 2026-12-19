@@ -16,7 +16,7 @@ const [cf, jp, vercel] = ['cf', 'jp', 'vercel'].map((id, index) => ({
 const routes: PublicRoutes = {
   version: 1,
   lines: [cf, jp, vercel],
-  routing: { ...initialDeployment.routing, auto: true },
+  routing: initialDeployment.routing,
 };
 function sample(ms: number | null, success = 3): Sample {
   return { ms, success, attempts: 3, at: Date.now(), failures: 3 - success };
