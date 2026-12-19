@@ -17,6 +17,7 @@ import AIRecommendButton from './AIRecommendButton';
 import { HeaderSearchBar } from './header/HeaderSearchBar';
 import { HeaderTheaterNav } from './header/HeaderTheaterNav';
 import HeaderHistoryPanel from './HeaderHistoryPanel';
+import LineSelector from './LineSelector';
 import Logo from './Logo';
 import { UserMenu } from './UserMenu';
 
@@ -208,6 +209,7 @@ const Header = ({
             <div className='flex-1 md:hidden' />
 
             <div className='ml-auto flex flex-shrink-0 items-center gap-1.5 lg:gap-2'>
+              <LineSelector dark={theater || heroHeaderTransparent} />
               {!guest ? (
                 <>
                   <div className='hidden items-center gap-1.5 md:flex lg:gap-2'>

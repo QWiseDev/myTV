@@ -29,10 +29,10 @@ export async function savePlayRecordMutation(
     requireExisting?: boolean;
   } = {},
 ): Promise<{ ignored: boolean }> {
+  const incomingSaveTime = Date.now();
   return serializePlayRecordMutation(username, async () => {
     // save_time 一律由服务端打点：客户端时钟不可信（错误时钟会让记录带上
     // 未来时间戳，霸占所有按 save_time 倒序的榜单并拦截后续写入）
-    const incomingSaveTime = Date.now();
     const targetKey = generateStorageKey(source, id);
 
     // O(1) 心跳快速路径：先单键 HGET 检查，若记录已存在且作品身份未变化，

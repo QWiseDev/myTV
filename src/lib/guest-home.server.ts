@@ -19,6 +19,15 @@ import {
   type SourceVideoItem,
 } from '@/lib/source-browser-shared';
 
+import { readPublished } from './cache-pool.server';
+import {
+  cacheSeconds,
+  canCompute,
+  digest,
+  managed,
+  policy,
+} from './deployment.server';
+
 /**
  * 访客首页 SSR 预取软超时（毫秒）：
  * 超时不阻断 HTML 返回，聚合缓存未就绪时由客户端拉 /api/guest-home/rows 补齐。
@@ -51,6 +60,8 @@ const GUEST_HOME_ROWS_TTL_SECONDS = 26 * 60 * 60;
 const GUEST_HOME_ROWS_FRESH_MS = 55 * 60 * 1000;
 
 interface GuestHomeRowsCacheEnvelope {
+  written?: number;
+  fingerprints?: Record<string, string>;
   rows: GuestHomeCategoryRow[];
   freshUntil: number;
 }
@@ -177,6 +188,7 @@ export async function aggregateGuestHomeRows(options?: {
   heroPrewarmTimeoutMs?: number;
   requireCacheWrite?: boolean;
 }): Promise<GuestHomeCategoryRow[]> {
+  if (managed() && !(await canCompute())) return [];
   // 访客模式关闭（或访客源集合为空）时 getGuestSources() 返回空：
   // 此处直接跳过上游拉取与缓存写入，定时聚合与 ?only=guest-home-rows 手动触发也随之跳过
   const sources = await getGuestSources();
@@ -241,13 +253,26 @@ export async function aggregateGuestHomeRows(options?: {
 
   try {
     const envelope: GuestHomeRowsCacheEnvelope = {
+      ...(managed()
+        ? {
+            written: Date.now(),
+            fingerprints: Object.fromEntries(
+              usable.map((site) => [site.key, digest(site.api)]),
+            ),
+          }
+        : {}),
       rows: merged,
       freshUntil: Date.now() + GUEST_HOME_ROWS_FRESH_MS,
     };
     await db.setCache(
       GUEST_HOME_ROWS_CACHE_KEY,
       envelope,
-      GUEST_HOME_ROWS_TTL_SECONDS,
+      managed()
+        ? Math.max(
+            GUEST_HOME_ROWS_TTL_SECONDS,
+            (await cacheSeconds('guest')).retention,
+          )
+        : GUEST_HOME_ROWS_TTL_SECONDS,
     );
   } catch (error) {
     if (options?.requireCacheWrite) throw error;
@@ -262,10 +287,32 @@ export async function readCachedGuestHomeRows(): Promise<{
   freshUntil: number;
 } | null> {
   try {
-    const raw = await db.getCache(GUEST_HOME_ROWS_CACHE_KEY);
+    const worker = !managed() || (await canCompute());
+    const raw = worker
+      ? await db.getCache(GUEST_HOME_ROWS_CACHE_KEY)
+      : await readPublished(GUEST_HOME_ROWS_CACHE_KEY);
     if (!raw || typeof raw !== 'object') return null;
     const envelope = raw as GuestHomeRowsCacheEnvelope;
     if (!Array.isArray(envelope.rows)) return null;
+    if (managed()) {
+      const sources = await getGuestSources();
+      const rows = envelope.rows
+        .map((row) => ({
+          ...row,
+          items: row.items.filter((item) =>
+            sources.some(
+              (site) =>
+                site.key === item.sourceKey &&
+                envelope.fingerprints?.[site.key] === digest(site.api),
+            ),
+          ),
+        }))
+        .filter((row) => row.items.length);
+      return {
+        rows,
+        freshUntil: (envelope.written ?? 0) + (await policy()).ttl.guest * 1000,
+      };
+    }
     return { rows: envelope.rows, freshUntil: envelope.freshUntil || 0 };
   } catch {
     return null;
@@ -290,6 +337,8 @@ export async function getGuestHomeAggregatedRows(): Promise<{
   freshUntil: number;
 }> {
   const cached = await readCachedGuestHomeRows();
+  if (managed() && !(await canCompute()))
+    return cached ?? { rows: [], freshUntil: 0 };
   if (cached && cached.rows.length > 0) {
     if (cached.freshUntil <= Date.now())
       retainBackgroundTask(refreshHomeRows());
@@ -338,7 +387,7 @@ export async function getServerInitialGuestHomeData(): Promise<
     if (!cached || cached.rows.length === 0) {
       return { sources };
     }
-    if (cached.freshUntil <= Date.now())
+    if (cached.freshUntil <= Date.now() && (!managed() || (await canCompute())))
       retainBackgroundTask(refreshHomeRows());
     return { sources, categoryRows: cached.rows };
   } catch {

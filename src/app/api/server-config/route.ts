@@ -21,7 +21,10 @@ export async function GET(_request: NextRequest) {
     GuestEnabled: config.GuestConfig?.enabled !== false,
     // 用户注册开关：供注册页/登录弹窗直接读取，无需空 POST /api/register 探活消耗限速
     AllowRegister: config.UserConfig?.AllowRegister !== false,
-    StorageType: process.env.NEXT_PUBLIC_STORAGE_TYPE || 'redis',
+    StorageType:
+      process.env.CORE_STORAGE_TYPE ||
+      process.env.NEXT_PUBLIC_STORAGE_TYPE ||
+      'redis',
     Version: CURRENT_VERSION,
   };
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
 import { CalendarCacheManager } from '@/lib/calendar-cache';
+import { canCompute } from '@/lib/deployment.server';
 import { enrichReleaseMetadata } from '@/lib/release-calendar-metadata';
 import {
   buildReleaseCalendar,
@@ -107,13 +108,18 @@ export async function GET(request: NextRequest) {
   if (query instanceof NextResponse) return query;
   try {
     const refresh = params.get('refresh') === 'true' || params.has('nocache');
-    const cached = refresh
-      ? null
-      : await CalendarCacheManager.getCalendarData();
+    const worker = await canCompute();
+    const cached =
+      worker && refresh ? null : await CalendarCacheManager.getCalendarData();
     let result: ReleaseCalendarResult;
     if (cached) {
       result = buildReleaseCalendar(cached.items);
     } else {
+      if (!worker)
+        return NextResponse.json(
+          { error: '日程缓存尚未就绪' },
+          { status: 503 },
+        );
       const { calendar, failedTypes } = await getFreshCalendar();
       if (
         failedTypes.length &&
@@ -137,7 +143,9 @@ export async function GET(request: NextRequest) {
       limit === undefined ? undefined : offset + limit,
     );
     return NextResponse.json({
-      items: await enrichReleaseMetadata(items, request.signal),
+      items: worker
+        ? await enrichReleaseMetadata(items, request.signal)
+        : items,
       total: filtered.length,
       hasMore: offset + items.length < filtered.length,
       filters: result.filters,

@@ -17,7 +17,12 @@ export async function GET(request: NextRequest) {
   try {
     const result: AdminConfigResult = {
       Role: admin.role,
-      Config: admin.config,
+      Config: {
+        ...admin.config,
+        LiveProxyConfig: admin.config.LiveProxyConfig
+          ? { ...admin.config.LiveProxyConfig, token: '' }
+          : undefined,
+      },
     };
 
     return NextResponse.json(result, {
@@ -48,6 +53,14 @@ export async function POST(request: NextRequest) {
     const newConfig: AdminConfig = await request.json();
 
     // 保存新配置
+    if (
+      newConfig.LiveProxyConfig?.baseUrl ===
+        admin.config.LiveProxyConfig?.baseUrl &&
+      newConfig.LiveProxyConfig &&
+      !newConfig.LiveProxyConfig.token
+    )
+      newConfig.LiveProxyConfig.token =
+        admin.config.LiveProxyConfig?.token ?? '';
     await db.saveAdminConfig(newConfig);
 
     // 清除缓存，强制下次重新从数据库读取

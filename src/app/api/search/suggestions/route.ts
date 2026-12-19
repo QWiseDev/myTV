@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { AdminConfig } from '@/lib/admin.types';
 import { getConfig } from '@/lib/config';
+import {
+  managed,
+  readPolicyCache,
+  writePolicyCache,
+} from '@/lib/deployment.server';
 import { searchFromApi } from '@/lib/downstream';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
@@ -31,7 +36,9 @@ export async function GET(request: NextRequest) {
     const suggestions = await generateSuggestions(config, query, auth.username);
 
     // 从配置中获取缓存时间，如果没有配置则使用默认值300秒（5分钟）
-    const cacheTime = config.SiteConfig.SiteInterfaceCacheTime || 300;
+    const cacheTime = managed()
+      ? 0
+      : config.SiteConfig.SiteInterfaceCacheTime || 300;
 
     return NextResponse.json(
       { suggestions },
@@ -63,6 +70,15 @@ async function generateSuggestions(
   const apiSites = await prioritizeSearchSites(
     await getRegularSearchSites(username),
   );
+  const key = JSON.stringify([
+    query,
+    config.SiteConfig.DisableYellowFilter,
+    apiSites.map((site) => [site.key, site.api]),
+  ]);
+  const cached = await readPolicyCache<
+    Awaited<ReturnType<typeof generateSuggestions>>
+  >('suggestions', key);
+  if (cached) return cached;
   let realKeywords: string[] = [];
 
   const firstSite = pickFirstHealthySite(apiSites);
@@ -132,5 +148,7 @@ async function generateSuggestions(
     return typePriority[b.type] - typePriority[a.type];
   });
 
+  if (sortedSuggestions.length)
+    await writePolicyCache('suggestions', key, sortedSuggestions);
   return sortedSuggestions;
 }

@@ -147,6 +147,9 @@ const AIRecommendConfigPanel = dynamic(
   { loading: () => <SectionSkeleton />, ssr: false },
 );
 
+const DeploymentPanel = dynamic(() => import('./_components/DeploymentPanel'), {
+  ssr: false,
+});
 const CacheManagerPanel = dynamic(() => import('@/components/CacheManager'), {
   loading: () => <SectionSkeleton />,
   ssr: false,
@@ -206,6 +209,7 @@ function AdminPageClient() {
     danmuConfig: false,
     tvboxSecurityConfig: false,
     configFile: false,
+    deployment: false,
     cacheManager: false,
     dataMigration: false,
     feedbackPanel: false,
@@ -570,6 +574,16 @@ function AdminPageClient() {
               />
             </CollapsibleTab>
 
+            {role === 'owner' && (
+              <CollapsibleTab
+                title='节点管理'
+                icon={<Database size={20} />}
+                isExpanded={expandedTabs.deployment}
+                onToggle={() => toggleTab('deployment')}
+              >
+                {expandedTabs.deployment && <DeploymentPanel />}
+              </CollapsibleTab>
+            )}
             {/* 缓存管理标签 - 仅站长可见 */}
             {role === 'owner' && (
               <CollapsibleTab

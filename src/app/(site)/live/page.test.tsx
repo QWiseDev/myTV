@@ -73,9 +73,7 @@ test('重复选择正常频道保持播放，媒体异常可重试，也能切�
 
     fireEvent.click(screen.getByRole('button', { name: /频道 B/ }));
     await waitFor(() => expect(mockCreatePlayer).toHaveBeenCalledTimes(3));
-    expect(mockCreatePlayer.mock.calls[2][0].url).toContain(
-      encodeURIComponent(channels[1].url),
-    );
+    expect(mockCreatePlayer.mock.calls[2][0].url).toBe(channels[1].url);
   } finally {
     unmount();
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');

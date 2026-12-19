@@ -17,6 +17,9 @@ import {
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
 
+import { db } from './db';
+import { cacheSeconds, digest, managed, policy } from './deployment.server';
+
 interface ApiSearchItem {
   vod_id: string;
   vod_name: string;
@@ -32,8 +35,8 @@ interface ApiSearchItem {
   type_name?: string;
 }
 
-function isM3u8Url(url: string): boolean {
-  return /\.m3u8(?:$|[?#])/i.test(url);
+function isMediaUrl(url: string): boolean {
+  return /^https?:\/\/.+\.(?:m3u8|mp4)(?:$|[?#])/i.test(url);
 }
 
 function parseVodPlayUrl(vodPlayUrl?: string): {
@@ -55,7 +58,7 @@ function parseVodPlayUrl(vodPlayUrl?: string): {
     title_url_array.forEach((title_url: string) => {
       const episode_title_url = title_url.split('$');
       const episodeUrl = episode_title_url[1];
-      if (episode_title_url.length === 2 && isM3u8Url(episodeUrl)) {
+      if (episode_title_url.length === 2 && isMediaUrl(episodeUrl)) {
         matchTitles.push(episode_title_url[0]);
         matchEpisodes.push(episodeUrl);
       }
@@ -72,6 +75,24 @@ function parseVodPlayUrl(vodPlayUrl?: string): {
 /**
  * 通用的带缓存搜索函数
  */
+let activeSearches = 0;
+const queuedSearches: Array<() => void> = [];
+async function limitedSearch<T>(
+  signal: AbortSignal,
+  load: (signal: AbortSignal) => Promise<T>,
+) {
+  const { concurrency } = await policy();
+  if (activeSearches >= concurrency)
+    await new Promise<void>((resolve) => queuedSearches.push(resolve));
+  activeSearches++;
+  try {
+    signal.throwIfAborted();
+    return await load(signal);
+  } finally {
+    activeSearches--;
+    queuedSearches.shift()?.();
+  }
+}
 async function searchWithCache(
   apiSite: ApiSite,
   query: string,
@@ -83,7 +104,9 @@ async function searchWithCache(
 ): Promise<{ results: SearchResult[]; pageCount?: number }> {
   if (signal?.aborted) throw signal.reason;
   // 先查内存 LRU 缓存
-  const cached = getCachedSearchPage(apiSite.key, query, page);
+  const cached = managed()
+    ? null
+    : getCachedSearchPage(apiSite.key, query, page);
   if (cached) {
     if (cached.status === 'ok') {
       return { results: cached.data, pageCount: cached.pageCount };
@@ -93,7 +116,22 @@ async function searchWithCache(
 
   // Single-Flight：并发相同 (source, query, page) 复用同一次上游请求
   const flightQuery = fast ? `fast:${query}` : `normal:${query}`;
+  const cacheKey =
+    'search-' + digest(JSON.stringify([apiSite.key, apiSite.api, query, page]));
   const fetchPage = async (sharedSignal: AbortSignal) => {
+    const limits = managed() ? await cacheSeconds('search') : null;
+    if (limits?.ttl) {
+      const entry = await db.getCache(cacheKey);
+      if (
+        entry?.results?.length &&
+        Date.now() - entry.written < limits.ttl * 1000
+      )
+        return {
+          results: entry.results as SearchResult[],
+          pageCount: entry.pageCount as number,
+        };
+    }
+    sharedSignal.throwIfAborted();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     const abort = () => controller.abort();
@@ -180,15 +218,24 @@ async function searchWithCache(
       }
 
       const pageCount = page === 1 ? sanitized.effectivePageCount : undefined;
-      // 写入缓存（成功，10 分钟 TTL）
-      setCachedSearchPage(
-        apiSite.key,
-        query,
-        page,
-        'ok',
-        sanitized.results,
-        pageCount,
-      );
+      if (limits?.ttl) {
+        await db
+          .setCache(
+            cacheKey,
+            { results: sanitized.results, pageCount, written: Date.now() },
+            limits.retention,
+          )
+          .catch(() => undefined);
+      }
+      if (!limits)
+        setCachedSearchPage(
+          apiSite.key,
+          query,
+          page,
+          'ok',
+          sanitized.results,
+          pageCount,
+        );
       return { results: sanitized.results, pageCount };
     } catch (error: any) {
       if (sharedSignal.aborted) throw error;
@@ -212,9 +259,9 @@ async function searchWithCache(
   };
   return runSearchPageSingleFlight(
     apiSite.key,
-    flightQuery,
+    managed() ? cacheKey + flightQuery : flightQuery,
     page,
-    fetchPage,
+    managed() ? (signal) => limitedSearch(signal, fetchPage) : fetchPage,
     signal,
   );
 }

@@ -87,6 +87,7 @@ function wrapUpstashPipeline(pipeline: UpstashBatch): KvPipeline {
 const withRetry = createStorageRetry((error) => isConnectionError(error, true));
 
 export interface UpstashStorageOptions {
+  client?: Redis;
   url?: string;
   token?: string;
   clientName?: string;
@@ -100,7 +101,8 @@ export class UpstashRedisStorage extends KvStorageBase {
   constructor(options: UpstashStorageOptions = {}) {
     super();
     this.clientName = options.clientName ?? 'Upstash';
-    this.client = getUpstashRedisClient(options);
+    this.strictCacheReads = Boolean(options.client);
+    this.client = options.client ?? getUpstashRedisClient(options);
   }
 
   /**

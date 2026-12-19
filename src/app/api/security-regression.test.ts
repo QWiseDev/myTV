@@ -250,7 +250,7 @@ describe('API security and bug regression suite', () => {
     );
   });
 
-  test('/api/proxy/m3u8 blocks banned users and preserves non-M3U8 passthrough body stream', async () => {
+  test('/api/proxy/m3u8 blocks banned users and rejects non-M3U8 passthrough', async () => {
     mockGetConfig.mockResolvedValueOnce({
       SiteConfig: { CustomAdFilterCode: '' },
       LiveConfig: [
@@ -287,8 +287,7 @@ describe('API security and bug regression suite', () => {
         { headers: { cookie: `user_auth=${aliceCookie}` } },
       ),
     );
-    expect(passthroughRes.status).toBe(200);
-    expect(await passthroughRes.text()).toBe('raw-video-bytes');
+    expect(passthroughRes.status).toBe(415);
   });
 
   test('POST /api/change-password requires currentPassword unconditionally', async () => {

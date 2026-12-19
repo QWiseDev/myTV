@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
+import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { assertPublicHttpUrl } from '@/lib/url-safety';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
@@ -190,6 +191,11 @@ export async function GET(request: NextRequest): Promise<Response> {
         );
       }
 
+      if (!(await canCompute()))
+        return NextResponse.json(
+          { error: '此节点禁止批量检测' },
+          { status: 403 },
+        );
       await updateParsersHealth();
       return NextResponse.json({
         success: true,

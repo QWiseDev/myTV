@@ -45,6 +45,7 @@ export interface SourceFailureCoordinator {
  * 确保同一次加载失败只触发一次标记与换源，避免 HLS/video/Artplayer 连环报错劫持手动换源。
  */
 export function createSourceFailureCoordinator(deps: {
+  onTimeout?: (notice: string) => void;
   mediaSession: number;
   mediaSessionRef: MutableRefObject<number>;
   sourceFailureHandledRef: MutableRefObject<boolean>;
@@ -257,7 +258,7 @@ export function createSourceFailureCoordinator(deps: {
           episodeIndex: activeParams.currentEpisodeIndex,
         });
 
-        handleCurrentSourceFailure(
+        (deps.onTimeout ?? handleCurrentSourceFailure)(
           `视频加载超时 (${totalTimeoutSeconds}秒)\n地址: ${activeParams.videoUrl}\n\n没有更多播放源了`,
         );
       },

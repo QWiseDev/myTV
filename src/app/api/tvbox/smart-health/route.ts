@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { canCompute } from '@/lib/deployment.server';
 import { detectNetworkEnvironment } from '@/lib/networkDetection';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
@@ -148,6 +149,8 @@ function generateRecommendations(
 
 export async function GET(request: NextRequest) {
   await markRequestScoped();
+  if (!(await canCompute()))
+    return Response.json({ error: '请在任务执行节点操作' }, { status: 403 });
   try {
     const admin = await requireAdmin(request);
     if ('response' in admin) return admin.response;

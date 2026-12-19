@@ -43,7 +43,7 @@ const BASE_URL = `http://${LOCAL_HOST}:${LOCAL_PORT}`;
 const TARGET_URL = `${BASE_URL}/login`;
 
 const MAX_POLL_ATTEMPTS = 120;
-const CRON_INTERVAL_MS = 60 * 60 * 1000;
+const CRON_INTERVAL_MS = process.env.NODE_ID ? 60_000 : 60 * 60 * 1000;
 
 let pollAttempts = 0;
 let pollInFlight = false;
@@ -70,6 +70,10 @@ process.on('SIGINT', cleanupTimers);
 
 // 每 1 秒轮询一次，直到服务返回 2xx 或达到上限
 const readyPollTimer = setInterval(() => {
+  if (process.env.SERVER_MODE === 'lite') {
+    clearInterval(readyPollTimer);
+    return;
+  }
   if (shuttingDown || serverReady || pollInFlight) {
     return;
   }

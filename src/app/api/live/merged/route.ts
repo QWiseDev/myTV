@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { resolveRequestUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
+import { canCompute } from '@/lib/deployment.server';
+import { getCachedLiveChannels } from '@/lib/live';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { getClientIp } from '@/lib/rate-limit';
 import { markRequestScoped } from '@/lib/request-scope';
@@ -36,6 +38,23 @@ async function fetchLiveSourceContent(live: {
   url: string;
   ua?: string;
 }): Promise<string> {
+  if (!(await canCompute())) {
+    const snapshot = await getCachedLiveChannels(live.key);
+    return (
+      snapshot?.channels
+        .map(
+          (channel) =>
+            '#EXTINF:-1 group-title="' +
+            live.name +
+            '",' +
+            channel.name +
+            '\n' +
+            channel.url +
+            '\n',
+        )
+        .join('') ?? ''
+    );
+  }
   await resolveAndValidateRemoteUrl(live.url, { allowHttp: true });
   const response = await withAbortableTimeout(
     (signal) =>

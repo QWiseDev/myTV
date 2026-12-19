@@ -83,6 +83,7 @@ export interface KvPipeline {
  */
 export abstract class KvStorageBase implements IStorage {
   protected abstract readonly clientName: string;
+  protected strictCacheReads = false;
   private cacheProvider?: () => IStorage | null;
 
   protected get cacheBackend(): IStorage | null {
@@ -460,6 +461,87 @@ export abstract class KvStorageBase implements IStorage {
     return users;
   }
 
+  // 节点配置和调度状态独立于普通缓存，清理 cache:* 时保留。
+  async readDeploymentValue<T>(name: string): Promise<T | null> {
+    return this.parseStoredObject<T>(await this.kvGet('deployment:' + name));
+  }
+
+  async readDeploymentHash<T>(name: string) {
+    const entries = await this.kvHGetAll('deployment:' + name);
+    return this.parseHashRecords<T>(entries);
+  }
+
+  async writeDeploymentField(name: string, field: string, data: unknown) {
+    await this.kvHSet(
+      'deployment:' + name,
+      field,
+      JSON.stringify(name === 'errors' ? { reason: data } : data),
+    );
+  }
+
+  async commitSnapshot(
+    key: string,
+    pointer: { version: number; manifest: string; count: number },
+    version: number,
+  ) {
+    return (
+      Number(
+        await this.kvEval(
+          `local raw = redis.call('GET','deployment:config')
+       if not raw or cjson.decode(raw).version ~= tonumber(ARGV[1]) then return 0 end
+       local previous = redis.call('HGET','deployment:snapshots',ARGV[2])
+       if previous and cjson.decode(previous).version >= tonumber(ARGV[3]) then return 0 end
+       redis.call('HSET','deployment:snapshots',ARGV[2],ARGV[4])
+       return 1`,
+          [
+            String(version),
+            key,
+            String(pointer.version),
+            JSON.stringify(pointer),
+          ],
+        ),
+      ) === 1
+    );
+  }
+
+  async updateDeployment(version: number, data: unknown) {
+    return (
+      Number(
+        await this.kvEval(
+          `local raw = redis.call('GET', ARGV[1])
+       local version = raw and cjson.decode(raw).version or 0
+       if version ~= tonumber(ARGV[2]) then return 0 end
+       redis.call('SET', ARGV[1], ARGV[3])
+       return 1`,
+          ['deployment:config', String(version), JSON.stringify(data)],
+        ),
+      ) === 1
+    );
+  }
+
+  async lease(
+    name: string,
+    holder: string,
+    seconds: number,
+    action: 'claim' | 'extend' | 'release',
+  ) {
+    return (
+      Number(
+        await this.kvEval(
+          `local key,holder = ARGV[1],ARGV[2]
+       if ARGV[4]=='claim' then
+         if redis.call('SET',key,holder,'NX','EX',ARGV[3]) then return 1 end
+         return 0
+       end
+       if redis.call('GET',key) ~= holder then return 0 end
+       if ARGV[4]=='release' then return redis.call('DEL',key) end
+       return redis.call('EXPIRE',key,ARGV[3])`,
+          ['deployment:lease:' + name, holder, String(seconds), action],
+        ),
+      ) === 1
+    );
+  }
+
   // ---------- 管理员配置 ----------
   async getAdminConfig(): Promise<AdminConfig | null> {
     const val = await this.kvGet(this.adminConfigKey());
@@ -633,6 +715,7 @@ export abstract class KvStorageBase implements IStorage {
 
       return val;
     } catch (error) {
+      if (this.strictCacheReads) throw error;
       console.error(`${this.clientName} getCache error (key: ${key}):`, error);
       return null;
     }
@@ -699,6 +782,7 @@ export abstract class KvStorageBase implements IStorage {
       if (!all || Object.keys(all).length === 0) return {};
       return decodeHashObject(all);
     } catch (error) {
+      if (this.strictCacheReads) throw error;
       console.error(
         `${this.clientName} getCacheHash error (key: ${key}):`,
         error,
@@ -717,6 +801,7 @@ export abstract class KvStorageBase implements IStorage {
       if (val === null || val === undefined) return null;
       return decodeHashValue(val);
     } catch (error) {
+      if (this.strictCacheReads) throw error;
       console.error(
         `${this.clientName} getCacheHashField error (key: ${key}, field: ${field}):`,
         error,

@@ -3,7 +3,9 @@ import { NextRequest } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
 import { getConfig } from '@/lib/config';
+import { fetchDecodedConfigSubscription } from '@/lib/config-subscription';
 import { db } from '@/lib/db';
+import { initialDeployment, type TaskStatus } from '@/lib/deployment';
 import { probeSourceCapabilities } from '@/lib/source-browser.server';
 import { safeFetch } from '@/lib/url-safety';
 
@@ -13,6 +15,7 @@ jest.mock('@/lib/cron-auth', () => ({ verifyCronAuth: () => ({ ok: true }) }));
 jest.mock('@/lib/db', () => ({
   db: {
     getAdminConfig: jest.fn(),
+    coreStorage: jest.fn(),
     getAllUsers: jest.fn().mockResolvedValue([]),
     compareAndSetAdminConfig: jest.fn(),
     getCache: jest.fn().mockResolvedValue(null),
@@ -22,16 +25,18 @@ jest.mock('@/lib/db', () => ({
 jest.mock('@/lib/guest-source', () => ({ getGuestSources: async () => [] }));
 jest.mock('@/lib/guest-home.server', () => ({
   aggregateGuestHomeRows: async () => [],
+  readCachedGuestHomeRows: async () => null,
 }));
 jest.mock('@/lib/source-browser.server', () => ({
   probeSourceCapabilities: jest.fn(),
   warmSourceBrowserSources: jest.fn(),
 }));
 jest.mock('@/lib/config-subscription', () => ({
-  fetchDecodedConfigSubscription: async () =>
+  fetchDecodedConfigSubscription: jest.fn(async () =>
     JSON.stringify({
       api_site: { new: { name: '新源', api: 'https://example.test/new' } },
     }),
+  ),
 }));
 jest.mock('@/lib/url-safety', () => ({ safeFetch: jest.fn() }));
 
@@ -106,6 +111,54 @@ it('订阅更新后直播回写遇到并发修改时保留新增片源和管理�
   expect(stored.SourceConfig.some((item) => item.key === 'new')).toBe(true);
   expect(stored.ConfigSubscribtion.LastCheck).toBeTruthy();
   expect(await getConfig()).toEqual(stored);
+});
+
+it('执行节点重试失败的探测时复用同周期已经成功的任务', async () => {
+  const env = process.env;
+  process.env = {
+    ...env,
+    NODE_ID: 'docker',
+    SERVER_MODE: 'full',
+    CACHE_STORAGE_TYPE: 'redis',
+  };
+  const tasks: Record<string, TaskStatus> = {};
+  jest.mocked(db.coreStorage).mockReturnValue({
+    readDeploymentValue: async () => ({
+      ...initialDeployment,
+      executor: 'docker',
+    }),
+    readDeploymentHash: async (name: string) =>
+      name === 'tasks' ? structuredClone(tasks) : {},
+    writeDeploymentField: async (
+      name: string,
+      key: string,
+      value: TaskStatus,
+    ) => {
+      if (name === 'tasks') tasks[key] = value;
+    },
+    lease: async () => true,
+  } as unknown as ReturnType<typeof db.coreStorage>);
+  const time = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+  try {
+    jest
+      .mocked(probeSourceCapabilities)
+      .mockResolvedValueOnce({ ...summary, written: 0, writeFailed: 1 });
+    const trigger = (query = '') =>
+      GET(new NextRequest('http://localhost/api/cron' + query));
+    expect((await trigger()).status).toBe(503);
+    expect(tasks.subscription.success).toBeTruthy();
+    expect(tasks['source-probe'].failure).toBeTruthy();
+    expect((await trigger()).status).toBe(200);
+    expect(tasks['source-probe'].failure).toBeUndefined();
+    expect(await (await trigger('?only=source-probe')).json()).toMatchObject({
+      skipped: true,
+    });
+    expect(probeSourceCapabilities).toHaveBeenCalledTimes(2);
+    expect(fetchDecodedConfigSubscription).toHaveBeenCalledTimes(1);
+  } finally {
+    process.env = env;
+    time.mockRestore();
+  }
 });
 
 it.each(['?force=1', '?only=source-probe'])(

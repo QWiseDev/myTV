@@ -2,14 +2,11 @@
 
 import { NextResponse } from 'next/server';
 
-import { getConfig } from '@/lib/config';
-import {
-  LIVE_MEDIA_CORS_HEADERS,
-  resolveLiveProxySource,
-} from '@/lib/live-proxy';
+import { managed, permits } from '@/lib/deployment.server';
+import { LIVE_MEDIA_CORS_HEADERS } from '@/lib/live-proxy';
+import { authorizeMedia, mediaSource } from '@/lib/media-routes.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
-import { requireActiveUser } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
 // 性能统计
@@ -20,7 +17,7 @@ const segmentStats = {
 
 export async function GET(request: Request) {
   await markRequestScoped();
-  const activeUser = await requireActiveUser(request);
+  const activeUser = await authorizeMedia(request);
   if (activeUser.response) return activeUser.response;
 
   segmentStats.requests++;
@@ -34,7 +31,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
-  const liveSource = resolveLiveProxySource(await getConfig(), source);
+  const vod = searchParams.get('kind') === 'vod';
+  const liveSource = await mediaSource(
+    source,
+    vod,
+    activeUser.username ?? null,
+  );
   if (!liveSource) {
     segmentStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
@@ -42,6 +44,18 @@ export async function GET(request: Request) {
   const { ua } = liveSource;
 
   const targetUrl = url.trim();
+  const stream = searchParams.get('stream') === '1';
+  const mp4 = /\.mp4(?:$|[?#])/i.test(targetUrl);
+  if (
+    !(await permits(
+      !vod && stream ? 'live' : mp4 || (vod && stream) ? 'mp4' : 'segment',
+    )) ||
+    (!vod && !(await permits('live')))
+  )
+    return NextResponse.json(
+      { error: '此节点已关闭视频转发' },
+      { status: 403 },
+    );
   try {
     await resolveAndValidateRemoteUrl(targetUrl, { allowHttp: true });
   } catch (validationError) {
@@ -84,6 +98,13 @@ export async function GET(request: Request) {
       );
     }
 
+    if (
+      response.headers.get('content-type')?.startsWith('video/mp4') &&
+      !(await permits('mp4'))
+    ) {
+      await response.body?.cancel();
+      return NextResponse.json({ error: 'MP4 代理已关闭' }, { status: 403 });
+    }
     const headers = new Headers(LIVE_MEDIA_CORS_HEADERS);
 
     // 设置内容类型
@@ -98,7 +119,10 @@ export async function GET(request: Request) {
       'Access-Control-Expose-Headers',
       'Content-Length, Content-Range, Content-Type, Accept-Ranges',
     );
-    headers.set('Cache-Control', 'public, max-age=300'); // 5分钟缓存
+    headers.set(
+      'Cache-Control',
+      managed() ? 'private, no-store' : 'public, max-age=300',
+    ); // 5分钟缓存
 
     // 复制原始响应的重要头部
     const importantHeaders = [

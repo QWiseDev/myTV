@@ -40,6 +40,8 @@ import type { SearchResult } from '@/lib/types';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 import { yellowWords } from '@/lib/yellow';
 
+import { canCompute, managed } from './deployment.server';
+
 export const MAX_SEARCH_QUERY_LENGTH = 100;
 const DEFAULT_DOWNSTREAM_TIMEOUT_MS = 8_000;
 
@@ -309,7 +311,11 @@ function startSiteSearch(
   const decision = shouldSkipSiteSearch(site.key);
   if (decision.skip) {
     if (decision.shouldBackgroundProbe) {
-      void probeSiteSearchHealth(site);
+      if (!managed()) void probeSiteSearchHealth(site);
+      else
+        void canCompute().then(
+          (allowed) => allowed && probeSiteSearchHealth(site),
+        );
     }
     return null;
   }

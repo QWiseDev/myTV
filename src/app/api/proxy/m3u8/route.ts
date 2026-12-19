@@ -4,15 +4,20 @@ import { NextResponse } from 'next/server';
 
 import { filterAdsFromM3U8 } from '@/lib/ad-filter';
 import { getConfig } from '@/lib/config';
+import { permits } from '@/lib/deployment.server';
 import { getBaseUrl, resolveUrl } from '@/lib/live';
 import {
-  buildExternalSegmentUrl,
   buildFetchViaProxyUrl,
   LIVE_MEDIA_CORS_HEADERS,
-  resolveLiveProxySource,
-  resolveSegmentProxy,
   SegmentProxyConfig,
 } from '@/lib/live-proxy';
+import {
+  assignedProxies,
+  authorizeMedia,
+  localMediaUrl,
+  mediaSource,
+  signedMediaUrl,
+} from '@/lib/media-routes.server';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
@@ -22,7 +27,6 @@ import {
   resolveAndValidateRemoteUrl,
   safeFetch,
 } from '@/lib/url-safety';
-import { requireActiveUser } from '@/lib/user-access';
 
 const MAX_M3U8_BYTES = 2 * 1024 * 1024; // 2MB 上限，防止异常大响应耗尽内存
 
@@ -37,7 +41,7 @@ const stats = {
 
 export async function GET(request: Request) {
   await markRequestScoped();
-  const activeUser = await requireActiveUser(request);
+  const activeUser = await authorizeMedia(request);
   if (activeUser.response) return activeUser.response;
 
   const startTime = Date.now();
@@ -53,14 +57,31 @@ export async function GET(request: Request) {
   }
 
   const config = await getConfig();
-  const liveSource = resolveLiveProxySource(config, source);
+  const vod = searchParams.get('kind') === 'vod';
+  const liveSource = await mediaSource(
+    source,
+    vod,
+    activeUser.username ?? null,
+  );
   if (!liveSource) {
     stats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
-  const { ua, direct: allowDirect } = liveSource;
-  // 独立分片代理（管理后台配置优先，回落环境变量）：分片与播放列表均经其转发
-  const segProxy = resolveSegmentProxy(config);
+  if (!(await permits('m3u8')))
+    return NextResponse.json({ error: '解析已关闭' }, { status: 403 });
+  const { ua } = liveSource;
+  const via = searchParams.get('via');
+  const segProxy =
+    via && via !== 'self'
+      ? (await assignedProxies()).find((proxy) => proxy.id === via)
+      : null;
+  if (segProxy === undefined)
+    return NextResponse.json({ error: '代理未分配' }, { status: 403 });
+  const allowDirect =
+    !segProxy &&
+    ((!via && liveSource.direct) ||
+      !(await permits('segment')) ||
+      (!vod && !(await permits('live'))));
 
   let response: Response | null = null;
   let responseUsed = false;
@@ -103,7 +124,7 @@ export async function GET(request: Request) {
       (signal) =>
         (segProxy ? fetch : safeFetch)(fetchUrl, {
           cache: 'no-cache',
-          redirect: 'follow',
+          redirect: segProxy ? 'error' : 'follow',
           credentials: 'same-origin',
           signal,
           headers: new Headers(headers),
@@ -138,20 +159,26 @@ export async function GET(request: Request) {
 
     // 检查内容是否为 M3U8
     const isM3U8 =
-      contentType.toLowerCase().includes('mpegurl') ||
-      contentType.toLowerCase().includes('octet-stream') ||
-      targetUrl.includes('.m3u8');
-
+      /^(application\/(?:vnd\.apple\.mpegurl|x-mpegurl|mpegurl|octet-stream)|audio\/(?:x-)?mpegurl|text\/plain)(?:;|$)/i.test(
+        contentType,
+      );
     if (isM3U8) {
       // 获取最终的响应URL（处理重定向后的URL）
       // 经独立代理代取时，最终地址由 X-Final-Url 头带回（response.url 是代理地址）
       const finalUrl =
-        (segProxy && response.headers.get('X-Final-Url')) || response.url;
+        (segProxy && response.headers.get('X-Final-Url')) ||
+        response.url ||
+        targetUrl;
       const m3u8Content = await readResponseTextWithLimit(
         response,
         MAX_M3U8_BYTES,
       );
       responseUsed = true;
+      if (
+        !/^#EXTM3U(?:\s|$)/.test(m3u8Content.trimStart()) ||
+        m3u8Content.includes('\0')
+      )
+        return NextResponse.json({ error: '无效播放列表' }, { status: 415 });
 
       // 更新统计信息
       if (contentLength > 0) {
@@ -185,10 +212,7 @@ export async function GET(request: Request) {
       );
 
       const headers = new Headers(LIVE_MEDIA_CORS_HEADERS);
-      headers.set(
-        'Content-Type',
-        contentType || 'application/vnd.apple.mpegurl',
-      );
+      headers.set('Content-Type', 'application/vnd.apple.mpegurl');
       headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       headers.set('Pragma', 'no-cache');
       headers.set('Expires', '0');
@@ -210,46 +234,10 @@ export async function GET(request: Request) {
       return new Response(modifiedContent, { headers, status: 200 });
     }
 
-    // 直接代理非M3U8内容
-    const responseHeaders = new Headers(LIVE_MEDIA_CORS_HEADERS);
-    responseHeaders.set(
-      'Content-Type',
-      response.headers.get('Content-Type') || 'application/vnd.apple.mpegurl',
+    return NextResponse.json(
+      { error: '接口仅接受 M3U8 播放列表' },
+      { status: 415 },
     );
-    responseHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-    responseHeaders.set(
-      'Access-Control-Expose-Headers',
-      'Content-Length, Content-Range, Content-Type',
-    );
-
-    // 复制原始响应的相关头部
-    const originalHeaders = [
-      'Content-Length',
-      'Content-Range',
-      'Accept-Ranges',
-    ];
-    originalHeaders.forEach((header) => {
-      const value = response?.headers.get(header);
-      if (value) {
-        responseHeaders.set(header, value);
-      }
-    });
-
-    // 更新统计信息
-    if (contentLength > 0) {
-      stats.totalBytes += contentLength;
-    }
-
-    const responseTime = Date.now() - startTime;
-    stats.avgResponseTime =
-      (stats.avgResponseTime * (stats.requests - 1) + responseTime) /
-      stats.requests;
-
-    responseUsed = true;
-    return new Response(response?.body, {
-      status: 200,
-      headers: responseHeaders,
-    });
   } catch (error: any) {
     stats.errors++;
 
@@ -309,7 +297,12 @@ function rewriteM3U8Content(
   segProxy: SegmentProxyConfig | null,
 ) {
   // 从受信任的反向代理头与请求 URL 自动推断公开 origin，避免缺失 referer 时回退 http 导致混合内容错误
-  const proxyBase = `${getRequestOrigin(req)}/api/proxy`;
+  const input = new URL(req.url).searchParams;
+  const proxyBase = {
+    base: getRequestOrigin(req) + '/api/proxy',
+    kind: input.get('kind') === 'vod' ? 'vod' : 'live',
+    via: input.get('via') || '',
+  };
 
   const lines = content.split('\n');
   const rewrittenLines: string[] = [];
@@ -320,13 +313,16 @@ function rewriteM3U8Content(
 
     // 处理 TS 片段 URL 和其他媒体文件
     if (line && !line.startsWith('#')) {
-      const resolvedUrl = resolveUrl(baseUrl, line);
+      const resolvedUrl = resolveUrl(
+        baseUrl,
+        substituteVariables(line, variables),
+      );
       // 直连模式透传；配置独立代理时指向该服务；否则走内置分片代理
       let targetUrl: string;
       if (allowDirect) {
         targetUrl = resolvedUrl;
       } else if (segProxy) {
-        targetUrl = buildExternalSegmentUrl(segProxy, resolvedUrl, ua);
+        targetUrl = signedMediaUrl(segProxy, resolvedUrl, ua);
       } else {
         targetUrl = createProxyUrl(proxyBase, 'segment', resolvedUrl, source);
       }
@@ -353,11 +349,17 @@ function rewriteM3U8Content(
     if (line.startsWith('#EXT-X-KEY:')) {
       line = rewriteTagUri(line, baseUrl, proxyBase, source, variables, {
         endpoint: 'key',
+        allowDirect,
+        segProxy,
+        ua,
       });
     }
 
     // 处理 EXT-X-MEDIA 标签中的 URI (音频轨道等)
-    if (line.startsWith('#EXT-X-MEDIA:')) {
+    if (
+      line.startsWith('#EXT-X-MEDIA:') ||
+      line.startsWith('#EXT-X-I-FRAME-STREAM-INF:')
+    ) {
       line = rewriteTagUri(line, baseUrl, proxyBase, source, variables, {
         endpoint: 'm3u8',
         onInvalid: 'strip',
@@ -399,6 +401,9 @@ function rewriteM3U8Content(
     if (line.startsWith('#EXT-X-SESSION-KEY:')) {
       line = rewriteTagUri(line, baseUrl, proxyBase, source, variables, {
         endpoint: 'key',
+        allowDirect,
+        segProxy,
+        ua,
       });
     }
 
@@ -414,9 +419,7 @@ function rewriteM3U8Content(
           resolvedUrl = substituteVariables(resolvedUrl, variables);
           const variantUrl = allowDirect
             ? resolvedUrl
-            : segProxy
-              ? createProxyUrl(proxyBase, 'm3u8', resolvedUrl, source)
-              : createProxyUrl(proxyBase, 'm3u8', resolvedUrl, source);
+            : createProxyUrl(proxyBase, 'm3u8', resolvedUrl, source);
           rewrittenLines.push(variantUrl);
         } else {
           rewrittenLines.push(nextLine);
@@ -444,6 +447,7 @@ function rewriteM3U8Content(
     if (line.startsWith('#EXT-X-RENDITION-REPORT:')) {
       line = rewriteTagUri(line, baseUrl, proxyBase, source, variables, {
         endpoint: 'm3u8',
+        allowDirect,
       });
     }
 
@@ -456,16 +460,17 @@ function rewriteM3U8Content(
 }
 
 function createProxyUrl(
-  proxyBase: string,
+  proxyBase: { base: string; kind: string; via: string },
   endpoint: 'm3u8' | 'key' | 'segment',
   targetUrl: string,
   source: string | null,
 ): string {
-  const params = new URLSearchParams({ url: targetUrl });
+  const params = new URLSearchParams({ url: targetUrl, kind: proxyBase.kind });
+  if (proxyBase.via) params.set('via', proxyBase.via);
   if (source) {
     params.set('klmtv-source', source);
   }
-  return `${proxyBase}/${endpoint}?${params.toString()}`;
+  return localMediaUrl(proxyBase.base, endpoint, params);
 }
 
 // 变量替换函数 - 参考 hls.js 标准实现
@@ -517,7 +522,7 @@ function processDefineVariables(
 function rewriteTagUri(
   line: string,
   baseUrl: string,
-  proxyBase: string,
+  proxyBase: { base: string; kind: string; via: string },
   source: string | null,
   variables: Map<string, string> | undefined,
   options: {
@@ -563,10 +568,10 @@ function rewriteTagUri(
   try {
     const resolvedUrl = resolveUrl(baseUrl, originalUri);
     let targetUri: string;
-    if (allowDirect && endpoint !== 'key') {
+    if (allowDirect) {
       targetUri = resolvedUrl;
-    } else if (segProxy && endpoint === 'segment') {
-      targetUri = buildExternalSegmentUrl(segProxy, resolvedUrl, ua);
+    } else if (segProxy && endpoint !== 'm3u8') {
+      targetUri = signedMediaUrl(segProxy, resolvedUrl, ua);
     } else {
       targetUri = createProxyUrl(proxyBase, endpoint, resolvedUrl, source);
     }
@@ -583,7 +588,7 @@ function rewriteTagUri(
 function rewriteDateRangeUri(
   line: string,
   baseUrl: string,
-  proxyBase: string,
+  proxyBase: { base: string; kind: string; via: string },
   source: string | null,
   variables?: Map<string, string>,
 ): string {

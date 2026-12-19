@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+import { managed } from '@/lib/deployment.server';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
@@ -82,7 +83,9 @@ export async function GET(request: NextRequest) {
     // 浏览器私有缓存 1 小时：内容随服务端 24h 缓存更新，避免共享缓存穿透访客开关
     return NextResponse.json(result, {
       headers: {
-        'Cache-Control': 'private, max-age=3600, stale-while-revalidate=86400',
+        'Cache-Control': managed()
+          ? 'private, no-store'
+          : 'private, max-age=3600, stale-while-revalidate=86400',
         Vary: 'Cookie',
       },
     });

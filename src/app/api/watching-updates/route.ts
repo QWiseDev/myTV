@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
+import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 import {
@@ -32,6 +33,17 @@ export async function GET(request: NextRequest) {
     const username = authInfo.username;
     let updates = await getCachedWatchingUpdatesForUser(username);
 
+    if (!(await canCompute()))
+      return NextResponse.json(
+        updates ?? {
+          hasUpdates: false,
+          timestamp: 0,
+          updatedCount: 0,
+          continueWatchingCount: 0,
+          updatedSeries: [],
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
     if (!updates) {
       // 缓存缺失（过期或被失效）时始终重建，不受节流限制
       updates = await rebuildWatchingUpdatesForUser(username);

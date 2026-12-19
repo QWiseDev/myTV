@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
 
 import { GET as getTVBoxConfig } from '../route';
@@ -84,6 +85,8 @@ async function checkSpiderHealth(spider: string): Promise<{
 
 export async function GET(req: NextRequest) {
   await markRequestScoped();
+  if (!(await canCompute()))
+    return Response.json({ error: '请在任务执行节点操作' }, { status: 403 });
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;

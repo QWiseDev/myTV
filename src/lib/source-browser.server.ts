@@ -9,6 +9,15 @@ import {
   type SourceVideoListResult,
 } from '@/lib/source-browser-shared';
 
+import { readPublished } from './cache-pool.server';
+import {
+  cacheSeconds,
+  canCompute,
+  digest,
+  managed,
+  policy,
+} from './deployment.server';
+
 export type {
   SourceCategoryItem,
   SourceVideoItem,
@@ -113,6 +122,8 @@ const DB_READ_TIMEOUT_MS = 2500;
 const BACKGROUND_REFRESH_COOLDOWN_MS = 30_000;
 
 interface CacheEnvelope<T> {
+  fingerprint?: string;
+  written?: number;
   data: T;
   freshUntil: number;
 }
@@ -213,53 +224,85 @@ function parseCategoryRecord(raw: unknown): CachedSourceCategoryRecord | null {
 
 function readCachedList(
   field: string,
+  api: string,
 ): Promise<SourceVideoListMetaResult | null> {
-  return dedupeInFlight(inflightReads, field, async () => {
-    try {
-      const raw = await withAbortableTimeout(
-        () => db.getCacheHashField(LISTS_HASH_KEY, field),
-        DB_READ_TIMEOUT_MS,
-      );
-      if (!raw || typeof raw !== 'object') return null;
-      // 旧版直接存列表，沿用一分钟新鲜期。
-      const { data, freshUntil } =
-        'data' in raw &&
-        'freshUntil' in raw &&
-        typeof raw.freshUntil === 'number'
-          ? (raw as CacheEnvelope<SourceVideoListResult>)
-          : {
-              data: raw as SourceVideoListResult,
-              freshUntil: Date.now() + 60_000,
-            };
-      return data?.items?.length ? { result: data, freshUntil } : null;
-    } catch {
-      return null;
-    }
-  });
+  return dedupeInFlight(
+    inflightReads,
+    JSON.stringify([field, api]),
+    async () => {
+      try {
+        const worker = !managed() || (await canCompute());
+        const published = worker
+          ? null
+          : await readPublished<CacheEnvelope<SourceVideoListResult>>(
+              'list:' + field,
+            );
+        const raw = worker
+          ? await withAbortableTimeout(
+              () => db.getCacheHashField(LISTS_HASH_KEY, field),
+              DB_READ_TIMEOUT_MS,
+            )
+          : (published ?? (await db.getCacheHashField(LISTS_HASH_KEY, field)));
+        if (managed() && raw?.fingerprint !== digest(api)) return null;
+        if (!raw || typeof raw !== 'object') return null;
+        // 旧版直接存列表，沿用一分钟新鲜期。
+        const { data, freshUntil } =
+          'data' in raw &&
+          'freshUntil' in raw &&
+          typeof raw.freshUntil === 'number'
+            ? (raw as CacheEnvelope<SourceVideoListResult>)
+            : {
+                data: raw as SourceVideoListResult,
+                freshUntil: Date.now() + 60_000,
+              };
+        if (!data?.items?.length) return null;
+        const expires = managed()
+          ? Number(raw.written) + (await policy()).ttl.lists * 1000
+          : freshUntil;
+        if (!worker && !published && expires <= Date.now()) return null;
+        return { result: data, freshUntil: expires };
+      } catch {
+        return null;
+      }
+    },
+  );
 }
 
 function refreshList(
   field: string,
   loader: () => Promise<SourceVideoListResult>,
+  api: string,
 ) {
-  return dedupeInFlight(inflightRefreshes, field, async () => {
-    const result = await loader();
-    if (!result.items.length) return { result, freshUntil: 0 };
-    const freshUntil = Date.now() + LIST_SOFT_FRESH_MS;
-    try {
-      await db.setCacheHashField(
-        LISTS_HASH_KEY,
-        field,
-        { data: result, freshUntil },
-        LIST_KEY_TTL_SECONDS,
-      );
-    } catch {
-      // 仍然返回上游影片，核验任务通过新鲜期为零识别未落库的非空列表。
-      return { result, freshUntil: 0 };
-    }
-    backgroundRefreshFailedUntil.delete(field);
-    return { result, freshUntil };
-  });
+  return dedupeInFlight(
+    inflightRefreshes,
+    JSON.stringify([field, api]),
+    async () => {
+      const result = await loader();
+      if (!result.items.length) return { result, freshUntil: 0 };
+      const limits = managed() ? await cacheSeconds('lists') : null;
+      const freshUntil =
+        Date.now() + (limits ? limits.ttl * 1000 : LIST_SOFT_FRESH_MS);
+      try {
+        await db.setCacheHashField(
+          LISTS_HASH_KEY,
+          field,
+          {
+            data: result,
+            freshUntil,
+            ...(limits
+              ? { written: Date.now(), fingerprint: digest(api) }
+              : {}),
+          },
+          Math.max(LIST_KEY_TTL_SECONDS, limits?.retention ?? 0),
+        );
+      } catch {
+        // 仍然返回上游影片，核验任务通过新鲜期为零识别未落库的非空列表。
+        return { result, freshUntil: 0 };
+      }
+      backgroundRefreshFailedUntil.delete(field);
+      return { result, freshUntil };
+    },
+  );
 }
 
 /**
@@ -408,13 +451,23 @@ const EMPTY_CATEGORY_RECORD: CachedSourceCategoryRecord = {
  * 未命中或读取超时返回空数组。
  */
 export async function readCachedSourceCategories(
-  source: Pick<ApiSite, 'key'>,
+  source: Pick<ApiSite, 'key' | 'api'>,
 ): Promise<CachedSourceCategoryRecord> {
   try {
+    if (managed() && !(await canCompute()))
+      return (
+        (await getBrowsableCategories([source as ApiSite])).get(source.key) ?? {
+          ...EMPTY_CATEGORY_RECORD,
+        }
+      );
     const raw = await withAbortableTimeout(
       () => db.getCacheHashField(CATEGORIES_HASH_KEY, source.key),
       DB_READ_TIMEOUT_MS,
     );
+    if (managed() && raw?.fingerprint !== digest(source.api))
+      return { ...EMPTY_CATEGORY_RECORD };
+    if (managed() && raw?.written)
+      raw.freshUntil = raw.written + (await policy()).ttl.categories * 1000;
     return parseCategoryRecord(raw) ?? { ...EMPTY_CATEGORY_RECORD };
   } catch {
     return { ...EMPTY_CATEGORY_RECORD };
@@ -432,10 +485,15 @@ function refreshAllCachedSourceCategories(): Promise<
   const loadPromise = (async () => {
     const result = new Map<string, CachedSourceCategoryRecord>();
     try {
-      const all = await withAbortableTimeout(
-        () => db.getCacheHash(CATEGORIES_HASH_KEY, true),
-        DB_READ_TIMEOUT_MS,
-      );
+      const all =
+        managed() && !(await canCompute())
+          ? await readPublished<Record<string, CategoryCacheEnvelope>>(
+              'categories',
+            )
+          : await withAbortableTimeout(
+              () => db.getCacheHash(CATEGORIES_HASH_KEY, true),
+              DB_READ_TIMEOUT_MS,
+            );
       for (const [sourceKey, raw] of Object.entries(all || {})) {
         const parsed = parseCategoryRecord(raw);
         if (parsed) {
@@ -507,8 +565,11 @@ export async function fetchSourceVideoListMeta(
 ): Promise<SourceVideoListMetaResult> {
   const field = `${source.key}|${typeId}|${page}`;
   const loader = () => loadVideoListFromUpstream(source, typeId, page);
-  const cached = options?.forceRefresh ? null : await readCachedList(field);
-  if (!cached) return refreshList(field, loader);
+  const cached = options?.forceRefresh
+    ? null
+    : await readCachedList(field, source.api);
+  if (managed() && !(await canCompute()) && cached) return cached;
+  if (!cached) return refreshList(field, loader, source.api);
 
   const now = Date.now();
   if (
@@ -522,7 +583,7 @@ export async function fetchSourceVideoListMeta(
       );
     };
     retainBackgroundTask(
-      refreshList(field, loader).then(({ result }) => {
+      refreshList(field, loader, source.api).then(({ result }) => {
         if (!result.items.length) cooldown();
       }, cooldown),
     );
@@ -586,6 +647,9 @@ function probeCategory(
     async () => {
       const { categories, listWriteFailed } =
         await verifySourceCategoriesFromUpstream(source);
+      if (managed() && !categories.length && prev?.categories.length) {
+        return { record: prev, written: false, listWriteFailed };
+      }
       const now = Date.now();
       const failures = categories.length
         ? 0
@@ -594,9 +658,13 @@ function probeCategory(
         failures >= CATEGORY_PROBE_MAX_CONSECUTIVE_FAILURES
           ? now + CATEGORY_PROBE_COOLDOWN_MS
           : 0;
+      const limits = managed() ? await cacheSeconds('categories') : null;
       const envelope: CategoryCacheEnvelope = {
+        ...(limits ? { written: now, fingerprint: digest(source.api) } : {}),
         data: categories,
-        freshUntil: skipProbeUntil || now + CATEGORIES_SOFT_FRESH_MS,
+        freshUntil:
+          skipProbeUntil ||
+          now + (limits ? limits.ttl * 1000 : CATEGORIES_SOFT_FRESH_MS),
         ...(failures ? { consecutiveFailures: failures } : {}),
         ...(skipProbeUntil ? { skipProbeUntil } : {}),
       };
@@ -611,7 +679,7 @@ function probeCategory(
           CATEGORIES_HASH_KEY,
           source.key,
           envelope,
-          CATEGORIES_KEY_TTL_SECONDS,
+          Math.max(CATEGORIES_KEY_TTL_SECONDS, limits?.retention ?? 0),
         );
         return { record, written: true, listWriteFailed };
       } catch {
@@ -623,6 +691,23 @@ function probeCategory(
 
 // 授权后的浏览入口局部补齐，不能用用户可见源集合执行全站孤儿清理。
 export async function getBrowsableCategories(sites: ApiSite[]) {
+  if (managed() && !(await canCompute())) {
+    const published =
+      await readPublished<Record<string, CategoryCacheEnvelope>>('categories');
+    const result = new Map<string, CachedSourceCategoryRecord>();
+    const ttl = (await policy()).ttl.categories;
+    for (const site of sites) {
+      const raw = published?.[site.key];
+      if (raw?.fingerprint !== digest(site.api)) continue;
+      const record = parseCategoryRecord(raw);
+      if (record)
+        result.set(site.key, {
+          ...record,
+          freshUntil: (raw.written ?? 0) + ttl * 1000,
+        });
+    }
+    return result;
+  }
   const records = await readAllCachedSourceCategories();
   const now = Date.now();
   const missing = sites.filter((site) => {
@@ -662,8 +747,11 @@ export async function probeSourceCapabilities(
   targets: SourceWarmTarget[],
   options?: ProbeCapabilitiesOptions,
 ) {
+  if (managed() && !(await canCompute()))
+    throw new Error('禁止在此节点批量探测');
   const sources = uniqueSourceTargets(targets);
   const existingRaw = await db.getCacheHash(CATEGORIES_HASH_KEY, true);
+  const limits = managed() ? (await policy()).ttl : null;
   const summary = {
     total: sources.size,
     valid: 0,
@@ -677,7 +765,35 @@ export async function probeSourceCapabilities(
     Array.from(sources.values()),
     CATEGORY_PROBE_CONCURRENCY,
     async ({ source }) => {
-      const prev = parseCategoryRecord(existingRaw[source.key]);
+      const raw = existingRaw[source.key];
+      const prev =
+        !limits || raw?.fingerprint === digest(source.api)
+          ? parseCategoryRecord(raw)
+          : null;
+      if (
+        limits &&
+        !options?.ignoreCooldown &&
+        prev?.categories.length &&
+        raw.written + limits.categories * 1000 > Date.now()
+      ) {
+        const first = prev.categories[0];
+        const cached = await readCachedList(
+          [source.key, first.type_id, 1].join('|'),
+          source.api,
+        );
+        if (!cached || cached.freshUntil <= Date.now()) {
+          const list = await fetchSourceVideoListMeta(
+            source,
+            String(first.type_id),
+            1,
+            { forceRefresh: true },
+          ).catch(() => null);
+          if (!list?.result.items.length || !list.freshUntil)
+            summary.listWriteFailed++;
+        }
+        summary.skipped++;
+        return;
+      }
       if (
         !options?.ignoreCooldown &&
         prev &&
@@ -741,6 +857,7 @@ async function cleanupSourceBrowserStores(
 export async function warmSourceBrowserSources(
   targets: SourceWarmTarget[],
 ): Promise<void> {
+  if (managed() && !(await canCompute())) return;
   const uniqueTargets = Array.from(uniqueSourceTargets(targets).values());
   if (uniqueTargets.length === 0) return;
 

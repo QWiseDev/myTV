@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
+import {
+  managed,
+  readPolicyCache,
+  writePolicyCache,
+} from '@/lib/deployment.server';
 import { getRandomUserAgent } from '@/lib/douban';
 import { fetchDoubanWithVerification } from '@/lib/douban-anti-crawler';
 import {
@@ -40,6 +45,11 @@ export async function GET(request: NextRequest) {
   const target = `https://movie.douban.com/subject/${id}/`;
 
   try {
+    const cached = await readPolicyCache('metadata', target);
+    if (cached)
+      return NextResponse.json(cached, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
     // 请求限流：确保请求间隔
     const now = Date.now();
     const timeSinceLastRequest = now - lastRequestTime;
@@ -98,7 +108,8 @@ export async function GET(request: NextRequest) {
     // 解析详细信息
     const details = parseDoubanDetails(html, id);
 
-    const cacheTime = await getCacheTime();
+    if (details.data.title) await writePolicyCache('metadata', target, details);
+    const cacheTime = managed() ? 0 : await getCacheTime();
     return NextResponse.json(details, {
       headers: {
         'Cache-Control': `private, max-age=${cacheTime}`,

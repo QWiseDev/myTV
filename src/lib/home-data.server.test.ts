@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { DATA_FETCH_TIMEOUTS } from '@/lib/constants/home';
 
 import {

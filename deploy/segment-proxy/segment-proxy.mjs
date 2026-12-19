@@ -23,7 +23,7 @@
  *   - 建议设置 PROXY_TOKEN；由 nginx 前置 TLS 与限流
  */
 
-import { timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { createServer } from 'node:http';
 import net from 'node:net';
@@ -47,7 +47,10 @@ function safeTokenEquals(a, b) {
 }
 
 function isPrivateIp(rawIp) {
-  const ip = rawIp.replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const ip = rawIp
+    .replace(/^\[|\]$/g, '')
+    .split('%')[0]
+    .toLowerCase();
   const ver = net.isIP(ip);
   if (ver === 4) {
     const [a, b] = ip.split('.').map(Number);
@@ -65,7 +68,10 @@ function isPrivateIp(rawIp) {
       return isPrivateIp(ip.slice(7));
     }
     if (/^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/.test(ip)) {
-      const parts = ip.slice(7).split(':').map((g) => parseInt(g, 16));
+      const parts = ip
+        .slice(7)
+        .split(':')
+        .map((g) => parseInt(g, 16));
       const v4 = `${parts[0] >> 8}.${parts[0] & 0xff}.${parts[1] >> 8}.${parts[1] & 0xff}`;
       return isPrivateIp(v4);
     }
@@ -141,7 +147,24 @@ function parseRequest(req, isFetchEndpoint) {
     return { error: { status: 400, message: 'Missing url' } };
   }
   const expectedToken = isFetchEndpoint ? FETCH_TOKEN : PROXY_TOKEN;
-  if (expectedToken && !safeTokenEquals(searchParams.get('token') || '', expectedToken)) {
+  const expires = searchParams.get('expires');
+  const now = Math.floor(Date.now() / 1000);
+  const signed =
+    !isFetchEndpoint &&
+    expires &&
+    Number(expires) > now &&
+    Number(expires) <= now + 960 &&
+    safeTokenEquals(
+      searchParams.get('sig'),
+      createHmac('sha256', expectedToken)
+        .update(JSON.stringify([target, searchParams.get('ua') || '', expires]))
+        .digest('base64url'),
+    );
+  if (
+    expectedToken &&
+    !signed &&
+    !safeTokenEquals(searchParams.get('token') || '', expectedToken)
+  ) {
     return { error: { status: 403, message: 'Invalid token' } };
   }
 
@@ -164,7 +187,9 @@ function parseRequest(req, isFetchEndpoint) {
 }
 
 async function fetchWithSafeRedirects(initialUrl, fetchOptions) {
-  let currentUrl = (await assertSafeTargetUrl(initialUrl.toString())).toString();
+  let currentUrl = (
+    await assertSafeTargetUrl(initialUrl.toString())
+  ).toString();
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const response = await fetch(currentUrl, {
       ...fetchOptions,
@@ -208,6 +233,17 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (req.url === '/health') {
+    const ok =
+      Boolean(PROXY_TOKEN) &&
+      safeTokenEquals(req.headers.authorization, 'Bearer ' + PROXY_TOKEN);
+    res.writeHead(ok ? 200 : 403, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({ ok }));
+    return;
+  }
   const isFetchEndpoint = req.url.startsWith('/fetch');
   const { error, target, ua } = parseRequest(req, isFetchEndpoint);
   if (error) {
@@ -253,7 +289,7 @@ async function handleRequest(req, res) {
 
     if (isFetchEndpoint) {
       // 供主站代取播放列表：透传状态/头 + 最终地址（重定向后）
-      headers['X-Final-Url'] = encodeURI(finalUrl);
+      headers['X-Final-Url'] = finalUrl;
       headers['Cache-Control'] = 'no-store';
       for (const name of [
         'Content-Type',

@@ -1,4 +1,9 @@
 import { db } from '@/lib/db';
+import {
+  managed,
+  readPolicyCache,
+  writePolicyCache,
+} from '@/lib/deployment.server';
 
 import { fetchDoubanWithVerification } from './douban-anti-crawler';
 import { buildTMDBTitleVariants } from './tmdb.client';
@@ -190,7 +195,9 @@ export async function getDoubanBackdropByTitle(
       : `douban-hero-backdrop_v1:${trimmed}${year ? `|${year}` : ''}`;
 
   try {
-    const cached = await db.getCache(cacheKey);
+    const cached = managed()
+      ? await readPolicyCache<string>('metadata', cacheKey)
+      : await db.getCache(cacheKey);
     if (cached !== null && cached !== undefined) {
       return cached === BACKDROP_MISS_SENTINEL ? null : String(cached);
     }
@@ -210,7 +217,7 @@ export async function getDoubanBackdropByTitle(
   }
 
   if (!resolvedId) {
-    if (resolvedDefinite) {
+    if (resolvedDefinite && !managed()) {
       try {
         await db.setCache(
           cacheKey,
@@ -225,7 +232,9 @@ export async function getDoubanBackdropByTitle(
   }
 
   const { url, definite } = await fetchDoubanHorizontalPhoto(resolvedId);
-  if (definite) {
+  if (managed()) {
+    if (url) await writePolicyCache('metadata', cacheKey, url);
+  } else if (definite) {
     try {
       await db.setCache(
         cacheKey,

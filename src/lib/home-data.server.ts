@@ -10,6 +10,8 @@ import { withAbortableTimeout } from '@/lib/promise-timeout';
 import type { DoubanItem } from '@/lib/types';
 import { getCachedWatchingUpdatesForUser } from '@/lib/watching-updates-cache';
 
+import { readPublished } from './cache-pool.server';
+import { canCompute, managed, policy } from './deployment.server';
 import {
   EMPTY_HOME_DATA,
   EMPTY_INITIAL_PLAYBACK_DATA,
@@ -23,7 +25,7 @@ const HOME_DATA_MEMORY_TTL_MS = 60_000;
 const HOME_DATA_DB_FRESH_TTL_MS = 5 * 60_000;
 /** DB 持久化缓存过期时间（秒），兜底冷启动/跨实例首屏 */
 const HOME_DATA_DB_TTL_SECONDS = 2 * 60 * 60;
-const HOME_CRITICAL_MOVIES_DB_KEY = 'ssr-home-critical-movies-v1';
+export const HOME_CRITICAL_MOVIES_DB_KEY = 'ssr-home-critical-movies-v1';
 const DB_CACHE_READ_TIMEOUT_MS = 600;
 
 type CriticalMoviesCache = {
@@ -150,7 +152,54 @@ function fetchCriticalMoviesFromUpstream(
     });
 }
 
+let refreshing: Promise<CriticalMoviesDbPayload> | undefined;
+export async function refreshHomeSnapshot() {
+  if (!(await canCompute())) throw new Error('未授权刷新首页');
+  const ttl = (await policy()).ttl.home;
+  const stored = await db.getCache(HOME_CRITICAL_MOVIES_DB_KEY);
+  if (
+    isValidDbPayload(stored) &&
+    'written' in stored &&
+    Number(stored.written) + ttl * 1000 > Date.now()
+  )
+    return stored;
+  refreshing ??= withAbortableTimeout(async (signal) => {
+    const target = buildDoubanCategoryUrl({
+      kind: 'movie',
+      category: '热门',
+      type: '全部',
+    });
+    const data = mapDoubanRecentHotItems(
+      await fetchDoubanData<DoubanRecentHotResponse>(target, signal),
+    );
+    if (!data.length) throw new Error('首页数据为空');
+    const result = {
+      data,
+      written: Date.now(),
+      freshUntil: Date.now() + ttl * 1000,
+    };
+    if (ttl)
+      await db.setCache(
+        HOME_CRITICAL_MOVIES_DB_KEY,
+        result,
+        Math.max(ttl, HOME_DATA_DB_TTL_SECONDS),
+      );
+    return result;
+  }, DATA_FETCH_TIMEOUTS.CRITICAL).finally(() => {
+    refreshing = undefined;
+  });
+  return refreshing;
+}
 async function getCriticalMovies(): Promise<DoubanItem[]> {
+  if (managed()) {
+    if (!(await canCompute())) {
+      const published = await readPublished<CriticalMoviesDbPayload>(
+        HOME_CRITICAL_MOVIES_DB_KEY,
+      );
+      return published?.data ?? [];
+    }
+    return (await refreshHomeSnapshot()).data;
+  }
   const memoryCached = readMemoryCriticalMovies();
   if (memoryCached) {
     return memoryCached;

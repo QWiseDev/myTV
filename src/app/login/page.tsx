@@ -29,6 +29,7 @@ import {
 } from '@/lib/auth-client';
 import { usePublicAuthConfig } from '@/hooks/useGuestEnabled';
 
+import LineSelector from '@/components/LineSelector';
 import { useSite } from '@/components/SiteProvider';
 
 import cinemaNight from './cinema-night.webp';
@@ -183,6 +184,7 @@ function LoginPageClient() {
           </span>
         </div>
         <div className='flex shrink-0 items-center gap-2'>
+          <LineSelector dark />
           <button
             type='button'
             aria-label={motionPaused ? '播放背景动画' : '暂停背景动画'}

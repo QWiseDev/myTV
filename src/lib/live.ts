@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 
 import { getConfig, mergeLatestConfig } from '@/lib/config';
 import { db } from '@/lib/db';
-import { safeFetch } from '@/lib/url-safety';
+import { readResponseTextWithLimit, safeFetch } from '@/lib/url-safety';
 
 import type { AdminConfig } from './admin.types';
+import { readPublished } from './cache-pool.server';
 import { dedupeInFlight } from './dedupe-in-flight';
+import { cacheSeconds, canCompute, managed, policy } from './deployment.server';
 import { filterAliveChannels, runChannelSpeedTest } from './live-health';
 import { buildFetchViaProxyUrl, resolveSegmentProxy } from './live-proxy';
 
@@ -52,6 +54,7 @@ type LiveSnapshot = {
   data: LiveChannels;
   cooldowns: [string, number][];
   refreshedAt: number;
+  epgRefreshedAt?: number;
 };
 const localChannels = new Map<
   string,
@@ -70,14 +73,22 @@ function sourceFingerprint(source: LiveSource, config: AdminConfig) {
     source.url,
     source.ua || defaultUA,
     source.epg,
-    resolveSegmentProxy(config),
-    process.env.LIVE_HEALTH_CHECK,
-    process.env.LIVE_HEALTH_DEAD_COOLDOWN_MS,
+    ...(managed()
+      ? []
+      : [
+          resolveSegmentProxy(config),
+          process.env.LIVE_HEALTH_CHECK,
+          process.env.LIVE_HEALTH_DEAD_COOLDOWN_MS,
+        ]),
   ]);
 }
 
 function liveCacheKey(key: string) {
   return 'live:channels:' + key;
+}
+
+export function clearLiveMemory() {
+  localChannels.clear();
 }
 
 export async function deleteCachedLiveChannels(key: string) {
@@ -104,7 +115,14 @@ async function readSnapshot(key: string, identity: string) {
 }
 
 async function saveSnapshot(key: string, snapshot: LiveSnapshot) {
-  await db.setCache(liveCacheKey(key), snapshot, LIVE_CACHE_SECONDS);
+  const retention = managed()
+    ? Math.max(
+        LIVE_CACHE_SECONDS,
+        (await cacheSeconds('live')).retention,
+        (await cacheSeconds('epg')).retention,
+      )
+    : LIVE_CACHE_SECONDS;
+  await db.setCache(liveCacheKey(key), snapshot, retention);
   localChannels.set(key, { snapshot, until: Date.now() + LOCAL_CACHE_MS });
 }
 
@@ -140,6 +158,7 @@ export async function runSpeedTest(sourceKey: string): Promise<{
   slowRemoved: number;
   avgKBps: number;
 } | null> {
+  if (!(await canCompute())) throw new Error('禁止在此节点测速');
   const loaded = await getCachedLiveChannels(sourceKey);
   if (!loaded) {
     return null;
@@ -166,8 +185,10 @@ export async function runSpeedTest(sourceKey: string): Promise<{
   const speedByUrl = new Map(results.map((r) => [r.url, r.speedKBps]));
   const keptUrls = new Set(kept.map((r) => r.url));
   cached.channels = cached.channels
-    .filter((c) => keptUrls.has(c.url))
+    .filter((c) => managed() || keptUrls.has(c.url))
     .map((c) => ({ ...c, speed: speedByUrl.get(c.url) }));
+  if (managed())
+    cached.channels.sort((a, b) => (b.speed ?? 0) - (a.speed ?? 0));
   cached.channelNumber = cached.channels.length;
   const identity = sourceFingerprint(liveInfo, config);
   const previous = await readSnapshot(sourceKey, identity);
@@ -175,7 +196,8 @@ export async function runSpeedTest(sourceKey: string): Promise<{
     fingerprint: identity,
     data: cached,
     cooldowns: previous?.cooldowns ?? [],
-    refreshedAt: Date.now(),
+    refreshedAt: previous?.refreshedAt ?? Date.now(),
+    epgRefreshedAt: previous?.epgRefreshedAt,
   });
 
   const keptSpeeds = kept.map((r) => r.speedKBps).filter((s) => s > 0);
@@ -211,6 +233,20 @@ export async function getCachedLiveChannels(
   );
   if (!source) return null;
   const identity = sourceFingerprint(source, config);
+  if (managed() && !(await canCompute())) {
+    const published = await readPublished<LiveSnapshot>(liveCacheKey(key));
+    if (published?.fingerprint === identity && published.data.channels.length) {
+      localChannels.set(key, {
+        snapshot: published,
+        until: Date.now() + LOCAL_CACHE_MS,
+      });
+      return published.data;
+    }
+    const local = localChannels.get(key);
+    return local?.snapshot.fingerprint === identity && local.until > Date.now()
+      ? local.snapshot.data
+      : null;
+  }
   const data = await dedupeInFlight(
     inFlightLiveRefreshes,
     key + ':' + identity,
@@ -218,6 +254,7 @@ export async function getCachedLiveChannels(
       const snapshot = await readSnapshot(key, identity);
       const interval = getLiveRefreshIntervalMs();
       if (
+        !managed() &&
         snapshot &&
         (!interval || Date.now() - snapshot.refreshedAt < interval)
       )
@@ -233,11 +270,30 @@ export async function getCachedLiveChannels(
   return data.channelNumber ? data : null;
 }
 
+// 播放失败时仅重新获取选中源的 M3U，跳过整组频道探活和 EPG 聚合。
+export async function refreshChannelAddress(key: string, id: string) {
+  const source = (await getConfig()).LiveConfig?.find(
+    (item) => item.key === key && !item.disabled,
+  );
+  if (!source) return null;
+  const response = await safeFetch(source.url, {
+    allowHttp: true,
+    headers: { 'User-Agent': source.ua || defaultUA },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) return null;
+  const list = await readResponseTextWithLimit(response, 8 * 1024 * 1024);
+  return (
+    parseM3U(key, list).channels.find((channel) => channel.id === id) ?? null
+  );
+}
+
 export async function refreshLiveChannels(
   liveInfo: LiveSource,
   options?: { ignoreCooldown?: boolean },
 ): Promise<number> {
   const config = await getConfig();
+  if (!(await canCompute())) throw new Error('禁止在此节点刷新频道');
   const previous = options?.ignoreCooldown
     ? null
     : await readSnapshot(liveInfo.key, sourceFingerprint(liveInfo, config));
@@ -251,6 +307,17 @@ export async function refreshLiveChannels(
   return data.channelNumber;
 }
 
+async function readProgramGuide(data: LiveChannels, ua: string) {
+  const ids = data.channels
+    .map((channel) => channel.tvgId)
+    .filter((id) => id?.trim());
+  return parseEpg(
+    data.epgUrl,
+    ua,
+    ids.length ? ids : data.channels.map((channel) => channel.name),
+  );
+}
+
 async function loadLiveChannels(
   liveInfo: LiveSource,
   config: AdminConfig,
@@ -259,6 +326,22 @@ async function loadLiveChannels(
   requireWrite: boolean,
 ): Promise<LiveChannels> {
   const ua = liveInfo.ua || defaultUA;
+  const ttl = managed() && !ignoreCooldown ? (await policy()).ttl : null;
+  const lastGuide = previous?.epgRefreshedAt ?? previous?.refreshedAt ?? 0;
+  const freshGuide = ttl && Date.now() - lastGuide < ttl.epg * 1000;
+  if (ttl && previous && Date.now() - previous.refreshedAt < ttl.live * 1000) {
+    if (!previous.data.epgUrl || freshGuide) return previous.data;
+    // 节目单到期时复用原频道列表，不重复全量探活，也不延长频道有效期。
+    const epgs = await readProgramGuide(previous.data, ua);
+    if (!Object.keys(epgs).length) return previous.data;
+    const data = { ...previous.data, epgs };
+    await saveSnapshot(liveInfo.key, {
+      ...previous,
+      data,
+      epgRefreshedAt: Date.now(),
+    });
+    return data;
+  }
   const response = await safeFetch(liveInfo.url, {
     allowHttp: true,
     headers: {
@@ -297,33 +380,43 @@ async function loadLiveChannels(
       `[LIVE] ${liveInfo.name || liveInfo.key} 频道健康检查: 共 ${result.channels.length} 个，剔除失效 ${deadRemoved} 个${cooldownNote}，保留 ${aliveChannels.length} 个${segProxy ? '（经分片代理探测）' : ''}`,
     );
   }
-  result.channels = aliveChannels;
+  if (!managed() && !aliveChannels.length)
+    throw new Error('直播源没有可用频道');
+  const healthy = new Set(aliveChannels.map((item) => item.url));
+  result.channels = managed()
+    ? [
+        ...aliveChannels,
+        ...result.channels.filter((item) => !healthy.has(item.url)),
+      ]
+    : aliveChannels;
 
   const epgUrl = liveInfo.epg || result.tvgUrl;
 
-  // 提取有效的 tvg-id
-  const tvgIds = result.channels
-    .map((channel) => channel.tvgId)
-    .filter((tvgId) => tvgId && tvgId.trim());
-
-  // 如果没有 tvg-id，尝试使用频道名称作为备选
-  const fallbackIds =
-    tvgIds.length === 0
-      ? result.channels
-          .map((channel) => channel.name)
-          .filter((name) => name && name.trim())
-      : tvgIds;
-
-  const epgs = await parseEpg(epgUrl, liveInfo.ua || defaultUA, fallbackIds);
-  const channels = {
+  const channels: LiveChannels = {
     channelNumber: result.channels.length,
     channels: result.channels,
-    epgUrl: epgUrl,
-    epgs: epgs,
+    epgUrl,
+    epgs: {},
   };
+  const sameGuide = previous && previous.data.epgUrl === epgUrl;
+  const reuseGuide =
+    sameGuide &&
+    freshGuide &&
+    previous.data.channels.length === channels.channels.length &&
+    previous.data.channels.every(
+      (channel, index) =>
+        channel.tvgId === channels.channels[index].tvgId &&
+        channel.name === channels.channels[index].name,
+    );
+  const epgs = reuseGuide
+    ? previous.data.epgs
+    : await readProgramGuide(channels, ua);
+  const keepPrevious = sameGuide && (reuseGuide || !Object.keys(epgs).length);
+  channels.epgs = keepPrevious ? previous.data.epgs : epgs;
   const snapshot = {
     fingerprint: sourceFingerprint(liveInfo, config),
     data: channels,
+    epgRefreshedAt: keepPrevious ? lastGuide : Date.now(),
     cooldowns: Array.from(cooldowns.entries()),
     refreshedAt: Date.now(),
   };

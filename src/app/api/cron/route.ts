@@ -2,6 +2,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import { poolKey, snapshotPointers, withPool } from '@/lib/cache-pool.server';
 import {
   clearConfigCache,
   getAdultApiSites,
@@ -13,7 +14,18 @@ import {
 import { fetchDecodedConfigSubscription } from '@/lib/config-subscription';
 import { verifyCronAuth } from '@/lib/cron-auth';
 import { db } from '@/lib/db';
-import { aggregateGuestHomeRows } from '@/lib/guest-home.server';
+import type { TaskStatus } from '@/lib/deployment';
+import {
+  canCompute,
+  deployment,
+  managed,
+  policy,
+  withLease,
+} from '@/lib/deployment.server';
+import {
+  aggregateGuestHomeRows,
+  readCachedGuestHomeRows,
+} from '@/lib/guest-home.server';
 import { getGuestSources } from '@/lib/guest-source';
 import {
   getLiveRefreshIntervalMs,
@@ -21,6 +33,7 @@ import {
 } from '@/lib/live';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { markRequestScoped } from '@/lib/request-scope';
+import { publishCurrentData } from '@/lib/snapshot-publisher.server';
 import {
   probeSourceCapabilities,
   type SourceWarmTarget,
@@ -42,6 +55,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  if (!(await canCompute(true)))
+    return NextResponse.json(
+      { success: false, message: '此节点未获调度权限' },
+      { status: 403 },
+    );
   if (isRunning) {
     return NextResponse.json({
       success: false,
@@ -53,6 +71,85 @@ export async function GET(request: NextRequest) {
   const only = request.nextUrl.searchParams.get('only');
   const force = request.nextUrl.searchParams.get('force') === '1';
   isRunning = true;
+  try {
+    if (!managed()) return await execute(only, force);
+    const response = await withLease('cron', async () => {
+      const config = await deployment(true);
+      if (!(await canCompute()))
+        return NextResponse.json({ success: false }, { status: 403 });
+      const core = db.coreStorage();
+      const tasks = await core.readDeploymentHash<TaskStatus>('tasks');
+      const task =
+        only === 'source-probe' || only === 'guest-home-rows' ? only : 'all';
+      const cycle = Math.floor(Date.now() / (config.intervalMinutes * 60000));
+      const previous = tasks[task];
+      if (!force && previous?.cycle === cycle) {
+        const pointers = await snapshotPointers();
+        const needsSnapshot =
+          task === 'all' &&
+          config.pool.some(
+            (instance) =>
+              instance.enabled &&
+              (instance.id === config.active ||
+                instance.id === config.standby) &&
+              !pointers[poolKey(instance)],
+          );
+        if (!needsSnapshot)
+          return NextResponse.json({ success: true, skipped: true });
+        await publishCurrentData();
+        return NextResponse.json({ success: true, repaired: true });
+      }
+      try {
+        if (
+          !config.active &&
+          ((await policy()).cache === 'pool' ||
+            ((await policy()).cache === 'env' &&
+              process.env.CACHE_STORAGE_TYPE === 'upstash-pool'))
+        )
+          throw new Error('缓存池未就绪');
+        if (config.active) await withPool(({ redis }) => redis.ping());
+        const result = await execute(only, force, { tasks, cycle });
+        if (!result.ok) {
+          const body = await result.clone().json();
+          await core.writeDeploymentField('tasks', task, {
+            ...previous,
+            failure: body.failedTasks?.join('、') || '任务执行失败',
+          });
+          return result;
+        }
+        if (task === 'all') await publishCurrentData();
+        await core.writeDeploymentField('tasks', task, {
+          success: Date.now(),
+          cycle,
+        });
+        return result;
+      } catch (error) {
+        await core.writeDeploymentField('tasks', task, {
+          ...previous,
+          failure: '缓存池不可用或快照未完整发布',
+        });
+        throw error;
+      }
+    });
+    return response ?? NextResponse.json({ success: true, skipped: true });
+  } catch {
+    return NextResponse.json(
+      { success: false, message: '调度或快照发布失败' },
+      { status: 503 },
+    );
+  } finally {
+    isRunning = false;
+  }
+}
+interface Schedule {
+  tasks: Record<string, TaskStatus>;
+  cycle: number;
+}
+async function execute(
+  only: string | null,
+  force: boolean,
+  schedule?: Schedule,
+) {
   try {
     clearConfigCache();
     const timestamp = new Date().toISOString();
@@ -76,7 +173,7 @@ export async function GET(request: NextRequest) {
         timestamp,
       });
     }
-    const result = await cronJob(force);
+    const result = await cronJob(force, schedule);
     const success = result.failedTasks.length === 0;
     return NextResponse.json(
       {
@@ -101,46 +198,70 @@ export async function GET(request: NextRequest) {
       },
       { status: 500 },
     );
-  } finally {
-    isRunning = false;
   }
 }
 
-async function cronJob(force: boolean) {
+async function cronJob(force: boolean, schedule?: Schedule) {
   const failedTasks: string[] = [];
-  async function run<T>(name: string, task: () => Promise<T>) {
+  // 每项独立记录成功周期，发布失败后重试可直接复用已完成的探测与预热。
+  async function run<T>(
+    name: string,
+    task: () => Promise<T>,
+    failed?: (value: T) => boolean,
+  ) {
+    const previous = schedule?.tasks[name];
+    if (!force && schedule && previous?.cycle === schedule.cycle) return;
     try {
-      return await task();
+      const result = await task();
+      if (failed?.(result)) failedTasks.push(name);
+      else if (schedule)
+        await db.coreStorage().writeDeploymentField('tasks', name, {
+          success: Date.now(),
+          cycle: schedule.cycle,
+        });
+      return result;
     } catch (error) {
       failedTasks.push(name);
       console.error('定时任务失败', name, error);
+    } finally {
+      if (schedule && failedTasks.includes(name))
+        await db.coreStorage().writeDeploymentField('tasks', name, {
+          ...previous,
+          failure: '任务执行失败',
+        });
     }
   }
   await run('cleanup', cleanupInactiveUsers);
   await run('subscription', refreshConfig);
   const [probe, live] = await Promise.all([
     (async () => {
-      const summary = await run('source-probe', () =>
-        runSourceCapabilityProbe({
-          skipThrottle: force,
-          ignoreCooldown: force,
-        }),
+      const summary = await run(
+        'source-probe',
+        () =>
+          runSourceCapabilityProbe({
+            skipThrottle: force,
+            ignoreCooldown: force,
+          }),
+        (value) => Boolean(value?.writeFailed || value?.listWriteFailed),
       );
-      if (summary?.writeFailed || summary?.listWriteFailed)
-        failedTasks.push('source-probe');
       if (failedTasks.includes('source-probe') && !summary?.written)
         return summary;
       await run('warm', warmSourceBrowserCache);
-      await run('guest-home-rows', () =>
-        aggregateGuestHomeRows({ requireCacheWrite: true }),
-      );
+      await run('guest-home-rows', async () => {
+        const previous =
+          managed() && !force ? await readCachedGuestHomeRows() : null;
+        if (previous?.rows.length && previous.freshUntil > Date.now()) return;
+        await aggregateGuestHomeRows({ requireCacheWrite: true });
+      });
       return summary;
     })(),
-    run('live', () =>
-      refreshAllLiveChannels({ skipThrottle: force, ignoreCooldown: force }),
+    run(
+      'live',
+      () =>
+        refreshAllLiveChannels({ skipThrottle: force, ignoreCooldown: force }),
+      (value) => Boolean(value?.failedCount),
     ),
   ]);
-  if (live?.failedCount) failedTasks.push('live');
   return { probe, live, failedTasks };
 }
 
@@ -174,6 +295,7 @@ async function runSourceCapabilityProbe(options: {
   ignoreCooldown?: boolean;
 }) {
   if (
+    !managed() &&
     !options.skipThrottle &&
     Date.now() - lastCapabilityProbeAt < CAPABILITY_PROBE_INTERVAL_MS
   ) {
@@ -212,7 +334,10 @@ async function refreshAllLiveChannels(options?: {
   skipThrottle?: boolean;
   ignoreCooldown?: boolean;
 }) {
-  const intervalMs = Math.max(0, getLiveRefreshIntervalMs() - 5 * 60 * 1000);
+  // 多节点按各直播源独立判断频道、节目单是否到期。
+  const intervalMs = managed()
+    ? 0
+    : Math.max(0, getLiveRefreshIntervalMs() - 5 * 60 * 1000);
   if (!options?.skipThrottle && intervalMs > 0) {
     const last = Number(await db.getCache(LIVE_REFRESH_KEY));
     if (last > 0 && Date.now() - last < intervalMs) return;

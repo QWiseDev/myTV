@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { getConfig } from '@/lib/config';
 import { generateSearchVariants } from '@/lib/media/search-variants';
 import { clearSearchCache, getCachedSearchPage } from '@/lib/search-cache';

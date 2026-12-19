@@ -11,6 +11,15 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // 跳过不需要认证的路径；对访客页面若携带了失效/过期登录 cookie，主动清除以防前后端登录态分裂
+  // 点播授权由各媒体入口验证，访客也需要读取已签发的子列表与分片。
+  if (
+    request.nextUrl.searchParams.get('kind') === 'vod' &&
+    request.nextUrl.searchParams.has('ticket') &&
+    ['/api/proxy/m3u8', '/api/proxy/key', '/api/proxy/segment'].includes(
+      pathname,
+    )
+  )
+    return NextResponse.next();
   if (shouldSkipAuth(pathname)) {
     if (GUEST_PAGE_PATHS.includes(pathname) && hasAuthCookie(request)) {
       const authInfo = getAuthInfoFromCookie(request);
@@ -85,6 +94,10 @@ const GUEST_PAGE_PATHS = [
 const GUEST_EXACT_PATHS = [
   ...GUEST_PAGE_PATHS,
   '/poster-fallback.webp',
+  '/api/proxy/routes',
+  '/api/ping',
+  '/api/lines',
+  '/api/line-check',
   '/api/tvbox',
   '/api/feedback',
   '/api/search',

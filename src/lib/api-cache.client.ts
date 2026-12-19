@@ -180,7 +180,10 @@ export async function cachedFetch<T = unknown>(
   params?: Record<string, unknown>,
 ): Promise<T> {
   // 先检查缓存（只对 GET 请求启用缓存）
-  const isGet = !options?.method || options.method === 'GET';
+  const isGet =
+    (!options?.method || options.method === 'GET') &&
+    !url.startsWith('/api/detail') &&
+    !url.startsWith('/api/search');
   if (isGet) {
     const cached = getFromCache<T>(url, params);
     if (cached) {

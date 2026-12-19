@@ -4,6 +4,8 @@ import { Suspense } from 'react';
 
 import './globals.css';
 
+import { managed } from '@/lib/deployment.server';
+
 import { ClarityTracker } from '@/components/ClarityTracker';
 
 import { GlobalErrorIndicator } from '../components/GlobalErrorIndicator';
@@ -58,7 +60,10 @@ async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
 
   // 将运行时配置注入到全局 window 对象，供客户端在运行时读取
   const runtimeConfig = {
-    STORAGE_TYPE: process.env.NEXT_PUBLIC_STORAGE_TYPE || 'redis',
+    STORAGE_TYPE:
+      process.env.CORE_STORAGE_TYPE ||
+      process.env.NEXT_PUBLIC_STORAGE_TYPE ||
+      'redis',
     DOUBAN_PROXY_TYPE: doubanProxyType,
     DOUBAN_PROXY: doubanProxy,
     DOUBAN_IMAGE_PROXY_TYPE: doubanImageProxyType,
@@ -75,6 +80,7 @@ async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
     <>
       {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
       <script
+        data-multi-node={managed() ? 'true' : undefined}
         dangerouslySetInnerHTML={{
           __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)};`,
         }}

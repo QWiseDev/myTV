@@ -2,11 +2,9 @@
 
 import { NextResponse } from 'next/server';
 
-import { getConfig } from '@/lib/config';
-import {
-  LIVE_MEDIA_CORS_HEADERS,
-  resolveLiveProxySource,
-} from '@/lib/live-proxy';
+import { permits } from '@/lib/deployment.server';
+import { LIVE_MEDIA_CORS_HEADERS } from '@/lib/live-proxy';
+import { authorizeMedia, mediaSource } from '@/lib/media-routes.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   PayloadTooLargeError,
@@ -14,7 +12,6 @@ import {
   resolveAndValidateRemoteUrl,
   safeFetch,
 } from '@/lib/url-safety';
-import { requireActiveUser } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
 // Key 缓存管理
@@ -59,9 +56,11 @@ function cleanupExpiredCache() {
 
 export async function GET(request: Request) {
   await markRequestScoped();
-  const activeUser = await requireActiveUser(request);
+  const activeUser = await authorizeMedia(request);
   if (activeUser.response) return activeUser.response;
 
+  if (!(await permits('m3u8')))
+    return NextResponse.json({ error: '解析已关闭' }, { status: 403 });
   const startTime = Date.now();
   keyStats.requests++;
 
@@ -74,7 +73,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
-  const liveSource = resolveLiveProxySource(await getConfig(), source);
+  const vod = searchParams.get('kind') === 'vod';
+  const liveSource = await mediaSource(
+    source,
+    vod,
+    activeUser.username ?? null,
+  );
   if (!liveSource) {
     keyStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
@@ -112,7 +116,7 @@ export async function GET(request: Request) {
       headers: {
         'Content-Type': 'application/octet-stream',
         ...LIVE_MEDIA_CORS_HEADERS,
-        'Cache-Control': 'public, max-age=300, s-maxage=300',
+        'Cache-Control': 'private, no-store',
         'X-Cache': 'HIT',
         'Content-Length': cached.data.byteLength.toString(),
         ...(cached.etag && { ETag: cached.etag }),
@@ -150,7 +154,7 @@ export async function GET(request: Request) {
           'Content-Type': 'application/octet-stream',
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD',
-          'Cache-Control': 'public, max-age=300',
+          'Cache-Control': 'private, no-store',
           'X-Cache': '304-HIT',
           'Content-Length': cached.data.byteLength.toString(),
         },
@@ -180,6 +184,8 @@ export async function GET(request: Request) {
       }
       throw sizeErr;
     }
+    if (![16, 24, 32].includes(keyBytes.byteLength))
+      return NextResponse.json({ error: '无效密钥长度' }, { status: 415 });
     const keyData = keyBytes.buffer.slice(
       keyBytes.byteOffset,
       keyBytes.byteOffset + keyBytes.byteLength,
@@ -209,7 +215,7 @@ export async function GET(request: Request) {
       headers: {
         'Content-Type': 'application/octet-stream',
         ...LIVE_MEDIA_CORS_HEADERS,
-        'Cache-Control': 'public, max-age=300, s-maxage=300',
+        'Cache-Control': 'private, no-store',
         'X-Cache': 'MISS',
         'Content-Length': keyData.byteLength.toString(),
         ...(etag && { ETag: etag }),

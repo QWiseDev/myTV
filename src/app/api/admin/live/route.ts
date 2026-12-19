@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         baseUrl: proxy?.baseUrl ?? '',
-        token: proxy?.token ?? '',
+        token: '',
         fromDb: Boolean(config.LiveProxyConfig?.baseUrl),
       },
       { headers: { 'Cache-Control': 'no-store' } },
@@ -204,6 +204,11 @@ export async function POST(request: NextRequest) {
         break;
 
       case 'setproxy':
+        if (admin.role !== 'owner')
+          return NextResponse.json(
+            { error: '仅站长可设置代理' },
+            { status: 403 },
+          );
         // 配置独立分片代理（清空 baseUrl 表示停用，回落环境变量/内置代理）
         if (
           typeof proxyBaseUrl !== 'string' ||
@@ -229,7 +234,12 @@ export async function POST(request: NextRequest) {
           }
           config.LiveProxyConfig = {
             baseUrl: trimmedBase.replace(/\/+$/, ''),
-            token: proxyToken.trim(),
+            token:
+              proxyToken.trim() ||
+              (config.LiveProxyConfig?.baseUrl ===
+              trimmedBase.replace(/\/+$/, '')
+                ? config.LiveProxyConfig.token
+                : ''),
           };
         } else {
           config.LiveProxyConfig = { baseUrl: '', token: '' };

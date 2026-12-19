@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 
+import { managed, permits } from '@/lib/deployment.server';
 import {
   getDoubanTrailerUrl,
   invalidateDoubanTrailerUrl,
@@ -130,6 +131,8 @@ export async function GET(request: Request) {
     );
   }
 
+  if (!(await permits('mp4')))
+    return NextResponse.json({ error: 'MP4 代理已关闭' }, { status: 403 });
   if (!acquireVideoStreamSlot()) {
     return NextResponse.json(
       { error: '视频代理并发已达上限' },
@@ -203,7 +206,9 @@ export async function GET(request: Request) {
       // 页面刷新零回源；预告片被片方替换极罕见，stale-while-revalidate 兜底
       headers.set(
         'Cache-Control',
-        'public, max-age=86400, stale-while-revalidate=604800',
+        managed()
+          ? 'private, no-store'
+          : 'public, max-age=86400, stale-while-revalidate=604800',
       );
 
       // 直接返回视频流，流结束/取消时释放并发槽

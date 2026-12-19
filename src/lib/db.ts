@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { AdminConfig } from './admin.types';
+import { withPool } from './cache-pool.server';
+import { managed, policy } from './deployment.server';
 import { KvStorageBase } from './kv-storage-base.db';
 import { KvrocksStorage } from './kvrocks.db';
 import { paginatePlayRecords } from './play-records-pagination';
@@ -101,10 +103,10 @@ export class DbManager {
   private cache: KvStorageBase | null = null;
 
   // 核心请求不解析缓存库配置，内部统计等首次需要缓存时再建立连接。
-  private coreStorage(): KvStorageBase {
+  coreStorage(): KvStorageBase {
     if (!this.core) {
       this.core = createStorageByType(resolveCoreStorageType(), 'core');
-      this.core.setCacheStorage(() => this.cacheStorage());
+      if (!managed()) this.core.setCacheStorage(() => this.cacheStorage());
     }
     return this.core;
   }
@@ -123,8 +125,26 @@ export class DbManager {
     return this.coreStorage();
   }
 
-  private async getCacheStorage(): Promise<IStorage> {
-    return this.cacheStorage();
+  private localRedis?: KvStorageBase;
+  private async useCache<T>(
+    operation: (storage: KvStorageBase) => Promise<T>,
+  ): Promise<T> {
+    if (managed()) {
+      const { cache } = await policy();
+      if (
+        cache === 'pool' ||
+        (cache === 'env' && process.env.CACHE_STORAGE_TYPE === 'upstash-pool')
+      ) {
+        return withPool(({ storage }) => operation(storage));
+      }
+      if (cache === 'redis') {
+        if (!process.env.CACHE_REDIS_URL)
+          throw new Error('缺少 CACHE_REDIS_URL');
+        this.localRedis ??= createStorageByType('redis', 'cache');
+        return operation(this.localRedis);
+      }
+    }
+    return operation(this.cacheStorage());
   }
 
   async compareAndSetAdminConfig(expected: string | null, config: AdminConfig) {
@@ -390,7 +410,7 @@ export class DbManager {
 
   async getCache(key: string): Promise<any | null> {
     try {
-      return await this.cacheStorage().getCache(key);
+      return await this.useCache((storage) => storage.getCache(key));
     } catch (error) {
       console.warn('读取缓存失败', error);
       return null;
@@ -402,33 +422,33 @@ export class DbManager {
     data: any,
     expireSeconds?: number,
   ): Promise<void> {
-    const storage = await this.getCacheStorage();
-    await storage.setCache(key, data, expireSeconds);
+    return this.useCache((storage) =>
+      storage.setCache(key, data, expireSeconds),
+    );
   }
 
   async sampleCacheSizes() {
-    return this.cacheStorage().sampleCacheSizes();
+    return this.useCache((storage) => storage.sampleCacheSizes());
   }
 
   async pruneListCache(key: string, owners: string[], cutoff: number) {
-    return this.cacheStorage().pruneListCache(key, owners, cutoff);
+    return this.useCache((storage) =>
+      storage.pruneListCache(key, owners, cutoff),
+    );
   }
 
   async keys(pattern: string): Promise<string[]> {
-    const storage = pattern.startsWith('cache:')
-      ? await this.getCacheStorage()
-      : await this.getStorage();
-    return storage.keys(pattern);
+    return pattern.startsWith('cache:')
+      ? this.useCache((storage) => storage.keys(pattern))
+      : this.coreStorage().keys(pattern);
   }
 
   async deleteCache(key: string): Promise<void> {
-    const storage = await this.getCacheStorage();
-    await storage.deleteCache(key);
+    return this.useCache((storage) => storage.deleteCache(key));
   }
 
   async clearCacheByPrefix(prefix: string): Promise<number> {
-    const storage = await this.getCacheStorage();
-    return storage.clearCacheByPrefix(prefix);
+    return this.useCache((storage) => storage.clearCacheByPrefix(prefix));
   }
 
   // ---------- 通用缓存 hash 聚合（存储后端不支持时安全降级为空操作） ----------
@@ -437,7 +457,9 @@ export class DbManager {
     strict = false,
   ): Promise<Record<string, any>> {
     try {
-      return await this.cacheStorage().getCacheHash(key, strict);
+      return await this.useCache((storage) =>
+        storage.getCacheHash(key, strict),
+      );
     } catch (error) {
       if (strict) throw error;
       return {};
@@ -445,9 +467,7 @@ export class DbManager {
   }
 
   async getCacheHashField(key: string, field: string): Promise<any | null> {
-    const storage = await this.getCacheStorage();
-    if (!storage.getCacheHashField) return null;
-    return storage.getCacheHashField(key, field);
+    return this.useCache((storage) => storage.getCacheHashField(key, field));
   }
 
   async setCacheHashField(
@@ -456,15 +476,13 @@ export class DbManager {
     data: any,
     expireSeconds?: number,
   ): Promise<void> {
-    const storage = await this.getCacheStorage();
-    if (!storage.setCacheHashField) return;
-    await storage.setCacheHashField(key, field, data, expireSeconds);
+    return this.useCache((storage) =>
+      storage.setCacheHashField(key, field, data, expireSeconds),
+    );
   }
 
   async deleteCacheHashField(key: string, field: string): Promise<void> {
-    const storage = await this.getCacheStorage();
-    if (!storage.deleteCacheHashField) return;
-    await storage.deleteCacheHashField(key, field);
+    return this.useCache((storage) => storage.deleteCacheHashField(key, field));
   }
 
   async getSlotUserData(userName: string): Promise<any | null> {
@@ -492,15 +510,18 @@ export class DbManager {
   }
 
   async rateWindow(...args: Parameters<KvStorageBase['rateWindow']>) {
-    return this.cacheStorage().rateWindow(...args);
+    return this.coreStorage().rateWindow(...args);
   }
 
   async incrementRateLimit(
     key: string,
     expireSeconds: number,
   ): Promise<number | null> {
-    const storage = await this.getCacheStorage();
-    return storage.incrementRateLimit(key, expireSeconds);
+    if (managed())
+      return this.coreStorage().incrementRateLimit(key, expireSeconds);
+    return this.useCache((storage) =>
+      storage.incrementRateLimit(key, expireSeconds),
+    );
   }
 
   async getPlayStats(): Promise<PlayStatsResult> {

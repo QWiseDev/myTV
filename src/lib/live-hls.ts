@@ -23,6 +23,7 @@ export interface HlsKeyLoadErrorCounters {
 export interface M3u8LoaderCallbacks {
   /** 标记不支持/不可用的类型（原页面的 setUnsupportedType） */
   onUnsupportedType: (type: string) => void;
+  onFailure?: () => void;
   /** 同步视频加载蒙层状态（原页面的 setIsVideoLoading） */
   onVideoLoadingChange: (loading: boolean) => void;
 }
@@ -53,6 +54,11 @@ function createCustomHlsJsLoader(
         // 所有的请求都带一个 source 参数
         try {
           const url = new URL(context.url);
+          if (
+            url.origin !== location.origin ||
+            !url.pathname.startsWith('/api/proxy/')
+          )
+            return load(context, config, callbacks);
           url.searchParams.set('klmtv-source', getSourceKey());
           context.url = url.toString();
         } catch (error) {
@@ -293,6 +299,10 @@ export function m3u8Loader(
       return;
     }
 
+    if (data.fatal && callbacks.onFailure) {
+      callbacks.onFailure();
+      return;
+    }
     if (data.fatal) {
       switch (data.type) {
         case Hls.ErrorTypes.NETWORK_ERROR:

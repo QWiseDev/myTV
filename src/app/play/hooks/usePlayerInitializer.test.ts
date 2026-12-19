@@ -1076,8 +1076,8 @@ describe('usePlayerInitializer', () => {
     });
     expect(setLoading).not.toHaveBeenCalled();
 
-    act(() => {
-      jest.advanceTimersByTime(1);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
     });
 
     expect(setLoading).toHaveBeenCalledWith(false);
@@ -1231,8 +1231,8 @@ describe('usePlayerInitializer', () => {
     expect(setLoading).not.toHaveBeenCalled();
     expect(setIsVideoLoading).not.toHaveBeenCalled();
 
-    act(() => {
-      jest.advanceTimersByTime(1);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
     });
 
     expect(setLoading).toHaveBeenCalledWith(false);
@@ -1528,7 +1528,9 @@ describe('usePlayerInitializer', () => {
       });
 
       dispatchVideoError(player);
-
+      await waitFor(() =>
+        expect(params.handleSourceChange).toHaveBeenCalledTimes(1),
+      );
       expect(params.handleSourceChange).toHaveBeenCalledWith(
         'source-b',
         'id-b',
@@ -1560,7 +1562,9 @@ describe('usePlayerInitializer', () => {
       });
 
       dispatchVideoError(player);
-
+      await waitFor(() =>
+        expect(params.handleSourceChange).toHaveBeenCalledTimes(1),
+      );
       expect(params.handleSourceChange).toHaveBeenCalledWith(
         'source-b',
         'id-b',
@@ -1696,8 +1700,8 @@ describe('usePlayerInitializer', () => {
     expect(player.notice.show).toContain('仍在努力缓冲');
 
     // 再过 10s 仍无画面才超时报失败
-    act(() => {
-      jest.advanceTimersByTime(10_000);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
     });
     expect(setIsVideoLoading).toHaveBeenCalledWith(false);
     expect(player.notice.show).toContain('视频加载超时');
@@ -1776,8 +1780,8 @@ describe('usePlayerInitializer', () => {
     expect(player.notice.show).toContain('仍在努力缓冲');
 
     // 宽限期满仍无画面才触发自动换源
-    act(() => {
-      jest.advanceTimersByTime(10_000);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
     });
     expect(params.handleSourceChange).toHaveBeenCalledWith(
       'source-b',

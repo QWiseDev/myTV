@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getCacheTime, getConfig } from '@/lib/config';
+import { managed } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   authenticateSearchRequest,
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
   const exactType = (searchParams.get('type') || '').trim();
 
   if (!query) {
-    const cacheTime = await getCacheTime();
+    const cacheTime = managed() ? 0 : await getCacheTime();
     return NextResponse.json(
       { results: [] },
       {
@@ -117,7 +118,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ results: [] }, { status: 200 });
     }
 
-    const cacheTime = await getCacheTime();
+    const cacheTime = managed() ? 0 : await getCacheTime();
     // 软截止早退响应采用短 max-age（15s），待后台慢源回填缓存后很快即可拿到完整全集结果
     const effectiveCacheTime = earlyReturned
       ? Math.min(cacheTime, 15)

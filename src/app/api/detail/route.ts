@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getDetailFromApi } from '@/lib/downstream';
+import { readDetail } from '@/lib/detail-cache.server';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import {
   checkGuestRateLimit,
@@ -8,23 +8,6 @@ import {
   resolveAllowedSourceForRequest,
 } from '@/lib/guest-source';
 import { markRequestScoped } from '@/lib/request-scope';
-
-// 🔧 新增：基于参数的内存缓存（固定容量 LRU，避免 10 分钟窗口内无限膨胀）
-const detailCache = new Map<string, { data: unknown; timestamp: number }>();
-const DETAIL_CACHE_DURATION = 10 * 60 * 1000; // 10分钟缓存
-const MAX_DETAIL_CACHE_ENTRIES = 1000;
-
-function setDetailCache(key: string, data: unknown, timestamp: number) {
-  if (detailCache.has(key)) {
-    detailCache.delete(key);
-  }
-  detailCache.set(key, { data, timestamp });
-  while (detailCache.size > MAX_DETAIL_CACHE_ENTRIES) {
-    const oldestKey = detailCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    detailCache.delete(oldestKey);
-  }
-}
 
 function withAdultFlag(data: unknown, isAdult: boolean): unknown {
   if (!isAdult || !data || typeof data !== 'object') {
@@ -72,40 +55,15 @@ export async function GET(request: NextRequest) {
 
     const { site: apiSite, isAdult } = resolvedSource;
 
-    // 🎯 生成缓存键
-    const cacheKey = `${sourceCode}:${id}`;
-    const now = Date.now();
-
-    // 🔧 检查缓存
-    const cached = detailCache.get(cacheKey);
-    if (cached && now - cached.timestamp < DETAIL_CACHE_DURATION) {
-      const remainingTime = DETAIL_CACHE_DURATION - (now - cached.timestamp);
-      // 🎯 返回缓存数据，并设置浏览器和CDN缓存头
-      return NextResponse.json(withAdultFlag(cached.data, isAdult), {
-        headers: {
-          'Cache-Control': isAdult
-            ? 'private, no-store'
-            : `private, max-age=${Math.floor(remainingTime / 1000)}`,
-          Vary: 'Cookie',
-          ETag: `"${cacheKey}-${cached.timestamp}${isAdult ? '-adult' : ''}"`,
-        },
-      });
-    }
-
-    // 🎯 缓存未命中或已过期，获取新数据
-    const result = await getDetailFromApi(apiSite, id);
-
-    // 💾 更新缓存（受 1000 条 LRU 上限约束）
-    setDetailCache(cacheKey, result, now);
-
-    // 🎯 返回新数据，并设置浏览器和CDN缓存头
-    return NextResponse.json(withAdultFlag(result, isAdult), {
+    const { data } = await readDetail(
+      apiSite,
+      id,
+      searchParams.get('refresh') === '1',
+    );
+    return NextResponse.json(withAdultFlag(data, isAdult), {
       headers: {
-        'Cache-Control': isAdult
-          ? 'private, no-store'
-          : `private, max-age=${DETAIL_CACHE_DURATION / 1000}`,
+        'Cache-Control': isAdult ? 'private, no-store' : 'private, max-age=0',
         Vary: 'Cookie',
-        ETag: `"${cacheKey}-${now}${isAdult ? '-adult' : ''}"`,
       },
     });
   } catch (error) {

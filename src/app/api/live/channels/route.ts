@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getCachedLiveChannels } from '@/lib/live';
+import { getCachedLiveChannels, refreshChannelAddress } from '@/lib/live';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { requireActiveUser } from '@/lib/user-access';
 
@@ -18,6 +19,21 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '缺少直播源参数' }, { status: 400 });
     }
 
+    const id = searchParams.get('id');
+    if (id && searchParams.get('refresh') === '1') {
+      const limit = await checkSharedRateLimit(
+        'live:refresh:' + activeUser.authInfo.username,
+        12,
+        60000,
+      );
+      if (!limit.allowed)
+        return NextResponse.json({ error: '刷新过于频繁' }, { status: 429 });
+      const channel = await refreshChannelAddress(sourceKey, id);
+      return NextResponse.json(
+        { success: !!channel, data: channel ? [channel] : [] },
+        { headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    }
     const channelData = await getCachedLiveChannels(sourceKey);
 
     if (!channelData) {

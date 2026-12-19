@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { safeFetch } from '@/lib/url-safety';
 
 import { GET } from './route';

@@ -3,6 +3,8 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
+import { managed, policy } from '@/lib/deployment.server';
+import { logoCache } from '@/lib/image-cache.server';
 import { resolveLiveProxySource } from '@/lib/live-proxy';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
@@ -14,52 +16,8 @@ import {
 import { requireActiveUser } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
-// Logo 缓存管理
-const logoCache = new Map<
-  string,
-  { data: ArrayBuffer; contentType: string; timestamp: number; etag?: string }
->();
-const LOGO_CACHE_TTL = 86400000; // 24小时
-const MAX_CACHE_SIZE = 500;
+let activeLogoRequests = 0;
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
-const MAX_LOGO_CACHE_BYTES = 32 * 1024 * 1024; // 总内存缓存上限 32MB
-let logoCacheTotalBytes = 0;
-
-function deleteLogoCacheEntry(key: string) {
-  const existing = logoCache.get(key);
-  if (existing) {
-    logoCacheTotalBytes = Math.max(
-      0,
-      logoCacheTotalBytes - existing.data.byteLength,
-    );
-    logoCache.delete(key);
-  }
-}
-
-function setLogoCacheEntry(
-  key: string,
-  entry: {
-    data: ArrayBuffer;
-    contentType: string;
-    timestamp: number;
-    etag?: string;
-  },
-) {
-  deleteLogoCacheEntry(key);
-  if (entry.data.byteLength > MAX_LOGO_CACHE_BYTES) {
-    return;
-  }
-  logoCache.set(key, entry);
-  logoCacheTotalBytes += entry.data.byteLength;
-  while (
-    logoCache.size > MAX_CACHE_SIZE ||
-    logoCacheTotalBytes > MAX_LOGO_CACHE_BYTES
-  ) {
-    const oldestKey = logoCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    deleteLogoCacheEntry(oldestKey);
-  }
-}
 
 function applySvgSecurityHeaders(headers: Headers, contentType: string): void {
   if (contentType.toLowerCase().includes('svg')) {
@@ -77,34 +35,13 @@ const logoStats = {
   totalBytes: 0,
 };
 
-// 清理过期缓存
-function cleanupExpiredCache() {
-  const now = Date.now();
-
-  const cacheEntries = Array.from(logoCache.entries());
-  for (const [key, value] of cacheEntries) {
-    if (now - value.timestamp > LOGO_CACHE_TTL) {
-      deleteLogoCacheEntry(key);
-    }
-  }
-
-  while (
-    logoCache.size > MAX_CACHE_SIZE ||
-    logoCacheTotalBytes > MAX_LOGO_CACHE_BYTES
-  ) {
-    const oldestKey = logoCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    deleteLogoCacheEntry(oldestKey);
-  }
-}
-
 // 检测图片格式和大小
 function validateImageResponse(
   contentType: string | null,
   contentLength: number,
 ): { isValid: boolean; reason?: string } {
   if (!contentType) {
-    return { isValid: true }; // 允许没有 content-type 的响应
+    return { isValid: false, reason: '缺少图片类型' };
   }
 
   const validTypes = [
@@ -116,8 +53,8 @@ function validateImageResponse(
     'image/x-icon',
     'image/vnd.microsoft.icon',
   ];
-  const isValidType = validTypes.some((type) =>
-    contentType.toLowerCase().includes(type),
+  const isValidType = validTypes.some(
+    (type) => contentType.toLowerCase().split(';')[0].trim() === type,
   );
 
   if (!isValidType) {
@@ -140,6 +77,12 @@ export async function GET(request: Request) {
   const activeUser = await requireActiveUser(request);
   if (activeUser.response) return activeUser.response;
 
+  const node = await policy().catch(() => null);
+  if (!node?.allow.logo)
+    return NextResponse.json({ error: '台标代理已关闭' }, { status: 403 });
+  const ttl = node.ttl.logo;
+  const cacheControl =
+    'private, max-age=' + (managed() ? Math.min(ttl, 20) : ttl);
   const startTime = Date.now();
   logoStats.requests++;
 
@@ -182,7 +125,7 @@ export async function GET(request: Request) {
 
   // 检查缓存
   const cached = logoCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < LOGO_CACHE_TTL) {
+  if (cached && Date.now() - cached.timestamp < ttl * 1000) {
     logoStats.cacheHits++;
 
     const responseTime = Date.now() - startTime;
@@ -193,7 +136,7 @@ export async function GET(request: Request) {
     const hitHeaders = new Headers({
       'Content-Type': cached.contentType,
       'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'public, max-age=604800, s-maxage=604800, immutable',
+      'Cache-Control': cacheControl,
       'X-Cache': 'HIT',
       'Content-Length': cached.data.byteLength.toString(),
       ...(cached.etag && { ETag: cached.etag }),
@@ -205,6 +148,9 @@ export async function GET(request: Request) {
     });
   }
 
+  if (activeLogoRequests >= node.concurrency)
+    return NextResponse.json({ error: '台标代理繁忙' }, { status: 503 });
+  activeLogoRequests++;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000); // 15秒超时
 
@@ -226,6 +172,7 @@ export async function GET(request: Request) {
 
     // 如果是 304 Not Modified，返回缓存的数据
     if (imageResponse.status === 304 && cached) {
+      cached.timestamp = Date.now();
       logoStats.cacheHits++;
 
       const responseTime = Date.now() - startTime;
@@ -236,7 +183,7 @@ export async function GET(request: Request) {
       const notModifiedHeaders = new Headers({
         'Content-Type': cached.contentType,
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'public, max-age=604800, immutable',
+        'Cache-Control': cacheControl,
         'X-Cache': '304-HIT',
         'Content-Length': cached.data.byteLength.toString(),
       });
@@ -257,8 +204,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const contentType =
-      imageResponse.headers.get('content-type') || 'image/jpeg';
+    const contentType = imageResponse.headers.get('content-type') || '';
     const contentLength = parseInt(
       imageResponse.headers.get('content-length') || '0',
       10,
@@ -303,17 +249,13 @@ export async function GET(request: Request) {
     ) as ArrayBuffer;
 
     // 缓存图片数据（受条目数与 32MB 总内存上限双重约束）
-    setLogoCacheEntry(cacheKey, {
-      data: imageData,
-      contentType,
-      timestamp: Date.now(),
-      etag: etag || undefined,
-    });
-
-    // 定期清理缓存
-    if (logoCache.size > MAX_CACHE_SIZE || logoStats.requests % 100 === 0) {
-      cleanupExpiredCache();
-    }
+    if (ttl)
+      logoCache.set(cacheKey, {
+        data: imageData,
+        contentType,
+        timestamp: Date.now(),
+        etag: etag || undefined,
+      });
 
     // 更新统计信息
     logoStats.totalBytes += imageData.byteLength;
@@ -327,10 +269,7 @@ export async function GET(request: Request) {
     headers.set('Content-Type', contentType);
     headers.set('Access-Control-Allow-Origin', '*');
     headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS, HEAD');
-    headers.set(
-      'Cache-Control',
-      'public, max-age=604800, s-maxage=604800, immutable',
-    ); // 7天缓存
+    headers.set('Cache-Control', cacheControl); // 7天缓存
     headers.set('X-Cache', 'MISS');
     headers.set('Content-Length', imageData.byteLength.toString());
     headers.set('Vary', 'Accept-Encoding');
@@ -379,6 +318,7 @@ export async function GET(request: Request) {
       { status: 500 },
     );
   } finally {
+    activeLogoRequests--;
     clearTimeout(timeoutId);
   }
 }

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { getHlsPlaybackMode } from '@/lib/hls-playback';
 import { loadHlsModule } from '@/lib/media/player-cdn-loader';
+import { mediaFallback } from '@/lib/media-fallback';
 import { SearchResult } from '@/lib/types';
 import { useSyncedRef } from '@/hooks/useSyncedRef';
 
@@ -115,6 +116,16 @@ export interface UsePlayerInitializerParams {
 }
 
 export function usePlayerInitializer(params: UsePlayerInitializerParams) {
+  const [retry, setRetry] = useState<{
+    key: string;
+    url: string;
+    attempt: number;
+  } | null>(null);
+  const attempts = useRef<{
+    key: string;
+    controller: AbortController;
+    routes: ReturnType<typeof mediaFallback>;
+  } | null>(null);
   const [playerInstanceId, setPlayerInstanceId] = useState(0);
   const latestParamsRef = useSyncedRef(params);
   const customAdFilterCodeRef = useCustomAdFilterCode();
@@ -138,7 +149,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
   const lazyFailoverSearchAttemptedRef = useRef(false);
 
   const {
-    videoUrl,
+    videoUrl: originalUrl,
     loading,
     currentEpisodeIndex,
     currentSource: mediaSource,
@@ -147,6 +158,21 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
     memoryPressure: activeMemoryPressure,
   } = params;
 
+  const mediaKey = JSON.stringify([
+    mediaSource,
+    mediaId,
+    currentEpisodeIndex,
+    originalUrl,
+  ]);
+  if (retry && retry.key !== mediaKey) setRetry(null);
+  const videoUrl = retry?.key === mediaKey ? retry.url : originalUrl;
+  const retryNumber = retry?.key === mediaKey ? retry.attempt : 0;
+  useEffect(() => {
+    return () => {
+      attempts.current?.controller.abort();
+      attempts.current = null;
+    };
+  }, [mediaKey]);
   useEffect(() => {
     dynamicBufferRef.current?.setMemoryPressure(activeMemoryPressure);
   }, [activeMemoryPressure]);
@@ -176,7 +202,8 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
     const isCurrentInitialization = () =>
       initializationGenerationRef.current === generation;
 
-    const coordinator = createSourceFailureCoordinator({
+    const baseCoordinator = createSourceFailureCoordinator({
+      onTimeout: (notice) => coordinator.handleCurrentSourceFailure(notice),
       mediaSession,
       mediaSessionRef,
       sourceFailureHandledRef,
@@ -186,6 +213,90 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
       lazyFailoverSearchAttemptedRef,
     });
 
+    let handling = false;
+    const coordinator = {
+      ...baseCoordinator,
+      handleCurrentSourceFailure: (
+        notice: string,
+        options?: { allowAutoSwitch?: boolean },
+      ) => {
+        const active = latestParamsRef.current;
+        const owner = active.sourceChangeOwnerRef.current;
+        if (
+          options?.allowAutoSwitch === false ||
+          (active.isSourceChangingRef.current &&
+            owner?.by === 'user' &&
+            (owner.source !== active.currentSource ||
+              owner.id !== active.currentId))
+        ) {
+          baseCoordinator.handleCurrentSourceFailure(notice, options);
+          return;
+        }
+        if (
+          !isCurrentInitialization() ||
+          handling ||
+          sourceFailureHandledRef.current
+        )
+          return;
+        handling = true;
+        baseCoordinator.clearMediaLoadingTimeout();
+        const key = JSON.stringify([
+          active.currentSource,
+          active.currentId,
+          active.currentEpisodeIndex,
+          active.videoUrl,
+        ]);
+        if (attempts.current?.key !== key) {
+          const controller = new AbortController();
+          attempts.current = {
+            key,
+            controller,
+            routes: mediaFallback(
+              {
+                url: active.videoUrl,
+                source: active.currentSource,
+                id: active.currentId,
+                episode: active.currentEpisodeIndexRef.current,
+                vod: true,
+              },
+              controller.signal,
+            ),
+          };
+        }
+        const attempt = attempts.current;
+        const time = active.artPlayerRef.current?.currentTime;
+        void attempt.routes
+          .next()
+          .catch(() => null)
+          .then((next) => {
+            if (
+              !isCurrentInitialization() ||
+              attempt.controller.signal.aborted ||
+              attempts.current !== attempt
+            )
+              return;
+            const current = latestParamsRef.current;
+            if (
+              current.sourceChangeOwnerRef.current?.by === 'user' &&
+              current.sourceChangeOwnerRef.current !== owner
+            )
+              return;
+            if (!next || next.done) {
+              baseCoordinator.handleCurrentSourceFailure(notice, options);
+              return;
+            }
+            if (time && Number.isFinite(time))
+              current.resumeTimeRef.current = time;
+            current.cleanupPlayer();
+            current.setIsVideoLoading(true);
+            setRetry((previous) => ({
+              key,
+              url: next.value,
+              attempt: (previous?.attempt ?? 0) + 1,
+            }));
+          });
+      },
+    };
     const initPlayer = async (
       { Artplayer, artplayerPluginDanmuku }: ArtplayerRuntimeModules,
       hlsRuntime: HlsConfigRuntime,
@@ -222,7 +333,8 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
 
       const existingArt = snapshot.artPlayerRef.current;
       const hlsMode = getHlsPlaybackMode(Hls, existingArt?.video);
-      const isHlsUrl = isLikelyHlsUrl(videoUrl);
+      const isHlsUrl =
+        videoUrl.startsWith('/api/proxy/m3u8?') || isLikelyHlsUrl(videoUrl);
       const supportsHlsJs = hlsMode === 'hls.js';
       if (isHlsUrl && hlsMode === 'unsupported') {
         if (existingArt) snapshot.cleanupPlayer();
@@ -306,9 +418,10 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           ),
         });
 
-        snapshot.artPlayerRef.current = new Artplayer(
-          playerConfig,
-        ) as PlayArtplayer;
+        const options = videoUrl.startsWith('/api/proxy/m3u8?')
+          ? { ...playerConfig, type: 'm3u8' }
+          : playerConfig;
+        snapshot.artPlayerRef.current = new Artplayer(options) as PlayArtplayer;
         const artPlayer = snapshot.artPlayerRef.current;
         setPlayerInstanceId((id) => id + 1);
 
@@ -374,7 +487,10 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           ? snapshot.detail.episodes[currentEpisodeIndex]?.trim() || ''
           : null;
 
-      if (expectedVideoUrl !== null && videoUrl.trim() !== expectedVideoUrl) {
+      if (
+        expectedVideoUrl !== null &&
+        originalUrl.trim() !== expectedVideoUrl
+      ) {
         return;
       }
 
@@ -411,6 +527,8 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
     };
   }, [
     videoUrl,
+    originalUrl,
+    retryNumber,
     artRef,
     loading,
     currentEpisodeIndex,

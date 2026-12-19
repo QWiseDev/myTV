@@ -3,6 +3,11 @@
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import {
+  managed,
+  readPolicyCache,
+  writePolicyCache,
+} from '@/lib/deployment.server';
+import {
   getCache,
   getCacheKey,
   setCache,
@@ -702,7 +707,12 @@ export async function getTMDBHeroInfoByTitle(
   const cacheKey = `tmdb-hero_info_v2:${trimmed}${year ? `|${year}` : ''}`;
 
   try {
-    const cached = await db.getCache(cacheKey);
+    const cached = managed()
+      ? await readPolicyCache<TMDBHeroInfo | typeof HERO_INFO_MISS_SENTINEL>(
+          'metadata',
+          cacheKey,
+        )
+      : await db.getCache(cacheKey);
     if (cached !== null && cached !== undefined) {
       return cached === HERO_INFO_MISS_SENTINEL ? null : cached;
     }
@@ -725,7 +735,12 @@ export async function getTMDBHeroInfoByTitle(
 
   if (!matched) {
     try {
-      await db.setCache(cacheKey, HERO_INFO_MISS_SENTINEL, HERO_INFO_CACHE_TTL);
+      if (!managed())
+        await db.setCache(
+          cacheKey,
+          HERO_INFO_MISS_SENTINEL,
+          HERO_INFO_CACHE_TTL,
+        );
     } catch (cacheError) {
       console.warn('[TMDB横图] miss 缓存写入失败:', cacheError);
     }
@@ -786,7 +801,12 @@ export async function getTMDBHeroInfoByTitle(
   // 既无横图也无有效简介时按 miss 处理
   if (!info.backdrop && !info.overview && info.cast.length === 0) {
     try {
-      await db.setCache(cacheKey, HERO_INFO_MISS_SENTINEL, HERO_INFO_CACHE_TTL);
+      if (!managed())
+        await db.setCache(
+          cacheKey,
+          HERO_INFO_MISS_SENTINEL,
+          HERO_INFO_CACHE_TTL,
+        );
     } catch (cacheError) {
       console.warn('[TMDB横图] miss 缓存写入失败:', cacheError);
     }
@@ -794,7 +814,8 @@ export async function getTMDBHeroInfoByTitle(
   }
 
   try {
-    await db.setCache(cacheKey, info, HERO_INFO_CACHE_TTL);
+    if (managed()) await writePolicyCache('metadata', cacheKey, info);
+    else await db.setCache(cacheKey, info, HERO_INFO_CACHE_TTL);
   } catch (cacheError) {
     console.warn('[TMDB横图] 缓存写入失败:', cacheError);
   }

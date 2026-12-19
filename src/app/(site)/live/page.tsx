@@ -77,6 +77,7 @@ function LivePageClient() {
     resetErrorCounters,
   } = useLivePlayer({
     videoUrl,
+    channels: currentChannels,
     currentChannel,
     currentSourceRef,
     loading,

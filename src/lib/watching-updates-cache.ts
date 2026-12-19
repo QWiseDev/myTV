@@ -246,6 +246,7 @@ export async function buildWatchingUpdatesFromRecordsWithDetails(
   playRecords: Record<string, PlayRecord>,
   timestamp = Date.now(),
   detailResolver?: VideoDetailResolver,
+  username?: string,
 ): Promise<{
   updates: CachedWatchingUpdate;
   recordPatches: WatchingUpdatesRecordPatch[];
@@ -287,6 +288,7 @@ export async function buildWatchingUpdatesFromRecordsWithDetails(
 
     if (!detailPromise) {
       detailPromise = fetchVideoDetail({
+        username,
         source,
         id,
         fallbackTitle,
@@ -552,6 +554,7 @@ export async function rebuildWatchingUpdatesForUser(
           records,
           Date.now(),
           detailResolver,
+          username,
         );
       if (generation !== getWatchingUpdatesCacheGeneration(username)) {
         continue;

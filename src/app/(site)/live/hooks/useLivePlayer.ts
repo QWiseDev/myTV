@@ -12,6 +12,7 @@ import {
   loadArtplayerModule,
   loadHlsModule,
 } from '@/lib/media/player-cdn-loader';
+import { mediaFallback } from '@/lib/media-fallback';
 
 import { setupArtplayerGlobals } from '@/app/play/utils/artplayerConfig';
 
@@ -48,6 +49,7 @@ declare global {
 export interface UseLivePlayerOptions {
   videoUrl: string;
   currentChannel: LiveChannel | null;
+  channels: LiveChannel[];
   currentSourceRef: MutableRefObject<LiveSource | null>;
   loading: boolean;
   setError: (error: string | null) => void;
@@ -63,6 +65,7 @@ export interface UseLivePlayerOptions {
 export function useLivePlayer({
   videoUrl,
   currentChannel,
+  channels,
   currentSourceRef,
   loading,
   setError,
@@ -147,7 +150,40 @@ export function useLivePlayer({
   // 播放器初始化
   useEffect(() => {
     let active = true;
-    const initPlayer = async () => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    const candidates = [
+      currentChannel,
+      ...channels.filter(
+        (channel) =>
+          channel.name === currentChannel?.name && channel.url !== videoUrl,
+      ),
+    ];
+    async function* alternatives() {
+      const used = new Set<string>();
+      for (const channel of candidates) {
+        if (!channel || used.has(channel.url)) continue;
+        used.add(channel.url);
+        if (channel !== currentChannel) yield channel.url;
+        try {
+          yield* mediaFallback(
+            {
+              url: channel.url,
+              source: currentSourceRef.current?.key ?? '',
+              id: channel.id,
+              episode: 0,
+              vod: false,
+            },
+            controller.signal,
+          );
+        } catch {
+          if (!active) return;
+        }
+      }
+    }
+    const remaining = alternatives();
+    const initPlayer = async (targetUrl: string) => {
       if (!videoUrl || !artRef.current || !currentChannel) {
         return;
       }
@@ -158,9 +194,22 @@ export function useLivePlayer({
 
       setUnsupportedType(null);
 
-      const targetUrl = `/api/proxy/m3u8?url=${encodeURIComponent(
-        videoUrl,
-      )}&klmtv-source=${currentSourceRef.current?.key || ''}`;
+      const generation = ++attempt;
+      let failed = false;
+      const fail = () => {
+        if (!active || failed || generation !== attempt) return;
+        failed = true;
+        clearTimeout(timer);
+        void remaining.next().then((next) => {
+          if (!active || generation !== attempt) return;
+          if (next.done) {
+            setIsVideoLoading(false);
+            setUnsupportedType('channel-unavailable');
+            return;
+          }
+          void initPlayer(next.value);
+        });
+      };
 
       try {
         // 优先走国内优化 CDN（带 SRI 与本地分包回退），避免竞态条件
@@ -177,7 +226,9 @@ export function useLivePlayer({
           container: artRef.current,
           url: targetUrl,
           // 代理 URL 没有扩展名。显式指定 type，使无后缀频道也按 HLS 能力选择播放方式。
-          ...({ type: 'm3u8' } as Record<string, string>),
+          ...({
+            type: /\.(mp4|ts|flv)(?:$|[?#])/i.test(videoUrl) ? 'mp4' : 'm3u8',
+          } as Record<string, string>),
           poster: currentChannel.logo,
           volume: 0.7,
           muted: false,
@@ -201,7 +252,11 @@ export function useLivePlayer({
                 getSourceKey: () => currentSourceRef.current?.key || '',
                 errorCounters: hlsErrorCounters,
                 callbacks: {
-                  onUnsupportedType: setUnsupportedType,
+                  onFailure: fail,
+                  onUnsupportedType: (type) =>
+                    type === 'hls-unsupported'
+                      ? setUnsupportedType(type)
+                      : fail(),
                   onVideoLoadingChange: setIsVideoLoading,
                 },
               });
@@ -211,6 +266,11 @@ export function useLivePlayer({
         }) as unknown as ArtPlayerLike;
 
         artPlayerRef.current = player;
+        timer = setTimeout(fail, 15000);
+        player.video?.addEventListener('playing', () => {
+          if (active && generation === attempt) clearTimeout(timer);
+        });
+        player.video?.addEventListener('error', fail, { once: true });
 
         // 监听播放器事件
         player.on('ready', () => {
@@ -236,15 +296,19 @@ export function useLivePlayer({
 
         player.on('error', (err: unknown) => {
           console.error('播放器错误:', err);
+          fail();
         });
       } catch (err) {
         console.error('创建播放器失败:', err);
+        fail();
       }
     };
 
-    initPlayer();
+    void initPlayer(videoUrl);
     return () => {
       active = false;
+      controller.abort();
+      clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 保持原有初始化触发条件，避免引用变化导致播放器重复重建
   }, [videoUrl, currentChannel, loading, playbackAttempt]);

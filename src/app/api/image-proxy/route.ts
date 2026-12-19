@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 
+import { managed, policy } from '@/lib/deployment.server';
+import { imageCache } from '@/lib/image-cache.server';
 import { markRequestScoped } from '@/lib/request-scope';
+import {
+  PayloadTooLargeError,
+  readResponseBytesWithLimit,
+} from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 const IMAGE_PROXY_FETCH_TIMEOUT_MS = 5000;
@@ -24,8 +30,10 @@ function parseAllowedImageUrl(imageUrl: string): URL | null {
   }
 }
 
-function acquireImageProxySlot(): boolean {
-  if (activeImageProxyRequests >= IMAGE_PROXY_MAX_CONCURRENT_REQUESTS) {
+function acquireImageProxySlot(
+  limit = IMAGE_PROXY_MAX_CONCURRENT_REQUESTS,
+): boolean {
+  if (activeImageProxyRequests >= limit) {
     return false;
   }
 
@@ -63,6 +71,7 @@ function createReleasingBody(
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let released = false;
+  let total = 0;
 
   const releaseOnce = () => {
     if (released) return;
@@ -80,6 +89,13 @@ function createReleasingBody(
           return;
         }
 
+        total += value.byteLength;
+        if (total > 5 * 1024 * 1024) {
+          releaseOnce();
+          await reader.cancel();
+          controller.error(new Error('图片超过大小上限'));
+          return;
+        }
         controller.enqueue(value);
       } catch (error) {
         releaseOnce();
@@ -108,7 +124,23 @@ export async function GET(request: Request) {
     return errorResponse({ error: 'Unsupported image URL' }, 403);
   }
 
-  if (!acquireImageProxySlot()) {
+  const node = managed() ? await policy().catch(() => null) : undefined;
+  if (node === null || (node && !node.allow.image))
+    return errorResponse({ error: '图片代理已关闭' }, 403);
+  const cached = node && imageCache.get(allowedImageUrl.href);
+  if (node && cached) {
+    const remaining =
+      node.ttl.image - Math.floor((Date.now() - cached.timestamp) / 1000);
+    if (remaining > 0)
+      return new Response(cached.data, {
+        headers: {
+          'Content-Type': cached.contentType,
+          'Cache-Control': 'private, max-age=' + Math.min(remaining, 20),
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+  }
+  if (!acquireImageProxySlot(node?.concurrency)) {
     return errorResponse({ error: 'Image proxy is busy' }, 503, {
       'Retry-After': '5',
     });
@@ -118,6 +150,7 @@ export async function GET(request: Request) {
 
   try {
     const imageResponse = await fetch(allowedImageUrl.toString(), {
+      redirect: 'error',
       headers: {
         Referer: 'https://movie.douban.com/',
         'User-Agent':
@@ -135,6 +168,13 @@ export async function GET(request: Request) {
 
     const contentType = imageResponse.headers.get('content-type');
 
+    if (
+      !/^image\/(jpeg|png|webp|avif|gif)(;|$)/i.test(contentType ?? '') ||
+      Number(imageResponse.headers.get('content-length')) > 5 * 1024 * 1024
+    ) {
+      await imageResponse.body?.cancel();
+      return errorResponse({ error: 'Invalid image response' }, 415);
+    }
     if (!imageResponse.body) {
       return errorResponse({ error: 'Image response has no body' }, 500);
     }
@@ -146,8 +186,27 @@ export async function GET(request: Request) {
     }
 
     // 设置缓存头（可选）
-    headers.set('Cache-Control', 'public, max-age=15720000, s-maxage=15720000'); // 缓存半年
+    headers.set(
+      'Cache-Control',
+      node
+        ? 'private, max-age=' + Math.min(node.ttl.image, 20)
+        : 'public, max-age=604800',
+    );
+    headers.set('X-Content-Type-Options', 'nosniff');
 
+    if (node?.ttl.image && contentType) {
+      const bytes = await readResponseBytesWithLimit(
+        imageResponse,
+        5 * 1024 * 1024,
+      );
+      const data = bytes.slice().buffer;
+      imageCache.set(allowedImageUrl.href, {
+        data,
+        contentType,
+        timestamp: Date.now(),
+      });
+      return new Response(data, { headers });
+    }
     // 直接返回图片流，并在响应流结束或取消时释放并发槽。
     const responseBody = createReleasingBody(
       imageResponse.body,
@@ -159,6 +218,8 @@ export async function GET(request: Request) {
       headers,
     });
   } catch (error) {
+    if (error instanceof PayloadTooLargeError)
+      return errorResponse({ error: '图片超过大小上限' }, 413);
     if (isTimeoutError(error)) {
       return errorResponse({ error: 'Image fetch timeout' }, 504);
     }

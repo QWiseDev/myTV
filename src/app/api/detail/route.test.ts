@@ -7,6 +7,9 @@ const mockResolveAllowedSourceForRequest = jest.fn();
 const mockCheckGuestRateLimit = jest.fn();
 const mockRequireGuestAccessOrResponse = jest.fn();
 const mockGetDetailFromApi = jest.fn();
+jest.mock('@/lib/db', () => ({
+  db: { getCache: async () => null, setCache: async () => undefined },
+}));
 
 jest.mock('@/lib/guest-access.server', () => ({
   resolveActiveRequestUser: mockResolveActiveRequestUser,
