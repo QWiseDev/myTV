@@ -3,7 +3,7 @@ import { type MutableRefObject, useEffect, useRef, useState } from 'react';
 import {
   deleteFavorite,
   generateStorageKey,
-  isFavorited as checkIsFavorited,
+  getAllFavorites,
   saveFavorite,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
@@ -29,41 +29,39 @@ export function useLiveFavorite({
   const [favorited, setFavorited] = useState(false);
   const favoritedRef = useRef(false);
 
-  // 检查收藏状态
+  const savedId = useRef<string | null>(null);
   useEffect(() => {
+    let active = true;
+    savedId.current = null;
     if (!currentSource || !currentChannel) return;
-    (async () => {
-      try {
-        const fav = await checkIsFavorited(
-          `live_${currentSource.key}`,
-          `live_${currentChannel.id}`,
-        );
-        setFavorited(fav);
-        favoritedRef.current = fav;
-      } catch (err) {
-        console.error('检查收藏状态失败:', err);
-      }
-    })();
-  }, [currentSource, currentChannel]);
-
-  // 监听收藏数据更新事件
-  useEffect(() => {
-    if (!currentSource || !currentChannel) return;
-
-    const unsubscribe = subscribeToDataUpdates(
-      'favoritesUpdated',
-      (favorites: Record<string, unknown>) => {
-        const key = generateStorageKey(
-          `live_${currentSource.key}`,
-          `live_${currentChannel.id}`,
-        );
-        const isFav = !!favorites[key];
-        setFavorited(isFav);
-        favoritedRef.current = isFav;
-      },
+    const source = 'live_' + currentSource.key;
+    const id = 'live_' + currentChannel.id;
+    const prefix = generateStorageKey(
+      source,
+      'live_' + currentSource.key + '-',
     );
-
-    return unsubscribe;
+    const update = (favorites: Record<string, unknown>) => {
+      if (!active) return;
+      const legacy = Object.entries(favorites).find(
+        ([key, value]) =>
+          key.startsWith(prefix) &&
+          /^\d+$/.test(key.slice(prefix.length)) &&
+          (value as { title?: string } | null)?.title === currentChannel.name,
+      );
+      savedId.current = favorites[generateStorageKey(source, id)]
+        ? id
+        : (legacy?.[0].slice(source.length + 1) ?? null);
+      favoritedRef.current = Boolean(savedId.current);
+      setFavorited(favoritedRef.current);
+    };
+    const unsubscribe = subscribeToDataUpdates('favoritesUpdated', update);
+    void getAllFavorites()
+      .then(update)
+      .catch((error) => console.error('检查收藏状态失败:', error));
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [currentSource, currentChannel]);
 
   // 切换收藏
@@ -98,7 +96,7 @@ export function useLiveFavorite({
         } else {
           await deleteFavorite(
             `live_${currentSourceRef.current.key}`,
-            `live_${currentChannelRef.current.id}`,
+            savedId.current ?? `live_${currentChannelRef.current.id}`,
           );
         }
       } catch (err) {

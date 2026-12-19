@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
-    const rateLimited = checkGuestRateLimit(request, 'list');
+    const rateLimited = await checkGuestRateLimit(request, 'list');
     if (rateLimited) return rateLimited;
   }
 

@@ -1,8 +1,11 @@
-import { getConfig } from '@/lib/config';
+import { createHash } from 'node:crypto';
+
+import { getConfig, mergeLatestConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { safeFetch } from '@/lib/url-safety';
 
 import type { AdminConfig } from './admin.types';
+import { dedupeInFlight } from './dedupe-in-flight';
 import { filterAliveChannels, runChannelSpeedTest } from './live-health';
 import { buildFetchViaProxyUrl, resolveSegmentProxy } from './live-proxy';
 
@@ -10,12 +13,22 @@ export { getBaseUrl, resolveUrl } from './url-resolve';
 
 const defaultUA = 'AptvPlayer/1.4.10';
 const LIVE_M3U_FETCH_TIMEOUT_MS = 15_000;
-const inFlightLiveRefreshes = new Map<string, Promise<number>>();
+const inFlightLiveRefreshes = new Map<string, Promise<LiveChannels>>();
+type LiveSource = NonNullable<AdminConfig['LiveConfig']>[number];
+const LIVE_CACHE_SECONDS = 26 * 60 * 60;
+const LOCAL_CACHE_MS = 60_000;
+
+export function getLiveRefreshIntervalMs() {
+  const parsed = parseFloat(process.env.LIVE_REFRESH_INTERVAL_HOURS || '12');
+  const hours = Number.isFinite(parsed) && parsed >= 0 ? parsed : 12;
+  return hours * 60 * 60 * 1000;
+}
 
 export interface LiveChannels {
   channelNumber: number;
   channels: {
     id: string;
+    legacyId?: string;
     tvgId: string;
     name: string;
     logo: string;
@@ -34,10 +47,84 @@ export interface LiveChannels {
   };
 }
 
-const cachedLiveChannels: { [key: string]: LiveChannels } = {};
+type LiveSnapshot = {
+  fingerprint: string;
+  data: LiveChannels;
+  cooldowns: [string, number][];
+  refreshedAt: number;
+};
+const localChannels = new Map<
+  string,
+  { snapshot: LiveSnapshot; until: number }
+>();
 
-export function deleteCachedLiveChannels(key: string) {
-  delete cachedLiveChannels[key];
+function fingerprint(value: unknown) {
+  return createHash('sha256')
+    .update(JSON.stringify(value))
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function sourceFingerprint(source: LiveSource, config: AdminConfig) {
+  return fingerprint([
+    source.url,
+    source.ua || defaultUA,
+    source.epg,
+    resolveSegmentProxy(config),
+    process.env.LIVE_HEALTH_CHECK,
+    process.env.LIVE_HEALTH_DEAD_COOLDOWN_MS,
+  ]);
+}
+
+function liveCacheKey(key: string) {
+  return 'live:channels:' + key;
+}
+
+export async function deleteCachedLiveChannels(key: string) {
+  localChannels.delete(key);
+  await db.deleteCache(liveCacheKey(key)).catch(() => undefined);
+}
+
+async function readSnapshot(key: string, identity: string) {
+  const local = localChannels.get(key);
+  if (
+    local &&
+    local.until > Date.now() &&
+    local.snapshot.fingerprint === identity
+  )
+    return local.snapshot;
+  const stored: LiveSnapshot | null = await db.getCache(liveCacheKey(key));
+  if (stored?.fingerprint !== identity || !Array.isArray(stored.data?.channels))
+    return null;
+  localChannels.set(key, {
+    snapshot: stored,
+    until: Date.now() + LOCAL_CACHE_MS,
+  });
+  return stored;
+}
+
+async function saveSnapshot(key: string, snapshot: LiveSnapshot) {
+  await db.setCache(liveCacheKey(key), snapshot, LIVE_CACHE_SECONDS);
+  localChannels.set(key, { snapshot, until: Date.now() + LOCAL_CACHE_MS });
+}
+
+async function saveChannelCounts(sources: LiveSource[]) {
+  if (!sources.length) return;
+  await mergeLatestConfig((current) => {
+    for (const update of sources) {
+      const target = current.LiveConfig?.find(
+        (item) => item.key === update.key,
+      );
+      if (
+        target &&
+        !target.disabled &&
+        target.url === update.url &&
+        target.ua === update.ua
+      ) {
+        target.channelNumber = update.channelNumber;
+      }
+    }
+  });
 }
 
 /**
@@ -53,8 +140,8 @@ export async function runSpeedTest(sourceKey: string): Promise<{
   slowRemoved: number;
   avgKBps: number;
 } | null> {
-  const cached = await getCachedLiveChannels(sourceKey);
-  if (!cached) {
+  const loaded = await getCachedLiveChannels(sourceKey);
+  if (!loaded) {
     return null;
   }
   const config = await getConfig();
@@ -65,7 +152,7 @@ export async function runSpeedTest(sourceKey: string): Promise<{
   const ua = liveInfo.ua || defaultUA;
   const segProxy = resolveSegmentProxy(config);
   const { results, kept, slowRemoved, deadRemoved } = await runChannelSpeedTest(
-    cached.channels.map((c) => ({ name: c.name, url: c.url })),
+    loaded.channels.map((c) => ({ name: c.name, url: c.url })),
     {
       ua,
       probeUrl: segProxy
@@ -75,13 +162,21 @@ export async function runSpeedTest(sourceKey: string): Promise<{
   );
 
   // 按测速结果重建缓存频道（附带速度字段），死链与慢源剔除
+  const cached = { ...loaded };
   const speedByUrl = new Map(results.map((r) => [r.url, r.speedKBps]));
   const keptUrls = new Set(kept.map((r) => r.url));
   cached.channels = cached.channels
     .filter((c) => keptUrls.has(c.url))
     .map((c) => ({ ...c, speed: speedByUrl.get(c.url) }));
   cached.channelNumber = cached.channels.length;
-  cachedLiveChannels[sourceKey] = cached;
+  const identity = sourceFingerprint(liveInfo, config);
+  const previous = await readSnapshot(sourceKey, identity);
+  await saveSnapshot(sourceKey, {
+    fingerprint: identity,
+    data: cached,
+    cooldowns: previous?.cooldowns ?? [],
+    refreshedAt: Date.now(),
+  });
 
   const keptSpeeds = kept.map((r) => r.speedKBps).filter((s) => s > 0);
   const avgKBps = keptSpeeds.length
@@ -90,7 +185,7 @@ export async function runSpeedTest(sourceKey: string): Promise<{
 
   // 回写频道数
   liveInfo.channelNumber = cached.channelNumber;
-  await db.saveAdminConfig(config);
+  await saveChannelCounts([liveInfo]);
 
   console.log(
     `[LIVE] ${liveInfo.name || sourceKey} 测速完成: 共 ${results.length}，剔除死链 ${deadRemoved}、慢源 ${slowRemoved}（阈值 ${parseInt(process.env.LIVE_SPEED_MIN_KBPS || '150', 10)}KB/s），保留 ${kept.length}，均速 ${avgKBps}KB/s`,
@@ -110,45 +205,59 @@ export async function runSpeedTest(sourceKey: string): Promise<{
 export async function getCachedLiveChannels(
   key: string,
 ): Promise<LiveChannels | null> {
-  if (!cachedLiveChannels[key]) {
-    const config = await getConfig();
-    const liveInfo = config.LiveConfig?.find((live) => live.key === key);
-    if (!liveInfo) {
-      return null;
-    }
-    let pending = inFlightLiveRefreshes.get(key);
-    if (!pending) {
-      pending = refreshLiveChannels(liveInfo).finally(() => {
-        if (inFlightLiveRefreshes.get(key) === pending) {
-          inFlightLiveRefreshes.delete(key);
-        }
-      });
-      inFlightLiveRefreshes.set(key, pending);
-    }
-    const channelNum = await pending;
-    if (channelNum === 0) {
-      return null;
-    }
-  }
-  return cachedLiveChannels[key] || null;
+  const config = await getConfig();
+  const source = config.LiveConfig?.find(
+    (item) => item.key === key && !item.disabled,
+  );
+  if (!source) return null;
+  const identity = sourceFingerprint(source, config);
+  const data = await dedupeInFlight(
+    inFlightLiveRefreshes,
+    key + ':' + identity,
+    async () => {
+      const snapshot = await readSnapshot(key, identity);
+      const interval = getLiveRefreshIntervalMs();
+      if (
+        snapshot &&
+        (!interval || Date.now() - snapshot.refreshedAt < interval)
+      )
+        return snapshot.data;
+      try {
+        return await loadLiveChannels(source, config, snapshot, false, false);
+      } catch (error) {
+        if (snapshot?.data.channels.length) return snapshot.data;
+        throw error;
+      }
+    },
+  );
+  return data.channelNumber ? data : null;
 }
 
 export async function refreshLiveChannels(
-  liveInfo: {
-    key: string;
-    name: string;
-    url: string;
-    ua?: string;
-    epg?: string;
-    from: 'config' | 'custom';
-    channelNumber?: number;
-    disabled?: boolean;
-  },
+  liveInfo: LiveSource,
   options?: { ignoreCooldown?: boolean },
 ): Promise<number> {
-  if (cachedLiveChannels[liveInfo.key]) {
-    delete cachedLiveChannels[liveInfo.key];
-  }
+  const config = await getConfig();
+  const previous = options?.ignoreCooldown
+    ? null
+    : await readSnapshot(liveInfo.key, sourceFingerprint(liveInfo, config));
+  const data = await loadLiveChannels(
+    liveInfo,
+    config,
+    previous,
+    !!options?.ignoreCooldown,
+    true,
+  );
+  return data.channelNumber;
+}
+
+async function loadLiveChannels(
+  liveInfo: LiveSource,
+  config: AdminConfig,
+  previous: LiveSnapshot | null,
+  ignoreCooldown: boolean,
+  requireWrite: boolean,
+): Promise<LiveChannels> {
   const ua = liveInfo.ua || defaultUA;
   const response = await safeFetch(liveInfo.url, {
     allowHttp: true,
@@ -162,16 +271,19 @@ export async function refreshLiveChannels(
   }
   const data = await response.text();
   const result = parseM3U(liveInfo.key, data);
+  if (!result.channels.length) throw new Error('直播源未返回有效的频道列表');
 
   // 健康检查：并发探测频道地址，自动剔除死链。
   // 配置了独立分片代理时经其 /fetch 通道探测，使探活路径与真实播放路径一致
   // （主站探活通过但分片代理与源不通的频道，同样会被剔除）。
-  const segProxy = resolveSegmentProxy(await getConfig());
+  const segProxy = resolveSegmentProxy(config);
+  const cooldowns = new Map(previous?.cooldowns);
   const healthOpts = {
     ...(segProxy
       ? { probeUrl: (url: string) => buildFetchViaProxyUrl(segProxy, url, ua) }
       : {}),
-    ignoreCooldown: options?.ignoreCooldown,
+    ignoreCooldown,
+    cooldowns,
   };
   const {
     alive: aliveChannels,
@@ -203,13 +315,29 @@ export async function refreshLiveChannels(
       : tvgIds;
 
   const epgs = await parseEpg(epgUrl, liveInfo.ua || defaultUA, fallbackIds);
-  cachedLiveChannels[liveInfo.key] = {
+  const channels = {
     channelNumber: result.channels.length,
     channels: result.channels,
     epgUrl: epgUrl,
     epgs: epgs,
   };
-  return result.channels.length;
+  const snapshot = {
+    fingerprint: sourceFingerprint(liveInfo, config),
+    data: channels,
+    cooldowns: Array.from(cooldowns.entries()),
+    refreshedAt: Date.now(),
+  };
+  try {
+    await saveSnapshot(liveInfo.key, snapshot);
+  } catch (error) {
+    if (requireWrite) throw error;
+    localChannels.set(liveInfo.key, {
+      snapshot,
+      until: Date.now() + LOCAL_CACHE_MS,
+    });
+    console.warn('直播缓存写入失败', error);
+  }
+  return channels;
 }
 
 export async function refreshEnabledLiveChannels(
@@ -223,6 +351,7 @@ export async function refreshEnabledLiveChannels(
   const enabledSources = (config.LiveConfig || []).filter(
     (liveInfo) => !liveInfo.disabled,
   );
+  const updates: LiveSource[] = [];
   let successCount = 0;
   let failedCount = 0;
 
@@ -230,6 +359,8 @@ export async function refreshEnabledLiveChannels(
     enabledSources.map(async (liveInfo) => {
       try {
         const nums = await refreshLiveChannels(liveInfo, options);
+        if (liveInfo.channelNumber !== nums)
+          updates.push({ ...liveInfo, channelNumber: nums });
         liveInfo.channelNumber = nums;
         successCount++;
       } catch (error) {
@@ -237,12 +368,12 @@ export async function refreshEnabledLiveChannels(
           `刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`,
           error,
         );
-        liveInfo.channelNumber = 0;
         failedCount++;
       }
     }),
   );
 
+  await saveChannelCounts(updates);
   return {
     totalCount: enabledSources.length,
     successCount,
@@ -468,28 +599,9 @@ async function parseEpg(
  * @param m3uContent M3U文件的内容字符串
  * @returns 频道信息数组
  */
-function parseM3U(
-  sourceKey: string,
-  m3uContent: string,
-): {
-  tvgUrl: string;
-  channels: {
-    id: string;
-    tvgId: string;
-    name: string;
-    logo: string;
-    group: string;
-    url: string;
-  }[];
-} {
-  const channels: {
-    id: string;
-    tvgId: string;
-    name: string;
-    logo: string;
-    group: string;
-    url: string;
-  }[] = [];
+function parseM3U(sourceKey: string, m3uContent: string) {
+  const channels: LiveChannels['channels'] = [];
+  const identities = new Map<string, number>();
 
   const lines = m3uContent
     .split('\n')
@@ -540,8 +652,13 @@ function parseM3U(
 
         // 只有当有名称和URL时才添加到结果中
         if (name && url) {
+          const id = fingerprint(
+            tvgId.trim() ? ['tvg', tvgId.trim()] : ['name', group, name],
+          );
+          identities.set(id, (identities.get(id) ?? 0) + 1);
           channels.push({
-            id: `${sourceKey}-${channelIndex}`,
+            id,
+            legacyId: sourceKey + '-' + channelIndex,
             tvgId,
             name,
             logo,
@@ -557,5 +674,15 @@ function parseM3U(
     }
   }
 
-  return { tvgUrl, channels };
+  // 同一节目可能有多条线路，重排时用线路身份区分，旧序号仅用于兼容旧链接。
+  const unique = new Map<string, LiveChannels['channels'][number]>();
+  for (const channel of channels) {
+    const suffix =
+      identities.get(channel.id) === 1
+        ? ''
+        : '-' + fingerprint([channel.group, channel.name, channel.url]);
+    channel.id = sourceKey + '-ch-' + channel.id + suffix;
+    unique.set(channel.id, channel);
+  }
+  return { tvgUrl, channels: Array.from(unique.values()) };
 }

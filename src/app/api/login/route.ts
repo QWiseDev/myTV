@@ -8,13 +8,8 @@ import {
 } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
-import {
-  consumeRateLimit,
-  getClientIp,
-  peekRateLimit,
-  recordRateLimitEvent,
-  resetRateLimit,
-} from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/rate-limit';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 
 // —— 登录限速配置 ——
 const LOGIN_ATTEMPT_LIMIT = 20; // 单 IP 时间窗内最大登录请求数
@@ -63,17 +58,20 @@ function tooManyAttempts(retryAfterSeconds: number) {
   );
 }
 
-function recordLoginFailure(ip: string, username?: string) {
-  recordRateLimitEvent(loginFailIpKey(ip), LOGIN_FAILURE_WINDOW_MS);
-  if (username) {
-    recordRateLimitEvent(loginFailUserKey(username), LOGIN_FAILURE_WINDOW_MS);
-  }
-}
-
-function clearLoginFailures(ip: string, username?: string) {
-  resetRateLimit(
-    loginFailIpKey(ip),
-    username ? loginFailUserKey(username) : null,
+async function updateLoginFailures(
+  ip: string,
+  username: string,
+  action: 'consume' | 'reset',
+) {
+  await Promise.all(
+    [loginFailIpKey(ip), loginFailUserKey(username)].map((key) =>
+      checkSharedRateLimit(
+        key,
+        LOGIN_FAILURE_LIMIT,
+        LOGIN_FAILURE_WINDOW_MS,
+        action,
+      ),
+    ),
   );
 }
 
@@ -81,7 +79,7 @@ export async function POST(req: NextRequest) {
   try {
     // 全局限速：先限制请求频率，再拦截失败次数超标的 IP
     const ip = getClientIp(req);
-    const attemptGate = consumeRateLimit(
+    const attemptGate = await checkSharedRateLimit(
       loginAttemptKey(ip),
       LOGIN_ATTEMPT_LIMIT,
       LOGIN_ATTEMPT_WINDOW_MS,
@@ -89,10 +87,11 @@ export async function POST(req: NextRequest) {
     if (!attemptGate.allowed) {
       return tooManyAttempts(attemptGate.retryAfterSeconds);
     }
-    const ipFailGate = peekRateLimit(
+    const ipFailGate = await checkSharedRateLimit(
       loginFailIpKey(ip),
       LOGIN_FAILURE_LIMIT,
       LOGIN_FAILURE_WINDOW_MS,
+      'peek',
     );
     if (!ipFailGate.allowed) {
       return tooManyAttempts(ipFailGate.retryAfterSeconds);
@@ -109,10 +108,11 @@ export async function POST(req: NextRequest) {
     }
 
     // 用户名维度的失败锁定
-    const userFailGate = peekRateLimit(
+    const userFailGate = await checkSharedRateLimit(
       loginFailUserKey(username),
       LOGIN_FAILURE_LIMIT,
       LOGIN_FAILURE_WINDOW_MS,
+      'peek',
     );
     if (!userFailGate.allowed) {
       return tooManyAttempts(userFailGate.retryAfterSeconds);
@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
     ) {
       const response = NextResponse.json({ ok: true });
       const cookieValue = await generateAuthCookie(username, 'owner');
-      clearLoginFailures(ip, username);
+      await updateLoginFailures(ip, username, 'reset');
       response.cookies.set(
         AUTH_COOKIE_NAME,
         cookieValue,
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
       );
       return response;
     } else if (process.env.USERNAME && username === process.env.USERNAME) {
-      recordLoginFailure(ip, username);
+      await updateLoginFailures(ip, username, 'consume');
       return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 });
     }
 
@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
     try {
       const pass = await db.verifyUser(username, password);
       if (!pass) {
-        recordLoginFailure(ip, username);
+        await updateLoginFailures(ip, username, 'consume');
         return NextResponse.json(
           { error: '用户名或密码错误' },
           { status: 401 },
@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
         username,
         user?.role || 'user',
       );
-      clearLoginFailures(ip, username);
+      await updateLoginFailures(ip, username, 'reset');
       response.cookies.set(
         AUTH_COOKIE_NAME,
         cookieValue,

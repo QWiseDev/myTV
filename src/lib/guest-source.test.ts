@@ -6,6 +6,10 @@ const mockGetConfig = jest.fn();
 const mockGetAvailableApiSites = jest.fn();
 const mockGetAdultApiSites = jest.fn();
 
+jest.mock('@/lib/db', () => ({
+  db: { rateWindow: jest.fn().mockRejectedValue(new Error('offline')) },
+}));
+
 jest.mock('@/lib/config', () => ({
   // 惰性引用：jest.mock 工厂在模块初始化阶段执行，须等测试体运行时才能拿到 mock 实例
   getConfig: (...args: unknown[]) => mockGetConfig(...args),
@@ -282,24 +286,37 @@ describe('guest-source（多访客源）', () => {
   });
 
   describe('checkGuestRateLimit', () => {
-    it('allows requests below the limit and returns a 429 response beyond it', () => {
+    it('本机第一次访问也会执行其他实例触发的限速', async () => {
+      const { db } = await import('./db');
+      jest.mocked(db.rateWindow).mockResolvedValueOnce(42);
+      const response = await checkGuestRateLimit(
+        makeRequest('192.0.2.1'),
+        'list',
+      );
+      expect(response?.status).toBe(429);
+      expect(response?.headers.get('Retry-After')).toBe('42');
+    });
+
+    it('allows requests below the limit and returns a 429 response beyond it', async () => {
       const ip = '9.9.9.9';
       const request = makeRequest(ip);
 
       // 前 60 次放行
       for (let i = 0; i < 60; i += 1) {
-        expect(checkGuestRateLimit(request, 'detail')).toBeNull();
+        expect(await checkGuestRateLimit(request, 'detail')).toBeNull();
       }
 
       // 第 61 次限速
-      const limited = checkGuestRateLimit(request, 'detail');
+      const limited = await checkGuestRateLimit(request, 'detail');
       expect(limited).not.toBeNull();
       expect(limited?.status).toBe(429);
       expect(limited?.headers.get('Retry-After')).toBeTruthy();
 
       // 其他 bucket 与其他 IP 不受影响
-      expect(checkGuestRateLimit(request, 'list')).toBeNull();
-      expect(checkGuestRateLimit(makeRequest('8.8.8.8'), 'detail')).toBeNull();
+      expect(await checkGuestRateLimit(request, 'list')).toBeNull();
+      expect(
+        await checkGuestRateLimit(makeRequest('8.8.8.8'), 'detail'),
+      ).toBeNull();
     });
   });
 });

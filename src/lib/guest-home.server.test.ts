@@ -13,8 +13,15 @@ jest.mock('@/lib/guest-source', () => ({
 }));
 
 jest.mock('@/lib/source-browser.server', () => ({
-  readCachedSourceCategories: (...args: unknown[]) =>
-    mockReadCachedSourceCategories(...args),
+  getBrowsableCategories: async (sites: { key: string }[]) =>
+    new Map(
+      await Promise.all(
+        sites.map(
+          async (site) =>
+            [site.key, await mockReadCachedSourceCategories(site)] as const,
+        ),
+      ),
+    ),
   fetchSourceVideoList: (...args: unknown[]) =>
     mockFetchSourceVideoList(...args),
 }));

@@ -3,8 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { mergeLatestConfig } from '@/lib/config';
 import {
   deleteCachedLiveChannels,
   refreshLiveChannels,
@@ -62,6 +61,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '配置不存在' }, { status: 404 });
     }
 
+    const originalLives = JSON.stringify(config.LiveConfig ?? []);
+    const originalProxy = JSON.stringify(config.LiveProxyConfig);
     // 确保 LiveConfig 存在
     if (!config.LiveConfig) {
       config.LiveConfig = [];
@@ -90,7 +91,9 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          const nums = await refreshLiveChannels(liveInfo);
+          const nums = await refreshLiveChannels(liveInfo, {
+            ignoreCooldown: true,
+          });
           liveInfo.channelNumber = nums;
         } catch (error) {
           console.error('刷新直播源失败:', error);
@@ -115,8 +118,6 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
-
-        deleteCachedLiveChannels(key);
 
         config.LiveConfig.splice(deleteIndex, 1);
         break;
@@ -163,7 +164,9 @@ export async function POST(request: NextRequest) {
 
         // 刷新频道数
         try {
-          const nums = await refreshLiveChannels(editSource);
+          const nums = await refreshLiveChannels(editSource, {
+            ignoreCooldown: true,
+          });
           editSource.channelNumber = nums;
         } catch (error) {
           console.error('刷新直播源失败:', error);
@@ -252,11 +255,19 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: '未知操作' }, { status: 400 });
     }
 
-    // 保存配置
-    await db.saveAdminConfig(config);
-
-    // 清除配置缓存，强制下次重新从数据库读取
-    clearConfigCache();
+    // 拉取播放列表期间，订阅或其他管理员可能已经修改了配置。
+    await mergeLatestConfig((current) => {
+      if (action === 'setproxy') {
+        if (JSON.stringify(current.LiveProxyConfig) !== originalProxy)
+          throw new Error('代理配置已更新，请刷新后重试');
+        current.LiveProxyConfig = config.LiveProxyConfig;
+      } else {
+        if (JSON.stringify(current.LiveConfig ?? []) !== originalLives)
+          throw new Error('直播源已更新，请刷新后重试');
+        current.LiveConfig = config.LiveConfig;
+      }
+    });
+    if (action === 'delete') await deleteCachedLiveChannels(key);
 
     return NextResponse.json(
       { success: true },

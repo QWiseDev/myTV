@@ -4,7 +4,8 @@ import { getConfig } from '@/lib/config';
 import { normalizeDanmakuComments } from '@/lib/danmaku';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
-import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/rate-limit';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
-    const rate = consumeRateLimit(
+    const rate = await checkSharedRateLimit(
       `guest:danmaku:${getClientIp(request)}`,
       60,
       60_000,

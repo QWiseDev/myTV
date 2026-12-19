@@ -15,7 +15,7 @@ import {
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   fetchSourceVideoList,
-  readAllCachedSourceCategories,
+  getBrowsableCategories,
 } from '@/lib/source-browser.server';
 import {
   computeBrowserCacheControl,
@@ -37,8 +37,7 @@ async function buildSitesPayload(options: {
     Boolean(s.api?.trim()),
   );
 
-  // 浏览型调用（includeCategories=1）直接批量读取定时任务生产的分类缓存（单次 HGETALL，绝不回源）：
-  // 只有定时核验通过（分类非空且首分类有内容）的源才进入片源库来源选择条。
+  // 只对当前有权浏览的源补齐缺失的分类。
   let probes: Array<{
     site: ApiSite;
     categories: SourceCategoryItem[];
@@ -47,7 +46,7 @@ async function buildSitesPayload(options: {
   // 两分支全覆盖，无需初始化
   let capableSites: ApiSite[];
   if (options.includeCategories) {
-    const cachedCategoriesMap = await readAllCachedSourceCategories();
+    const cachedCategoriesMap = await getBrowsableCategories(validSites);
     probes = validSites.map((site) => {
       const cached = cachedCategoriesMap.get(site.key);
       return {
@@ -121,7 +120,10 @@ async function buildSitesPayload(options: {
   if (categoryRowsFreshUntil > 0) {
     freshUntils.push(categoryRowsFreshUntil);
   }
-  const minFreshUntil = freshUntils.length ? Math.min(...freshUntils) : 0;
+  // 若仍有源在初始化，避免浏览器长时间缓存不完整的源清单。
+  const pending = probes.some((probe) => !probe.freshUntil);
+  const minFreshUntil =
+    !pending && freshUntils.length ? Math.min(...freshUntils) : 0;
 
   return {
     payload: {
@@ -150,7 +152,7 @@ export async function GET(request: NextRequest) {
       // 访客：访客访问关闭时直接 401；开启时仅返回访客源集合，缺失时返回空列表
       const guestDenied = await requireGuestAccessOrResponse(null);
       if (guestDenied) return guestDenied;
-      const rateLimited = checkGuestRateLimit(request, 'sites');
+      const rateLimited = await checkGuestRateLimit(request, 'sites');
       if (rateLimited) return rateLimited;
 
       const guestSources = await getGuestSources();

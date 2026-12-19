@@ -14,8 +14,9 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ replace: jest.fn() }),
 }));
 jest.mock('@/lib/db.client', () => ({
-  isFavorited: jest.fn().mockResolvedValue(false),
-  subscribeToDataUpdates: jest.fn(),
+  getAllFavorites: jest.fn().mockResolvedValue({}),
+  generateStorageKey: (source: string, id: string) => source + '+' + id,
+  subscribeToDataUpdates: jest.fn(() => jest.fn()),
 }));
 
 test('重复选择正常频道保持播放，媒体异常可重试，也能切换其他频道', async () => {

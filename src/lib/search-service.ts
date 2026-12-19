@@ -87,7 +87,7 @@ export async function authenticateSearchRequest(
   if (!auth.authInfo) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return { response: guestDenied };
-    const rateLimited = checkGuestRateLimit(request, 'search');
+    const rateLimited = await checkGuestRateLimit(request, 'search');
     if (rateLimited) return { response: rateLimited };
     return { username: null };
   }

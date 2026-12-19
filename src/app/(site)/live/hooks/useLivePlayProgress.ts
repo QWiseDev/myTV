@@ -3,6 +3,7 @@ import { type MutableRefObject, useEffect, useRef } from 'react';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
   generateStorageKey,
+  getAllPlayRecords,
   getPlayRecordByKey,
   savePlayRecord,
 } from '@/lib/db.client';
@@ -163,7 +164,23 @@ export function useLivePlayProgress({
 
     // 加载该频道已有累计时长，使播放统计中的总观看时长按次累加
     if (typeof getPlayRecordByKey === 'function') {
-      getPlayRecordByKey(storageSource, storageId)
+      const loadPrevious = async () => {
+        const current = await getPlayRecordByKey(storageSource, storageId);
+        if (current || cancelled || !currentChannel.legacyId) return current;
+        // 仅首次写入稳定 ID 时兼容旧版序号键，旧序号必须同时匹配频道名。
+        const prefix = generateStorageKey(
+          storageSource,
+          'live_' + currentSource.key + '-',
+        );
+        const entries = Object.entries(await getAllPlayRecords());
+        return entries.find(
+          ([key, record]) =>
+            key.startsWith(prefix) &&
+            /^\d+$/.test(key.slice(prefix.length)) &&
+            record.title === currentChannel.name,
+        )?.[1];
+      };
+      loadPrevious()
         .then((existing) => {
           if (cancelled || !existing) return;
           if (

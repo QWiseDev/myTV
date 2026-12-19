@@ -75,6 +75,38 @@ try {
     await client.set('cache:keep', 'live', { EX: 3600 });
   });
 
+  it('配置并发写入只接受一个版本，滑动窗口支持跨实例检查和重置', async () => {
+    const other = new RedisStorage();
+    const updated = { ...config, ConfigFile: 'new' };
+    expect(
+      await storage.compareAndSetAdminConfig(JSON.stringify(config), updated),
+    ).toBe(true);
+    expect(
+      await other.compareAndSetAdminConfig(JSON.stringify(config), config),
+    ).toBe(false);
+    expect(await other.getAdminConfig()).toEqual(updated);
+    expect(await storage.rateWindow('login', 'consume', 1, 60000)).toBe(0);
+    expect(await other.rateWindow('login', 'peek', 1, 60000)).toBeGreaterThan(
+      0,
+    );
+    await other.rateWindow('login', 'reset', 1, 60000);
+    expect(await storage.rateWindow('login', 'peek', 1, 60000)).toBe(0);
+  });
+
+  it('采样统计包含 Hash，清理只删除孤儿和过期字段', async () => {
+    const key = 'source-browser:lists';
+    await storage.setCacheHashField(key, 'good|1|1', { freshUntil: 10 });
+    await storage.setCacheHashField(key, 'good|2|1', { freshUntil: 1 });
+    await storage.setCacheHashField(key, 'gone|1|1', { freshUntil: 10 });
+    const sizes = await storage.sampleCacheSizes();
+    expect(sizes.get('cache:keep')).toBe(4);
+    expect(sizes.get('cache:' + key)).toBeGreaterThan(0);
+    await storage.pruneListCache(key, ['good'], 5);
+    expect(await storage.getCacheHash(key)).toEqual({
+      'good|1|1': { freshUntil: 10 },
+    });
+  });
+
   it('排行榜跳过过期用户并补足名额，同时清理用户集合和三个排行索引', async () => {
     await storage.setSlotUserData('expired', { coins: 100 });
     await storage.setSlotUserData('active', { coins: 50 });

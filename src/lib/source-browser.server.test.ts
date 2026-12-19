@@ -6,6 +6,7 @@ const mockDbGetCacheHashField = jest.fn();
 const mockDbSetCacheHashField = jest.fn();
 const mockDbGetCacheHash = jest.fn();
 const mockDbDeleteCacheHashField = jest.fn();
+const mockPruneListCache = jest.fn();
 const mockClearCacheByPrefix = jest.fn();
 
 jest.mock('@/lib/db', () => ({
@@ -15,6 +16,7 @@ jest.mock('@/lib/db', () => ({
     getCacheHash: (...args: unknown[]) => mockDbGetCacheHash(...args),
     deleteCacheHashField: (...args: unknown[]) =>
       mockDbDeleteCacheHashField(...args),
+    pruneListCache: (...args: unknown[]) => mockPruneListCache(...args),
     clearCacheByPrefix: (...args: unknown[]) => mockClearCacheByPrefix(...args),
   },
 }));
@@ -199,6 +201,61 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
       });
       expect(global.fetch).not.toHaveBeenCalled();
     });
+  });
+
+  it('并发冷启动合并探测，按需初始化不会触发全站清理', async () => {
+    const { getBrowsableCategories } = await import('./source-browser.server');
+    mockCmsSource();
+    const results = await Promise.all([
+      getBrowsableCategories([sampleSource]),
+      getBrowsableCategories([sampleSource]),
+    ]);
+    for (const result of results)
+      expect(result.get(sampleSource.key)?.categories).toHaveLength(1);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(mockClearCacheByPrefix).not.toHaveBeenCalled();
+    expect(mockPruneListCache).not.toHaveBeenCalled();
+  });
+
+  it('后台读取异常时保留最近成功分类，正常空结果可以清空', async () => {
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    hashStore.set(CATEGORIES_KEY + '|good', [
+      { type_id: 1, type_name: '电影' },
+    ]);
+    await readAllCachedSourceCategories();
+    clock.mockReturnValue(now + 61000);
+    mockDbGetCacheHash.mockRejectedValueOnce(new Error('断线'));
+    await readAllCachedSourceCategories();
+    await flushMicrotasks();
+    hashStore.clear();
+    expect((await readAllCachedSourceCategories()).has('good')).toBe(true);
+    await flushMicrotasks();
+    expect((await readAllCachedSourceCategories()).size).toBe(0);
+    expect(mockDbGetCacheHash).toHaveBeenCalledWith(CATEGORIES_KEY, true);
+  });
+
+  it('首屏列表写入失败仍保留分类并反馈写入异常', async () => {
+    mockCmsSource();
+    mockDbSetCacheHashField.mockRejectedValueOnce(new Error('列表写入失败'));
+    await expect(
+      probeSourceCapabilities([{ source: sampleSource }]),
+    ).resolves.toMatchObject({ valid: 1, written: 1, listWriteFailed: 1 });
+    expect(mockPruneListCache).not.toHaveBeenCalled();
+  });
+
+  it('分类写入失败单独计数并跳过清理', async () => {
+    mockCmsSource({ classList: [] });
+    mockDbSetCacheHashField.mockRejectedValueOnce(new Error('写入失败'));
+    await expect(
+      probeSourceCapabilities([{ source: sampleSource }]),
+    ).resolves.toMatchObject({
+      total: 1,
+      invalid: 1,
+      written: 0,
+      writeFailed: 1,
+    });
+    expect(mockPruneListCache).not.toHaveBeenCalled();
   });
 
   describe('fetchSourceVideoList（列表 SWR 缓存）', () => {
@@ -483,18 +540,6 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
         data: [{ type_id: 1, type_name: '电影' }],
         freshUntil: Date.now(),
       });
-      hashStore.set(`${LISTS_KEY}|orphan-src|1|1`, {
-        data: { items: [{}], meta: {} },
-        freshUntil: Date.now(),
-      });
-      hashStore.set(`${LISTS_KEY}|test-site|9|1`, {
-        data: { items: [{}], meta: {} },
-        freshUntil: Date.now() - 7 * 60 * 60 * 1000,
-      });
-      hashStore.set(`${LISTS_KEY}|test-site|2|1`, {
-        data: { items: [{}], meta: {} },
-        freshUntil: Date.now(),
-      });
       mockClearCacheByPrefix.mockRejectedValueOnce(new Error('清理失败'));
 
       await probeSourceCapabilities([{ source: sampleSource }]);
@@ -503,22 +548,12 @@ describe('source-browser.server cache（Redis hash 聚合存储与定时核验�
         CATEGORIES_KEY,
         'orphan-src',
       );
-      expect(mockDbDeleteCacheHashField).toHaveBeenCalledWith(
+      expect(mockPruneListCache).toHaveBeenCalledWith(
         LISTS_KEY,
-        'orphan-src|1|1',
+        ['test-site'],
+        expect.any(Number),
       );
-      expect(mockDbDeleteCacheHashField).toHaveBeenCalledWith(
-        LISTS_KEY,
-        'test-site|9|1',
-      );
-      expect(mockDbDeleteCacheHashField).not.toHaveBeenCalledWith(
-        LISTS_KEY,
-        'test-site|2|1',
-      );
-      expect(mockDbGetCacheHash.mock.calls).toEqual([
-        [CATEGORIES_KEY],
-        [LISTS_KEY],
-      ]);
+      expect(mockDbGetCacheHash.mock.calls).toEqual([[CATEGORIES_KEY, true]]);
       expect(mockClearCacheByPrefix).toHaveBeenCalledWith('source-browser-');
       expect(mockClearCacheByPrefix).toHaveBeenCalledWith('tvbox:cats:');
     });

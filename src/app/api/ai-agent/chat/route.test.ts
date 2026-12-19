@@ -6,6 +6,9 @@ import { getConfig } from '@/lib/config';
 
 import { POST } from './route';
 
+jest.mock('@/lib/db', () => ({
+  db: { incrementRateLimit: jest.fn().mockResolvedValue(1) },
+}));
 jest.mock('@/lib/auth', () => ({ requireUser: jest.fn() }));
 jest.mock('@/lib/config', () => ({
   getConfig: jest.fn(),

@@ -6,8 +6,7 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
 }
 
-// 滑动窗口：key -> { timestamps, windowMs }（进程内存级，适用于单实例 Docker 部署；
-// 多实例/Serverless 场景各实例独立计数，仅提供基础限速）
+// 缓存不可用时仍保留故障前的本机计数。
 const windows = new Map<string, { timestamps: number[]; windowMs: number }>();
 
 const MAX_TRACKED_KEYS = 5000;

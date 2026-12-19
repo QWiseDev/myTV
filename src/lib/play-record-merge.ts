@@ -51,6 +51,14 @@ export function findCrossKeySameShowRecords(
   for (const [key, record] of Object.entries(records)) {
     if (key === incomingKey) continue;
     if (!parseStorageKey(key)) continue;
+    if (incoming.origin === 'live') {
+      // 直播只合并同源的旧序号记录，独立线路和其他源即使同名也要保留。
+      const source = parseStorageKey(incomingKey)?.source;
+      if (!source) continue;
+      const prefix = source + '+live_' + source.replace(/^live_/, '') + '-';
+      if (!key.startsWith(prefix) || !/^\d+$/.test(key.slice(prefix.length)))
+        continue;
+    }
     if (!isSameShow(incoming, record)) continue;
     candidates.push({ key, record });
   }

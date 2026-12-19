@@ -83,11 +83,16 @@ export interface KvPipeline {
  */
 export abstract class KvStorageBase implements IStorage {
   protected abstract readonly clientName: string;
-  protected cacheBackend: IStorage | null = null;
+  private cacheProvider?: () => IStorage | null;
 
-  /** 将缓存类方法委托给独立的缓存库（核心库仍保存用户/配置等业务数据） */
-  setCacheStorage(storage: IStorage | null): void {
-    this.cacheBackend = storage && storage !== this ? storage : null;
+  protected get cacheBackend(): IStorage | null {
+    const storage = this.cacheProvider?.();
+    return storage && storage !== this ? storage : null;
+  }
+
+  setCacheStorage(storage: IStorage | null | (() => IStorage)): void {
+    this.cacheProvider =
+      typeof storage === 'function' ? storage : () => storage;
   }
 
   // ---------- 子类实现的底层 KV 原语 ----------
@@ -465,6 +470,18 @@ export abstract class KvStorageBase implements IStorage {
     await this.kvSet(this.adminConfigKey(), JSON.stringify(config));
   }
 
+  // 比较原始 JSON，避免 Lua 重新编码改变空数组或精度。
+  async compareAndSetAdminConfig(expected: string | null, config: AdminConfig) {
+    const result = await this.kvEval(
+      `local current = redis.call('GET', ARGV[1])
+       if (current or '') ~= ARGV[2] then return 0 end
+       redis.call('SET', ARGV[1], ARGV[3])
+       return 1`,
+      [this.adminConfigKey(), expected ?? '', JSON.stringify(config)],
+    );
+    return Number(result) === 1;
+  }
+
   // ---------- 跳过片头片尾配置 ----------
   async getSkipConfig(
     userName: string,
@@ -670,7 +687,10 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   // ---------- 通用缓存 hash 聚合 ----------
-  async getCacheHash(key: string): Promise<Record<string, unknown>> {
+  async getCacheHash(
+    key: string,
+    strict = false,
+  ): Promise<Record<string, unknown>> {
     if (this.cacheBackend) {
       return this.cacheBackend.getCacheHash?.(key) ?? {};
     }
@@ -683,6 +703,7 @@ export abstract class KvStorageBase implements IStorage {
         `${this.clientName} getCacheHash error (key: ${key}):`,
         error,
       );
+      if (strict) throw error;
       return {};
     }
   }
@@ -748,8 +769,69 @@ export abstract class KvStorageBase implements IStorage {
     await this.kvHDel(this.cacheKey(key), field);
   }
 
+  // 每页只返回键名和数据长度，避免后台统计下载整份列表与直播节目单。
+  async sampleCacheSizes() {
+    const result = new Map<string, number>();
+    let cursor = '0';
+    // SCAN 的 COUNT 仅是提示，同时限制扫描页数与样本量。
+    for (let page = 0; page < 10 && result.size < 500; page++) {
+      const [next, entries] = (await this.kvEval(
+        `local page = redis.call('SCAN', ARGV[1], 'MATCH', 'cache:*', 'COUNT', 100)
+         local entries = {}
+         for _, key in ipairs(page[2]) do
+           if #entries >= tonumber(ARGV[2]) then break end
+           local kind = redis.call('TYPE', key).ok
+           if kind == 'string' then
+             table.insert(entries, {key, redis.call('STRLEN', key)})
+           elseif kind == 'hash' then
+             local sample = redis.call('HSCAN', key, '0', 'COUNT', 10)[2]
+             local bytes = 0
+             for _, value in ipairs(sample) do bytes = bytes + #value end
+             if #sample > 0 then
+               table.insert(entries, {key, math.floor(bytes * 2 * redis.call('HLEN', key) / #sample)})
+             end
+           end
+         end
+         return {page[1], entries}`,
+        [cursor, String(500 - result.size)],
+      )) as [string, [string, number][]];
+      for (const [key, bytes] of entries) result.set(key, Number(bytes));
+      cursor = String(next);
+      if (cursor === '0') break;
+    }
+    return result;
+  }
+
+  // 在同一页扫描中检查并删除过期项，避免客户端拉回整张 Hash 后误删刚刚刷新的条目。
+  async pruneListCache(key: string, owners: string[], cutoff: number) {
+    let cursor = '0';
+    const allowed = JSON.stringify(owners);
+    do {
+      cursor = String(
+        await this.kvEval(
+          `local active = {}
+         for _, name in ipairs(cjson.decode(ARGV[3])) do active[name] = true end
+         local page = redis.call('HSCAN', ARGV[1], ARGV[2], 'COUNT', 32)
+         local expired = {}
+         for i = 1, #page[2], 2 do
+           local field = page[2][i]
+           local owner = field:match('^[^|]+')
+           local ok, entry = pcall(cjson.decode, page[2][i+1])
+           local fresh = ok and type(entry) == 'table' and tonumber(entry.freshUntil)
+           if not active[owner] or not fresh or fresh < tonumber(ARGV[4]) then
+             table.insert(expired, field)
+           end
+         end
+         if #expired > 0 then redis.call('HDEL', ARGV[1], unpack(expired)) end
+         return page[1]`,
+          [this.cacheKey(key), cursor, allowed, String(cutoff)],
+        ),
+      );
+    } while (cursor !== '0');
+  }
+
   async keys(pattern: string): Promise<string[]> {
-    if (this.cacheBackend && pattern.startsWith('cache:')) {
+    if (pattern.startsWith('cache:') && this.cacheBackend) {
       return this.cacheBackend.keys(pattern);
     }
     try {
@@ -873,6 +955,39 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   // ---------- 限流 ----------
+  // 原子检查滑动窗口并计数，拒绝请求不延长锁定。
+  async rateWindow(
+    key: string,
+    action: 'consume' | 'peek' | 'reset',
+    limit: number,
+    windowMs: number,
+  ) {
+    const result = await this.kvEval(
+      `local key, action = ARGV[1], ARGV[2]
+       local limit, window, now = tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5])
+       if action == 'reset' then redis.call('DEL', key) return 0 end
+       redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+       if redis.call('ZCARD', key) >= limit then
+         local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+         return math.max(1, tonumber(oldest[2]) + window - now)
+       end
+       if action == 'consume' then
+         redis.call('ZADD', key, now, ARGV[6])
+         redis.call('PEXPIRE', key, window)
+       end
+       return 0`,
+      [
+        'rate:window:' + key,
+        action,
+        String(limit),
+        String(windowMs),
+        String(Date.now()),
+        crypto.randomUUID(),
+      ],
+    );
+    return Math.ceil(Number(result) / 1000);
+  }
+
   async incrementRateLimit(
     key: string,
     expireSeconds: number,
@@ -936,7 +1051,9 @@ export abstract class KvStorageBase implements IStorage {
 
   async getPlayStats(): Promise<PlayStatsResult> {
     try {
-      const cached = await this.getCache('play_stats_summary');
+      const cached = await this.getCache('play_stats_summary').catch(
+        () => null,
+      );
       if (cached) {
         return cached as PlayStatsResult;
       }
@@ -962,7 +1079,9 @@ export abstract class KvStorageBase implements IStorage {
       }
 
       const result = aggregatePlayStats(inputs);
-      await this.setCache('play_stats_summary', result, 1800);
+      await this.setCache('play_stats_summary', result, 1800).catch(
+        () => undefined,
+      );
       return result;
     } catch (error) {
       console.error('获取播放统计失败:', error);

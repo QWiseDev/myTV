@@ -75,6 +75,29 @@ describe('live-play-record 直播播放记录与 3 分钟门槛', () => {
     expect(userMenuRecords.map((r) => r.key)).toEqual(['live_cn+live_ch2']);
   });
 
+  it('重排后旧序号链接携带名称，合并仅替换同源同名的旧序号', () => {
+    const record = makeLiveRecord();
+    const records = {
+      'live_cn+live_cn-0': record,
+      'live_cn+live_cn-1': makeLiveRecord({ title: '另一个台' }),
+      'live_cn+live_cn-ch-other': record,
+      'live_other+live_other-1': record,
+    };
+    const [entry] = buildHistoryEntries({ 'live_cn+live_cn-0': record });
+    expect(
+      new URL(entry.href, 'https://example.com').searchParams.get(
+        'channelName',
+      ),
+    ).toBe(record.title);
+    expect(
+      findCrossKeySameShowRecords(
+        record,
+        'live_cn+live_cn-ch-new',
+        records,
+      ).map((item) => item.key),
+    ).toEqual(['live_cn+live_cn-0']);
+  });
+
   it('直播频道与同名点播影视不跨类型合并', () => {
     const liveRecord = makeLiveRecord({ title: '新闻联播' });
     const vodRecord: PlayRecord = {

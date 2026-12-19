@@ -11,18 +11,6 @@ function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-const CACHE_STATS_BATCH_SIZE = 20;
-const MAX_INSPECTED_CACHE_KEYS = 500;
-// Hash 类型缓存键不走 GET，避免触发 WRONGTYPE 异常与噪声日志
-const HASH_CACHE_KEY_PREFIXES = ['guest_watching', 'source-browser:'];
-
-function isHashBackedCacheKey(keyWithoutPrefix: string): boolean {
-  return HASH_CACHE_KEY_PREFIXES.some(
-    (prefix) =>
-      keyWithoutPrefix === prefix || keyWithoutPrefix.startsWith(prefix),
-  );
-}
-
 // 数据库缓存统计和管理模块
 export class DatabaseCacheManager {
   // 获取Redis兼容数据库中的缓存统计（支持KVRocks、Upstash、Redis）
@@ -37,48 +25,9 @@ export class DatabaseCacheManager {
     };
 
     try {
-      const allCacheKeys = (await db.keys('cache:*'))
-        .filter(
-          (fullKey) => !isHashBackedCacheKey(fullKey.replace(/^cache:/, '')),
-        )
-        .slice(0, MAX_INSPECTED_CACHE_KEYS);
-
-      if (allCacheKeys.length === 0) {
-        return stats;
-      }
-
-      const values: unknown[] = [];
-      for (let i = 0; i < allCacheKeys.length; i += CACHE_STATS_BATCH_SIZE) {
-        const batchKeys = allCacheKeys.slice(i, i + CACHE_STATS_BATCH_SIZE);
-        const batchValues = await Promise.all(
-          batchKeys.map(async (fullKey) => {
-            try {
-              return await db.getCache(fullKey.replace(/^cache:/, ''));
-            } catch (error) {
-              console.warn(`获取缓存键 ${fullKey} 失败:`, error);
-              return null;
-            }
-          }),
-        );
-        values.push(...batchValues);
-      }
-
-      allCacheKeys.forEach((fullKey: string, idx: number) => {
-        const key = fullKey.replace('cache:', ''); // 移除前缀
-        const data = values[idx];
-        if (!data) return;
-
-        // 计算数据大小 - 智能处理不同数据类型；三分支全覆盖，无需初始化
-        let size: number;
-        if (typeof data === 'string') {
-          size = data.length;
-        } else if (typeof data === 'object' && data !== null) {
-          // 如果是对象，序列化后计算大小
-          size = JSON.stringify(data).length;
-        } else {
-          size = String(data).length;
-        }
-
+      const sizes = await db.sampleCacheSizes();
+      for (const [fullKey, size] of sizes) {
+        const key = fullKey.slice('cache:'.length);
         if (key.startsWith('douban-')) {
           stats.douban.count++;
           stats.douban.size += size;
@@ -109,7 +58,7 @@ export class DatabaseCacheManager {
 
         stats.total.count++;
         stats.total.size += size;
-      });
+      }
 
       return stats;
     } catch (error) {
@@ -127,7 +76,7 @@ export class DatabaseCacheManager {
         ...redisStats,
         timestamp: new Date().toISOString(),
         source: 'redis-database',
-        note: '数据来源：Redis兼容数据库（KVRocks/Upstash/Redis）',
+        note: '最多扫描 10 页、统计 500 个缓存键，Hash 大小按字段抽样估算',
         formattedSizes: {
           douban: formatBytes(redisStats.douban.size),
           tmdb: formatBytes(redisStats.tmdb.size),

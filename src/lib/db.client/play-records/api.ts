@@ -358,7 +358,8 @@ export async function savePlayRecord(
         existingRecord = cachedRecords.data[key];
       } else if (existingRecords) {
         existingRecord = existingRecords[key];
-      } else {
+      } else if (record.origin !== 'live') {
+        // 直播没有追更集数，累计时长已由频道会话读取，服务端仍会校验已有记录。
         // 内部单 key 预读：直接、可抛错的权威读取，避免冷态写触发全量 GET；
         // 预读失败同样视为本次保存失败并走统一补偿（禁止把失败读取降级为“记录不存在”）
         existingRecord = await fetchAuthoritativePlayRecordByKey(key);

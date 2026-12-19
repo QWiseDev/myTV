@@ -126,6 +126,20 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     jest.restoreAllMocks();
   });
 
+  it('Upstash 分类读取错误在严格模式下抛出，正常空结果仍返回空对象', async () => {
+    const { client } = createUpstashMock();
+    Reflect.set(globalThis, UPSTASH_SYMBOL, client);
+    const storage = new UpstashRedisStorage();
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    client.hgetall
+      .mockRejectedValueOnce(new Error('断线'))
+      .mockResolvedValueOnce(null);
+    await expect(storage.getCacheHash('categories', true)).rejects.toThrow(
+      '断线',
+    );
+    await expect(storage.getCacheHash('categories', true)).resolves.toEqual({});
+  });
+
   it('Redis 与 Upstash 兼容 JSON 字符串和自动反序列化对象的播放记录读取', async () => {
     const record = makePlayRecord();
 

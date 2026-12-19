@@ -7,11 +7,14 @@ import {
   requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
 import { markRequestScoped } from '@/lib/request-scope';
-import { readCachedSourceCategories } from '@/lib/source-browser.server';
+import {
+  getBrowsableCategories,
+  readCachedSourceCategories,
+} from '@/lib/source-browser.server';
 import { computeBrowserCacheControl } from '@/lib/source-browser-shared';
 
 // 强制动态渲染，避免在构建时预生成
-// 分类数据全部走 Redis 缓存（cron 每小时全量核验时刷新），本接口绝不回源；
+// 优先单源读取，未初始化时仅补齐已授权的当前源。
 // Cache-Control 按缓存下次刷新时间 - 1 分钟派生，浏览器窗口内不再重复请求
 export async function GET(request: NextRequest) {
   await markRequestScoped();
@@ -19,7 +22,7 @@ export async function GET(request: NextRequest) {
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
-    const rateLimited = checkGuestRateLimit(request, 'categories');
+    const rateLimited = await checkGuestRateLimit(request, 'categories');
     if (rateLimited) return rateLimited;
   }
 
@@ -42,7 +45,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { categories, freshUntil } = await readCachedSourceCategories(source);
+    const cached = await readCachedSourceCategories(source);
+    const expired =
+      !cached.categories.length && cached.freshUntil <= Date.now();
+    const { categories, freshUntil } = expired
+      ? ((await getBrowsableCategories([source])).get(source.key) ?? cached)
+      : cached;
     const cacheControl = computeBrowserCacheControl(freshUntil, 'private');
 
     return NextResponse.json(

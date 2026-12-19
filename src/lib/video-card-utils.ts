@@ -193,9 +193,22 @@ export function buildPlayUrl(params: BuildPlayUrlParams): string {
   const resolvedTitle = title.trim() || query?.trim() || '';
 
   if (origin === 'live' && source && id) {
-    return `/live?source=${encodeURIComponent(
-      source.replace('live_', ''),
-    )}&id=${encodeURIComponent(id.replace('live_', ''))}`;
+    const liveSource = source.replace(/^live_/, '');
+    const channelId = id.replace(/^live_/, '');
+    const legacy =
+      channelId.startsWith(liveSource + '-') &&
+      /^\d+$/.test(channelId.slice(liveSource.length + 1));
+    const channelName =
+      legacy && resolvedTitle
+        ? '&channelName=' + encodeURIComponent(resolvedTitle)
+        : '';
+    return (
+      '/live?source=' +
+      encodeURIComponent(liveSource) +
+      '&id=' +
+      encodeURIComponent(channelId) +
+      channelName
+    );
   }
 
   const encodedYear = year ? `&year=${encodeURIComponent(year)}` : '';

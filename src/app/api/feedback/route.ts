@@ -5,7 +5,8 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { resolveRequestUser } from '@/lib/auth';
 import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
-import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/rate-limit';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
 
 const FEEDBACK_WINDOW_MS = 10 * 60 * 1000;
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
-    const rate = consumeRateLimit(
+    const rate = await checkSharedRateLimit(
       `feedback:${ip}`,
       FEEDBACK_MAX_REQUESTS,
       FEEDBACK_WINDOW_MS,

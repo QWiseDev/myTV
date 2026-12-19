@@ -47,6 +47,8 @@ export interface HealthCheckOptions {
   probeUrl?: (url: string) => string;
   /** 忽略死链冷却期，强制重测全部频道 */
   ignoreCooldown?: boolean;
+  /** 由直播源缓存保存，按源、UA 和代理配置隔离。 */
+  cooldowns?: Map<string, number>;
 }
 
 export async function filterAliveChannels<T extends { url: string }>(
@@ -60,10 +62,13 @@ export async function filterAliveChannels<T extends { url: string }>(
   }
 
   const now = Date.now();
+  const cooldowns = opts?.cooldowns ?? deadChannelCooldowns;
+  const cooldownKey = (url: string) =>
+    opts?.cooldowns ? url : JSON.stringify([ua, opts?.probeUrl?.(url) ?? url]);
   // 顺手清理已过期的冷却记录，避免长期运行内存增长
-  for (const [url, expiresAt] of deadChannelCooldowns) {
+  for (const [url, expiresAt] of cooldowns) {
     if (expiresAt <= now) {
-      deadChannelCooldowns.delete(url);
+      cooldowns.delete(url);
     }
   }
 
@@ -82,7 +87,7 @@ export async function filterAliveChannels<T extends { url: string }>(
   let cooldownSkipped = 0;
   for (const url of uniqueHttpUrls) {
     if (useCooldown) {
-      const expiresAt = deadChannelCooldowns.get(url);
+      const expiresAt = cooldowns.get(cooldownKey(url));
       if (expiresAt !== undefined && expiresAt > now) {
         cooldownSkipped++;
         continue;
@@ -115,9 +120,9 @@ export async function filterAliveChannels<T extends { url: string }>(
       }
 
       if (isAlive) {
-        deadChannelCooldowns.delete(url);
+        cooldowns.delete(cooldownKey(url));
       } else if (config.deadCooldownMs > 0) {
-        deadChannelCooldowns.set(url, Date.now() + config.deadCooldownMs);
+        cooldowns.set(cooldownKey(url), Date.now() + config.deadCooldownMs);
       }
     }
   }

@@ -23,11 +23,12 @@ jest.mock('@/lib/guest-source', () => ({
 }));
 
 jest.mock('@/lib/source-browser.server', () => ({
+  getBrowsableCategories: jest.fn().mockResolvedValue(new Map()),
   readCachedSourceCategories: (...args: unknown[]) =>
     mockReadCachedSourceCategories(...args),
 }));
 
-describe('/api/source-browser/categories（分类纯缓存读）', () => {
+describe('/api/source-browser/categories（分类缓存与首次初始化）', () => {
   let GET: typeof import('./route').GET;
 
   const SOURCE = {
@@ -78,7 +79,7 @@ describe('/api/source-browser/categories（分类纯缓存读）', () => {
     expect(res.headers.get('vary')).toBe('Cookie');
   });
 
-  it('缓存未命中返回空数组并以 no-store 防止浏览器缓存空结果', async () => {
+  it('首次初始化未完成返回空数组并以 no-store 防止浏览器缓存空结果', async () => {
     mockReadCachedSourceCategories.mockResolvedValue({
       categories: [],
       freshUntil: 0,

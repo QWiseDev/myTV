@@ -9,6 +9,7 @@ import { cleanEpgData } from '@/lib/live-epg';
 // 直播频道接口
 export interface LiveChannel {
   id: string;
+  legacyId?: string;
   tvgId: string;
   name: string;
   logo: string;
@@ -80,6 +81,7 @@ export function useLiveSources({
 
   const [needLoadSource] = useState(searchParams.get('source'));
   const [needLoadChannel] = useState(searchParams.get('id'));
+  const [legacyName] = useState(searchParams.get('channelName'));
 
   // 播放器相关
   const [videoUrl, setVideoUrl] = useState('');
@@ -204,6 +206,7 @@ export function useLiveSources({
       const newSearchParams = new URLSearchParams(searchParams.toString());
       newSearchParams.delete('source');
       newSearchParams.delete('id');
+      newSearchParams.delete('channelName');
 
       const newUrl = newSearchParams.toString()
         ? `?${newSearchParams.toString()}`
@@ -281,6 +284,7 @@ export function useLiveSources({
       // 转换频道数据格式
       const channels: LiveChannel[] = channelsData.map((channel: any) => ({
         id: channel.id,
+        legacyId: channel.legacyId,
         tvgId: channel.tvgId || channel.name,
         name: channel.name,
         logo: channel.logo,
@@ -297,32 +301,20 @@ export function useLiveSources({
         ),
       );
 
-      // 默认选中第一个频道
-      let selectedChannel: LiveChannel | null = null;
-      if (channels.length > 0) {
-        if (needLoadChannel) {
-          const foundChannel = channels.find(
-            (c: LiveChannel) => c.id === needLoadChannel,
-          );
-          if (foundChannel) {
-            selectedChannel = foundChannel;
-            setCurrentChannel(foundChannel);
-            setVideoUrl(foundChannel.url);
-            // 延迟滚动到选中的频道
-            setTimeout(() => {
-              scrollToChannel(foundChannel);
-            }, 200);
-          } else {
-            selectedChannel = channels[0];
-            setCurrentChannel(channels[0]);
-            setVideoUrl(channels[0].url);
-          }
-        } else {
-          selectedChannel = channels[0];
-          setCurrentChannel(channels[0]);
-          setVideoUrl(channels[0].url);
-        }
-      }
+      // 旧记录按名称定位，防止上游重排后同一序号指向另一个台。
+      const requested =
+        needLoadChannel && (!needLoadSource || source.key === needLoadSource)
+          ? (channels.find((c) => c.id === needLoadChannel) ??
+            channels.find((c) =>
+              legacyName
+                ? c.name === legacyName
+                : c.legacyId === needLoadChannel,
+            ))
+          : undefined;
+      const selectedChannel = requested ?? channels[0];
+      setCurrentChannel(selectedChannel);
+      setVideoUrl(selectedChannel.url);
+      if (requested) setTimeout(() => scrollToChannel(requested), 200);
 
       // 按分组组织频道
       const grouped = channels.reduce(
@@ -340,15 +332,7 @@ export function useLiveSources({
       setGroupedChannels(grouped);
 
       // 默认选中当前加载的channel所在的分组，如果没有则选中第一个分组
-      let targetGroup = '';
-      if (needLoadChannel) {
-        const foundChannel = channels.find(
-          (c: LiveChannel) => c.id === needLoadChannel,
-        );
-        if (foundChannel) {
-          targetGroup = foundChannel.group || '其他';
-        }
-      }
+      let targetGroup = selectedChannel.group;
 
       // 如果目标分组不存在，则使用第一个分组
       if (!targetGroup || !grouped[targetGroup]) {

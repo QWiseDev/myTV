@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
-    const rateLimited = checkGuestRateLimit(request, 'tmdb-hero');
+    const rateLimited = await checkGuestRateLimit(request, 'tmdb-hero');
     if (rateLimited) return rateLimited;
   }
 

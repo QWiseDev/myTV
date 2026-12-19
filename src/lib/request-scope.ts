@@ -1,4 +1,4 @@
-import { connection } from 'next/server';
+import { after, connection } from 'next/server';
 
 /**
  * 将 Route Handler 标记为请求态渲染。
@@ -22,5 +22,24 @@ export async function markRequestScoped(): Promise<void> {
       return;
     }
     throw error;
+  }
+}
+
+// 任务已启动，交给 Next.js 延长请求生命周期；测试和独立脚本没有请求上下文。
+export function retainBackgroundTask(task: Promise<unknown>): void {
+  const handled = task.catch((error) => console.error('后台刷新失败:', error));
+  try {
+    after(async () => {
+      await handled;
+    });
+  } catch (error) {
+    if (
+      !(
+        error instanceof Error &&
+        error.message.includes('outside a request scope')
+      )
+    ) {
+      console.warn('注册后台刷新任务失败:', error);
+    }
   }
 }

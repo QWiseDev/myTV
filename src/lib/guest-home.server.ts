@@ -1,9 +1,11 @@
 import { db } from '@/lib/db';
+import { dedupeInFlight } from '@/lib/dedupe-in-flight';
 import { getGuestSources } from '@/lib/guest-source';
 import { resolveHeroInfoByTitle } from '@/lib/hero-info.server';
+import { retainBackgroundTask } from '@/lib/request-scope';
 import {
   fetchSourceVideoList,
-  readCachedSourceCategories,
+  getBrowsableCategories,
 } from '@/lib/source-browser.server';
 import {
   type GuestHomeCategoryRow,
@@ -42,10 +44,10 @@ const GUEST_HOME_ROW_GROUP_EXTRA = 1;
 /** 聚合分类行 Redis 缓存 key（db 层自动拼 cache: 前缀） */
 const GUEST_HOME_ROWS_CACHE_KEY = 'guest-home-rows';
 
-/** 聚合缓存整 key TTL（秒）：cron 每小时聚合，TTL 留足余量 */
-const GUEST_HOME_ROWS_TTL_SECONDS = 3 * 60 * 60;
+/** 聚合缓存整 key TTL（秒）：覆盖每日定时任务和调度偏移 */
+const GUEST_HOME_ROWS_TTL_SECONDS = 26 * 60 * 60;
 
-/** 聚合缓存软新鲜期：浏览器 Cache-Control 依据（对齐每小时 cron 周期，留 5 分钟余量） */
+/** 聚合缓存软新鲜期：浏览器 Cache-Control 依据（过期后由首次请求触发后台更新） */
 const GUEST_HOME_ROWS_FRESH_MS = 55 * 60 * 1000;
 
 interface GuestHomeRowsCacheEnvelope {
@@ -173,9 +175,10 @@ async function prewarmGuestHomeHeroBackdrops(
  */
 export async function aggregateGuestHomeRows(options?: {
   heroPrewarmTimeoutMs?: number;
+  requireCacheWrite?: boolean;
 }): Promise<GuestHomeCategoryRow[]> {
   // 访客模式关闭（或访客源集合为空）时 getGuestSources() 返回空：
-  // 此处直接跳过上游拉取与缓存写入，cron 每小时聚合与 ?only=guest-home-rows 手动触发也随之跳过
+  // 此处直接跳过上游拉取与缓存写入，定时聚合与 ?only=guest-home-rows 手动触发也随之跳过
   const sources = await getGuestSources();
   const usable = sources.filter((s) => s.api?.trim());
   if (usable.length === 0) return [];
@@ -185,12 +188,9 @@ export async function aggregateGuestHomeRows(options?: {
     name: s.name,
     api: s.api,
   }));
-  const categorySets = await Promise.all(
-    usable.map((s) =>
-      readCachedSourceCategories(s)
-        .then((res) => res.categories)
-        .catch(() => [] as SourceCategoryItem[]),
-    ),
+  const categories = await getBrowsableCategories(usable);
+  const categorySets = usable.map(
+    (site) => categories.get(site.key)?.categories ?? [],
   );
 
   const perSourceRows = await Promise.all(
@@ -224,6 +224,11 @@ export async function aggregateGuestHomeRows(options?: {
     GUEST_HOME_ROW_COUNT,
   );
 
+  // 上游暂时不可用时保留最近一次成功聚合。
+  if (!merged.length) {
+    if (options?.requireCacheWrite) throw new Error('访客首页未能聚合有效内容');
+    return [];
+  }
   // 预热 Banner 候选片清晰横图（预算内执行，失败静默不影响主流程）
   try {
     await prewarmGuestHomeHeroBackdrops(
@@ -244,7 +249,8 @@ export async function aggregateGuestHomeRows(options?: {
       envelope,
       GUEST_HOME_ROWS_TTL_SECONDS,
     );
-  } catch {
+  } catch (error) {
+    if (options?.requireCacheWrite) throw error;
     // 缓存写失败不阻塞返回，下次聚合重试
   }
   return merged;
@@ -266,6 +272,16 @@ export async function readCachedGuestHomeRows(): Promise<{
   }
 }
 
+const inflightRows = new Map<string, Promise<GuestHomeCategoryRow[]>>();
+
+function refreshHomeRows() {
+  return dedupeInFlight(inflightRows, GUEST_HOME_ROWS_CACHE_KEY, () =>
+    aggregateGuestHomeRows({
+      heroPrewarmTimeoutMs: HERO_PREWARM_FOREGROUND_DEADLINE_MS,
+    }),
+  );
+}
+
 /**
  * 供前台 API 使用：优先读聚合缓存；miss 时现场聚合并回写（走各源 SWR 列表缓存，可控耗时）。
  */
@@ -274,11 +290,13 @@ export async function getGuestHomeAggregatedRows(): Promise<{
   freshUntil: number;
 }> {
   const cached = await readCachedGuestHomeRows();
-  if (cached && cached.rows.length > 0) return cached;
+  if (cached && cached.rows.length > 0) {
+    if (cached.freshUntil <= Date.now())
+      retainBackgroundTask(refreshHomeRows());
+    return cached;
+  }
   try {
-    const rows = await aggregateGuestHomeRows({
-      heroPrewarmTimeoutMs: HERO_PREWARM_FOREGROUND_DEADLINE_MS,
-    });
+    const rows = await refreshHomeRows();
     return {
       rows,
       freshUntil: rows.length > 0 ? Date.now() + GUEST_HOME_ROWS_FRESH_MS : 0,
@@ -320,6 +338,8 @@ export async function getServerInitialGuestHomeData(): Promise<
     if (!cached || cached.rows.length === 0) {
       return { sources };
     }
+    if (cached.freshUntil <= Date.now())
+      retainBackgroundTask(refreshHomeRows());
     return { sources, categoryRows: cached.rows };
   } catch {
     return undefined;

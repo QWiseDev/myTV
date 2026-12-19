@@ -13,7 +13,8 @@ import {
   MAX_GUEST_WATCHING_PER_IP,
   MAX_GUEST_WATCHING_TOTAL,
 } from '@/lib/guest-watching';
-import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/rate-limit';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 
 const NO_CACHE_HEADERS = {
   'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
     if (guestDenied) return guestDenied;
 
     const ip = getClientIp(request);
-    const rate = consumeRateLimit(
+    const rate = await checkSharedRateLimit(
       `guest:watching:${ip}`,
       HEARTBEAT_RATE_LIMIT,
       HEARTBEAT_RATE_WINDOW_MS,
@@ -202,7 +203,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     const ip = getClientIp(request);
-    const rate = consumeRateLimit(
+    const rate = await checkSharedRateLimit(
       `guest:watching-del:${ip}`,
       HEARTBEAT_RATE_LIMIT,
       HEARTBEAT_RATE_WINDOW_MS,

@@ -10,7 +10,7 @@ const mockCheckGuestRateLimit = jest.fn();
 const mockGetGuestSource = jest.fn();
 const mockRequireGuestAccessOrResponse = jest.fn();
 const mockFetchSourceVideoList = jest.fn();
-const mockReadAllCachedSourceCategories = jest.fn();
+const mockGetBrowsableCategories = jest.fn();
 const mockGetGuestHomeAggregatedRows = jest.fn();
 
 jest.mock('@/lib/guest-access.server', () => ({
@@ -39,8 +39,8 @@ jest.mock('@/lib/guest-home.server', () => ({
 jest.mock('@/lib/source-browser.server', () => ({
   fetchSourceVideoList: (...args: unknown[]) =>
     mockFetchSourceVideoList(...args),
-  readAllCachedSourceCategories: (...args: unknown[]) =>
-    mockReadAllCachedSourceCategories(...args),
+  getBrowsableCategories: (...args: unknown[]) =>
+    mockGetBrowsableCategories(...args),
 }));
 
 const ADULT_SITE = {
@@ -77,7 +77,7 @@ describe('/api/source-browser/sites', () => {
     });
     mockFetchSourceVideoList.mockReset();
     // 默认定时任务缓存：两个测试源均具备有效分类，缓存 60 分钟内新鲜
-    mockReadAllCachedSourceCategories.mockReset().mockResolvedValue(
+    mockGetBrowsableCategories.mockReset().mockResolvedValue(
       new Map([
         [
           ADULT_SITE.key,
@@ -104,7 +104,7 @@ describe('/api/source-browser/sites', () => {
   it('bundles categories and default AI短剧 page 1 for logged-in adult module', async () => {
     mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAdultApiSites.mockResolvedValue([ADULT_SITE]);
-    mockReadAllCachedSourceCategories.mockResolvedValue(
+    mockGetBrowsableCategories.mockResolvedValue(
       new Map([
         [
           ADULT_SITE.key,
@@ -134,7 +134,7 @@ describe('/api/source-browser/sites', () => {
     expect(res.status).toBe(200);
     expect(mockGetAdultApiSites).toHaveBeenCalledWith('alice');
     // 单次批量读取定时任务分类缓存
-    expect(mockReadAllCachedSourceCategories).toHaveBeenCalledTimes(1);
+    expect(mockGetBrowsableCategories).toHaveBeenCalledTimes(1);
     expect(mockFetchSourceVideoList).toHaveBeenCalledWith(ADULT_SITE, '57', 1);
     expect(body).toEqual({
       sources: [ADULT_SITE],
@@ -157,7 +157,7 @@ describe('/api/source-browser/sites', () => {
   it('still returns sources and categories if initialList prefetch fails', async () => {
     mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAdultApiSites.mockResolvedValue([ADULT_SITE]);
-    mockReadAllCachedSourceCategories.mockResolvedValue(
+    mockGetBrowsableCategories.mockResolvedValue(
       new Map([
         [
           ADULT_SITE.key,
@@ -220,13 +220,13 @@ describe('/api/source-browser/sites', () => {
 
     expect(res.status).toBe(401);
     expect(mockGetGuestSource).not.toHaveBeenCalled();
-    expect(mockReadAllCachedSourceCategories).not.toHaveBeenCalled();
+    expect(mockGetBrowsableCategories).not.toHaveBeenCalled();
   });
 
   it('includeCategories=1 时过滤缓存中无分类的源（且仅 1 次批量读缓存）', async () => {
     mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAvailableApiSites.mockResolvedValue([ADULT_SITE, GUEST_SITE]);
-    mockReadAllCachedSourceCategories.mockResolvedValue(
+    mockGetBrowsableCategories.mockResolvedValue(
       new Map([
         [
           'jp98.vip',
@@ -256,17 +256,17 @@ describe('/api/source-browser/sites', () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(mockReadAllCachedSourceCategories).toHaveBeenCalledTimes(1);
+    expect(mockGetBrowsableCategories).toHaveBeenCalledTimes(1);
     expect(body.sources).toEqual([ADULT_SITE]);
     expect(mockFetchSourceVideoList).toHaveBeenCalledWith(ADULT_SITE, '57', 1);
     expect(body.initialCategories).toEqual(AI_SHORT_DRAMA);
     expect(body.initialCategory).toBe(57);
   });
 
-  it('定时任务缓存未命中时按无能力过滤，不回源且下发 no-store', async () => {
+  it('补齐后仍无可用分类时返回空列表并下发 no-store', async () => {
     mockResolveActiveRequestUser.mockResolvedValue({ username: 'alice' });
     mockGetAvailableApiSites.mockResolvedValue([ADULT_SITE, GUEST_SITE]);
-    mockReadAllCachedSourceCategories.mockResolvedValue(new Map());
+    mockGetBrowsableCategories.mockResolvedValue(new Map());
 
     const req = new NextRequest(
       'http://localhost/api/source-browser/sites?includeCategories=1',
@@ -275,6 +275,10 @@ describe('/api/source-browser/sites', () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
+    expect(mockGetBrowsableCategories).toHaveBeenCalledWith([
+      ADULT_SITE,
+      GUEST_SITE,
+    ]);
     expect(body.sources).toEqual([]);
     expect(body.initialCategories).toBeUndefined();
     expect(res.headers.get('cache-control')).toBe('no-store');

@@ -53,7 +53,7 @@ function resolveCacheStorageType(): StorageType | null {
 function createStorageByType(
   type: StorageType,
   role: 'core' | 'cache',
-): IStorage {
+): KvStorageBase {
   const isCache = role === 'cache';
   switch (type) {
     case 'redis':
@@ -96,36 +96,39 @@ function createStorageByType(
   }
 }
 
-function createStoragePair(): { core: IStorage; cache: IStorage } {
-  const coreType = resolveCoreStorageType();
-  const cacheType = resolveCacheStorageType();
-  const core = createStorageByType(coreType, 'core');
-  if (!cacheType) {
-    return { core, cache: core };
-  }
-  const cache = createStorageByType(cacheType, 'cache');
-  if (core instanceof KvStorageBase) {
-    core.setCacheStorage(cache);
-  }
-  return { core, cache };
-}
-
 export class DbManager {
-  private storagePair: { core: IStorage; cache: IStorage } | null = null;
+  private core: KvStorageBase | null = null;
+  private cache: KvStorageBase | null = null;
 
-  private getStoragePair(): { core: IStorage; cache: IStorage } {
-    if (!this.storagePair) {
-      this.storagePair = createStoragePair();
+  // 核心请求不解析缓存库配置，内部统计等首次需要缓存时再建立连接。
+  private coreStorage(): KvStorageBase {
+    if (!this.core) {
+      this.core = createStorageByType(resolveCoreStorageType(), 'core');
+      this.core.setCacheStorage(() => this.cacheStorage());
     }
-    return this.storagePair;
+    return this.core;
+  }
+
+  private cacheStorage(): KvStorageBase {
+    if (!this.cache) {
+      const type = resolveCacheStorageType();
+      this.cache = type
+        ? createStorageByType(type, 'cache')
+        : this.coreStorage();
+    }
+    return this.cache;
   }
 
   private async getStorage(): Promise<IStorage> {
-    return this.getStoragePair().core;
+    return this.coreStorage();
   }
 
   private async getCacheStorage(): Promise<IStorage> {
-    return this.getStoragePair().cache;
+    return this.cacheStorage();
+  }
+
+  async compareAndSetAdminConfig(expected: string | null, config: AdminConfig) {
+    return this.coreStorage().compareAndSetAdminConfig(expected, config);
   }
 
   async getPlayRecord(
@@ -386,8 +389,12 @@ export class DbManager {
   }
 
   async getCache(key: string): Promise<any | null> {
-    const storage = await this.getCacheStorage();
-    return storage.getCache(key);
+    try {
+      return await this.cacheStorage().getCache(key);
+    } catch (error) {
+      console.warn('读取缓存失败', error);
+      return null;
+    }
   }
 
   async setCache(
@@ -397,6 +404,14 @@ export class DbManager {
   ): Promise<void> {
     const storage = await this.getCacheStorage();
     await storage.setCache(key, data, expireSeconds);
+  }
+
+  async sampleCacheSizes() {
+    return this.cacheStorage().sampleCacheSizes();
+  }
+
+  async pruneListCache(key: string, owners: string[], cutoff: number) {
+    return this.cacheStorage().pruneListCache(key, owners, cutoff);
   }
 
   async keys(pattern: string): Promise<string[]> {
@@ -417,10 +432,16 @@ export class DbManager {
   }
 
   // ---------- 通用缓存 hash 聚合（存储后端不支持时安全降级为空操作） ----------
-  async getCacheHash(key: string): Promise<Record<string, any>> {
-    const storage = await this.getCacheStorage();
-    if (!storage.getCacheHash) return {};
-    return storage.getCacheHash(key);
+  async getCacheHash(
+    key: string,
+    strict = false,
+  ): Promise<Record<string, any>> {
+    try {
+      return await this.cacheStorage().getCacheHash(key, strict);
+    } catch (error) {
+      if (strict) throw error;
+      return {};
+    }
   }
 
   async getCacheHashField(key: string, field: string): Promise<any | null> {
@@ -468,6 +489,10 @@ export class DbManager {
   async getSlotLeaderboard(type = 'coins', limit = 10): Promise<any[]> {
     const storage = await this.getStorage();
     return storage.getSlotLeaderboard(type, limit);
+  }
+
+  async rateWindow(...args: Parameters<KvStorageBase['rateWindow']>) {
+    return this.cacheStorage().rateWindow(...args);
   }
 
   async incrementRateLimit(

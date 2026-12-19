@@ -8,7 +8,8 @@ import {
 } from '@/lib/auth';
 import { clearConfigCache, getConfig, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
-import { consumeRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/rate-limit';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { UserAlreadyExistsError } from '@/lib/storage-shared';
 
 const DEFAULT_USER_GROUP = (
@@ -19,7 +20,7 @@ const DEFAULT_USER_GROUP = (
 
 export async function POST(req: NextRequest) {
   // 注册限速：防止批量注册灌库
-  const registerGate = consumeRateLimit(
+  const registerGate = await checkSharedRateLimit(
     `register:${getClientIp(req)}`,
     5,
     60 * 60 * 1000,

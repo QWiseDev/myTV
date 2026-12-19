@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { db } from '@/lib/db';
+import { retainBackgroundTask } from '@/lib/request-scope';
 
 import { AdminConfig } from './admin.types';
 
@@ -233,6 +234,7 @@ async function getInitConfig(
     AutoUpdate: false,
     LastCheck: '',
   },
+  prefetchedUsers?: string[],
 ): Promise<AdminConfig> {
   let cfgFile: ConfigFileStruct;
   try {
@@ -285,7 +287,7 @@ async function getInitConfig(
   // 补充用户信息
   let userNames: string[] = [];
   try {
-    userNames = await db.getAllUsers();
+    userNames = prefetchedUsers ?? (await db.getAllUsers());
   } catch (e) {
     console.error('获取用户列表失败:', e);
   }
@@ -383,26 +385,44 @@ function startConfigRefresh(): Promise<AdminConfig> {
 
     // db 中无配置，执行一次初始化
     if (!adminConfig) {
-      adminConfig = await getInitConfig('');
+      adminConfig = await getInitConfig('', undefined, prefetchedUsers);
       isNewConfig = true;
     }
 
     adminConfig = refineConfig(adminConfig);
     adminConfig = await configSelfCheck(adminConfig, prefetchedUsers);
 
-    if (generation === configCacheGeneration) {
-      cachedConfig = adminConfig;
-      cachedConfigLoadedAt = Date.now();
-    }
-
-    // 只在配置真正变化且未被期间写操作失效时异步回写规范化结果，避免覆盖并发修改
+    // 规范化回写也要校验原始版本，防止冷启动读覆盖另一实例的管理员操作。
     if (
       generation === configCacheGeneration &&
       (isNewConfig || JSON.stringify(adminConfig) !== originalConfigSnapshot)
     ) {
-      void db.saveAdminConfig(adminConfig).catch((e) => {
-        console.error('[CONFIG] 保存规范化配置失败:', e);
-      });
+      const save = db.compareAndSetAdminConfig(
+        originalConfigSnapshot,
+        adminConfig,
+      );
+      if (isNewConfig) {
+        if (!(await save)) {
+          // 另一实例抢先完成初始化，使用已落库的版本。
+          const winner = await db.getAdminConfig();
+          if (!winner) throw new Error('初始化管理员配置失败');
+          adminConfig = await configSelfCheck(
+            refineConfig(winner),
+            prefetchedUsers,
+          );
+        }
+      } else {
+        retainBackgroundTask(
+          save.then((saved) => {
+            if (!saved && generation === configCacheGeneration)
+              clearConfigCache();
+          }),
+        );
+      }
+    }
+    if (generation === configCacheGeneration) {
+      cachedConfig = adminConfig;
+      cachedConfigLoadedAt = Date.now();
     }
 
     return structuredClone(adminConfig);
@@ -420,23 +440,48 @@ function startConfigRefresh(): Promise<AdminConfig> {
   return loadPromise;
 }
 
+// 耗时任务完成后重新读取并合并，冲突时只重做纯内存修改。
+export async function mergeLatestConfig(
+  apply: (config: AdminConfig) => void | Promise<void>,
+) {
+  const maxAttempts = 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const current = await db.getAdminConfig();
+    if (!current) {
+      clearConfigCache();
+      await getConfig();
+      continue;
+    }
+    const expected = JSON.stringify(current);
+    // 兼容旧配置缺失字段，避免直接将未规范化的内容发布到内存缓存。
+    if (
+      !current.UserConfig?.Users ||
+      !Array.isArray(current.SourceConfig) ||
+      !Array.isArray(current.LiveConfig)
+    ) {
+      await configSelfCheck(refineConfig(current));
+    }
+    await apply(current);
+    if (
+      expected === JSON.stringify(current) ||
+      (await db.compareAndSetAdminConfig(expected, current))
+    ) {
+      await setCachedConfig(current);
+      return structuredClone(current);
+    }
+  }
+  throw new Error('管理员配置已被并发修改，请重试');
+}
+
 let configMutationQueue: Promise<unknown> = Promise.resolve();
 
 /**
- * 串行化修改 admin:config：每次均从存储层读取最新快照并深拷贝后执行变更，
- * 避免调用方原地修改 cachedConfig 或用过期 SWR 快照覆盖并发写入。
+ * 同实例串行执行，跨实例发生冲突时重试。回调只修改传入的配置。
  */
 export async function mutateAdminConfig(
   mutator: (config: AdminConfig) => void | Promise<void>,
 ): Promise<AdminConfig> {
-  const run = async (): Promise<AdminConfig> => {
-    clearConfigCache();
-    const fresh = await getConfig();
-    await mutator(fresh);
-    await db.saveAdminConfig(fresh);
-    await setCachedConfig(fresh);
-    return structuredClone(fresh);
-  };
+  const run = () => mergeLatestConfig(mutator);
 
   const resultPromise = configMutationQueue.then(run, run);
   configMutationQueue = resultPromise.then(
@@ -455,7 +500,7 @@ export async function getConfig(): Promise<AdminConfig> {
     }
     // SWR 窗口内立即返回上次成功配置并在后台单飞刷新，避免每 30s 阻塞 /play 等 RSC 导航
     if (age < CONFIG_STALE_MAX_AGE_MS) {
-      void startConfigRefresh().catch(() => undefined);
+      retainBackgroundTask(startConfigRefresh());
       return structuredClone(cachedConfig);
     }
   }

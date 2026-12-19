@@ -7,7 +7,8 @@ import {
   getConfig,
 } from '@/lib/config';
 
-import { consumeRateLimit, getClientIp } from './rate-limit';
+import { getClientIp } from './rate-limit';
+import { checkSharedRateLimit } from './rate-limit.server';
 
 /**
  * 访客模式限定源集合的默认值：未登录用户仅允许浏览与播放这些源（顺序即优先级）。
@@ -125,11 +126,11 @@ const GUEST_RATE_LIMIT = 60;
 const GUEST_RATE_WINDOW_MS = 60 * 1000;
 
 /** 访客匿名请求限速检查；超限返回 429 响应，否则返回 null 放行 */
-export function checkGuestRateLimit(
+export async function checkGuestRateLimit(
   request: NextRequest,
   bucket: string,
-): NextResponse | null {
-  const result = consumeRateLimit(
+): Promise<NextResponse | null> {
+  const result = await checkSharedRateLimit(
     `guest:${bucket}:${getClientIp(request)}`,
     GUEST_RATE_LIMIT,
     GUEST_RATE_WINDOW_MS,

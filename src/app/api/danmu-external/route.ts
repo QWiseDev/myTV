@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
   if (!user) {
     const guestDenied = await requireGuestAccessOrResponse(null);
     if (guestDenied) return guestDenied;
-    const rateLimited = checkGuestRateLimit(request, 'danmu-external');
+    const rateLimited = await checkGuestRateLimit(request, 'danmu-external');
     if (rateLimited) return rateLimited;
   }
 

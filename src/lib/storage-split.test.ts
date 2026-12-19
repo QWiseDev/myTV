@@ -145,6 +145,25 @@ describe('核心库与缓存库拆分', () => {
     expect(cacheClient.get).not.toHaveBeenCalledWith('u:alice:prh');
   });
 
+  it('独立缓存缺少凭证时核心配置和播放记录仍可读', async () => {
+    process.env.CORE_STORAGE_TYPE = 'upstash';
+    process.env.CACHE_STORAGE_TYPE = 'upstash';
+    const core = {
+      get: jest.fn().mockResolvedValue({ SiteName: '核心' }),
+      hget: jest.fn().mockResolvedValue({ title: '节目' }),
+    };
+    Reflect.set(globalThis, CORE_UPSTASH_SYMBOL, core);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const manager = new DbManager();
+    expect(await manager.getAdminConfig()).toEqual({ SiteName: '核心' });
+    expect(await manager.getCache('missing')).toBeNull();
+    await expect(manager.setCache('test', 1)).rejects.toThrow('UPSTASH_URL');
+    expect(await manager.getPlayRecord('a', 'src', '1')).toEqual({
+      title: '节目',
+    });
+    expect(core.get).toHaveBeenCalledTimes(1);
+  });
+
   it('未配置 CACHE_STORAGE_TYPE 时缓存自动复用核心库', async () => {
     process.env.CORE_STORAGE_TYPE = 'upstash';
 

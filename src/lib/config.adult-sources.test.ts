@@ -9,6 +9,7 @@ jest.mock('@/lib/db', () => ({
   db: {
     getAdminConfig: (...args: unknown[]) => mockGetAdminConfig(...args),
     getAllUsers: (...args: unknown[]) => mockGetAllUsers(...args),
+    compareAndSetAdminConfig: jest.fn().mockResolvedValue(true),
     saveAdminConfig: jest.fn().mockResolvedValue(undefined),
   },
 }));
