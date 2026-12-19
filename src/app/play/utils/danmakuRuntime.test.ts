@@ -151,7 +151,7 @@ describe('danmakuRuntime', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  test('拆分集重试时跳过旧空缓存，仅保存实际加载到的弹幕', async () => {
+  test('拆分集跳过旧空缓存，首次空响应时自动重试一次', async () => {
     (getDanmuCacheItem as jest.Mock).mockResolvedValue({
       data: [],
       timestamp: 9999,
@@ -171,11 +171,37 @@ describe('danmakuRuntime', () => {
       episodeIndex: 48,
       episodeOffset: 0,
     };
-    await expect(manager.load(input)).resolves.toEqual([]);
-    expect(setDanmuCacheItem).not.toHaveBeenCalled();
     await expect(manager.load(input)).resolves.toEqual(fresh);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(setDanmuCacheItem).toHaveBeenCalledTimes(1);
     expect(setDanmuCacheItem).toHaveBeenCalledWith(expect.any(String), fresh);
   });
+
+  test.each([
+    [4000, 2],
+    [20000, 1],
+  ])(
+    '拆分集首次空响应耗时 %i ms 时共请求 %i 次，连续为空也不缓存',
+    async (duration, calls) => {
+      (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
+      let now = 0;
+      (global.fetch as jest.Mock).mockImplementation(async () => {
+        now += duration;
+        return { ok: true, json: async () => ({ danmu: [] }) };
+      });
+      const manager = new DanmakuLoadManager(() => now);
+      const data = await manager.load({
+        enabled: true,
+        videoTitle: '后会友期',
+        episodeTitle: '第10期上',
+        episodeIndex: 47,
+        episodeOffset: 0,
+      });
+      expect(data).toEqual([]);
+      expect(global.fetch).toHaveBeenCalledTimes(calls);
+      expect(setDanmuCacheItem).not.toHaveBeenCalled();
+    },
+  );
 
   test('refetches when cached empty danmaku exceeds the short empty TTL', async () => {
     (getDanmuCacheItem as jest.Mock).mockResolvedValue({

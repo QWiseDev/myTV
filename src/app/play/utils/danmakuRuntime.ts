@@ -302,10 +302,17 @@ export class DanmakuLoadManager {
       : null;
 
     try {
-      const danmaku = await fetchExternalDanmaku(request, {
-        signal,
-      });
+      let danmaku = await fetchExternalDanmaku(request, { signal });
       throwIfDanmakuLoadAborted(signal);
+      // 上游偶尔会快速返回空列表。仅在至少剩余一半加载时间时补查一次，共用取消信号。
+      if (
+        retryEmpty &&
+        danmaku.length === 0 &&
+        this.now() - now < this.timeoutMs / 2
+      ) {
+        danmaku = await fetchExternalDanmaku(request, { signal });
+        throwIfDanmakuLoadAborted(signal);
+      }
       if (danmaku.length || !retryEmpty) {
         await setDanmuCacheItem(request.key, danmaku);
       }
