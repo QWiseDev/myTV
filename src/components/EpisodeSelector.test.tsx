@@ -61,6 +61,73 @@ describe('EpisodeSelector', () => {
     });
   });
 
+  describe('当前集定位', () => {
+    beforeEach(() => {
+      jest.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(240);
+      jest
+        .spyOn(Element.prototype, 'scrollHeight', 'get')
+        .mockImplementation(function (this: Element) {
+          return parseFloat(
+            (this.firstElementChild as HTMLElement)?.style.height || '0',
+          );
+        });
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    test('续播时定位尚未渲染的长标题集，手动滚动后只在切集时再次居中', () => {
+      const titles = Array.from(
+        { length: 100 },
+        (_, i) => `本期节目精彩内容 ${i + 1}`,
+      );
+      const selector = (value: number) => (
+        <EpisodeSelector
+          totalEpisodes={100}
+          episodes_titles={titles}
+          value={value}
+        />
+      );
+      const { rerender } = render(selector(80));
+      const grid = screen.getByRole('region', { name: '剧集列表' });
+      expect(grid.scrollTop).toBe(29 * 66 + 28 - 120);
+      expect(
+        screen.getByRole('button', { name: titles[79] }),
+      ).toBeInTheDocument();
+      fireEvent.scroll(grid, { target: { scrollTop: 100 } });
+      rerender(selector(80));
+      expect(grid.scrollTop).toBe(100);
+      rerender(selector(81));
+      expect(grid.scrollTop).toBe(30 * 66 + 28 - 120);
+      fireEvent.click(screen.getByRole('button', { name: '倒序排列' }));
+      expect(grid.scrollTop).toBe(19 * 66 + 28 - 120);
+    });
+
+    test('多列按行居中，首尾限制在滚动范围内，手动翻页后可回到当前集', () => {
+      const selector = (value: number) => (
+        <EpisodeSelector
+          totalEpisodes={100}
+          episodes_titles={[]}
+          value={value}
+        />
+      );
+      const { rerender } = render(selector(31));
+      const grid = () => screen.getByRole('region', { name: '剧集列表' });
+      expect(grid().scrollTop).toBe(6 * 82 + 36 - 120);
+      rerender(selector(50));
+      expect(grid().scrollTop).toBe(10 * 82 - 240);
+      rerender(selector(51));
+      expect(grid().scrollTop).toBe(0);
+      rerender(selector(81));
+      fireEvent.click(screen.getByText('1-50'));
+      expect(screen.getByRole('button', { name: '1' })).toBeInTheDocument();
+      fireEvent.click(screen.getByText('51-100'));
+      expect(grid().scrollTop).toBe(6 * 82 + 36 - 120);
+      fireEvent.click(screen.getByText('换源'));
+      fireEvent.click(screen.getByText('选集'));
+      expect(grid().scrollTop).toBe(6 * 82 + 36 - 120);
+    });
+  });
+
   test('returning to the episode tab derives the page from the latest value', async () => {
     localStorage.setItem('enableOptimization', 'false');
     const { rerender } = render(

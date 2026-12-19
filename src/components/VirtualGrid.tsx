@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 interface VirtualGridProps<T> {
   items: T[];
+  ariaLabel?: string;
+  /** 需要居中的项在当前显示顺序中的索引，-1 表示当前页无选中项 */
+  centerIndex?: number;
   itemHeight: number;
   gap: number;
   /** 固定列数（如爱奇艺的 5 列）；不传则按 minItemWidth 随容器宽度自适应 */
@@ -18,6 +27,8 @@ interface VirtualGridProps<T> {
  */
 export function VirtualGrid<T>({
   items,
+  ariaLabel,
+  centerIndex,
   itemHeight,
   gap,
   columns: columnsProp,
@@ -30,7 +41,7 @@ export function VirtualGrid<T>({
   const containerRef = useRef<HTMLDivElement>(null);
 
   // 监听容器宽高变化，动态计算列数与可视高度（无 ResizeObserver 的环境跳过）
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const update = () => {
@@ -62,6 +73,32 @@ export function VirtualGrid<T>({
   const totalRows = Math.ceil(items.length / columns);
   const totalHeight = totalRows * rowHeight;
 
+  // 目标行可能还未渲染，按行高直接定位，并同步虚拟网格的可见范围。
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (
+      !container ||
+      !containerSize.height ||
+      centerIndex === undefined ||
+      centerIndex < 0 ||
+      centerIndex >= items.length
+    )
+      return;
+
+    const row = Math.floor(centerIndex / columns);
+    const top = row * rowHeight + (itemHeight - containerSize.height) / 2;
+    const maxTop = container.scrollHeight - containerSize.height;
+    container.scrollTop = Math.max(0, Math.min(top, maxTop));
+    setScrollTop(container.scrollTop);
+  }, [
+    centerIndex,
+    columns,
+    containerSize.height,
+    itemHeight,
+    items.length,
+    rowHeight,
+  ]);
+
   const visibleHeight = containerSize.height || 600;
   const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
   const endRow = Math.min(
@@ -87,7 +124,9 @@ export function VirtualGrid<T>({
   return (
     <div
       ref={containerRef}
-      className='md:overflow-y-auto md:flex-1 md:min-h-0 content-start pb-4'
+      role={ariaLabel ? 'region' : undefined}
+      aria-label={ariaLabel}
+      className='overflow-y-auto max-md:max-h-[50svh] md:flex-1 md:min-h-0 content-start pb-4'
       style={{ containerType: 'inline-size' }}
     >
       <div style={{ height: totalHeight, position: 'relative' }}>

@@ -638,7 +638,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         behavior: 'smooth',
       });
     }
-  }, [displayPage, pageCount]);
+  }, [activeTab, displayPage, pageCount]);
 
   // 处理选集tab点击
   const handleEpisodeTabClick = useCallback(() => {
@@ -714,6 +714,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const currentEnd = Math.min(
     currentStart + episodesPerPage - 1,
     totalEpisodes,
+  );
+  const pageEpisodes = Array.from(
+    { length: currentEnd - currentStart + 1 },
+    (_, i) => (descending ? currentEnd - i : currentStart + i),
   );
 
   return (
@@ -791,6 +795,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             </div>
             {/* 向上/向下按钮 */}
             <button
+              aria-label={descending ? '正序排列' : '倒序排列'}
               className='flex-shrink-0 w-8 h-8 rounded-md flex items-center justify-center text-gray-700 hover:text-green-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-green-400 dark:hover:bg-white/20 transition-colors transform translate-y-[-4px]'
               onClick={() => {
                 // 切换集数排序（正序/倒序）
@@ -815,12 +820,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
           {/* 集数网格 - 虚拟化（超长标题一行一集，悬停浮出全文） */}
           <VirtualGrid
-            items={(() => {
-              const len = currentEnd - currentStart + 1;
-              return Array.from({ length: len }, (_, i) =>
-                descending ? currentEnd - i : currentStart + i,
-              );
-            })()}
+            key={currentPage}
+            ariaLabel='剧集列表'
+            items={pageEpisodes}
+            centerIndex={pageEpisodes.indexOf(value)}
             itemHeight={rowHeight}
             gap={10}
             columns={gridColumns}
@@ -835,6 +838,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                   style={{ height: rowHeight }}
                 >
                   <button
+                    aria-current={isActive ? 'true' : undefined}
                     onClick={() => handleEpisodeClick(episodeNumber - 1)}
                     style={{
                       fontSize: isLongTitle

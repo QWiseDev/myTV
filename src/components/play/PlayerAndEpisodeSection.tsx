@@ -291,7 +291,7 @@ export default function PlayerAndEpisodeSection({
                 </div>
               </div>
 
-              {/* 选集（选集/换源，桌面端内部滚动、移动端跟随整页流式滚动） */}
+              {/* 选集列表独立滚动，定位当前集时保持播放器位置 */}
               <div className='md:flex-1 md:min-h-0 flex flex-col'>
                 <EpisodePanel
                   {...episodePanelProps}
