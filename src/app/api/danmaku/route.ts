@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
 import { normalizeDanmakuComments } from '@/lib/danmaku';
+import { readCommentList } from '@/lib/danmu/comments';
+import { getDanmuLimit } from '@/lib/danmu/sampling';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { getClientIp } from '@/lib/rate-limit';
@@ -55,7 +57,8 @@ export async function GET(request: Request) {
   } else if (action === 'episodes' && id) {
     path = `/api/v2/bangumi/${encodeURIComponent(id)}`;
   } else if (action === 'comment' && id) {
-    path = `/api/v2/comment/${encodeURIComponent(id)}?format=json`;
+    // 上游仅在标准 JSON 中附带片长，颜色仍可从 p 字段读取。
+    path = `/api/v2/comment/${encodeURIComponent(id)}?format=json&duration=true`;
   } else {
     return NextResponse.json({ error: '弹幕查询参数无效' }, { status: 400 });
   }
@@ -83,14 +86,22 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: '弹幕 API 配置无效' }, { status: 503 });
     }
     if (request.signal?.aborted) controller.abort();
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-      redirect: 'error',
-      cache: 'no-store',
-    });
-    if (!response.ok) throw new Error('upstream');
-    const data = record(await response.json());
+    const fetchData = async (target: URL) => {
+      const response = await fetch(target, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+        redirect: 'error',
+        cache: 'no-store',
+      });
+      return response.ok ? record(await response.json().catch(() => null)) : {};
+    };
+    let data = await fetchData(url);
+    if (action === 'comment' && !readCommentList(data)) {
+      const fallback = new URL(url);
+      fallback.searchParams.set('format', 'artplayer.json');
+      fallback.searchParams.delete('duration');
+      data = await fetchData(fallback);
+    }
     if (
       data.success === false ||
       (typeof data.errorCode === 'number' && data.errorCode !== 0)
@@ -128,8 +139,16 @@ export async function GET(request: Request) {
           .filter((episode) => episode.id),
       };
     } else {
-      if (!Array.isArray(data.comments)) throw new Error('format');
-      result = { danmu: normalizeDanmakuComments(data.comments) };
+      const comments = readCommentList(data);
+      if (!comments) throw new Error('format');
+      const duration = Number(data.videoDuration);
+      result = {
+        danmu: normalizeDanmakuComments(comments, getDanmuLimit(params)),
+        metadata:
+          Number.isFinite(duration) && duration > 0
+            ? { videoDuration: duration }
+            : undefined,
+      };
     }
     return NextResponse.json(result, {
       headers: { 'Cache-Control': 'private, no-store' },

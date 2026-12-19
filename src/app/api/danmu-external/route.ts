@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { searchFromCaijiAPI } from '@/lib/danmu/caiji';
+import { danmuItemKey } from '@/lib/danmu/comments';
 import { extractPlatformUrls } from '@/lib/danmu/douban-platform';
 import {
   extractEpisodeDate,
@@ -10,14 +11,16 @@ import {
   numberedVariantEpisode,
 } from '@/lib/danmu/episode-match';
 import {
-  fetchDanmuFromKlmAPI,
+  fetchDanmuFromKlmAPIResult,
   fetchDanmuFromKlmEpisode,
+  fetchDanmuFromKlmEpisodeId,
   isSupportedDanmuPlatformUrl,
 } from '@/lib/danmu/klm';
-import { sampleDanmuItems } from '@/lib/danmu/sampling';
+import { getDanmuLimit, sampleDanmuItems } from '@/lib/danmu/sampling';
 import { fetchDanmuFromAPI, fetchDanmuFromXMLAPI } from '@/lib/danmu/sources';
 import type {
   DanmuItem,
+  KlmDanmuLoadResult,
   KlmResolvedEpisode,
   PlatformUrl,
 } from '@/lib/danmu/types';
@@ -29,10 +32,9 @@ import {
 import { markRequestScoped } from '@/lib/request-scope';
 
 // danmu_api 按「标题+年份+集数」匹配到剧集时的统一响应结构
-function klmEpisodeResponse(result: {
-  danmu: DanmuItem[];
-  resolvedEpisode: KlmResolvedEpisode | null;
-}) {
+function klmEpisodeResponse(
+  result: KlmDanmuLoadResult & { resolvedEpisode: KlmResolvedEpisode | null },
+) {
   return NextResponse.json({
     danmu: result.danmu,
     platforms: [
@@ -44,6 +46,19 @@ function klmEpisodeResponse(result: {
         count: result.danmu.length,
       },
     ],
+    total: result.danmu.length,
+    metadata: result.metadata,
+  });
+}
+
+function segmentUnavailable() {
+  return NextResponse.json({ error: '该弹幕分片暂时不可用' }, { status: 502 });
+}
+
+function klmUrlResponse(url: string, result: KlmDanmuLoadResult) {
+  return NextResponse.json({
+    ...result,
+    platforms: [{ platform: 'logvar_url', url, count: result.danmu.length }],
     total: result.danmu.length,
   });
 }
@@ -67,6 +82,29 @@ export async function GET(request: NextRequest) {
   const rawVideoUrl = searchParams.get('video_url');
   const videoUrl =
     rawVideoUrl && rawVideoUrl.length <= 2048 ? rawVideoUrl : null;
+  const episodeId = searchParams.get('episode_id');
+  const rawStart = searchParams.get('segment_start');
+  const segmentStart = rawStart === null ? undefined : Number(rawStart);
+  const supportedUrl =
+    videoUrl && isSupportedDanmuPlatformUrl(videoUrl) ? videoUrl : null;
+  if (
+    (episodeId !== null && !/^[A-Za-z0-9_-]{1,200}$/.test(episodeId)) ||
+    (segmentStart !== undefined &&
+      (!rawStart?.trim() ||
+        !Number.isFinite(segmentStart) ||
+        segmentStart < 0 ||
+        segmentStart > 86400 ||
+        (!episodeId && !supportedUrl)))
+  ) {
+    return NextResponse.json({ error: '弹幕分片参数无效' }, { status: 400 });
+  }
+  // 只有支持续载的客户端才接收分片，旧客户端仍然一次获取整集。
+  const klmSegmentOptions = {
+    segmentMode: searchParams.get('segmentflag') === 'true',
+    segmentStart,
+    signal: request.signal,
+    limit: getDanmuLimit(searchParams),
+  };
   // 本地集名与同版式内序数：综艺智能匹配（日期/版式/序数综合打分）用
   const episodeTitle = searchParams.get('episode_title')?.slice(0, 100) || null;
   const variantNumber = numberedVariantEpisode(episodeTitle || '', year);
@@ -94,11 +132,11 @@ export async function GET(request: NextRequest) {
       : null;
   const episodeMeta = episodeTitle ? { episodeTitle, variantEpisode } : null;
 
-  if (rawDoubanId && !doubanId && !title) {
+  if (segmentStart === undefined && rawDoubanId && !doubanId && !title) {
     return NextResponse.json({ error: 'Invalid douban_id' }, { status: 400 });
   }
 
-  if (!doubanId && !title) {
+  if (segmentStart === undefined && !doubanId && !title) {
     return NextResponse.json(
       {
         error: 'Missing required parameters: douban_id or title',
@@ -108,21 +146,26 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    if (videoUrl && isSupportedDanmuPlatformUrl(videoUrl)) {
-      const urlDanmu = await fetchDanmuFromKlmAPI(videoUrl);
-      if (urlDanmu.length > 0) {
-        return NextResponse.json({
-          danmu: urlDanmu,
-          platforms: [
-            {
-              platform: 'logvar_url',
-              url: videoUrl,
-              count: urlDanmu.length,
-            },
-          ],
-          total: urlDanmu.length,
-        });
+    if (episodeId && segmentStart !== undefined) {
+      const episodeResult = await fetchDanmuFromKlmEpisodeId(
+        episodeId,
+        klmSegmentOptions,
+      );
+      if (!episodeResult.metadata?.partial && !episodeResult.danmu.length) {
+        return segmentUnavailable();
       }
+      return klmEpisodeResponse(episodeResult);
+    }
+
+    if (supportedUrl) {
+      const result = await fetchDanmuFromKlmAPIResult(
+        supportedUrl,
+        klmSegmentOptions,
+      );
+      if (result.danmu.length || result.metadata?.partial) {
+        return klmUrlResponse(supportedUrl, result);
+      }
+      if (segmentStart !== undefined) return segmentUnavailable();
     }
 
     // klm 标题匹配是否已执行过：兜底路径不再重复执行（单次可耗时 15~25s）
@@ -135,9 +178,10 @@ export async function GET(request: NextRequest) {
         year,
         episode,
         episodeMeta,
+        klmSegmentOptions,
       );
 
-      if (directKlmResult.danmu.length > 0) {
+      if (directKlmResult.danmu.length || directKlmResult.metadata?.partial) {
         return klmEpisodeResponse(directKlmResult);
       }
     }
@@ -153,8 +197,9 @@ export async function GET(request: NextRequest) {
         year,
         episode,
         episodeMeta,
+        klmSegmentOptions,
       );
-      if (scoringResult.danmu.length > 0) {
+      if (scoringResult.danmu.length || scoringResult.metadata?.partial) {
         return klmEpisodeResponse(scoringResult);
       }
     }
@@ -189,8 +234,12 @@ export async function GET(request: NextRequest) {
           year,
           episode,
           episodeMeta,
+          klmSegmentOptions,
         );
-        if (fallbackKlmResult.danmu.length > 0) {
+        if (
+          fallbackKlmResult.danmu.length ||
+          fallbackKlmResult.metadata?.partial
+        ) {
           return klmEpisodeResponse(fallbackKlmResult);
         }
       }
@@ -209,21 +258,20 @@ export async function GET(request: NextRequest) {
 
     // 并发获取多个平台的弹幕（自建 danmu_api 优先，旧外部源备用）
     const danmuPromises = platformUrls.map(async ({ platform, url }) => {
-      let danmu = await fetchDanmuFromKlmAPI(url);
-
-      if (danmu.length === 0) {
-        danmu = await fetchDanmuFromXMLAPI(url);
-
-        if (danmu.length === 0) {
-          const jsonDanmu = await fetchDanmuFromAPI(url);
-
-          if (jsonDanmu.length > 0) {
-            danmu = jsonDanmu;
-          }
-        }
+      // 多平台的分片边界和时长不一致，沿用整集合并，防止续载只剩一个平台。
+      const klmResult = await fetchDanmuFromKlmAPIResult(url, {
+        ...klmSegmentOptions,
+        segmentMode:
+          klmSegmentOptions.segmentMode &&
+          platformUrls.length === 1 &&
+          isSupportedDanmuPlatformUrl(url),
+      });
+      if (klmResult.danmu.length || klmResult.metadata?.partial) {
+        return { platform, url, ...klmResult };
       }
-
-      return { platform, danmu, url };
+      let danmu = await fetchDanmuFromXMLAPI(url);
+      if (!danmu.length) danmu = await fetchDanmuFromAPI(url);
+      return { platform, url, danmu, metadata: undefined };
     });
 
     const results = await Promise.allSettled(danmuPromises);
@@ -235,10 +283,15 @@ export async function GET(request: NextRequest) {
       url: string;
       count: number;
     }> = [];
+    let metadata: KlmDanmuLoadResult['metadata'];
 
     results.forEach((result) => {
-      if (result.status === 'fulfilled' && result.value.danmu.length > 0) {
+      if (
+        result.status === 'fulfilled' &&
+        (result.value.danmu.length || result.value.metadata?.partial)
+      ) {
         allDanmu = allDanmu.concat(result.value.danmu);
+        if (platformUrls.length === 1) metadata = result.value.metadata;
         platformInfo.push({
           platform: result.value.platform,
           url: result.value.url,
@@ -248,7 +301,7 @@ export async function GET(request: NextRequest) {
     });
 
     // 若豆瓣/采集链接均未取到弹幕，仍兜底走自建 danmu_api 标题匹配
-    if (allDanmu.length === 0) {
+    if (!allDanmu.length && !metadata?.partial) {
       return fallbackToKlmEpisode();
     }
 
@@ -264,11 +317,7 @@ export async function GET(request: NextRequest) {
       const batch = allDanmu.slice(i, i + DEDUP_BATCH_SIZE);
 
       batch.forEach((danmu) => {
-        const normalizedText = danmu.text.trim().toLowerCase();
-        const timeKey = Math.round(danmu.time * 100) / 100;
-        const normalizedColor = (danmu.color || 'default').toUpperCase();
-        const uniqueKey = `${timeKey}_${normalizedText}_${danmu.mode ?? 0}_${normalizedColor}`;
-
+        const uniqueKey = danmuItemKey(danmu);
         if (!seenMap.has(uniqueKey)) {
           seenMap.set(uniqueKey, true);
           uniqueDanmu.push(danmu);
@@ -280,11 +329,12 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const danmu = sampleDanmuItems(uniqueDanmu);
+    const danmu = sampleDanmuItems(uniqueDanmu, klmSegmentOptions.limit);
     return NextResponse.json({
       danmu,
       platforms: platformInfo,
       total: danmu.length,
+      metadata,
     });
   } catch (error) {
     console.error('外部弹幕获取失败:', error);

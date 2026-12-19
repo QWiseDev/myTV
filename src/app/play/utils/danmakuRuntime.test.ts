@@ -1,6 +1,7 @@
 import { waitFor } from '@testing-library/react';
 
 import {
+  type ArtPlayerLike,
   clearDanmakuDisplay,
   createDanmakuRequest,
   DanmakuLoadManager,
@@ -18,6 +19,43 @@ jest.mock('./danmuCache', () => ({
   getDanmuCacheItem: jest.fn(),
   setDanmuCacheItem: jest.fn(),
 }));
+
+function createPlayback(duration: number) {
+  const events = new EventTarget();
+  const config = jest.fn();
+  const art = {
+    currentTime: 0,
+    duration,
+    on: (name: string, listener: () => void) =>
+      events.addEventListener(name, listener),
+    off: (name: string, listener: () => void) =>
+      events.removeEventListener(name, listener),
+    plugins: { artplayerPluginDanmuku: { config, load: jest.fn() } },
+  } satisfies ArtPlayerLike;
+  return {
+    art,
+    config,
+    emit: (event: string) => events.dispatchEvent(new Event(event)),
+  };
+}
+
+const segmentInput = {
+  enabled: true,
+  videoTitle: '分片剧',
+  episodeIndex: 0,
+  episodeOffset: 0,
+  reducedDensity: true,
+};
+const initialSegments = {
+  danmu: [{ text: '首段', time: 25, color: '#FF0000' }],
+  metadata: {
+    episodeId: '321',
+    videoDuration: 240,
+    partial: true,
+    segments: [0, 60, 120, 180].map((start) => ({ start, end: start + 60 })),
+    loadedSegments: [0, 60],
+  },
+};
 
 describe('danmakuRuntime', () => {
   beforeEach(() => {
@@ -39,7 +77,7 @@ describe('danmakuRuntime', () => {
       source: 'source-a',
     });
 
-    expect(request?.key).toBe('v2:测试剧_2024_123_1');
+    expect(request?.key).toBe('v3:测试剧_2024_123_1');
     expect(request?.params.toString()).toBe(
       'douban_id=123&title=%E6%B5%8B%E8%AF%95%E5%89%A7&year=2024&episode=1',
     );
@@ -268,7 +306,7 @@ describe('danmakuRuntime', () => {
     expect(first).toEqual([{ text: 'fresh', time: 2 }]);
     expect(second).toEqual([{ text: 'fresh', time: 2 }]);
     expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(setDanmuCacheItem).toHaveBeenCalledWith('v2:测试剧_2024_123_1', [
+    expect(setDanmuCacheItem).toHaveBeenCalledWith('v3:测试剧_2024_123_1', [
       { text: 'fresh', time: 2 },
     ]);
   });
@@ -291,9 +329,117 @@ describe('danmakuRuntime', () => {
     });
 
     expect(global.fetch).toHaveBeenCalledWith(
-      '/api/danmu-external?douban_id=123&title=%E6%B5%8B%E8%AF%95%E5%89%A7&year=2024&episode=1',
+      '/api/danmu-external?douban_id=123&title=%E6%B5%8B%E8%AF%95%E5%89%A7&year=2024&episode=1&segmentflag=true',
       { signal: expect.any(AbortSignal) },
     );
+  });
+
+  test('按校准后的时间加载拖动目标，保留颜色并复用本集分片', async () => {
+    (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, json: async () => initialSegments })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          danmu: [{ text: '第三段', time: 178, color: '#FF6699', mode: 1 }],
+          metadata: { partial: true, loadedSegments: [120] },
+        }),
+      });
+    const manager = new DanmakuLoadManager();
+    const { art, config, emit } = createPlayback(249.6);
+    await manager.load(segmentInput);
+    expect(manager.watchPlayback(art, () => true)).toEqual([
+      { text: '首段', time: 26, color: '#FF0000' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('limit=5000&segmentflag=true');
+
+    art.currentTime = 185;
+    emit('video:seeked');
+    emit('video:timeupdate');
+    emit('video:timeupdate');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/danmu-external?episode_id=321&limit=5000&segment_start=120',
+    );
+    await waitFor(() => expect(config).toHaveBeenCalled());
+    const [first, third] = config.mock.calls[0][0].danmuku;
+    expect(first.color).toBe('#FF0000');
+    expect(third).toMatchObject({ text: '第三段', color: '#FF6699', mode: 1 });
+    expect(third.time).toBeCloseTo(185.12);
+    expect(art.currentTime).toBe(185);
+    expect(setDanmuCacheItem).not.toHaveBeenCalled();
+    await expect(manager.load(segmentInput)).resolves.toHaveLength(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    manager.reset();
+  });
+
+  test('切集会中止在途分片并忽略随后到达的旧响应', async () => {
+    (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
+    const fetchMock = global.fetch as jest.Mock;
+    let finish!: (value: unknown) => void;
+    const segment = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const nextEpisode = [{ text: '新一集', time: 4 }];
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, json: async () => initialSegments })
+      .mockReturnValueOnce(segment)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ danmu: nextEpisode }),
+      });
+    const manager = new DanmakuLoadManager();
+    const { art, config, emit } = createPlayback(240);
+    await manager.load(segmentInput);
+    manager.watchPlayback(art, () => true);
+    art.currentTime = 121;
+    emit('video:seeked');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const signal = fetchMock.mock.calls[1][1].signal as AbortSignal;
+
+    await expect(
+      manager.load({ ...segmentInput, episodeIndex: 1 }),
+    ).resolves.toEqual(nextEpisode);
+    expect(signal.aborted).toBe(true);
+    const readOldBody = jest.fn(async () => ({
+      danmu: [{ text: '旧集续载', time: 122 }],
+      metadata: { partial: true, loadedSegments: [120] },
+    }));
+    finish({ ok: true, json: readOldBody });
+    await waitFor(() => expect(readOldBody).toHaveBeenCalled());
+    await Promise.resolve();
+    emit('video:timeupdate');
+    expect(config).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test('时长载入后仅校准小幅差异，整集缓存保留源时间', async () => {
+    const items = [{ text: '中段', time: 100 }];
+    (getDanmuCacheItem as jest.Mock).mockResolvedValue({
+      data: items,
+      timestamp: 9000,
+      videoDuration: 200,
+    });
+    const manager = new DanmakuLoadManager(() => 10000);
+    const { art, config, emit } = createPlayback(0);
+    await manager.load(segmentInput);
+    expect(manager.watchPlayback(art, () => true)).toEqual(items);
+
+    art.duration = 206;
+    emit('video:durationchange');
+    expect(config).toHaveBeenCalledWith({
+      danmuku: [{ text: '中段', time: 103 }],
+    });
+    art.duration = 300;
+    emit('video:durationchange');
+    await waitFor(() =>
+      expect(config).toHaveBeenLastCalledWith({ danmuku: items }),
+    );
+    expect(items[0].time).toBe(100);
+    expect(global.fetch).not.toHaveBeenCalled();
+    manager.reset();
   });
 
   test('aborts the previous request when a new request key starts', async () => {

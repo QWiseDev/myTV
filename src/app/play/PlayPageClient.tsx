@@ -316,6 +316,7 @@ function PlayPageClient() {
     resetDanmuLoadState,
     resetDanmakuSettings,
   } = useDanmuController({
+    isMobile: deviceInfo.isMobile,
     artPlayerRef: session.artPlayerRef,
     danmuOperationTimer: transitions.danmuOperationTimer,
     externalDanmuEnabledRef,

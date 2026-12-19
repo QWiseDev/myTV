@@ -1,4 +1,5 @@
 import { ClientCache } from '@/lib/client-cache';
+import { parseDanmuComment } from '@/lib/danmu/comments';
 import { MAX_DANMU_INPUT_ITEMS, sampleDanmuItems } from '@/lib/danmu/sampling';
 
 export interface DanmakuAnime {
@@ -214,39 +215,18 @@ export function matchesDanmakuFilters(
   );
 }
 
-export function normalizeDanmakuComments(comments: unknown) {
+export function normalizeDanmakuComments(comments: unknown, limit?: number) {
   if (!Array.isArray(comments)) return [];
   const seen = new Set<string>();
   const normalized = sampleDanmuItems(comments, MAX_DANMU_INPUT_ITEMS)
-    .flatMap((item: unknown) => {
-      if (!item || typeof item !== 'object') return [];
-      const raw = item as Record<string, unknown>;
-      const rawText =
-        typeof raw.m === 'string'
-          ? raw.m
-          : typeof raw.text === 'string'
-            ? raw.text
-            : '';
-      const text = rawText.trim();
-      const parts = typeof raw.p === 'string' ? raw.p.split(',') : [];
-      const rawTime =
-        parts.length > 0 && parts[0] !== ''
-          ? parts[0]
-          : typeof raw.t === 'number'
-            ? raw.t
-            : Number.NaN;
-      const time = Number(rawTime);
-      if (!text || !Number.isFinite(time) || time < 0 || time > 86400)
-        return [];
-      const sourceMode = Number(parts[1]);
-      const mode = sourceMode === 5 ? 1 : sourceMode === 4 ? 2 : 0;
-      const colorValue = Number(parts[3] ?? 16777215);
-      const color = `#${(Number.isInteger(colorValue) && colorValue >= 0 && colorValue <= 0xffffff ? colorValue : 0xffffff).toString(16).padStart(6, '0')}`;
-      const key = JSON.stringify([time, text, mode, color]);
+    .flatMap((raw) => {
+      const item = parseDanmuComment(raw);
+      if (!item) return [];
+      const key = JSON.stringify(item);
       if (seen.has(key)) return [];
       seen.add(key);
-      return [{ text: text.slice(0, 1000), time, mode, color }];
+      return [{ ...item, color: item.color.toLowerCase() }];
     })
     .sort((a, b) => a.time - b.time);
-  return sampleDanmuItems(normalized);
+  return sampleDanmuItems(normalized, limit);
 }

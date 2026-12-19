@@ -1,11 +1,18 @@
 'use client';
 
 import { matchesDanmakuFilters, readDanmakuFilters } from '@/lib/danmaku';
+import { danmuItemKey } from '@/lib/danmu/comments';
 import {
   hasEpisodeSplitMark,
   numberedVariantEpisode,
 } from '@/lib/danmu/episode-match';
 import { isSupportedDanmuPlatformUrl } from '@/lib/danmu/platform-url';
+import {
+  getDanmuLimit,
+  REDUCED_DANMU_LIMIT,
+  sampleDanmuItems,
+} from '@/lib/danmu/sampling';
+import type { KlmDanmuLoadMetadata } from '@/lib/danmu/types';
 
 import {
   getDanmakuVisibilityHint,
@@ -81,6 +88,7 @@ export type DanmakuRequestInput = {
   variantEpisode?: number;
   source?: string;
   allowRemoteCache?: boolean;
+  reducedDensity?: boolean;
 };
 
 export type DanmakuRequest = {
@@ -90,6 +98,51 @@ export type DanmakuRequest = {
   source?: string;
   allowRemoteCache: boolean;
 };
+
+type DanmakuExternalLoadResult = {
+  danmu: DanmakuItemLike[];
+  metadata?: KlmDanmuLoadMetadata;
+};
+
+type DanmakuSegmentSession = {
+  request: DanmakuRequest;
+  items: DanmakuItemLike[];
+  metadata: KlmDanmuLoadMetadata;
+  limit: number;
+  scale: number;
+  loaded: Set<number>;
+  pending?: { start: number; controller: AbortController };
+  retryAfter: Map<number, number>;
+};
+
+const SEGMENT_RETRY_DELAY_MS = 10_000;
+const MAX_DURATION_DRIFT_RATIO = 0.05;
+
+function danmakuScale(source?: number, playback?: number) {
+  if (
+    !source ||
+    !playback ||
+    !Number.isFinite(source) ||
+    !Number.isFinite(playback) ||
+    source <= 0 ||
+    playback <= 0
+  )
+    return 1;
+  // 忽略秒级取整和版本差异过大的片源，避免把上下集或带长广告的版本强行拉伸。
+  const difference = Math.abs(playback - source);
+  return difference > 1 && difference <= source * MAX_DURATION_DRIFT_RATIO
+    ? playback / source
+    : 1;
+}
+
+function displayItems(session: DanmakuSegmentSession) {
+  const items = sampleDanmuItems(session.items, session.limit);
+  if (session.scale === 1) return items;
+  return items.map((item) => ({
+    ...item,
+    time: (item.time ?? 0) * session.scale,
+  }));
+}
 
 type InFlightDanmakuLoad = {
   key: string;
@@ -187,8 +240,14 @@ export function createDanmakuRequest(
     }
   }
 
+  if (input.reducedDensity) {
+    params.set('limit', String(REDUCED_DANMU_LIMIT));
+    keyParts.push('limit:' + REDUCED_DANMU_LIMIT);
+  }
+
   return {
-    key: `v2:${keyParts.join('_')}`,
+    // 旧缓存可能把新版颜色解析成白色，更新格式后重新获取一次。
+    key: `v3:${keyParts.join('_')}`,
     episode,
     params,
     source: input.source,
@@ -196,14 +255,26 @@ export function createDanmakuRequest(
   };
 }
 
-export async function fetchExternalDanmaku(
+async function fetchExternalDanmakuResult(
   request: DanmakuRequest,
-  options: { signal?: AbortSignal } = {},
-): Promise<DanmakuItemLike[]> {
+  options: {
+    signal?: AbortSignal;
+    segmentStart?: number;
+    segmentMode?: boolean;
+  } = {},
+): Promise<DanmakuExternalLoadResult> {
   const manualId = request.params.get('manual_episode_id');
-  const url = manualId
-    ? `/api/danmaku?${new URLSearchParams({ action: 'comment', id: manualId })}`
-    : `/api/danmu-external?${request.params}`;
+  const params = manualId
+    ? new URLSearchParams({ action: 'comment', id: manualId })
+    : new URLSearchParams(request.params);
+  if (manualId && request.params.has('limit'))
+    params.set('limit', String(getDanmuLimit(request.params)));
+  if (options.segmentStart !== undefined) {
+    params.set('segment_start', String(options.segmentStart));
+  } else if (!manualId && options.segmentMode) {
+    params.set('segmentflag', 'true');
+  }
+  const url = (manualId ? '/api/danmaku?' : '/api/danmu-external?') + params;
   const response = await fetch(url, {
     signal: options.signal,
   });
@@ -213,11 +284,37 @@ export async function fetchExternalDanmaku(
   }
 
   const data = await response.json();
-  return Array.isArray(data?.danmu) ? data.danmu : [];
+  return {
+    danmu: Array.isArray(data?.danmu) ? data.danmu : [],
+    metadata: data?.metadata,
+  };
+}
+
+export async function fetchExternalDanmaku(
+  request: DanmakuRequest,
+  options: { signal?: AbortSignal } = {},
+): Promise<DanmakuItemLike[]> {
+  return (await fetchExternalDanmakuResult(request, options)).danmu;
+}
+
+function mergeDanmakuItems(
+  previous: DanmakuItemLike[],
+  next: DanmakuItemLike[],
+): DanmakuItemLike[] {
+  const merged = new Map<string, DanmakuItemLike>();
+  for (const item of [...previous, ...next]) {
+    const key = danmuItemKey(item);
+    if (!merged.has(key)) merged.set(key, item);
+  }
+  return [...merged.values()].sort(
+    (a, b) => Number(a.time || 0) - Number(b.time || 0),
+  );
 }
 
 export class DanmakuLoadManager {
   private inFlight: InFlightDanmakuLoad | null = null;
+  private session: DanmakuSegmentSession | null = null;
+  private detachPlayback: (() => void) | null = null;
 
   constructor(
     private readonly now: () => number = Date.now,
@@ -230,10 +327,164 @@ export class DanmakuLoadManager {
   reset() {
     this.inFlight?.controller?.abort();
     this.inFlight = null;
+    this.detachPlayback?.();
+    this.detachPlayback = null;
+    this.session = null;
   }
 
   get activeKey() {
-    return this.inFlight?.key || '';
+    return this.inFlight?.key ?? this.session?.request.key ?? '';
+  }
+
+  private saveSession(
+    request: DanmakuRequest,
+    result: DanmakuExternalLoadResult,
+  ) {
+    const { metadata } = result;
+    if (!metadata?.videoDuration && !metadata?.partial) return;
+    const params = new URLSearchParams();
+    // 锁定首次匹配的剧集或平台链接，续载不再重新搜索、打分或解析豆瓣。
+    if (metadata.episodeId) params.set('episode_id', metadata.episodeId);
+    else if (metadata.videoUrl) params.set('video_url', metadata.videoUrl);
+    const limit = getDanmuLimit(request.params);
+    if (request.params.has('limit')) params.set('limit', String(limit));
+    this.session = {
+      request: { ...request, params },
+      items: result.danmu,
+      metadata,
+      limit,
+      loaded: new Set(metadata.loadedSegments),
+      retryAfter: new Map(),
+      scale: 1,
+    };
+  }
+
+  watchPlayback(art: ArtPlayerLike, isCurrent: () => boolean) {
+    const session = this.session;
+    if (!session) return;
+    this.detachPlayback?.();
+    const active = () => this.session === session && isCurrent();
+    const refresh = () => {
+      if (!active()) return;
+      session.scale = danmakuScale(
+        session.metadata.videoDuration,
+        art.duration,
+      );
+      renderDanmakuList(art, displayItems(session), { preserveHidden: true });
+    };
+    const update = () => {
+      if (!active()) return;
+      const scale = danmakuScale(session.metadata.videoDuration, art.duration);
+      if (scale !== session.scale) refresh();
+      if (session.metadata.partial) {
+        this.loadSegmentForTime(
+          session,
+          (art.currentTime ?? 0) / scale,
+          refresh,
+        );
+      }
+    };
+    const detach = () => {
+      art.off?.('video:timeupdate', update);
+      art.off?.('video:seeked', update);
+      art.off?.('video:durationchange', update);
+      art.off?.('destroy', detach);
+      session.pending?.controller.abort();
+      session.pending = undefined;
+      if (this.detachPlayback === detach) this.detachPlayback = null;
+    };
+    this.detachPlayback = detach;
+    art.on?.('video:timeupdate', update);
+    art.on?.('video:seeked', update);
+    art.on?.('video:durationchange', update);
+    art.on?.('destroy', detach);
+    session.scale = danmakuScale(session.metadata.videoDuration, art.duration);
+    update(); // 续播或暂停时也应立即定位到当前分片。
+    return displayItems(session);
+  }
+
+  private loadSegmentForTime(
+    session: DanmakuSegmentSession,
+    time: number,
+    refresh: () => void,
+  ) {
+    const segments = session.metadata.segments;
+    if (!segments?.length || !Number.isFinite(time) || time < 0) return;
+    const index = segments.findIndex((part) => time < part.end);
+    const current = segments[index];
+    const next = segments[index + 1];
+    // 拖动后先补当前位置，正常播放只预取下一段。高频 timeupdate 共享一个请求。
+    const target =
+      current && (session.loaded.has(current.start) ? next : current);
+    const pending = session.pending;
+    if (pending) {
+      if (pending.start === target?.start) return;
+      pending.controller.abort();
+      session.pending = undefined;
+    }
+    if (
+      !target ||
+      session.loaded.has(target.start) ||
+      (session.retryAfter.get(target.start) ?? 0) > this.now()
+    )
+      return;
+    const start = target.start;
+    const controller = new AbortController();
+    session.pending = { start, controller };
+    const timeoutId = window.setTimeout(
+      () => controller.abort(),
+      this.timeoutMs,
+    );
+    void fetchExternalDanmakuResult(session.request, {
+      signal: controller.signal,
+      segmentStart: start,
+    })
+      .then((result) => {
+        throwIfDanmakuLoadAborted(controller.signal);
+        if (this.session !== session) return;
+        if (!result.metadata?.partial) {
+          // 分片缓存失效后，上游可能直接返回整集缓存。
+          if (!result.danmu.length) throw new Error('未返回弹幕分片');
+          session.items = result.danmu;
+          session.metadata = {
+            videoDuration:
+              result.metadata?.videoDuration ?? session.metadata.videoDuration,
+          };
+        } else {
+          if (!result.metadata.loadedSegments?.includes(start))
+            throw new Error('弹幕分片不匹配');
+          session.loaded.add(start);
+          session.retryAfter.delete(start);
+          // 保留当前段、下一段和最近几段，拖回已淘汰的范围时按需重取。
+          const keep = segments.slice(Math.max(0, index - 2), index + 2);
+          const retained = new Set(keep.map((part) => part.start));
+          for (const loaded of session.loaded) {
+            if (!retained.has(loaded)) session.loaded.delete(loaded);
+          }
+          const previous = session.items.filter(
+            (item) =>
+              (item.time ?? 0) >= keep[0].start &&
+              (item.time ?? 0) < keep[keep.length - 1].end,
+          );
+          if (previous.length === session.items.length && !result.danmu.length)
+            return;
+          session.items = mergeDanmakuItems(previous, result.danmu);
+        }
+        refresh();
+      })
+      .catch(() => {
+        if (
+          this.session === session &&
+          session.pending?.controller === controller
+        ) {
+          session.retryAfter.set(start, this.now() + SEGMENT_RETRY_DELAY_MS);
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(timeoutId);
+        if (session.pending?.controller === controller)
+          session.pending = undefined;
+      });
   }
 
   async load(input: DanmakuRequestInput): Promise<DanmakuItemLike[]> {
@@ -251,6 +502,15 @@ export class DanmakuLoadManager {
 
     if (hasFreshInFlight && this.inFlight) {
       return this.inFlight.promise;
+    }
+
+    // 播放器 ready、切集调度与过滤设置可能对同一集重复触发加载。
+    const session = this.session;
+    if (
+      session?.request.key === request.key &&
+      session.request.source === request.source
+    ) {
+      return session.items;
     }
 
     this.reset();
@@ -302,6 +562,10 @@ export class DanmakuLoadManager {
       (cached.data.length || !retryEmpty) &&
       now - cached.timestamp < cacheTtl * 1000
     ) {
+      this.saveSession(request, {
+        danmu: cached.data,
+        metadata: { videoDuration: cached.videoDuration },
+      });
       return cached.data;
     }
 
@@ -315,22 +579,39 @@ export class DanmakuLoadManager {
       : null;
 
     try {
-      let danmaku = await fetchExternalDanmaku(request, { signal });
+      let result = await fetchExternalDanmakuResult(request, {
+        signal,
+        segmentMode: true,
+      });
       throwIfDanmakuLoadAborted(signal);
       // 上游偶尔会快速返回空列表。仅在至少剩余一半加载时间时补查一次，共用取消信号。
       if (
         retryEmpty &&
-        danmaku.length === 0 &&
+        !result.metadata?.partial &&
+        result.danmu.length === 0 &&
         this.now() - now < this.timeoutMs / 2
       ) {
-        danmaku = await fetchExternalDanmaku(request, { signal });
+        result = await fetchExternalDanmakuResult(request, {
+          signal,
+          segmentMode: true,
+        });
         throwIfDanmakuLoadAborted(signal);
       }
-      if (danmaku.length || !retryEmpty) {
-        await setDanmuCacheItem(request.key, danmaku);
+      // 分片初次结果只写入当前播放会话，避免缓存前两段后误认为整集已加载。
+      if (!result.metadata?.partial && (result.danmu.length || !retryEmpty)) {
+        if (result.metadata?.videoDuration) {
+          await setDanmuCacheItem(
+            request.key,
+            result.danmu,
+            result.metadata.videoDuration,
+          );
+        } else {
+          await setDanmuCacheItem(request.key, result.danmu);
+        }
       }
       throwIfDanmakuLoadAborted(signal);
-      return danmaku;
+      this.saveSession(request, result);
+      return result.danmu;
     } catch (error) {
       if (timedOut) throw new Error('弹幕加载超时，请重试', { cause: error });
       throw error;

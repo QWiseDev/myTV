@@ -452,33 +452,44 @@ describe('GET /api/danmu-external', () => {
     expect((await response.json()).platforms[0]?.episodeId).toBe('11');
   });
 
-  it('自动弹幕超过解析和展示上限时仍覆盖完整片长', async () => {
-    const comments = Array.from({ length: 52_000 }, (_, i) => ({
-      t: 51999 - i,
-      m: '弹幕',
-    }));
-    fetchMock.mockResolvedValue(jsonResponse({ comments }));
-    const params = new URLSearchParams({
-      title: '测试剧',
-      video_url: 'https://v.qq.com/x/cover/a/b.html',
-    });
-    const response = await GET(
-      new NextRequest(`http://localhost/api/danmu-external?${params}`),
-    );
-    const { danmu } = await response.json();
-    expect(danmu).toHaveLength(20_000);
-    expect(danmu[0].time).toBe(0);
-    expect(danmu[10_000].time).toBeCloseTo(26_000, -1);
-    expect(danmu[19_999].time).toBe(51_999);
-  });
+  it.each([20_000, 5_000])(
+    '自动弹幕按 %i 条采样时仍覆盖完整片长',
+    async (limit) => {
+      const comments = Array.from({ length: 52_000 }, (_, i) => ({
+        t: 51999 - i,
+        m: '弹幕',
+      }));
+      fetchMock.mockResolvedValue(jsonResponse({ comments }));
+      const params = new URLSearchParams({
+        title: '测试剧',
+        video_url: 'https://v.qq.com/x/cover/a/b.html',
+        segmentflag: 'true',
+        limit: String(limit),
+      });
+      const response = await GET(
+        new NextRequest(`http://localhost/api/danmu-external?${params}`),
+      );
+      const { danmu } = await response.json();
+      expect(danmu).toHaveLength(limit);
+      expect(danmu[0].time).toBe(0);
+      expect(danmu[limit / 2].time).toBeCloseTo(26_000, -2);
+      expect(danmu[limit - 1].time).toBe(51_999);
+      // 上游可能直接用整集缓存回应分片查询。
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  it('video_url 命中平台时优先返回 KLM 弹幕', async () => {
+  it('video_url 命中平台时优先取 ArtPlayer JSON 并保留颜色和位置', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/api/v2/comment?url=')) {
+      if (
+        url.includes('/api/v2/comment?url=') &&
+        url.includes('format=artplayer.json')
+      ) {
         return jsonResponse({
-          success: true,
-          comments: [{ p: '10.5,1,16777215,16777215', m: '测试弹幕' }],
+          danmuku: [
+            { time: 10.5, mode: 1, color: '#ff6699', text: '测试弹幕' },
+          ],
         });
       }
       return { ok: false } as Response;
@@ -493,7 +504,7 @@ describe('GET /api/danmu-external', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      danmu: [{ text: '测试弹幕', time: 10.5, color: '#FFFFFF', mode: 0 }],
+      danmu: [{ text: '测试弹幕', time: 10.5, color: '#FF6699', mode: 1 }],
       platforms: [
         {
           platform: 'logvar_url',
@@ -503,6 +514,143 @@ describe('GET /api/danmu-external', () => {
       ],
       total: 1,
     });
+  });
+
+  it('清单缺少片长时从整集 JSON 一次读取颜色和片长', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ comments: { segmentList: [] } }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          videoDuration: 240,
+          comments: [
+            { p: '12,1,123456,[qiyi]', m: '新版十进制颜色' },
+            { p: '14,4,25,16711935,0,0,uid,0', m: '旧版底部弹幕' },
+          ],
+        }),
+      );
+    const params = new URLSearchParams({
+      title: '旧服务测试',
+      video_url: 'https://www.iqiyi.com/v_old.html',
+      segmentflag: 'true',
+    });
+    const response = await GET(
+      new NextRequest('http://localhost/api/danmu-external?' + params),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      danmu: [
+        { text: '新版十进制颜色', time: 12, color: '#01E240', mode: 0 },
+        { text: '旧版底部弹幕', time: 14, color: '#FF00FF', mode: 2 },
+      ],
+      metadata: { videoDuration: 240 },
+      total: 2,
+    });
+    expect(
+      fetchMock.mock.calls.map(([input]) => {
+        const params = new URL(String(input)).searchParams;
+        return [
+          params.get('format'),
+          params.has('segmentflag'),
+          params.get('duration'),
+        ];
+      }),
+    ).toEqual([
+      ['json', true, 'true'],
+      ['json', false, 'true'],
+    ]);
+  });
+
+  it('以匹配到的剧集 ID 加载前两段及指定后续段，区分分片失败和空分片', async () => {
+    const segments = [120, 0, 60, 180].map((start) => ({
+      type: 'qiyi',
+      segment_start: start,
+      segment_end: start + 60,
+      url: 'https://segments.example/' + start,
+      data: '上游分片参数',
+    }));
+    const requestedStarts: number[] = [];
+    let shouldFail = true;
+    fetchMock.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith('/match'))
+          return jsonResponse({
+            success: true,
+            isMatched: true,
+            matches: [
+              { episodeId: 95001, animeTitle: '分片剧', episodeTitle: '第1集' },
+            ],
+          });
+        if (path.endsWith('/comment/95001'))
+          return jsonResponse({
+            videoDuration: 240,
+            comments: { duration: 240, segmentList: segments },
+          });
+        if (path.endsWith('/segmentcomment')) {
+          const segment = JSON.parse(String(init?.body));
+          requestedStarts.push(segment.segment_start);
+          expect(init?.method).toBe('POST');
+          expect(segment).toEqual(
+            segments.find(
+              (part) => part.segment_start === segment.segment_start,
+            ),
+          );
+          if (shouldFail && segment.segment_start === 120)
+            return jsonResponse({ success: false });
+          return jsonResponse({
+            success: true,
+            comments:
+              segment.segment_start === 0
+                ? [{ p: '2,1,16711680,[qiyi]', m: '首段弹幕' }]
+                : [],
+          });
+        }
+        return jsonResponse({}, false);
+      },
+    );
+    const first = await GET(
+      new NextRequest(
+        'http://localhost/api/danmu-external?' +
+          new URLSearchParams({
+            title: '分片剧',
+            episode: '1',
+            segmentflag: 'true',
+          }),
+      ),
+    );
+    expect(first.status).toBe(200);
+    const firstResult = await first.json();
+    expect(firstResult).toMatchObject({
+      danmu: [{ text: '首段弹幕', time: 2, color: '#FF0000', mode: 0 }],
+      total: 1,
+    });
+    expect(firstResult.metadata).toEqual({
+      episodeId: '95001',
+      partial: true,
+      videoDuration: 240,
+      segments: [0, 60, 120, 180].map((start) => ({ start, end: start + 60 })),
+      loadedSegments: [0, 60],
+    });
+    expect(requestedStarts).toEqual([0, 60]);
+
+    const continuationUrl =
+      'http://localhost/api/danmu-external?episode_id=95001&segment_start=120';
+    const failed = await GET(new NextRequest(continuationUrl));
+    expect(failed.status).toBe(502);
+    shouldFail = false;
+    const continuation = await GET(new NextRequest(continuationUrl));
+    expect(continuation.status).toBe(200);
+    await expect(continuation.json()).resolves.toMatchObject({
+      danmu: [],
+      total: 0,
+      metadata: { episodeId: '95001', partial: true, loadedSegments: [120] },
+    });
+    expect(requestedStarts).toEqual([0, 60, 120, 120]);
+    expect(
+      fetchMock.mock.calls.filter(([input]) =>
+        String(input).endsWith('/match'),
+      ),
+    ).toHaveLength(1);
   });
 
   it('仅 title 时按文件名匹配 KLM 剧集', async () => {

@@ -51,24 +51,71 @@ it('只能向管理员配置的地址转发并拒绝重定向', async () => {
   );
 });
 
-it('手动选集超过 2 万条时保留整集的代表性弹幕', async () => {
-  const comments = Array.from({ length: 24_000 }, (_, i) => ({
-    t: i / 10,
-    m: '弹幕',
-  }));
-  (global.fetch as jest.Mock).mockResolvedValue({
+it('手动选集同时读取片长和弹幕颜色', async () => {
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
     ok: true,
-    json: async () => ({ comments }),
+    json: async () => ({
+      videoDuration: 240,
+      comments: [{ p: '12.5,4,16737945,[qiyi]', m: '彩色底部弹幕' }],
+    }),
   });
   const response = await GET(
     new Request('http://localhost/api/danmaku?action=comment&id=1'),
   );
-  const { danmu } = await response.json();
-  expect(danmu).toHaveLength(20_000);
-  expect(danmu[0].time).toBe(0);
-  expect(danmu[10_000].time).toBeCloseTo(1200, 0);
-  expect(danmu[19_999].time).toBe(2399.9);
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({
+    danmu: [{ text: '彩色底部弹幕', time: 12.5, color: '#ff6699', mode: 2 }],
+    metadata: { videoDuration: 240 },
+  });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  const url: URL = (global.fetch as jest.Mock).mock.calls[0][0];
+  expect(url.searchParams.get('format')).toBe('json');
+  expect(url.searchParams.get('duration')).toBe('true');
 });
+
+it('标准 JSON 不可用时兼容 ArtPlayer JSON 的颜色和位置', async () => {
+  (global.fetch as jest.Mock)
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        danmuku: [{ text: '彩色弹幕', time: 12.5, color: '#FF6699', mode: 2 }],
+      }),
+    });
+  const response = await GET(
+    new Request('http://localhost/api/danmaku?action=comment&id=1'),
+  );
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({
+    danmu: [{ text: '彩色弹幕', time: 12.5, color: '#ff6699', mode: 2 }],
+  });
+  const url: URL = (global.fetch as jest.Mock).mock.calls[1][0];
+  expect(url.searchParams.get('format')).toBe('artplayer.json');
+});
+
+it.each([20_000, 5_000])(
+  '手动选集采样 %i 条时保留整集的代表性弹幕',
+  async (limit) => {
+    const comments = Array.from({ length: 24_000 }, (_, i) => ({
+      t: i / 10,
+      m: '弹幕',
+    }));
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ comments }),
+    });
+    const response = await GET(
+      new Request(
+        'http://localhost/api/danmaku?action=comment&id=1&limit=' + limit,
+      ),
+    );
+    const { danmu } = await response.json();
+    expect(danmu).toHaveLength(limit);
+    expect(danmu[0].time).toBe(0);
+    expect(danmu[limit / 2].time).toBeCloseTo(1200, 0);
+    expect(danmu[limit - 1].time).toBe(2399.9);
+  },
+);
 
 it('未配置服务时返回可操作提示', async () => {
   mockGetConfig.mockResolvedValue({});

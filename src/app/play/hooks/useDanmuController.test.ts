@@ -56,6 +56,27 @@ describe('useDanmuController', () => {
     jest.useRealTimers();
   });
 
+  test('移动端自动匹配请求分片模式与较低弹幕密度', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ danmu: [{ text: '移动端弹幕', time: 2 }] }),
+    });
+    const { result } = renderHook(() =>
+      useDanmuController({
+        ...createControllerParams(),
+        isMobile: true,
+        canUseSharedCacheRef: { current: false },
+      }),
+    );
+    await expect(result.current.loadExternalDanmu()).resolves.toHaveLength(1);
+    const url = new URL(
+      (global.fetch as jest.Mock).mock.calls[0][0],
+      'http://localhost',
+    );
+    expect(url.searchParams.get('limit')).toBe('5000');
+    expect(url.searchParams.get('segmentflag')).toBe('true');
+  });
+
   test('propagates cancellation and keeps the newer request loading state', async () => {
     const pendingResponses: Array<{
       resolve: (response: Response) => void;

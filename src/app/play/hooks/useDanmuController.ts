@@ -9,6 +9,7 @@ import {
   readDanmakuSelection,
 } from '@/lib/danmaku';
 
+import { getDevicePerformance } from '../utils/danmakuConfig';
 import {
   ArtPlayerLike,
   clearDanmakuDisplay,
@@ -23,6 +24,7 @@ import { writeExternalDanmuPref } from '../utils/danmuPreference';
 import type { TimerSlot } from '../utils/playSession';
 
 interface UseDanmuControllerParams {
+  isMobile?: boolean;
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
   /** 弹幕开关防抖定时器槽（来自 transitions.danmuOperationTimer） */
   danmuOperationTimer: TimerSlot;
@@ -45,6 +47,7 @@ interface UseDanmuControllerParams {
 }
 
 export function useDanmuController({
+  isMobile = false,
   artPlayerRef,
   danmuOperationTimer,
   externalDanmuEnabledRef,
@@ -86,8 +89,11 @@ export function useDanmuController({
     async function loadCurrentDanmu(): Promise<DanmakuItemLike[]> {
       if (!externalDanmuEnabledRef.current) return [];
       const generation = ++loadGenerationRef.current;
+      const reducedDensity =
+        isMobile || getDevicePerformance(isMobile).level === 'low';
       const getInput = () => ({
         enabled: externalDanmuEnabledRef.current,
+        reducedDensity,
         videoTitle: videoTitleRef.current,
         videoYear: videoYearRef.current,
         videoDoubanId: videoDoubanIdRef.current,
@@ -161,7 +167,20 @@ export function useDanmuController({
           manual_selected: Boolean(manualEpisodeId),
         });
 
-        return danmaku;
+        const art = artPlayerRef.current;
+        if (!art) return danmaku;
+        return (
+          loadManagerRef.current.watchPlayback(
+            art,
+            () =>
+              generation === loadGenerationRef.current &&
+              externalDanmuEnabledRef.current &&
+              artPlayerRef.current === art &&
+              currentEpisodeIndexRef.current === input.episodeIndex &&
+              currentSourceRef.current === input.source &&
+              videoUrlRef.current === input.videoUrl,
+          ) ?? danmaku
+        );
       } catch (error) {
         if (isDanmakuAbortError(error)) {
           throw error;
@@ -181,6 +200,8 @@ export function useDanmuController({
       }
     },
     [
+      artPlayerRef,
+      isMobile,
       currentSourceRef,
       currentEpisodeIndexRef,
       danmuEpisodeOffsetRef,
@@ -202,7 +223,8 @@ export function useDanmuController({
       danmuOperationTimer.clear();
 
       const wasEnabled = externalDanmuEnabledRef.current;
-      loadGenerationRef.current += 1;
+      if (nextState) loadGenerationRef.current += 1;
+      else resetDanmuLoadState();
       externalDanmuEnabledRef.current = nextState;
       setExternalDanmuEnabled(nextState);
       try {
@@ -223,7 +245,6 @@ export function useDanmuController({
           if (!plugin) return;
 
           if (!nextState) {
-            resetDanmuLoadState();
             clearDanmakuDisplay(art, { hide: true });
             if (art.notice) {
               art.notice.show = '外部弹幕已关闭';

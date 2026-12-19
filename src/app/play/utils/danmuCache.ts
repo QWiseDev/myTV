@@ -10,7 +10,11 @@ const MAX_LOCAL_DANMU_ENTRIES = 5;
 const MAX_LOCAL_DANMU_CHARS = 1_500_000;
 
 type DanmuCacheItem = Record<string, unknown>;
-type DanmuCacheEntry = { data: DanmuCacheItem[]; timestamp: number };
+type DanmuCacheEntry = {
+  data: DanmuCacheItem[];
+  timestamp: number;
+  videoDuration?: number;
+};
 type DanmuCacheStore = Record<string, DanmuCacheEntry>;
 
 const getLocalDanmuCache = (): DanmuCacheStore => {
@@ -92,12 +96,13 @@ export const getDanmuCacheItem = async (
 export const setDanmuCacheItem = async (
   key: string,
   data: DanmuCacheItem[],
+  videoDuration?: number,
 ): Promise<void> => {
   try {
     if (typeof localStorage === 'undefined') return;
 
     const now = Date.now();
-    const entry: DanmuCacheEntry = { data, timestamp: now };
+    const entry: DanmuCacheEntry = { data, timestamp: now, videoDuration };
     if (JSON.stringify(entry).length > MAX_LOCAL_DANMU_CHARS) {
       return;
     }

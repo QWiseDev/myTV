@@ -2,6 +2,7 @@ import { getConfig } from '@/lib/config';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
+import { danmuItemKey, parseDanmuComment, readCommentList } from './comments';
 import {
   type EpisodeMatchTarget,
   extractEpisodeDate,
@@ -16,7 +17,9 @@ import { MAX_DANMU_INPUT_ITEMS, sampleDanmuItems } from './sampling';
 import type {
   DanmuItem,
   KlmDanmuComment,
+  KlmDanmuLoadResult,
   KlmDanmuResponse,
+  KlmDanmuSegment,
   KlmEpisode,
   KlmEpisodeMatch,
   KlmMatchResponse,
@@ -39,42 +42,12 @@ async function getDanmuApiBase(): Promise<string | null> {
   }
 }
 
-function convertDecimalColor(colorValue: string | undefined): string {
-  const colorInt = Number.parseInt(colorValue || '16777215', 10);
-  if (!Number.isInteger(colorInt) || colorInt < 0 || colorInt > 0xffffff) {
-    return '#FFFFFF';
-  }
-  return '#' + colorInt.toString(16).padStart(6, '0').toUpperCase();
-}
-
-function convertDanmuMode(modeValue: string | undefined): number {
-  const mode = Number.parseInt(modeValue || '1', 10);
-  return mode === 5 ? 1 : mode === 4 ? 2 : 0;
-}
-
-function parseKlmDanmuComment(comment: KlmDanmuComment): DanmuItem | null {
-  const text = (comment.m || comment.text || '').trim();
-  if (!text || text.includes('弹幕正在赶来') || text.includes('官方弹幕库')) {
-    return null;
-  }
-
-  const params = (comment.p || '').split(',');
-  const time = Number.parseFloat(params[0] || String(comment.t || 0));
-  if (!Number.isFinite(time) || time < 0 || time > 86400) return null;
-
-  return {
-    text: text.slice(0, 1000),
-    time,
-    color: convertDecimalColor(params[3]),
-    mode: convertDanmuMode(params[1]),
-  };
-}
-
 async function fetchKlmJson<T>(
   apiUrl: string,
   options: RequestInit = {},
   timeout = 12000,
 ): Promise<T | null> {
+  if (options.signal?.aborted) return null;
   try {
     // 地址来自管理端配置，允许指向 docker 内网的弹幕服务。
     await resolveAndValidateRemoteUrl(apiUrl, {
@@ -98,21 +71,26 @@ async function fetchKlmJson<T>(
   }
 
   try {
-    return await withAbortableTimeout(async (signal) => {
-      const response = await fetch(apiUrl, {
-        ...options,
-        signal,
-        headers,
-        redirect: 'error',
-      });
+    return await withAbortableTimeout(
+      async (signal) => {
+        const response = await fetch(apiUrl, {
+          ...options,
+          signal,
+          headers,
+          redirect: 'error',
+        });
 
-      if (!response.ok) {
-        return null;
-      }
+        if (!response.ok) {
+          return null;
+        }
 
-      return (await response.json()) as T;
-    }, timeout);
+        return (await response.json()) as T;
+      },
+      timeout,
+      options.signal ?? undefined,
+    );
   } catch (error) {
+    if (options.signal?.aborted) return null;
     if (
       error instanceof Error &&
       (error.name === 'TimeoutError' || error.name === 'AbortError')
@@ -238,37 +216,223 @@ async function searchKlmEpisodeCandidates(
   );
 }
 
-function normalizeKlmDanmuResponse(data: KlmDanmuResponse | null): DanmuItem[] {
-  const comments = data && Array.isArray(data.comments) ? data.comments : [];
+function normalizeKlmComments(
+  comments: KlmDanmuComment[],
+  limit?: number,
+): DanmuItem[] {
   const seen = new Set<string>();
   const normalized: DanmuItem[] = [];
-
-  for (const comment of sampleDanmuItems(comments, MAX_DANMU_INPUT_ITEMS)) {
-    const item = parseKlmDanmuComment(comment);
-    if (!item) continue;
-    const timeKey = Math.round(item.time * 100) / 100;
-    const dedupeKey = `${timeKey}_${item.text.toLowerCase()}_${item.mode ?? 0}_${item.color || 'default'}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
+  for (const raw of sampleDanmuItems(comments, MAX_DANMU_INPUT_ITEMS)) {
+    const item = parseDanmuComment(raw);
+    if (
+      !item ||
+      item.text.includes('弹幕正在赶来') ||
+      item.text.includes('官方弹幕库')
+    )
+      continue;
+    const key = danmuItemKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
     normalized.push(item);
   }
-
-  return sampleDanmuItems(normalized.sort((a, b) => a.time - b.time));
+  return sampleDanmuItems(
+    normalized.sort((a, b) => a.time - b.time),
+    limit,
+  );
 }
 
-async function fetchKlmCommentDanmu(
-  apiBaseUrl: string,
-  episodeId: string,
-  timeout = 15000,
-): Promise<DanmuItem[]> {
-  const data = await fetchKlmJson<KlmDanmuResponse>(
-    `${apiBaseUrl}/api/v2/comment/${encodeURIComponent(
-      episodeId,
-    )}?format=json&duration=true`,
-    {},
-    timeout,
+type KlmCommentFetchOptions = {
+  segmentMode?: boolean;
+  segmentStart?: number;
+  limit?: number;
+  signal?: AbortSignal;
+};
+
+type CommentTarget = { episodeId: string } | { videoUrl: string };
+type SegmentManifest = {
+  segments: KlmDanmuSegment[];
+  videoDuration?: number;
+  expiresAt: number;
+};
+
+// 原始描述可能包含平台的临时签名。仅在服务端短暂复用，实例切换时可重新获取。
+const manifests = new Map<string, SegmentManifest>();
+const MANIFEST_TTL_MS = 5 * 60_000;
+const MAX_MANIFESTS = 32;
+
+function readDuration(data: KlmDanmuResponse | null) {
+  const info = !Array.isArray(data?.comments) ? data?.comments : undefined;
+  return [data?.videoDuration, info?.duration].find(
+    (value): value is number =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0,
   );
-  return normalizeKlmDanmuResponse(data);
+}
+
+function readManifest(data: KlmDanmuResponse | null): SegmentManifest | null {
+  if (
+    !data ||
+    data.success === false ||
+    data.errorCode ||
+    Array.isArray(data.comments)
+  )
+    return null;
+  const list = data.comments?.segmentList;
+  // 前两段已经覆盖整集时，直接使用整集接口及其偏移和合并处理。
+  if (!Array.isArray(list) || list.length <= 2) return null;
+  // 分片起点是续载标识，缺项或重复会造成静默漏段，直接走整集兜底。
+  const starts = new Set<number>();
+  for (const part of list) {
+    if (
+      !part ||
+      !Number.isFinite(part.segment_start) ||
+      !Number.isFinite(part.segment_end) ||
+      part.segment_start < 0 ||
+      part.segment_end <= part.segment_start ||
+      starts.has(part.segment_start) ||
+      typeof part.type !== 'string' ||
+      !part.type ||
+      typeof part.url !== 'string' ||
+      !part.url.trim()
+    )
+      return null;
+    starts.add(part.segment_start);
+  }
+  const segments = [...list].sort((a, b) => a.segment_start - b.segment_start);
+  const videoDuration = readDuration(data);
+  if (
+    videoDuration &&
+    segments[segments.length - 1].segment_start >= videoDuration
+  )
+    return null;
+  if (
+    data.videoDuration &&
+    data.comments?.duration &&
+    Math.abs(data.videoDuration - data.comments.duration) > 1
+  ) {
+    // 上游整集偏移已改变片长时，用整集接口保留生效的偏移规则。
+    return null;
+  }
+  return {
+    segments,
+    videoDuration,
+    expiresAt: Date.now() + MANIFEST_TTL_MS,
+  };
+}
+
+async function fetchKlmComments(
+  apiBaseUrl: string,
+  target: CommentTarget,
+  timeout: number,
+  options: KlmCommentFetchOptions,
+): Promise<KlmDanmuLoadResult> {
+  const { segmentStart, signal, limit } = options;
+  const endpoint =
+    apiBaseUrl +
+    '/api/v2/comment' +
+    ('episodeId' in target
+      ? '/' + encodeURIComponent(target.episodeId) + '?'
+      : '?url=' + encodeURIComponent(target.videoUrl) + '&');
+  const whole = (
+    comments: KlmDanmuComment[],
+    videoDuration?: number,
+  ): KlmDanmuLoadResult => ({
+    danmu: normalizeKlmComments(comments, limit),
+    metadata: videoDuration ? { videoDuration } : undefined,
+  });
+  let videoDuration: number | undefined;
+  const trySegments = options.segmentMode || segmentStart !== undefined;
+  if (trySegments) {
+    let manifest = manifests.get(endpoint);
+    if (!manifest || manifest.expiresAt <= Date.now()) {
+      const data = await fetchKlmJson<KlmDanmuResponse>(
+        endpoint + 'format=json&duration=true&segmentflag=true',
+        { signal },
+        timeout,
+      );
+      videoDuration = readDuration(data);
+      // 上游命中整集缓存时，即使请求了分片也可能直接返回评论数组。
+      const comments = readCommentList(data);
+      if (comments?.length) return whole(comments, videoDuration);
+      manifest = readManifest(data) ?? undefined;
+      if (manifest) {
+        manifests.delete(endpoint);
+        if (manifests.size >= MAX_MANIFESTS) {
+          const oldest = manifests.keys().next().value;
+          if (oldest) manifests.delete(oldest);
+        }
+        manifests.set(endpoint, manifest);
+      }
+    }
+    if (manifest && !signal?.aborted) {
+      videoDuration = manifest.videoDuration;
+      const segments = manifest.segments;
+      const selected =
+        segmentStart === undefined
+          ? segments.slice(0, 2)
+          : segments.filter((s) => s.segment_start === segmentStart);
+      const replies = await Promise.all(
+        selected.map(async (part) => {
+          const response = await fetchKlmJson<KlmDanmuResponse>(
+            apiBaseUrl + '/api/v2/segmentcomment?format=json',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(part),
+              signal,
+            },
+            timeout,
+          );
+          const comments = readCommentList(response);
+          return comments ? { start: part.segment_start, comments } : null;
+        }),
+      );
+      const loaded = replies.filter((reply) => reply !== null);
+      if (loaded.length) {
+        const result = whole(
+          loaded.flatMap((reply) => reply.comments),
+          videoDuration,
+        );
+        return {
+          danmu: result.danmu,
+          metadata: {
+            ...target,
+            videoDuration,
+            partial: true,
+            segments:
+              segmentStart === undefined
+                ? segments.map((s) => ({
+                    start: s.segment_start,
+                    end: s.segment_end,
+                  }))
+                : undefined,
+            loadedSegments: loaded.map((reply) => reply.start),
+          },
+        };
+      }
+      if (!signal?.aborted && manifests.get(endpoint) === manifest) {
+        manifests.delete(endpoint);
+      }
+      // 已匹配到目标，但分片暂时失败。让客户端退避重试，避免静默跳过。
+      if (segmentStart !== undefined && selected.length) return { danmu: [] };
+    }
+    if (signal?.aborted) return { danmu: [] };
+  }
+  // 缺少片长时优先请求能同时返回弹幕和片长的格式，避免下载两份整集数据。
+  const formats =
+    trySegments && !videoDuration
+      ? ['json&duration=true', 'artplayer.json']
+      : ['artplayer.json', 'json&duration=true'];
+  for (const format of formats) {
+    const data = await fetchKlmJson<KlmDanmuResponse>(
+      endpoint + 'format=' + format,
+      { signal },
+      timeout,
+    );
+    const comments = readCommentList(data);
+    if (comments) return whole(comments, readDuration(data) ?? videoDuration);
+    if (signal?.aborted) break;
+  }
+  return { danmu: [] };
 }
 
 function normalizeSearchTitle(text: string): string {
@@ -489,7 +653,10 @@ async function resolveEpisodeByScoring(
   year: string | null | undefined,
   episode: string | null | undefined,
   meta: { episodeTitle: string; variantEpisode: number },
-): Promise<{ danmu: DanmuItem[]; resolvedEpisode: KlmResolvedEpisode | null }> {
+  options: KlmCommentFetchOptions = {},
+): Promise<
+  KlmDanmuLoadResult & { resolvedEpisode: KlmResolvedEpisode | null }
+> {
   const localTitle = meta.episodeTitle.trim();
   const variant = extractEpisodeVariant(localTitle);
   const date = extractEpisodeDate(localTitle, year);
@@ -563,13 +730,14 @@ async function resolveEpisodeByScoring(
       const resolved = normalizeKlmEpisode(candidate);
       if (!resolved) continue;
       triedEpisodeIds.add(resolved.episodeId);
-      const danmu = await fetchKlmCommentDanmu(
+      const result = await fetchKlmComments(
         apiBaseUrl,
-        resolved.episodeId,
+        { episodeId: resolved.episodeId },
         commentTimeout,
+        options,
       );
-      if (danmu.length > 0) {
-        return { danmu, resolvedEpisode: resolved };
+      if (result.danmu.length || result.metadata?.partial) {
+        return { ...result, resolvedEpisode: resolved };
       }
     }
   }
@@ -600,13 +768,14 @@ async function resolveEpisodeByScoring(
     const resolved = normalizeKlmEpisode(candidate);
     if (!resolved || triedEpisodeIds.has(resolved.episodeId)) continue;
     triedEpisodeIds.add(resolved.episodeId);
-    const danmu = await fetchKlmCommentDanmu(
+    const result = await fetchKlmComments(
       apiBaseUrl,
-      resolved.episodeId,
+      { episodeId: resolved.episodeId },
       commentTimeout,
+      options,
     );
-    if (danmu.length > 0) {
-      return { danmu, resolvedEpisode: resolved };
+    if (result.danmu.length || result.metadata?.partial) {
+      return { ...result, resolvedEpisode: resolved };
     }
   }
 
@@ -624,10 +793,10 @@ async function fetchDanmuFromKlmEpisode(
     episodeTitle?: string | null;
     variantEpisode?: number | null;
   } | null,
-): Promise<{
-  danmu: DanmuItem[];
-  resolvedEpisode: KlmResolvedEpisode | null;
-}> {
+  options: KlmCommentFetchOptions = {},
+): Promise<
+  KlmDanmuLoadResult & { resolvedEpisode: KlmResolvedEpisode | null }
+> {
   const apiBaseUrl = await getDanmuApiBase();
   if (!apiBaseUrl || !title.trim()) {
     return { danmu: [], resolvedEpisode: null };
@@ -635,10 +804,17 @@ async function fetchDanmuFromKlmEpisode(
 
   // 本地集名可用时走打分匹配（日期 + 中文版式 + 序数）
   if (meta?.episodeTitle?.trim()) {
-    return resolveEpisodeByScoring(apiBaseUrl, title, year, episode, {
-      episodeTitle: meta.episodeTitle,
-      variantEpisode: meta.variantEpisode || 0,
-    });
+    return resolveEpisodeByScoring(
+      apiBaseUrl,
+      title,
+      year,
+      episode,
+      {
+        episodeTitle: meta.episodeTitle,
+        variantEpisode: meta.variantEpisode || 0,
+      },
+      options,
+    );
   }
 
   // legacy 路径（缺省 episode_title 时行为与历史版本完全一致）
@@ -680,35 +856,54 @@ async function fetchDanmuFromKlmEpisode(
 
   // 逐个候选拉弹幕，空结果自动降级到下一候选（最多尝试 3 个，控制最坏耗时）
   for (const candidate of candidates.slice(0, 3)) {
-    const danmu = await fetchKlmCommentDanmu(apiBaseUrl, candidate.episodeId);
-    if (danmu.length > 0) {
-      return { danmu, resolvedEpisode: candidate };
+    const result = await fetchKlmComments(
+      apiBaseUrl,
+      { episodeId: candidate.episodeId },
+      15000,
+      options,
+    );
+    if (result.danmu.length || result.metadata?.partial) {
+      return { ...result, resolvedEpisode: candidate };
     }
   }
 
-  return { danmu: [], resolvedEpisode: candidates[0] || null };
+  return {
+    danmu: [],
+    resolvedEpisode: candidates[0] || null,
+  };
+}
+
+async function fetchDanmuFromKlmEpisodeId(
+  episodeId: string,
+  options: KlmCommentFetchOptions,
+) {
+  const apiBaseUrl = await getDanmuApiBase();
+  const result = apiBaseUrl
+    ? await fetchKlmComments(apiBaseUrl, { episodeId }, 15000, options)
+    : { danmu: [] };
+  return { ...result, resolvedEpisode: { episodeId } };
+}
+
+async function fetchDanmuFromKlmAPIResult(
+  videoUrl: string,
+  options: KlmCommentFetchOptions = {},
+): Promise<KlmDanmuLoadResult> {
+  const apiBaseUrl = await getDanmuApiBase();
+  if (!apiBaseUrl) return { danmu: [] };
+  const timeout = videoUrl.includes('iqiyi.com') ? 30000 : 20000;
+  return fetchKlmComments(apiBaseUrl, { videoUrl }, timeout, options);
 }
 
 // 从自建 danmu_api 获取弹幕数据（复用 fetchKlmJson：超时/非 2xx/解析失败均归一为空结果）
 async function fetchDanmuFromKlmAPI(videoUrl: string): Promise<DanmuItem[]> {
-  const timeout = videoUrl.includes('iqiyi.com') ? 30000 : 20000;
-  const apiBaseUrl = await getDanmuApiBase();
-  if (!apiBaseUrl) {
-    return [];
-  }
-
-  const apiUrl = `${apiBaseUrl}/api/v2/comment?url=${encodeURIComponent(
-    videoUrl,
-  )}&format=json`;
-
-  return normalizeKlmDanmuResponse(
-    await fetchKlmJson<KlmDanmuResponse>(apiUrl, {}, timeout),
-  );
+  return (await fetchDanmuFromKlmAPIResult(videoUrl)).danmu;
 }
 
 export {
   fetchDanmuFromKlmAPI,
+  fetchDanmuFromKlmAPIResult,
   fetchDanmuFromKlmEpisode,
+  fetchDanmuFromKlmEpisodeId,
   getDanmuApiBase,
   isSupportedDanmuPlatformUrl,
 };

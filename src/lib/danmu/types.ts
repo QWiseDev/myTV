@@ -15,13 +15,48 @@ type KlmDanmuComment = {
   m?: string;
   text?: string;
   t?: number;
+  time?: number;
+  color?: string | number;
+  mode?: number;
+};
+
+type KlmDanmuSegment = {
+  type?: string;
+  segment_start: number;
+  segment_end: number;
+  url: string;
 };
 
 type KlmDanmuResponse = {
   success?: boolean;
   errorCode?: number;
   count?: number;
-  comments?: KlmDanmuComment[];
+  comments?:
+    | KlmDanmuComment[]
+    | {
+        type?: string;
+        duration?: number;
+        segmentList?: KlmDanmuSegment[];
+      };
+  danmuku?: KlmDanmuComment[];
+  videoDuration?: number;
+};
+
+type KlmDanmuLoadMetadata = {
+  episodeId?: string;
+  videoUrl?: string;
+  videoDuration?: number;
+  partial?: boolean;
+  segments?: Array<{
+    start: number;
+    end: number;
+  }>;
+  loadedSegments?: number[];
+};
+
+type KlmDanmuLoadResult = {
+  danmu: DanmuItem[];
+  metadata?: KlmDanmuLoadMetadata;
 };
 
 type KlmEpisode = {
@@ -55,7 +90,10 @@ type KlmResolvedEpisode = {
 
 export type {
   KlmDanmuComment,
+  KlmDanmuLoadMetadata,
+  KlmDanmuLoadResult,
   KlmDanmuResponse,
+  KlmDanmuSegment,
   KlmEpisode,
   KlmEpisodeMatch,
   KlmMatchResponse,
