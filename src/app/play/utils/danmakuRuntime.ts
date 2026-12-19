@@ -135,13 +135,39 @@ function danmakuScale(source?: number, playback?: number) {
     : 1;
 }
 
-function displayItems(session: DanmakuSegmentSession) {
-  const items = sampleDanmuItems(session.items, session.limit);
+function displayItems(session: DanmakuSegmentSession, items = session.items) {
   if (session.scale === 1) return items;
   return items.map((item) => ({
     ...item,
     time: (item.time ?? 0) * session.scale,
   }));
+}
+
+function sampleAtMost(items: DanmakuItemLike[], limit: number) {
+  return limit < 2
+    ? items.slice(0, Math.max(0, limit))
+    : sampleDanmuItems(items, limit);
+}
+
+function sampleSegmentBatch(
+  items: DanmakuItemLike[],
+  { segments, loadedSegments }: KlmDanmuLoadMetadata,
+  limit: number,
+) {
+  if (!segments?.length || !loadedSegments?.length)
+    return sampleDanmuItems(items, limit);
+
+  // 分片共享整集的条数预算，续载时无需重新取样已经提交给播放器的弹幕。
+  const perSegment = Math.floor(limit / segments.length);
+  const extra = limit % segments.length;
+  const budget = segments.reduce(
+    (total, part, index) =>
+      loadedSegments.includes(part.start)
+        ? total + perSegment + Number(index < extra)
+        : total,
+    0,
+  );
+  return sampleAtMost(items, budget);
 }
 
 type InFlightDanmakuLoad = {
@@ -297,18 +323,17 @@ export async function fetchExternalDanmaku(
   return (await fetchExternalDanmakuResult(request, options)).danmu;
 }
 
-function mergeDanmakuItems(
+function newDanmakuItems(
   previous: DanmakuItemLike[],
   next: DanmakuItemLike[],
 ): DanmakuItemLike[] {
-  const merged = new Map<string, DanmakuItemLike>();
-  for (const item of [...previous, ...next]) {
+  const seen = new Set(previous.map(danmuItemKey));
+  return next.filter((item) => {
     const key = danmuItemKey(item);
-    if (!merged.has(key)) merged.set(key, item);
-  }
-  return [...merged.values()].sort(
-    (a, b) => Number(a.time || 0) - Number(b.time || 0),
-  );
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export class DanmakuLoadManager {
@@ -350,7 +375,7 @@ export class DanmakuLoadManager {
     if (request.params.has('limit')) params.set('limit', String(limit));
     this.session = {
       request: { ...request, params },
-      items: result.danmu,
+      items: sampleSegmentBatch(result.danmu, metadata, limit),
       metadata,
       limit,
       loaded: new Set(metadata.loadedSegments),
@@ -364,30 +389,38 @@ export class DanmakuLoadManager {
     if (!session) return;
     this.detachPlayback?.();
     const active = () => this.session === session && isCurrent();
-    const refresh = () => {
+    const refreshScale = () => {
       if (!active()) return;
-      session.scale = danmakuScale(
-        session.metadata.videoDuration,
-        art.duration,
-      );
+      const scale = danmakuScale(session.metadata.videoDuration, art.duration);
+      if (scale === session.scale) return;
+      session.scale = scale;
       renderDanmakuList(art, displayItems(session), { preserveHidden: true });
     };
     const update = () => {
-      if (!active()) return;
-      const scale = danmakuScale(session.metadata.videoDuration, art.duration);
-      if (scale !== session.scale) refresh();
-      if (session.metadata.partial) {
-        this.loadSegmentForTime(
-          session,
-          (art.currentTime ?? 0) / scale,
-          refresh,
-        );
-      }
+      if (!active() || !session.metadata.partial) return;
+      this.loadSegmentForTime(
+        session,
+        (art.currentTime ?? 0) / session.scale,
+        (items) => {
+          if (active())
+            renderDanmakuList(art, displayItems(session, items), {
+              append: true,
+            });
+        },
+      );
+    };
+    const seeked = () => {
+      refreshScale();
+      update();
+    };
+    const durationChanged = () => {
+      // 播放中 HLS 可能更新片长。下次跳转时再校准，避免打断屏幕上的弹幕。
+      if ((art.currentTime ?? 0) === 0) refreshScale();
     };
     const detach = () => {
       art.off?.('video:timeupdate', update);
-      art.off?.('video:seeked', update);
-      art.off?.('video:durationchange', update);
+      art.off?.('video:seeked', seeked);
+      art.off?.('video:durationchange', durationChanged);
       art.off?.('destroy', detach);
       session.pending?.controller.abort();
       session.pending = undefined;
@@ -395,8 +428,8 @@ export class DanmakuLoadManager {
     };
     this.detachPlayback = detach;
     art.on?.('video:timeupdate', update);
-    art.on?.('video:seeked', update);
-    art.on?.('video:durationchange', update);
+    art.on?.('video:seeked', seeked);
+    art.on?.('video:durationchange', durationChanged);
     art.on?.('destroy', detach);
     session.scale = danmakuScale(session.metadata.videoDuration, art.duration);
     update(); // 续播或暂停时也应立即定位到当前分片。
@@ -406,7 +439,7 @@ export class DanmakuLoadManager {
   private loadSegmentForTime(
     session: DanmakuSegmentSession,
     time: number,
-    refresh: () => void,
+    append: (items: DanmakuItemLike[]) => void,
   ) {
     const segments = session.metadata.segments;
     if (!segments?.length || !Number.isFinite(time) || time < 0) return;
@@ -442,10 +475,21 @@ export class DanmakuLoadManager {
       .then((result) => {
         throwIfDanmakuLoadAborted(controller.signal);
         if (this.session !== session) return;
+        let nextItems: DanmakuItemLike[];
         if (!result.metadata?.partial) {
           // 分片缓存失效后，上游可能直接返回整集缓存。
           if (!result.danmu.length) throw new Error('未返回弹幕分片');
-          session.items = result.danmu;
+          const loaded = segments.filter((part) =>
+            session.loaded.has(part.start),
+          );
+          const remaining = result.danmu.filter(
+            ({ time = 0 }) =>
+              !loaded.some((part) => time >= part.start && time < part.end),
+          );
+          nextItems = sampleAtMost(
+            remaining,
+            session.limit - session.items.length,
+          );
           session.metadata = {
             videoDuration:
               result.metadata?.videoDuration ?? session.metadata.videoDuration,
@@ -455,22 +499,18 @@ export class DanmakuLoadManager {
             throw new Error('弹幕分片不匹配');
           session.loaded.add(start);
           session.retryAfter.delete(start);
-          // 保留当前段、下一段和最近几段，拖回已淘汰的范围时按需重取。
-          const keep = segments.slice(Math.max(0, index - 2), index + 2);
-          const retained = new Set(keep.map((part) => part.start));
-          for (const loaded of session.loaded) {
-            if (!retained.has(loaded)) session.loaded.delete(loaded);
-          }
-          const previous = session.items.filter(
-            (item) =>
-              (item.time ?? 0) >= keep[0].start &&
-              (item.time ?? 0) < keep[keep.length - 1].end,
+          nextItems = sampleSegmentBatch(
+            result.danmu,
+            { segments, loadedSegments: [start] },
+            session.limit,
           );
-          if (previous.length === session.items.length && !result.danmu.length)
-            return;
-          session.items = mergeDanmakuItems(previous, result.danmu);
         }
-        refresh();
+        const additions = newDanmakuItems(session.items, nextItems);
+        if (additions.length === 0) return;
+        session.items = [...session.items, ...additions].sort(
+          (a, b) => (a.time ?? 0) - (b.time ?? 0),
+        );
+        append(additions);
       })
       .catch(() => {
         if (
@@ -611,7 +651,7 @@ export class DanmakuLoadManager {
       }
       throwIfDanmakuLoadAborted(signal);
       this.saveSession(request, result);
-      return result.danmu;
+      return this.session?.items ?? result.danmu;
     } catch (error) {
       if (timedOut) throw new Error('弹幕加载超时，请重试', { cause: error });
       throw error;
@@ -627,37 +667,48 @@ export function createDanmakuLoadManager() {
   return new DanmakuLoadManager();
 }
 
-// v5 的 load(list) 追加，reset() 只重置时间线。先更新数据源再无参 load() 才会替换队列。
-// load() 会逐条异步写入；同一插件一次只执行一次替换，等待期间只保留最新列表。
-const queueReplacements = new WeakMap<
+type DanmakuQueueUpdate = { items: DanmakuItemLike[]; append: boolean };
+
+// v5 的无参 load() 会清空屏幕，分片续载使用 load(list) 追加。
+// 插件逐条异步写入，同一实例串行处理，新的整集替换可以覆盖尚未执行的更新。
+const danmakuQueueUpdates = new WeakMap<
   DanmakuPluginLike,
-  { next?: DanmakuItemLike[] }
+  { next?: DanmakuQueueUpdate }
 >();
 
-function replaceDanmakuQueue(
+function updateDanmakuQueue(
   art: ArtPlayerLike | null | undefined,
   plugin: DanmakuPluginLike,
   list: DanmakuItemLike[],
+  append = false,
 ) {
-  const active = queueReplacements.get(plugin);
+  const active = danmakuQueueUpdates.get(plugin);
   if (active) {
-    active.next = list;
+    if (append && active.next) {
+      active.next.items = [...active.next.items, ...list];
+    } else {
+      active.next = { items: list, append };
+    }
     return;
   }
-  const job: { next?: DanmakuItemLike[] } = { next: list };
-  queueReplacements.set(plugin, job);
+  const job: { next?: DanmakuQueueUpdate } = { next: { items: list, append } };
+  danmakuQueueUpdates.set(plugin, job);
   void (async () => {
     while (job.next) {
-      const danmuku = job.next;
+      const update = job.next;
       job.next = undefined;
       try {
-        plugin.config?.({ danmuku });
-        await plugin.load?.();
+        if (update.append) {
+          await plugin.load?.(update.items);
+        } else {
+          plugin.config?.({ danmuku: update.items });
+          await plugin.load?.();
+        }
       } catch (error) {
         if (!job.next) showDanmakuErrorNotice(art, error);
       }
     }
-    queueReplacements.delete(plugin);
+    danmakuQueueUpdates.delete(plugin);
   })();
 }
 
@@ -668,7 +719,7 @@ export function clearDanmakuDisplay(
   const plugin = getDanmakuPlugin(art);
   if (!plugin) return false;
 
-  replaceDanmakuQueue(art, plugin, []);
+  updateDanmakuQueue(art, plugin, []);
 
   if (options.hide) {
     plugin.hide?.();
@@ -680,19 +731,26 @@ export function clearDanmakuDisplay(
 export function renderDanmakuList(
   art: ArtPlayerLike | null | undefined,
   danmaku: DanmakuItemLike[],
-  options: { preserveHidden?: boolean; showNotice?: boolean } = {},
+  options: {
+    preserveHidden?: boolean;
+    showNotice?: boolean;
+    append?: boolean;
+  } = {},
 ) {
   const plugin = getDanmakuPlugin(art);
   if (!plugin) return false;
 
   const wasHidden = Boolean(plugin.isHide);
   const filters = readDanmakuFilters();
-  const visibleDanmaku = danmaku.filter((item) =>
-    matchesDanmakuFilters(item, filters),
-  );
-  replaceDanmakuQueue(art, plugin, visibleDanmaku);
+  // 插件会给传入对象写入默认时间和样式，保留会话中的原始时间和去重键。
+  const visibleDanmaku = danmaku
+    .filter((item) => matchesDanmakuFilters(item, filters))
+    .map((item) => ({ ...item }));
+  if (!options.append || visibleDanmaku.length) {
+    updateDanmakuQueue(art, plugin, visibleDanmaku, options.append);
+  }
 
-  if (!options.preserveHidden || !wasHidden) {
+  if (!options.append && (!options.preserveHidden || !wasHidden)) {
     plugin.show?.();
   }
 

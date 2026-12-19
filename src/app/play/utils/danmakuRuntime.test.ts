@@ -23,6 +23,7 @@ jest.mock('./danmuCache', () => ({
 function createPlayback(duration: number) {
   const events = new EventTarget();
   const config = jest.fn();
+  const load = jest.fn();
   const art = {
     currentTime: 0,
     duration,
@@ -30,11 +31,12 @@ function createPlayback(duration: number) {
       events.addEventListener(name, listener),
     off: (name: string, listener: () => void) =>
       events.removeEventListener(name, listener),
-    plugins: { artplayerPluginDanmuku: { config, load: jest.fn() } },
+    plugins: { artplayerPluginDanmuku: { config, load } },
   } satisfies ArtPlayerLike;
   return {
     art,
     config,
+    load,
     emit: (event: string) => events.dispatchEvent(new Event(event)),
   };
 }
@@ -334,7 +336,7 @@ describe('danmakuRuntime', () => {
     );
   });
 
-  test('按校准后的时间加载拖动目标，保留颜色并复用本集分片', async () => {
+  test('按校准后的时间追加分片，保留颜色且不清空已渲染弹幕', async () => {
     (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
     const fetchMock = global.fetch as jest.Mock;
     fetchMock
@@ -347,7 +349,7 @@ describe('danmakuRuntime', () => {
         }),
       });
     const manager = new DanmakuLoadManager();
-    const { art, config, emit } = createPlayback(249.6);
+    const { art, config, load, emit } = createPlayback(249.6);
     await manager.load(segmentInput);
     expect(manager.watchPlayback(art, () => true)).toEqual([
       { text: '首段', time: 26, color: '#FF0000' },
@@ -355,23 +357,82 @@ describe('danmakuRuntime', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toContain('limit=5000&segmentflag=true');
 
-    art.currentTime = 185;
-    emit('video:seeked');
+    art.currentTime = 62.39;
+    emit('video:timeupdate');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    art.currentTime = 62.5;
+    emit('video:timeupdate');
     emit('video:timeupdate');
     emit('video:timeupdate');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toBe(
       '/api/danmu-external?episode_id=321&limit=5000&segment_start=120',
     );
-    await waitFor(() => expect(config).toHaveBeenCalled());
-    const [first, third] = config.mock.calls[0][0].danmuku;
-    expect(first.color).toBe('#FF0000');
+    await waitFor(() => expect(load).toHaveBeenCalled());
+    expect(config).not.toHaveBeenCalled();
+    const [third] = load.mock.calls[0][0];
     expect(third).toMatchObject({ text: '第三段', color: '#FF6699', mode: 1 });
     expect(third.time).toBeCloseTo(185.12);
-    expect(art.currentTime).toBe(185);
+    expect(art.currentTime).toBe(62.5);
     expect(setDanmuCacheItem).not.toHaveBeenCalled();
     await expect(manager.load(segmentInput)).resolves.toHaveLength(2);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    manager.reset();
+  });
+
+  test('分片和整集回退共用设备预算，拖回已取分片时复用原队列', async () => {
+    (getDanmuCacheItem as jest.Mock).mockResolvedValue(null);
+    const makeItems = (start: number, count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        text: `${start} 秒弹幕 ${index}`,
+        time: start + index / count,
+      }));
+    const firstTwo = [...makeItems(5, 1600), ...makeItems(65, 1600)];
+    const third = makeItems(125, 1600);
+    const fourth = makeItems(185, 1600);
+    const fetchMock = global.fetch as jest.Mock;
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ...initialSegments, danmu: firstTwo }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          danmu: third,
+          metadata: { partial: true, loadedSegments: [120] },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          danmu: [...firstTwo, ...third, ...fourth],
+          metadata: { videoDuration: 240 },
+        }),
+      });
+    const manager = new DanmakuLoadManager();
+    const { art, config, load, emit } = createPlayback(240);
+    await manager.load(segmentInput);
+    expect(manager.watchPlayback(art, () => true)).toHaveLength(2500);
+
+    art.currentTime = 61;
+    emit('video:timeupdate');
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(load.mock.calls[0][0]).toHaveLength(1250);
+
+    art.currentTime = 195;
+    emit('video:seeked');
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls[2][0]).toContain('segment_start=180');
+    expect(load.mock.calls[1][0]).toHaveLength(1250);
+    expect(load.mock.calls[1][0][0]).toEqual(fourth[0]);
+    expect(config).not.toHaveBeenCalled();
+    await expect(manager.load(segmentInput)).resolves.toHaveLength(5000);
+
+    art.currentTime = 40;
+    emit('video:seeked');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(load).toHaveBeenCalledTimes(2);
     manager.reset();
   });
 
@@ -391,7 +452,7 @@ describe('danmakuRuntime', () => {
         json: async () => ({ danmu: nextEpisode }),
       });
     const manager = new DanmakuLoadManager();
-    const { art, config, emit } = createPlayback(240);
+    const { art, config, load, emit } = createPlayback(240);
     await manager.load(segmentInput);
     manager.watchPlayback(art, () => true);
     art.currentTime = 121;
@@ -412,6 +473,7 @@ describe('danmakuRuntime', () => {
     await Promise.resolve();
     emit('video:timeupdate');
     expect(config).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
@@ -432,8 +494,12 @@ describe('danmakuRuntime', () => {
     expect(config).toHaveBeenCalledWith({
       danmuku: [{ text: '中段', time: 103 }],
     });
+    art.currentTime = 70;
     art.duration = 300;
     emit('video:durationchange');
+    emit('video:timeupdate');
+    expect(config).toHaveBeenCalledTimes(1);
+    emit('video:seeked');
     await waitFor(() =>
       expect(config).toHaveBeenLastCalledWith({ danmuku: items }),
     );
@@ -540,11 +606,13 @@ describe('danmakuRuntime', () => {
       typeof renderDanmakuList
     >[0];
     renderDanmakuList(art, [{ text: 'A' }]);
+    renderDanmakuList(art, [{ text: '旧分片' }], { append: true });
     clearDanmakuDisplay(art);
     renderDanmakuList(art, [{ text: 'B' }]);
     renderDanmakuList(art, [{ text: 'C' }]);
+    renderDanmakuList(art, [{ text: '新分片' }], { append: true });
     releaseFirst();
-    await waitFor(() => expect(queue).toEqual(['C']));
+    await waitFor(() => expect(queue).toEqual(['C', '新分片']));
     renderDanmakuList(art, [{ text: 'C' }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(queue).toEqual(['C']);
