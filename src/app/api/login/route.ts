@@ -1,11 +1,7 @@
 import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
-import {
-  AUTH_COOKIE_NAME,
-  generateAuthCookie,
-  getAuthCookieOptions,
-} from '@/lib/auth';
+import { generateAuthCookie, setAuthCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { getClientIp } from '@/lib/rate-limit';
@@ -127,11 +123,7 @@ export async function POST(req: NextRequest) {
       const response = NextResponse.json({ ok: true });
       const cookieValue = await generateAuthCookie(username, 'owner');
       await updateLoginFailures(ip, username, 'reset');
-      response.cookies.set(
-        AUTH_COOKIE_NAME,
-        cookieValue,
-        getAuthCookieOptions(req),
-      );
+      setAuthCookie(response, req, cookieValue);
       return response;
     } else if (process.env.USERNAME && username === process.env.USERNAME) {
       await updateLoginFailures(ip, username, 'consume');
@@ -161,11 +153,7 @@ export async function POST(req: NextRequest) {
         user?.role || 'user',
       );
       await updateLoginFailures(ip, username, 'reset');
-      response.cookies.set(
-        AUTH_COOKIE_NAME,
-        cookieValue,
-        getAuthCookieOptions(req),
-      );
+      setAuthCookie(response, req, cookieValue);
 
       return response;
     } catch (err) {

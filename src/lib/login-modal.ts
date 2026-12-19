@@ -1,5 +1,14 @@
 'use client';
 
+import {
+  AUTH_COOKIE_NAME,
+  browserCookieDomain,
+  LEGACY_AUTH_COOKIE_NAME,
+  SESSION_MAX_AGE_MS,
+  SHARED_AUTH_COOKIE,
+  SIGNED_OUT_COOKIE,
+} from './auth-cookie';
+
 /**
  * 全局登录弹窗事件。
  *
@@ -9,7 +18,11 @@
 export const OPEN_LOGIN_MODAL_EVENT = 'open-login-modal';
 export const AUTH_STATE_CHANGED_EVENT = 'auth-state-changed';
 
-const AUTH_COOKIE_NAMES = ['user_auth', 'auth'] as const;
+const AUTH_COOKIE_NAMES = [
+  AUTH_COOKIE_NAME,
+  LEGACY_AUTH_COOKIE_NAME,
+  SHARED_AUTH_COOKIE,
+] as const;
 
 /** 触发全局登录弹窗（可在任意组件与非 React 模块中调用） */
 export function openLoginModal(): void {
@@ -40,6 +53,12 @@ export function hasBrowserAuthCookie(): boolean {
 /** 清除浏览器端残留的登录 Cookie，并通知客户端登录态监听者同步刷新 */
 export function clearBrowserAuthCookies(): void {
   if (typeof document !== 'undefined') {
+    const domain = browserCookieDomain();
+    if (domain && hasBrowserAuthCookie()) {
+      const scope = `Domain=${domain}; Path=/; Secure; SameSite=Lax`;
+      document.cookie = `${SHARED_AUTH_COOKIE}=; Max-Age=0; ${scope}`;
+      document.cookie = `${SIGNED_OUT_COOKIE}=1; Max-Age=${SESSION_MAX_AGE_MS / 1000}; ${scope}`;
+    }
     for (const name of AUTH_COOKIE_NAMES) {
       document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
     }

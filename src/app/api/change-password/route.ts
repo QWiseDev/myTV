@@ -1,11 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import {
-  AUTH_COOKIE_NAME,
-  getAuthCookieOptions,
-  LEGACY_AUTH_COOKIE_NAME,
-  requireUser,
-} from '@/lib/auth';
+import { clearAuthCookiesOnResponse, requireUser } from '@/lib/auth';
 import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
@@ -70,10 +65,7 @@ export async function POST(request: NextRequest) {
     clearConfigCache();
 
     const response = NextResponse.json({ ok: true });
-    const expiredOptions = getAuthCookieOptions(request, new Date(0));
-    response.cookies.set(AUTH_COOKIE_NAME, '', expiredOptions);
-    response.cookies.set(LEGACY_AUTH_COOKIE_NAME, '', expiredOptions);
-    return response;
+    return clearAuthCookiesOnResponse(response, request);
   } catch (error) {
     console.error('修改密码失败:', error);
     return NextResponse.json(

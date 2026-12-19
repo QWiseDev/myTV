@@ -80,6 +80,7 @@ async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
     <>
       {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
       <script
+        data-auth-domain={process.env.AUTH_COOKIE_DOMAIN || undefined}
         data-multi-node={managed() ? 'true' : undefined}
         dangerouslySetInnerHTML={{
           __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)};`,

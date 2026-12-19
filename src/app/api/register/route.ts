@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
-import {
-  AUTH_COOKIE_NAME,
-  generateAuthCookie,
-  getAuthCookieOptions,
-} from '@/lib/auth';
+import { generateAuthCookie, setAuthCookie } from '@/lib/auth';
 import { clearConfigCache, getConfig, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { getClientIp } from '@/lib/rate-limit';
@@ -147,18 +143,14 @@ export async function POST(req: NextRequest) {
       });
       clearConfigCache();
 
-      // 注册成功后自动登录（统一写入 user_auth）
+      // 注册成功后自动登录
       const response = NextResponse.json({
         ok: true,
         message: '注册成功，已自动登录',
       });
 
       const cookieValue = await generateAuthCookie(username, 'user');
-      response.cookies.set(
-        AUTH_COOKIE_NAME,
-        cookieValue,
-        getAuthCookieOptions(req),
-      );
+      setAuthCookie(response, req, cookieValue);
 
       return response;
     } catch (err) {

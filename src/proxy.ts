@@ -4,6 +4,7 @@ import {
   clearAuthCookiesOnResponse,
   getAuthInfoFromCookie,
   hasAuthCookie,
+  migrateAuthCookie,
   verifyAuthInfo,
 } from '@/lib/auth';
 
@@ -24,9 +25,10 @@ export async function proxy(request: NextRequest) {
     if (GUEST_PAGE_PATHS.includes(pathname) && hasAuthCookie(request)) {
       const authInfo = getAuthInfoFromCookie(request);
       const verified = await verifyAuthInfo(authInfo, process.env.PASSWORD);
-      if (!verified) {
+      if (!verified || !authInfo) {
         return clearAuthCookiesOnResponse(NextResponse.next(), request);
       }
+      return migrateAuthCookie(NextResponse.next(), request, authInfo);
     }
     return NextResponse.next();
   }
@@ -39,8 +41,11 @@ export async function proxy(request: NextRequest) {
 
   const authInfo = getAuthInfoFromCookie(request);
   const verified = await verifyAuthInfo(authInfo, process.env.PASSWORD);
-  if (verified) {
-    return NextResponse.next();
+  if (verified && authInfo) {
+    const response = NextResponse.next();
+    return pathname.startsWith('/api/') || pathname.startsWith('/_next/')
+      ? response
+      : migrateAuthCookie(response, request, authInfo);
   }
 
   // 签名验证失败、缺少字段或会话过期

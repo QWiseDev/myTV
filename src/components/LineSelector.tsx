@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { sharesLoginWith } from '@/lib/auth-cookie';
 import type { PublicRoutes } from '@/lib/deployment';
 import { saveProgressBeforeNavigation } from '@/lib/play-navigation';
 import { safeJsonParse } from '@/lib/safe-storage';
@@ -46,10 +47,10 @@ function playing() {
     )
   );
 }
-function pauseAutoSwitch() {
+function pauseAutoSwitch(target: string) {
   return (
     playing() ||
-    !!getAuthInfoFromBrowserCookie() ||
+    (!!getAuthInfoFromBrowserCookie() && !sharesLoginWith(target)) ||
     /^\/(admin|login|register)(\/|$)/.test(location.pathname) ||
     !!document.querySelector('input[type=password]:focus, [role=dialog]')
   );
@@ -89,8 +90,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
       const fixed = action === 'manual' || action === 'pinned';
       const automatic = action === 'auto' || action === 'pinned';
       const latest = await load(true);
-      if (run !== generation.current || (automatic && pauseAutoSwitch()))
-        return;
+      if (run !== generation.current) return;
       const index = latest.lines.findIndex((line) => line.id === id);
       const target = latest.lines[index];
       if (
@@ -99,13 +99,18 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
         (!fixed && !target.automatic)
       )
         throw new Error('线路配置已更新，请重新测速');
+      if (automatic && pauseAutoSwitch(target.url)) return;
       if (target.url !== location.origin)
         await ping(target, latest.routing.timeout);
-      if (run !== generation.current || (automatic && pauseAutoSwitch()))
+      if (
+        run !== generation.current ||
+        (automatic && pauseAutoSwitch(target.url))
+      )
         return;
       if (
         target.url !== location.origin &&
         getAuthInfoFromBrowserCookie() &&
+        !sharesLoginWith(target.url) &&
         !window.confirm(
           `切换到站点${index + 1}（${new URL(target.url).host}）后可能需要重新登录，继续切换？`,
         )
@@ -202,7 +207,6 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
         if (
           !smart &&
           (landed.current ||
-            pauseAutoSwitch() ||
             force ||
             (!pinned && !config.routing.auto) ||
             (here && config.lines.length < 2))
@@ -222,6 +226,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
         if (smart && !targets.length) setMessage('暂无可智能选择的线路');
         for (const target of targets) {
           if (target.url === location.origin) return;
+          if (!smart && pauseAutoSwitch(target.url)) continue;
           try {
             await choose(
               target.id,
