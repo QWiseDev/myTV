@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -33,6 +34,7 @@ const marker = document.createElement('script');
 let calls = 0;
 beforeEach(() => {
   calls = 0;
+  jest.mocked(getAuthInfoFromBrowserCookie).mockReturnValue(null);
   localStorage.clear();
   marker.dataset.multiNode = 'true';
   document.head.appendChild(marker);
@@ -55,6 +57,7 @@ afterEach(() => {
   marker.remove();
   localStorage.clear();
   jest.restoreAllMocks();
+  jest.useRealTimers();
   history.replaceState(null, '', '/');
 });
 test('下拉框按域名展示延迟，重测绕过缓存，固定当前站后可恢复智能选择', async () => {
@@ -65,10 +68,16 @@ test('下拉框按域名展示延迟，重测绕过缓存，固定当前站后�
   await waitFor(() =>
     expect(within(menu).getAllByText(/^[0-9]+ ms$/)).toHaveLength(3),
   );
+  expect(toggle).toHaveTextContent('站点1');
+  expect(within(menu).getByText('jp.example.com')).toBeInTheDocument();
+  expect(
+    within(menu).getByRole('button', { name: /站点2 jp.example.com/ }),
+  ).toBeEnabled();
+  expect(menu).not.toHaveTextContent(/docker|lite|优选|直连|备用|3\/3/);
   expect(calls).toBe(9);
   fireEvent.click(within(menu).getByRole('button', { name: '重新测速' }));
   await waitFor(() => expect(calls).toBe(18));
-  fireEvent.click(within(menu).getByRole('button', { name: /优选 当前/ }));
+  fireEvent.click(within(menu).getByRole('button', { name: /站点1 当前/ }));
   await waitFor(() => expect(localStorage.getItem('mytv:line')).toBe('0'));
   ui.unmount();
   render(<LineSelector />);
@@ -104,32 +113,81 @@ test('后台首次发布线路后立即显示，停用后移除旧偏好', async
   expect(screen.queryByRole('button', { name: '访问线路' })).toBeNull();
 });
 test.each([
-  ['默认开启', initialDeployment.routing, 1],
-  ['站长关闭', { ...initialDeployment.routing, auto: false }, 0],
-] as const)('自动切站%s时按配置处理更快的线路', async (_, routing, prompts) => {
-  const values = [300, 80, 150].map((ms) => ({
-    ms,
-    success: 3,
-    attempts: 3,
-    failures: 0,
-    at: Date.now(),
-  }));
-  localStorage.setItem('mytv:latency', JSON.stringify({ version: 1, values }));
-  jest.mocked(global.fetch).mockResolvedValueOnce({
-    ok: true,
-    json: async () => ({ version: 1, lines, routing }),
-  } as Response);
-  jest
-    .mocked(getAuthInfoFromBrowserCookie)
-    .mockReturnValue({ username: 'user' });
-  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  ['访客默认开启', '/', false, '', initialDeployment.routing, 1],
+  [
+    '站长关闭',
+    '/',
+    false,
+    '',
+    { ...initialDeployment.routing, auto: false },
+    0,
+  ],
+  ['已登录', '/', true, '', initialDeployment.routing, 0],
+  ['登录后已有固定线路', '/', true, '1', initialDeployment.routing, 0],
+  ['正在播放', '/play', false, '', initialDeployment.routing, 0],
+] as const)(
+  '%s时按配置处理更快的线路',
+  async (_, path, loggedIn, pinned, routing, probes) => {
+    history.replaceState(null, '', path);
+    const values = [300, 80, 150].map((ms) => ({
+      ms,
+      success: 3,
+      attempts: 3,
+      failures: 0,
+      at: Date.now(),
+    }));
+    localStorage.setItem(
+      'mytv:latency',
+      JSON.stringify({ version: 1, values }),
+    );
+    jest.mocked(global.fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ version: 1, lines, routing }),
+    } as Response);
+    if (loggedIn) {
+      localStorage.setItem('mytv:line', pinned);
+      jest
+        .mocked(getAuthInfoFromBrowserCookie)
+        .mockReturnValue({ username: 'user' });
+    }
+    // 模拟目标复测时用户刚完成登录，避免跳转到其他域名。
+    const fetchLine = global.fetch;
+    global.fetch = jest.fn(async (input, init) => {
+      if (String(input).endsWith('/api/ping')) {
+        jest
+          .mocked(getAuthInfoFromBrowserCookie)
+          .mockReturnValue({ username: 'user' });
+      }
+      return fetchLine(input, init);
+    });
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<LineSelector />);
+    fireEvent.click(await screen.findByRole('button', { name: '访问线路' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '重新测速' })).toBeEnabled(),
+    );
+    expect(calls).toBe(probes);
+    expect(confirm).not.toHaveBeenCalled();
+  },
+);
+test('播放页仅手动测速，缓存过期、切回标签页和网络恢复都不重测', async () => {
+  jest.useFakeTimers();
+  history.replaceState(null, '', '/play?id=1');
   render(<LineSelector />);
-  fireEvent.click(await screen.findByRole('button', { name: '访问线路' }));
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: '重新测速' })).toBeEnabled(),
-  );
-  expect(confirm).toHaveBeenCalledTimes(prompts);
-  expect(calls).toBe(prompts);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1);
+  });
+  fireEvent.click(screen.getByRole('button', { name: '访问线路' }));
+  expect(calls).toBe(0);
+  fireEvent.click(screen.getByRole('button', { name: '重新测速' }));
+  await waitFor(() => expect(calls).toBe(9));
+  history.replaceState(null, '', '/');
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(31 * 60000);
+  });
+  fireEvent(document, new Event('visibilitychange'));
+  fireEvent(window, new Event('online'));
+  expect(global.fetch).toHaveBeenCalledTimes(11);
 });
 test('抵达后清除标记，登录用户拒绝跨站时保留偏好', async () => {
   history.replaceState(null, '', '/?tv_line=0&tv_fixed=1');
@@ -140,7 +198,8 @@ test('抵达后清除标记，登录用户拒绝跨站时保留偏好', async ()
   render(<LineSelector />);
   fireEvent.click(await screen.findByRole('button', { name: '访问线路' }));
   expect(location.search).toBe('');
-  fireEvent.click(screen.getByRole('button', { name: /备用/ }));
+  fireEvent.click(screen.getByRole('button', { name: /站点3/ }));
   await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('站点3'));
   expect(localStorage.getItem('mytv:line')).toBe('0');
 });

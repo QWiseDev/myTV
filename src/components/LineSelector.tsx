@@ -38,15 +38,20 @@ function save(key: string, value: string) {
     return;
   }
 }
-function paused() {
+function playing() {
   return (
-    /^\/(admin|play|live|shortvideo|login|register)(\/|$)/.test(
-      location.pathname,
-    ) ||
-    !!document.querySelector('input[type=password]:focus, [role=dialog]') ||
+    /^\/(play|live|shortvideo)(\/|$)/.test(location.pathname) ||
     Array.from(document.querySelectorAll('video')).some(
       (video) => !video.paused,
     )
+  );
+}
+function pauseAutoSwitch() {
+  return (
+    playing() ||
+    !!getAuthInfoFromBrowserCookie() ||
+    /^\/(admin|login|register)(\/|$)/.test(location.pathname) ||
+    !!document.querySelector('input[type=password]:focus, [role=dialog]')
   );
 }
 async function load(fresh = false): Promise<PublicRoutes> {
@@ -71,7 +76,9 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
     generation.current++;
   }, []);
   const landed = useRef(false);
-  const current = routes?.lines.find((line) => line.url === location.origin);
+  const currentIndex =
+    routes?.lines.findIndex((line) => line.url === location.origin) ?? -1;
+  const current = routes?.lines[currentIndex];
   const choose = useCallback(
     async (
       id: string,
@@ -82,8 +89,10 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
       const fixed = action === 'manual' || action === 'pinned';
       const automatic = action === 'auto' || action === 'pinned';
       const latest = await load(true);
-      if (run !== generation.current) return;
-      const target = latest.lines.find((line) => line.id === id);
+      if (run !== generation.current || (automatic && pauseAutoSwitch()))
+        return;
+      const index = latest.lines.findIndex((line) => line.id === id);
+      const target = latest.lines[index];
       if (
         !target ||
         latest.version !== expected.version ||
@@ -92,12 +101,13 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
         throw new Error('线路配置已更新，请重新测速');
       if (target.url !== location.origin)
         await ping(target, latest.routing.timeout);
-      if (run !== generation.current || (automatic && paused())) return;
+      if (run !== generation.current || (automatic && pauseAutoSwitch()))
+        return;
       if (
         target.url !== location.origin &&
         getAuthInfoFromBrowserCookie() &&
         !window.confirm(
-          '切换到 ' + target.name + ' 后可能需要重新登录，继续切换？',
+          `切换到站点${index + 1}（${new URL(target.url).host}）后可能需要重新登录，继续切换？`,
         )
       )
         return;
@@ -117,6 +127,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
   const test = useCallback(
     async (force = false, smart = false) => {
       const run = ++generation.current;
+      const onPlayer = playing();
       setBusy(true);
       setMessage('');
       try {
@@ -147,6 +158,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
           values: Results;
         } | null>(read(savedResults), null);
         const values: Results = {};
+        const cacheOnly = !force && (onPlayer || playing());
         setResults({});
         await Promise.all(
           config.lines
@@ -162,13 +174,14 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
                 previous.failures < 2 &&
                 previous.at <= Date.now() &&
                 Date.now() - previous.at < config.routing.validMinutes * 60000;
+              if (cacheOnly && !reuse) return;
               values[line.id] = reuse
                 ? previous
                 : await measure(line, config.routing);
               if (generation.current === run) setResults({ ...values });
             }),
         );
-        if (generation.current !== run) return;
+        if (generation.current !== run || cacheOnly) return;
         save(savedResults, JSON.stringify({ version: config.version, values }));
         if (!config.lines.length) return;
         if (
@@ -189,7 +202,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
         if (
           !smart &&
           (landed.current ||
-            paused() ||
+            pauseAutoSwitch() ||
             force ||
             (!pinned && !config.routing.auto) ||
             (here && config.lines.length < 2))
@@ -236,46 +249,16 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
-    const network = () => {
-      save(savedResults, '');
-      void test();
-    };
     const reload = () => void test(true);
-    const connection = (navigator as Navigator & { connection?: EventTarget })
-      .connection;
-    connection?.addEventListener('change', network);
-    window.addEventListener('online', network);
     window.addEventListener(linesChanged, reload);
     document.addEventListener('pointerdown', outside);
     return () => {
       clearTimeout(timer);
       invalidate();
       document.removeEventListener('pointerdown', outside);
-      window.removeEventListener('online', network);
       window.removeEventListener(linesChanged, reload);
-      connection?.removeEventListener('change', network);
     };
   }, [test, invalidate]);
-  useEffect(() => {
-    if (!routes?.lines.length) return;
-    const due = () => {
-      const oldest = Math.min(
-        ...Object.values(results).map((value) => value.at),
-      );
-      if (
-        !document.hidden &&
-        !busy &&
-        Date.now() - oldest >= routes.routing.validMinutes * 60000
-      )
-        void test();
-    };
-    const timer = setInterval(due, 30000);
-    document.addEventListener('visibilitychange', due);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', due);
-    };
-  }, [routes, results, busy, test]);
   if (!routes?.lines.length) {
     if (message)
       return (
@@ -314,7 +297,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
           <Signal size={16} className='text-emerald-500' />
         )}
         <span className='hidden max-w-24 truncate xl:block'>
-          {current?.name ?? '访问线路'}
+          {current ? `站点${currentIndex + 1}` : '访问线路'}
         </span>
         <span className='hidden tabular-nums sm:block'>
           {latency?.ms != null
@@ -323,14 +306,14 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
               ? '测速中'
               : latency?.ms === null
                 ? '不可用'
-                : '线路'}
+                : null}
         </span>
         <ChevronDown size={14} />
       </button>
       {open && (
         <section
           aria-label='切换访问线路'
-          className='absolute top-11 right-0 z-50 w-80 max-w-[88vw] rounded-2xl border border-gray-200 bg-white p-3 text-sm text-gray-900 shadow-xl max-sm:fixed max-sm:top-16 max-sm:right-3 dark:border-white/10 dark:bg-[#1d2026] dark:text-white'
+          className='absolute top-11 right-0 z-50 w-72 max-w-[88vw] rounded-2xl border border-gray-200 bg-white p-3 text-sm text-gray-900 shadow-xl max-sm:fixed max-sm:top-16 max-sm:right-3 dark:border-white/10 dark:bg-[#1d2026] dark:text-white'
         >
           <div className='flex items-center justify-between px-2 py-1.5'>
             <strong>访问线路</strong>
@@ -345,7 +328,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
             </button>
           </div>
           <div className='max-h-[55vh] overflow-y-auto'>
-            {routes.lines.map((line) => {
+            {routes.lines.map((line, index) => {
               const sample = results[line.id];
               const selected = line.id === current?.id;
               return (
@@ -376,7 +359,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
                 >
                   <span className='min-w-0 flex-1'>
                     <span className='block truncate font-medium'>
-                      {line.name}{' '}
+                      站点{index + 1}{' '}
                       {selected && (
                         <small className='text-emerald-600 dark:text-emerald-400'>
                           当前
@@ -385,7 +368,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
                       {fixed === line.id && <small>已固定</small>}
                     </span>
                     <span className='block truncate text-xs text-gray-500 dark:text-gray-400'>
-                      {line.node} · {new URL(line.url).host}
+                      {new URL(line.url).host}
                     </span>
                   </span>
                   <span className='text-right text-xs tabular-nums'>
@@ -396,18 +379,16 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
                     ) : sample ? (
                       <span className='flex items-center gap-1 text-red-500'>
                         <SignalZero size={14} />
-                        {sample.reason}
+                        不可用
                       </span>
                     ) : line.probe ? (
-                      '检测中'
+                      busy ? (
+                        '检测中'
+                      ) : (
+                        '未测速'
+                      )
                     ) : (
                       '仅手动'
-                    )}
-                    {sample && (
-                      <span className='block text-gray-500 dark:text-gray-400'>
-                        {sample.success}/{sample.attempts} ·{' '}
-                        {new Date(sample.at).toLocaleTimeString()}
-                      </span>
                     )}
                   </span>
                 </button>
