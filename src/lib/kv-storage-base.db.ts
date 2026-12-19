@@ -83,6 +83,12 @@ export interface KvPipeline {
  */
 export abstract class KvStorageBase implements IStorage {
   protected abstract readonly clientName: string;
+  protected cacheBackend: IStorage | null = null;
+
+  /** 将缓存类方法委托给独立的缓存库（核心库仍保存用户/配置等业务数据） */
+  setCacheStorage(storage: IStorage | null): void {
+    this.cacheBackend = storage && storage !== this ? storage : null;
+  }
 
   // ---------- 子类实现的底层 KV 原语 ----------
   protected abstract kvScanKeys(pattern: string): Promise<string[]>;
@@ -570,11 +576,13 @@ export abstract class KvStorageBase implements IStorage {
       (script, args) => this.kvEval(script, args),
       restore,
     );
+    await this.deleteCache('play_stats_summary').catch(() => undefined);
     this.clearUserStatsCache();
   }
 
   // ---------- 通用缓存方法 ----------
   async getCache(key: string): Promise<unknown> {
+    if (this.cacheBackend) return this.cacheBackend.getCache(key);
     try {
       const cacheKey = this.cacheKey(key);
       const val = await this.kvGet(cacheKey);
@@ -618,6 +626,9 @@ export abstract class KvStorageBase implements IStorage {
     data: unknown,
     expireSeconds?: number,
   ): Promise<void> {
+    if (this.cacheBackend) {
+      return this.cacheBackend.setCache(key, data, expireSeconds);
+    }
     try {
       const cacheKey = this.cacheKey(key);
       const value = JSON.stringify(data);
@@ -654,11 +665,15 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   async deleteCache(key: string): Promise<void> {
+    if (this.cacheBackend) return this.cacheBackend.deleteCache(key);
     await this.kvDel(this.cacheKey(key));
   }
 
   // ---------- 通用缓存 hash 聚合 ----------
   async getCacheHash(key: string): Promise<Record<string, unknown>> {
+    if (this.cacheBackend) {
+      return this.cacheBackend.getCacheHash?.(key) ?? {};
+    }
     try {
       const all = await this.kvHGetAll(this.cacheKey(key));
       if (!all || Object.keys(all).length === 0) return {};
@@ -673,6 +688,9 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   async getCacheHashField(key: string, field: string): Promise<unknown> {
+    if (this.cacheBackend) {
+      return (await this.cacheBackend.getCacheHashField?.(key, field)) ?? null;
+    }
     try {
       const val = await this.kvHGet(this.cacheKey(key), field);
       if (val === null || val === undefined) return null;
@@ -692,6 +710,15 @@ export abstract class KvStorageBase implements IStorage {
     data: unknown,
     expireSeconds?: number,
   ): Promise<void> {
+    if (this.cacheBackend) {
+      await this.cacheBackend.setCacheHashField?.(
+        key,
+        field,
+        data,
+        expireSeconds,
+      );
+      return;
+    }
     try {
       const cacheKey = this.cacheKey(key);
       const value = JSON.stringify(data);
@@ -699,7 +726,7 @@ export abstract class KvStorageBase implements IStorage {
         await this.kvHSet(cacheKey, field, value);
         return;
       }
-      await this.kvTransaction((pipe) => {
+      await this.kvPipeline((pipe) => {
         pipe
           .hSet(cacheKey, field, value)
           .expire(cacheKey, Math.floor(expireSeconds));
@@ -714,10 +741,17 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   async deleteCacheHashField(key: string, field: string): Promise<void> {
+    if (this.cacheBackend) {
+      await this.cacheBackend.deleteCacheHashField?.(key, field);
+      return;
+    }
     await this.kvHDel(this.cacheKey(key), field);
   }
 
   async keys(pattern: string): Promise<string[]> {
+    if (this.cacheBackend && pattern.startsWith('cache:')) {
+      return this.cacheBackend.keys(pattern);
+    }
     try {
       return await this.kvScanKeys(pattern);
     } catch (error) {
@@ -731,6 +765,7 @@ export abstract class KvStorageBase implements IStorage {
 
   async clearCacheByPrefix(prefix: string): Promise<number> {
     if (!prefix) return 0;
+    if (this.cacheBackend) return this.cacheBackend.clearCacheByPrefix(prefix);
     const keys = await this.kvScanKeys(`cache:${prefix}*`);
     const batchSize = 500;
     let removed = 0;
@@ -842,6 +877,13 @@ export abstract class KvStorageBase implements IStorage {
     key: string,
     expireSeconds: number,
   ): Promise<number> {
+    if (this.cacheBackend) {
+      const count = await this.cacheBackend.incrementRateLimit(
+        key,
+        expireSeconds,
+      );
+      return Number(count);
+    }
     // INCR + EXPIRE NX 合并为一次 pipeline 往返：NX 仅在 key 无 TTL 时设置，
     // 保持固定窗口语义并顺带为历史无 TTL key 补设过期时间
     const [count] = await this.kvPipeline<number>((pipe) => {

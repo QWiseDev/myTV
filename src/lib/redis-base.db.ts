@@ -367,6 +367,13 @@ export abstract class BaseRedisStorage extends KvStorageBase {
     key: string,
     expireSeconds: number,
   ): Promise<number> {
+    if (this.cacheBackend) {
+      const count = await this.cacheBackend.incrementRateLimit(
+        key,
+        expireSeconds,
+      );
+      return Number(count);
+    }
     if (this.expireNxUsable !== false) {
       try {
         const count = await super.incrementRateLimit(key, expireSeconds);

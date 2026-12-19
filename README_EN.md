@@ -452,6 +452,16 @@ You can also enter specific content like "Harry Potter", which works the same as
 | `UPSTASH_URL`   | Upstash endpoint       | `https://xxx.upstash.io`          |
 | `UPSTASH_TOKEN` | Upstash Token          | `AxxxxxxxxxxxxxxxxxxxxxxxxxxxQ==` |
 
+Core business data (users, config, play records, favorites, skip configs, etc.) uses the variables above and can be overridden with `CORE_STORAGE_TYPE` and `CORE_KVROCKS_URL` / `CORE_REDIS_URL` / `CORE_UPSTASH_URL` / `CORE_UPSTASH_TOKEN`. To move cache (`cache:*` keys and rate-limit counters) to a separate store, configure the following; leaving `CACHE_STORAGE_TYPE` unset or set to `same` reuses the core store:
+
+| Variable              | Description                             | Example Value                     |
+| --------------------- | --------------------------------------- | --------------------------------- |
+| `CACHE_STORAGE_TYPE`  | Cache storage type (unset = core store) | `redis` / `upstash` / `kvrocks`   |
+| `CACHE_KVROCKS_URL`   | Cache Kvrocks URL (optional)            | `redis://127.0.0.1:6666`          |
+| `CACHE_REDIS_URL`     | Cache Redis URL (optional)              | `redis://klmtv-redis:6379`        |
+| `CACHE_UPSTASH_URL`   | Cache Upstash endpoint (optional)       | `https://xxx.upstash.io`          |
+| `CACHE_UPSTASH_TOKEN` | Cache Upstash token (optional)          | `AxxxxxxxxxxxxxxxxxxxxxxxxxxxQ==` |
+
 ### Optional Configuration
 
 | Variable                              | Description             | Default      | Options                                                                                 |

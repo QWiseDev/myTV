@@ -326,16 +326,18 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     });
   });
 
-  it('Upstash 缓存写入与续期共用事务，无 TTL 时只写字段', async () => {
-    const { client, multi } = createUpstashMock();
+  it('Upstash 缓存写入与续期使用 pipeline，无 TTL 时只写字段', async () => {
+    const { client, pipeline, multi } = createUpstashMock();
     Reflect.set(globalThis, UPSTASH_SYMBOL, client);
     const storage = new UpstashRedisStorage();
     await storage.setCacheHashField('lists', 'a', [1], 60);
-    expect(multi.hset).toHaveBeenCalledWith('cache:lists', { a: '[1]' });
-    expect(multi.expire).toHaveBeenCalledWith('cache:lists', 60);
+    expect(pipeline.hset).toHaveBeenCalledWith('cache:lists', { a: '[1]' });
+    expect(pipeline.expire).toHaveBeenCalledWith('cache:lists', 60);
+    expect(multi.hset).not.toHaveBeenCalled();
     await storage.setCacheHashField('lists', 'b', [2]);
     expect(client.hset).toHaveBeenCalledWith('cache:lists', { b: '[2]' });
-    expect(multi.exec).toHaveBeenCalledTimes(1);
+    expect(pipeline.exec).toHaveBeenCalledTimes(1);
+    expect(multi.exec).not.toHaveBeenCalled();
   });
 
   it('索引清理不可用时仍按分数补齐有效排行', async () => {

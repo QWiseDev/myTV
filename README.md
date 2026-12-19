@@ -370,6 +370,16 @@ docker compose up -d
 | `UPSTASH_URL`   | Upstash Endpoint | `https://xxx.upstash.io`          |
 | `UPSTASH_TOKEN` | Upstash Token    | `AxxxxxxxxxxxxxxxxxxxxxxxxxxxQ==` |
 
+核心业务数据（用户、配置、播放记录、收藏、跳过配置等）默认使用上述变量，也可通过 `CORE_STORAGE_TYPE` 与 `CORE_KVROCKS_URL` / `CORE_REDIS_URL` / `CORE_UPSTASH_URL` / `CORE_UPSTASH_TOKEN` 单独覆盖。如需将缓存（`cache:*` 与限流计数）拆分到独立存储，配置以下变量；`CACHE_STORAGE_TYPE` 未填写或设为 `same` 时缓存复用核心库：
+
+| 变量                  | 说明                           | 示例                              |
+| --------------------- | ------------------------------ | --------------------------------- |
+| `CACHE_STORAGE_TYPE`  | 缓存存储类型（不填复用核心库） | `redis` / `upstash` / `kvrocks`   |
+| `CACHE_KVROCKS_URL`   | 缓存 Kvrocks 连接 URL（可选）  | `redis://127.0.0.1:6666`          |
+| `CACHE_REDIS_URL`     | 缓存 Redis 连接 URL（可选）    | `redis://klmtv-redis:6379`        |
+| `CACHE_UPSTASH_URL`   | 缓存 Upstash Endpoint（可选）  | `https://xxx.upstash.io`          |
+| `CACHE_UPSTASH_TOKEN` | 缓存 Upstash Token（可选）     | `AxxxxxxxxxxxxxxxxxxxxxxxxxxxQ==` |
+
 ### 常用可选变量
 
 | 变量                                  | 说明             | 默认值                           |

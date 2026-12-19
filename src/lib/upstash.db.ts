@@ -86,13 +86,21 @@ function wrapUpstashPipeline(pipeline: UpstashBatch): KvPipeline {
 
 const withRetry = createStorageRetry((error) => isConnectionError(error, true));
 
+export interface UpstashStorageOptions {
+  url?: string;
+  token?: string;
+  clientName?: string;
+  globalKey?: symbol;
+}
+
 export class UpstashRedisStorage extends KvStorageBase {
-  protected readonly clientName = 'Upstash';
+  protected readonly clientName: string;
   private client: Redis;
 
-  constructor() {
+  constructor(options: UpstashStorageOptions = {}) {
     super();
-    this.client = getUpstashRedisClient();
+    this.clientName = options.clientName ?? 'Upstash';
+    this.client = getUpstashRedisClient(options);
   }
 
   /**
@@ -247,13 +255,14 @@ export class UpstashRedisStorage extends KvStorageBase {
 }
 
 // 单例 Upstash Redis 客户端
-function getUpstashRedisClient(): Redis {
-  const globalKey = Symbol.for('__KLMTV_UPSTASH_REDIS_CLIENT__');
+function getUpstashRedisClient(options: UpstashStorageOptions = {}): Redis {
+  const globalKey =
+    options.globalKey ?? Symbol.for('__KLMTV_UPSTASH_REDIS_CLIENT__');
   let client = Reflect.get(globalThis, globalKey) as Redis | undefined;
 
   if (!client) {
-    const upstashUrl = process.env.UPSTASH_URL;
-    const upstashToken = process.env.UPSTASH_TOKEN;
+    const upstashUrl = options.url ?? process.env.UPSTASH_URL;
+    const upstashToken = options.token ?? process.env.UPSTASH_TOKEN;
 
     if (!upstashUrl || !upstashToken) {
       throw new Error(

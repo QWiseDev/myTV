@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { AdminConfig } from './admin.types';
+import { KvStorageBase } from './kv-storage-base.db';
 import { KvrocksStorage } from './kvrocks.db';
 import { paginatePlayRecords } from './play-records-pagination';
 import { RedisStorage } from './redis.db';
@@ -21,46 +22,110 @@ import { UpstashRedisStorage } from './upstash.db';
 
 export { generateStorageKey, parseStorageKey } from './storage-key';
 
-const STORAGE_TYPE =
-  (process.env.NEXT_PUBLIC_STORAGE_TYPE as
-    | 'redis'
-    | 'upstash'
-    | 'kvrocks'
-    | undefined) || 'redis';
+type StorageType = 'redis' | 'upstash' | 'kvrocks';
 
-let storageInstance: IStorage | null = null;
+function resolveStorageType(
+  raw: string | undefined,
+  fallback: StorageType = 'redis',
+): StorageType {
+  const type = raw?.trim();
+  if (!type) return fallback;
+  if (type === 'redis' || type === 'upstash' || type === 'kvrocks') {
+    return type;
+  }
+  throw new Error(`不支持的存储类型: ${type}`);
+}
 
-async function createStorage(): Promise<IStorage> {
-  switch (STORAGE_TYPE) {
+function resolveCoreStorageType(): StorageType {
+  return resolveStorageType(
+    process.env.CORE_STORAGE_TYPE || process.env.NEXT_PUBLIC_STORAGE_TYPE,
+  );
+}
+
+function resolveCacheStorageType(): StorageType | null {
+  const raw = process.env.CACHE_STORAGE_TYPE?.trim();
+  if (!raw || raw === 'same' || raw === 'core' || raw === 'shared') {
+    return null;
+  }
+  return resolveStorageType(raw);
+}
+
+function createStorageByType(
+  type: StorageType,
+  role: 'core' | 'cache',
+): IStorage {
+  const isCache = role === 'cache';
+  switch (type) {
     case 'redis':
-      return new RedisStorage();
+      return new RedisStorage({
+        url: isCache
+          ? process.env.CACHE_REDIS_URL?.trim() || process.env.REDIS_URL
+          : process.env.CORE_REDIS_URL?.trim() || process.env.REDIS_URL,
+        clientName: isCache ? 'Redis Cache' : 'Redis',
+        globalSymbol: Symbol.for(
+          isCache ? '__KLMTV_CACHE_REDIS_CLIENT__' : '__KLMTV_REDIS_CLIENT__',
+        ),
+      });
     case 'upstash':
-      return new UpstashRedisStorage();
+      return new UpstashRedisStorage({
+        url: isCache
+          ? process.env.CACHE_UPSTASH_URL?.trim() || process.env.UPSTASH_URL
+          : process.env.CORE_UPSTASH_URL?.trim() || process.env.UPSTASH_URL,
+        token: isCache
+          ? process.env.CACHE_UPSTASH_TOKEN?.trim() || process.env.UPSTASH_TOKEN
+          : process.env.CORE_UPSTASH_TOKEN?.trim() || process.env.UPSTASH_TOKEN,
+        clientName: isCache ? 'Upstash Cache' : 'Upstash',
+        globalKey: Symbol.for(
+          isCache
+            ? '__KLMTV_CACHE_UPSTASH_REDIS_CLIENT__'
+            : '__KLMTV_UPSTASH_REDIS_CLIENT__',
+        ),
+      });
     case 'kvrocks':
-      return new KvrocksStorage();
-    default:
-      throw new Error(`不支持的存储类型: ${STORAGE_TYPE}`);
+      return new KvrocksStorage({
+        url: isCache
+          ? process.env.CACHE_KVROCKS_URL?.trim() || process.env.KVROCKS_URL
+          : process.env.CORE_KVROCKS_URL?.trim() || process.env.KVROCKS_URL,
+        clientName: isCache ? 'Kvrocks Cache' : 'Kvrocks',
+        globalSymbol: Symbol.for(
+          isCache
+            ? '__KLMTV_CACHE_KVROCKS_CLIENT__'
+            : '__KLMTV_KVROCKS_CLIENT__',
+        ),
+      });
   }
 }
 
-async function getStorage(): Promise<IStorage> {
-  if (!storageInstance) {
-    storageInstance = await createStorage();
+function createStoragePair(): { core: IStorage; cache: IStorage } {
+  const coreType = resolveCoreStorageType();
+  const cacheType = resolveCacheStorageType();
+  const core = createStorageByType(coreType, 'core');
+  if (!cacheType) {
+    return { core, cache: core };
   }
-  return storageInstance;
+  const cache = createStorageByType(cacheType, 'cache');
+  if (core instanceof KvStorageBase) {
+    core.setCacheStorage(cache);
+  }
+  return { core, cache };
 }
 
 export class DbManager {
-  private storagePromise: Promise<IStorage> | null = null;
+  private storagePair: { core: IStorage; cache: IStorage } | null = null;
+
+  private getStoragePair(): { core: IStorage; cache: IStorage } {
+    if (!this.storagePair) {
+      this.storagePair = createStoragePair();
+    }
+    return this.storagePair;
+  }
 
   private async getStorage(): Promise<IStorage> {
-    if (!this.storagePromise) {
-      this.storagePromise = getStorage().catch((error) => {
-        this.storagePromise = null;
-        throw error;
-      });
-    }
-    return this.storagePromise;
+    return this.getStoragePair().core;
+  }
+
+  private async getCacheStorage(): Promise<IStorage> {
+    return this.getStoragePair().cache;
   }
 
   async getPlayRecord(
@@ -321,7 +386,7 @@ export class DbManager {
   }
 
   async getCache(key: string): Promise<any | null> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     return storage.getCache(key);
   }
 
@@ -330,34 +395,36 @@ export class DbManager {
     data: any,
     expireSeconds?: number,
   ): Promise<void> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     await storage.setCache(key, data, expireSeconds);
   }
 
   async keys(pattern: string): Promise<string[]> {
-    const storage = await this.getStorage();
+    const storage = pattern.startsWith('cache:')
+      ? await this.getCacheStorage()
+      : await this.getStorage();
     return storage.keys(pattern);
   }
 
   async deleteCache(key: string): Promise<void> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     await storage.deleteCache(key);
   }
 
   async clearCacheByPrefix(prefix: string): Promise<number> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     return storage.clearCacheByPrefix(prefix);
   }
 
   // ---------- 通用缓存 hash 聚合（存储后端不支持时安全降级为空操作） ----------
   async getCacheHash(key: string): Promise<Record<string, any>> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     if (!storage.getCacheHash) return {};
     return storage.getCacheHash(key);
   }
 
   async getCacheHashField(key: string, field: string): Promise<any | null> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     if (!storage.getCacheHashField) return null;
     return storage.getCacheHashField(key, field);
   }
@@ -368,13 +435,13 @@ export class DbManager {
     data: any,
     expireSeconds?: number,
   ): Promise<void> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     if (!storage.setCacheHashField) return;
     await storage.setCacheHashField(key, field, data, expireSeconds);
   }
 
   async deleteCacheHashField(key: string, field: string): Promise<void> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     if (!storage.deleteCacheHashField) return;
     await storage.deleteCacheHashField(key, field);
   }
@@ -407,7 +474,7 @@ export class DbManager {
     key: string,
     expireSeconds: number,
   ): Promise<number | null> {
-    const storage = await this.getStorage();
+    const storage = await this.getCacheStorage();
     return storage.incrementRateLimit(key, expireSeconds);
   }
 
