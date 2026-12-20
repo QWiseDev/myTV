@@ -8,6 +8,7 @@ const SUPPORTED_DANMU_PLATFORM_DOMAINS = [
   'sohu.com',
   'le.com',
   'ixigua.com',
+  'ani.gamer.com.tw',
 ] as const;
 
 const MAX_PLATFORM_URL_LENGTH = 2048;

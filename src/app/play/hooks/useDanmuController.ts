@@ -4,9 +4,11 @@ import { MutableRefObject, useCallback, useEffect, useRef } from 'react';
 
 import { analytics } from '@/lib/analytics';
 import {
+  applyDanmakuTimeOffset,
   danmakuMediaKey,
   fetchSharedDanmakuSelection,
   readDanmakuSelection,
+  readDanmakuTimeOffset,
 } from '@/lib/danmaku';
 
 import { getDevicePerformance } from '../utils/danmakuConfig';
@@ -39,6 +41,8 @@ interface UseDanmuControllerParams {
   episodeTitleRef: MutableRefObject<string>;
   /** 本地集名在同版式内的序数（从 1 起） */
   variantEpisodeRef: MutableRefObject<number>;
+  /** 单集电影标记（用于避免 match 强拼集号） */
+  isMovieRef?: MutableRefObject<boolean>;
   danmuLoadingRef: MutableRefObject<boolean>;
   lastDanmuLoadKeyRef: MutableRefObject<string>;
   currentSourceRef: MutableRefObject<string>;
@@ -59,6 +63,7 @@ export function useDanmuController({
   currentEpisodeIndexRef, // 🔧 新增
   episodeTitleRef,
   variantEpisodeRef,
+  isMovieRef,
   danmuLoadingRef,
   lastDanmuLoadKeyRef,
   currentSourceRef,
@@ -102,6 +107,7 @@ export function useDanmuController({
         episodeOffset: danmuEpisodeOffsetRef?.current ?? 0,
         episodeTitle: episodeTitleRef.current,
         variantEpisode: variantEpisodeRef.current,
+        isMovie: isMovieRef?.current === true,
         source: currentSourceRef.current,
         allowRemoteCache: canUseSharedCacheRef?.current !== false,
       });
@@ -167,8 +173,10 @@ export function useDanmuController({
           manual_selected: Boolean(manualEpisodeId),
         });
 
+        const getTimeOffset = () =>
+          readDanmakuTimeOffset(mediaKey, selectionEpisode);
         const art = artPlayerRef.current;
-        if (!art) return danmaku;
+        if (!art) return applyDanmakuTimeOffset(danmaku, getTimeOffset());
         return (
           loadManagerRef.current.watchPlayback(
             art,
@@ -179,7 +187,8 @@ export function useDanmuController({
               currentEpisodeIndexRef.current === input.episodeIndex &&
               currentSourceRef.current === input.source &&
               videoUrlRef.current === input.videoUrl,
-          ) ?? danmaku
+            getTimeOffset,
+          ) ?? applyDanmakuTimeOffset(danmaku, getTimeOffset())
         );
       } catch (error) {
         if (isDanmakuAbortError(error)) {
@@ -208,6 +217,7 @@ export function useDanmuController({
       canUseSharedCacheRef,
       episodeTitleRef,
       variantEpisodeRef,
+      isMovieRef,
       danmuLoadingRef,
       externalDanmuEnabledRef,
       videoDoubanIdRef,

@@ -336,3 +336,52 @@ it('播放器内修改样式屏蔽滚动弹幕后，面板实时显示提示且�
   expect(screen.queryByText(/当前弹幕显示设置：/)).not.toBeInTheDocument();
   expect(onToggle).not.toHaveBeenCalled();
 });
+
+it('支持本集弹幕时间偏移微调与导出 ASS 字幕', async () => {
+  const onToggle = jest.fn();
+  routeFetch([
+    {
+      match: /action=search/,
+      json: { animes: [{ id: '1', title: '庆余年', episodeCount: 2 }] },
+    },
+    {
+      match: /action=episodes/,
+      json: { episodes: [{ id: '2001', title: '第1集 范闲初入京都' }] },
+    },
+  ]);
+
+  render(
+    <DanmakuPanel
+      mediaKey='qyn'
+      title='庆余年'
+      episodeIndex={0}
+      enabled={true}
+      onToggle={onToggle}
+      canUseSharedCache={false}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '+5s' }));
+  expect(screen.getByTestId('danmaku-time-offset-value')).toHaveTextContent(
+    '+5s',
+  );
+  expect(onToggle).toHaveBeenCalledWith(true);
+
+  fireEvent.click(screen.getByRole('button', { name: '归零' }));
+  expect(screen.getByTestId('danmaku-time-offset-value')).toHaveTextContent(
+    '0s（默认）',
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '搜索弹幕' }));
+  await flushAsync();
+  fireEvent.click(screen.getByRole('button', { name: /庆余年/ }));
+  await flushAsync();
+
+  const assLink = screen.getByRole('link', {
+    name: /导出 第1集 范闲初入京都 ASS 弹幕/,
+  });
+  expect(assLink).toHaveAttribute(
+    'href',
+    '/api/danmaku?action=export_ass&id=2001',
+  );
+});

@@ -4,11 +4,14 @@ const mockGetConfig = jest.fn();
 jest.mock('@/lib/config', () => ({ getConfig: mockGetConfig }));
 jest.mock('@/lib/db', () => ({ db: {} }));
 let GET: typeof import('./route').GET;
+let clearKlmSearchCache: typeof import('@/lib/danmu/klm').clearKlmSearchCache;
 
 beforeAll(async () => {
+  ({ clearKlmSearchCache } = await import('@/lib/danmu/klm'));
   ({ GET } = await import('./route'));
 });
 beforeEach(() => {
+  clearKlmSearchCache();
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({
@@ -25,6 +28,8 @@ it.each([
   'action=unknown',
   'action=episodes&id=..%2Fsecret',
   'action=search&keyword=',
+  'action=search_episodes&anime=',
+  'action=search_episodes&anime=测试&episode=abc',
 ])('拒绝无效参数 %s', async (query) => {
   expect(
     (await GET(new Request(`http://localhost/api/danmaku?${query}`))).status,
@@ -49,6 +54,119 @@ it('只能向管理员配置的地址转发并拒绝重定向', async () => {
     expect.any(URL),
     expect.objectContaining({ redirect: 'error' }),
   );
+});
+
+it('代理 search_episodes 返回规范化分集小标题列表', async () => {
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      success: true,
+      animes: [
+        {
+          animeId: 1001,
+          animeTitle: '庆余年 (2019)',
+          episodes: [
+            { episodeId: 2001, episodeTitle: '第1集 范闲初入京都' },
+            { episodeId: 2002, title: '第2集 鸡腿姑娘' },
+            { episodeId: 2003, episodeTitle: '   ' },
+          ],
+        },
+        {
+          animeTitle: '无分集条目',
+          episodes: [],
+        },
+      ],
+    }),
+  });
+
+  const response = await GET(
+    new Request(
+      'http://localhost/api/danmaku?action=search_episodes&anime=庆余年&episode=1',
+    ),
+  );
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({
+    animes: [
+      {
+        animeId: '1001',
+        animeTitle: '庆余年 (2019)',
+        episodes: [
+          { episodeId: '2001', episodeTitle: '第1集 范闲初入京都' },
+          { episodeId: '2002', episodeTitle: '第2集 鸡腿姑娘' },
+        ],
+      },
+    ],
+  });
+
+  const url = new URL(String((global.fetch as jest.Mock).mock.calls[0][0]));
+  expect(url.pathname).toBe('/api/v2/search/episodes');
+  expect(url.searchParams.get('anime')).toBe('庆余年');
+  expect(url.searchParams.get('episode')).toBe('1');
+});
+
+it('支持长播放链接搜索并透传 typeDescription（链接解析）', async () => {
+  const longLink =
+    'https://www.iqiyi.com/v_1234567890abcdef.html https://v.qq.com/x/cover/rjae621myqca41h/i0032qxbi2v.html@-15&extra=' +
+    'a'.repeat(120);
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      success: true,
+      animes: [
+        {
+          animeId: 0,
+          animeTitle: longLink,
+          typeDescription: '链接解析',
+          episodeCount: 1,
+        },
+      ],
+    }),
+  });
+
+  const response = await GET(
+    new Request(
+      `http://localhost/api/danmaku?action=search&keyword=${encodeURIComponent(longLink)}`,
+    ),
+  );
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({
+    animes: [
+      {
+        id: '0',
+        title: longLink,
+        episodeCount: 1,
+        typeDescription: '链接解析',
+      },
+    ],
+  });
+});
+
+it('支持导出 ASS 弹幕字幕并在上游限流时返回 429', async () => {
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    text: async () => '[Script Info]\nTitle: dan-any ass\n',
+  });
+
+  const response = await GET(
+    new Request('http://localhost/api/danmaku?action=export_ass&id=1797'),
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Content-Type')).toContain('text/x-ssa');
+  expect(response.headers.get('Content-Disposition')).toContain(
+    'danmaku-1797.ass',
+  );
+  expect(await response.text()).toContain('[Script Info]');
+
+  (global.fetch as jest.Mock).mockResolvedValueOnce({
+    ok: false,
+    status: 429,
+  });
+  const limited = await GET(
+    new Request('http://localhost/api/danmaku?action=comment&id=1797'),
+  );
+  expect(limited.status).toBe(429);
+  expect((await limited.json()).error).toContain('RATE_LIMIT_MAX_REQUESTS');
 });
 
 it('手动选集同时读取片长和弹幕颜色', async () => {

@@ -6,6 +6,16 @@ import { forwardRef, useEffect, useRef, useState } from 'react';
 import AIRecommendButton from '@/components/AIRecommendButton';
 
 import type { ArtPlayerLike } from '@/app/play/utils/danmakuRuntime';
+import { extractCleanEpisodeSubtitle } from '@/app/play/utils/episodeSubtitles';
+import {
+  buildDisplayTitle,
+  updatePlayerTitle,
+} from '@/app/play/utils/playerSwitch';
+import {
+  FULLSCREEN_TOP_TITLE_CSS,
+  FULLSCREEN_TOP_TITLE_STYLE_ID,
+  mountManagedStyle,
+} from '@/app/play/utils/playerUiStyles';
 
 const SkipControllerDynamic = dynamic(
   () => import('@/components/SkipController'),
@@ -23,9 +33,11 @@ interface PlayerContainerProps {
   currentSource?: string;
   currentId?: string;
   detailTitle?: string;
-  /** 选集面板中当前集的名称（episodes_titles），有额外信息时展示在集数旁 */
+  /** 当前集小标题（优先取弹幕服务分集名，其次取采集源 episodes_titles） */
   episodeName?: string;
   episodeIndex: number;
+  /** 总集数，用于判断单集电影是否展示「第N集」 */
+  totalEpisodes?: number;
   artPlayerRef: MutableRefObject<ArtPlayerLike | null>;
   duration: number;
   isSkipSettingOpen: boolean;
@@ -52,6 +64,7 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
       detailTitle,
       episodeName,
       episodeIndex,
+      totalEpisodes,
       artPlayerRef,
       duration,
       isSkipSettingOpen,
@@ -75,6 +88,12 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
     const isHoveredRef = useRef(isHovered);
     isHoveredRef.current = isHovered;
     const showOverlay = isCoarsePointer || isHovered;
+    const isMultiEpisode = (totalEpisodes ?? 2) > 1;
+    const cleanSubtitle = extractCleanEpisodeSubtitle(episodeName, {
+      videoTitle: detailTitle,
+      episodeNumber: episodeIndex + 1,
+    });
+    const episodeLabel = isMultiEpisode ? `第${episodeIndex + 1}集` : '';
 
     // 广告免责提示：仅起播/换集后显示 6 秒淡出，避免常驻遮挡画面
     const [showAdNotice, setShowAdNotice] = useState(false);
@@ -170,6 +189,108 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
       };
     }, [isCoarsePointer, artPlayerRef, playerInstanceId]);
 
+    // 全屏 / 网页全屏模式下在 Artplayer 内部同步渲染顶部标题栏（随控制栏显隐），并同步 art.title
+    useEffect(() => {
+      if (!detailTitle) return;
+      updatePlayerTitle(
+        artPlayerRef.current,
+        isMultiEpisode
+          ? buildDisplayTitle(detailTitle, episodeIndex, cleanSubtitle)
+          : cleanSubtitle
+            ? `${detailTitle} - ${cleanSubtitle}`
+            : detailTitle,
+      );
+      const unmountStyle = mountManagedStyle(
+        FULLSCREEN_TOP_TITLE_STYLE_ID,
+        FULLSCREEN_TOP_TITLE_CSS,
+      );
+
+      let barEl: HTMLDivElement | null = null;
+      let observer: MutationObserver | null = null;
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+      const updateBarContent = (bar: HTMLDivElement) => {
+        bar.textContent = '';
+
+        const mainSpan = document.createElement('span');
+        mainSpan.className = 'art-top-title-main';
+        mainSpan.textContent = detailTitle;
+        bar.appendChild(mainSpan);
+
+        if (episodeLabel) {
+          const epSpan = document.createElement('span');
+          epSpan.className = 'art-top-title-ep';
+          epSpan.textContent = episodeLabel;
+          bar.appendChild(epSpan);
+        }
+
+        if (cleanSubtitle) {
+          if (episodeLabel) {
+            const sepSpan = document.createElement('span');
+            sepSpan.className = 'art-top-title-sep';
+            sepSpan.textContent = '·';
+            bar.appendChild(sepSpan);
+          }
+          const subSpan = document.createElement('span');
+          subSpan.className = 'art-top-title-sub';
+          subSpan.textContent = cleanSubtitle;
+          bar.appendChild(subSpan);
+        }
+      };
+
+      const mountBar = (): boolean => {
+        const playerRoot =
+          artPlayerRef.current?.template?.$player ||
+          (document.querySelector('.art-video-player') as HTMLElement | null);
+        if (!playerRoot) return false;
+
+        let existing = Array.from(playerRoot.children).find((node) =>
+          node.classList.contains('art-top-title-bar'),
+        ) as HTMLDivElement | undefined;
+        if (!existing) {
+          existing = document.createElement('div');
+          existing.className = 'art-top-title-bar';
+          playerRoot.appendChild(existing);
+        }
+        barEl = existing;
+        updateBarContent(barEl);
+        return true;
+      };
+
+      if (!mountBar() && typeof MutationObserver !== 'undefined') {
+        observer = new MutationObserver(() => {
+          if (mountBar()) {
+            observer?.disconnect();
+            observer = null;
+            if (timeoutId !== null) {
+              clearTimeout(timeoutId);
+              timeoutId = null;
+            }
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        timeoutId = setTimeout(() => {
+          observer?.disconnect();
+          observer = null;
+        }, 6000);
+      }
+
+      return () => {
+        observer?.disconnect();
+        if (timeoutId !== null) clearTimeout(timeoutId);
+        barEl?.remove();
+        unmountStyle();
+      };
+    }, [
+      detailTitle,
+      episodeIndex,
+      isMultiEpisode,
+      episodeLabel,
+      cleanSubtitle,
+      artPlayerRef,
+      playerInstanceId,
+    ]);
+
     return (
       <div className='transition-all duration-300 ease-in-out h-full'>
         {/* 高度：小屏 16:9 固定 350px，md 起直接撑满导航栏以下的视口（不留底部空档） */}
@@ -184,22 +305,41 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
             className='bg-black w-full h-full overflow-hidden'
           ></div>
 
-          {/* 顶部信息栏：悬停时显示 剧集名称 + 集数 + 广告免责提示（爱奇艺式） */}
+          {/* 顶部信息栏：悬停时显示 剧集名称 + 集数 + 每集小标题 + 广告免责提示（爱奇艺式） */}
           {detailTitle && (
             <div
-              className={`absolute top-0 left-0 right-0 z-10 flex items-center bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 py-2.5 transition-opacity duration-300 pointer-events-none ${
+              className={`absolute top-0 left-0 right-0 z-10 flex items-center gap-2 bg-gradient-to-b from-black/70 via-black/35 to-transparent px-3 py-2.5 pr-14 transition-opacity duration-300 pointer-events-none ${
                 showOverlay ? 'opacity-100' : 'opacity-0'
               }`}
             >
-              <span className='text-sm lg:text-base font-semibold text-white/95 truncate drop-shadow'>
+              <span className='shrink-0 max-w-[42%] text-sm lg:text-base font-semibold text-white/95 truncate drop-shadow'>
                 {detailTitle}
               </span>
-              <span className='ml-3 text-xs lg:text-sm text-white/70 whitespace-nowrap'>
-                第{episodeIndex + 1}集
-                {episodeName?.trim() ? ` ${episodeName.trim()}` : ''}
-              </span>
+              {episodeLabel && (
+                <span className='shrink-0 text-xs lg:text-sm text-white/80 whitespace-nowrap drop-shadow'>
+                  {episodeLabel}
+                </span>
+              )}
+              {cleanSubtitle && (
+                <>
+                  {episodeLabel && (
+                    <span
+                      aria-hidden='true'
+                      className='shrink-0 text-xs text-white/45'
+                    >
+                      ·
+                    </span>
+                  )}
+                  <span
+                    data-testid='player-episode-subtitle'
+                    className='min-w-0 truncate text-xs lg:text-sm text-white/85 drop-shadow'
+                  >
+                    {cleanSubtitle}
+                  </span>
+                </>
+              )}
               {/* 广告免责提示：聚合源视频流内常嵌第三方广告水印/贴片 */}
-              <span className='ml-8 hidden text-[10px] text-white/65 lg:inline'>
+              <span className='ml-4 hidden shrink-0 text-[10px] text-white/60 xl:inline'>
                 视频内广告均为第三方植入，请勿轻信
               </span>
             </div>
@@ -383,13 +523,19 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
                 {/* 当前影片与集数上下文 */}
                 {detailTitle && (
                   <div className='mb-2 flex max-w-full items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-0.5 text-[11px] text-white/75'>
-                    <span className='truncate max-w-[180px] sm:max-w-[240px]'>
+                    <span className='truncate max-w-[160px] sm:max-w-[220px]'>
                       {detailTitle}
                     </span>
-                    <span className='text-white/35'>·</span>
-                    <span className='flex-shrink-0 text-emerald-300/90'>
-                      {episodeName?.trim() || `第 ${episodeIndex + 1} 集`}
-                    </span>
+                    {(episodeLabel || cleanSubtitle) && (
+                      <>
+                        <span className='text-white/35'>·</span>
+                        <span className='truncate max-w-[180px] text-emerald-300/90'>
+                          {[episodeLabel, cleanSubtitle]
+                            .filter(Boolean)
+                            .join(' ')}
+                        </span>
+                      </>
+                    )}
                   </div>
                 )}
 

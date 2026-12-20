@@ -3,6 +3,8 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Clock,
+  Download,
   MessageSquare,
   RotateCcw,
   Save,
@@ -11,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  clampDanmakuTimeOffset,
   type DanmakuAnime,
   type DanmakuEpisode,
   type DanmakuFilters,
@@ -19,8 +22,10 @@ import {
   type ManualDanmakuSelection,
   readDanmakuFilters,
   readDanmakuSelection,
+  readDanmakuTimeOffset,
   saveDanmakuFilters,
   saveDanmakuSelection,
+  saveDanmakuTimeOffset,
   syncSharedDanmakuSelection,
 } from '@/lib/danmaku';
 
@@ -61,6 +66,9 @@ export default function DanmakuPanel({
   const [selection, setSelection] = useState(() =>
     readDanmakuSelection(mediaKey, episodeIndex),
   );
+  const [timeOffset, setTimeOffset] = useState(() =>
+    readDanmakuTimeOffset(mediaKey, episodeIndex),
+  );
   // 本地没有手动选择时，展示其他用户的选择（播放端也会默认采用它）
   const [sharedSelectionState, setSharedSelectionState] = useState<{
     key: string;
@@ -69,6 +77,7 @@ export default function DanmakuPanel({
   if (prevSelectionKey !== selectionKey) {
     setPrevSelectionKey(selectionKey);
     setSelection(readDanmakuSelection(mediaKey, episodeIndex));
+    setTimeOffset(readDanmakuTimeOffset(mediaKey, episodeIndex));
   }
   const sharedSelection =
     !selection && canUseSharedCache && sharedSelectionState.key === selectionKey
@@ -200,6 +209,23 @@ export default function DanmakuPanel({
     }
   }
 
+  function updateTimeOffset(nextOffset: number) {
+    const clamped = clampDanmakuTimeOffset(nextOffset);
+    try {
+      saveDanmakuTimeOffset(mediaKey, episodeIndex, clamped);
+      setTimeOffset(clamped);
+      setError('');
+      setStatusMessage(
+        clamped === 0
+          ? '弹幕时间偏移已归零'
+          : `弹幕时间已${clamped > 0 ? '延后' : '提前'} ${Math.abs(clamped)} 秒`,
+      );
+      if (enabled) onToggle(true);
+    } catch {
+      setError('无法保存时间偏移，请检查浏览器存储权限');
+    }
+  }
+
   function resetDisplayAndFilters() {
     try {
       saveDanmakuFilters(DEFAULT_DANMAKU_FILTERS);
@@ -290,7 +316,8 @@ export default function DanmakuPanel({
           >
             <input
               aria-label='弹幕搜索关键词'
-              maxLength={100}
+              maxLength={1000}
+              placeholder='输入剧名，或粘贴播放链接（支持空格合并多链及 @±秒 偏移）'
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               className='min-w-0 flex-1 rounded-md border-gray-300 bg-transparent text-sm dark:border-gray-600'
@@ -347,20 +374,35 @@ export default function DanmakuPanel({
                   }}
                 >
                   {item.title}
+                  {item.typeDescription ? ` · ${item.typeDescription}` : ''}
                   {item.episodeCount > 0 ? ` · ${item.episodeCount} 集` : ''}
                 </button>
               ))}
             {anime &&
               episodes.map((episode) => (
-                <button
-                  type='button'
+                <div
                   key={episode.id}
-                  aria-pressed={selection?.episodeId === episode.id}
-                  className={`block w-full rounded px-2 py-2 text-left hover:bg-gray-100 dark:hover:bg-gray-800 ${selection?.episodeId === episode.id ? 'text-green-600' : ''}`}
-                  onClick={() => select(episode)}
+                  className='flex items-center justify-between gap-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800'
                 >
-                  {episode.title || episode.id}
-                </button>
+                  <button
+                    type='button'
+                    aria-pressed={selection?.episodeId === episode.id}
+                    className={`min-w-0 flex-1 truncate px-2 py-2 text-left ${selection?.episodeId === episode.id ? 'text-green-600' : ''}`}
+                    onClick={() => select(episode)}
+                  >
+                    {episode.title || episode.id}
+                  </button>
+                  <a
+                    href={`/api/danmaku?action=export_ass&id=${encodeURIComponent(episode.id)}`}
+                    download={`danmaku-${episode.id}.ass`}
+                    title='导出 ASS 弹幕字幕'
+                    aria-label={`导出 ${episode.title || episode.id} ASS 弹幕`}
+                    className='flex shrink-0 items-center gap-1 px-2 py-1 text-xs text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400'
+                  >
+                    <Download size={13} />
+                    ASS
+                  </a>
+                </div>
               ))}
           </div>
           {!loading &&
@@ -437,6 +479,55 @@ export default function DanmakuPanel({
               {statusMessage}
             </p>
           )}
+          <div className='mt-4 border-t border-gray-200/80 pt-3 dark:border-gray-700/80'>
+            <div className='mb-2 flex items-center justify-between gap-2'>
+              <span className='flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-300'>
+                <Clock size={13} />
+                本集时间微调
+              </span>
+              <span
+                data-testid='danmaku-time-offset-value'
+                className='text-xs text-gray-500 dark:text-gray-400'
+              >
+                {timeOffset === 0
+                  ? '0s（默认）'
+                  : `${timeOffset > 0 ? '+' : ''}${timeOffset}s`}
+              </span>
+            </div>
+            <div className='flex flex-wrap items-center gap-1.5'>
+              {([-5, -1, 1, 5] as const).map((delta) => (
+                <button
+                  key={delta}
+                  type='button'
+                  onClick={() => updateTimeOffset(timeOffset + delta)}
+                  className='rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:border-green-500 hover:text-green-600 dark:border-gray-600 dark:text-gray-200 dark:hover:border-green-400 dark:hover:text-green-400'
+                >
+                  {delta > 0 ? `+${delta}s` : `${delta}s`}
+                </button>
+              ))}
+              {timeOffset !== 0 && (
+                <button
+                  type='button'
+                  onClick={() => updateTimeOffset(0)}
+                  className='rounded px-2 py-1 text-xs text-gray-500 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400'
+                >
+                  归零
+                </button>
+              )}
+              {(selection?.episodeId || sharedSelection?.episodeId) && (
+                <a
+                  href={`/api/danmaku?action=export_ass&id=${encodeURIComponent(
+                    selection?.episodeId || sharedSelection?.episodeId || '',
+                  )}`}
+                  download={`danmaku-${selection?.episodeId || sharedSelection?.episodeId}.ass`}
+                  className='ml-auto inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:border-green-500 hover:text-green-600 dark:border-gray-600 dark:text-gray-200 dark:hover:border-green-400 dark:hover:text-green-400'
+                >
+                  <Download size={12} />
+                  导出 ASS
+                </a>
+              )}
+            </div>
+          </div>
         </section>
       </div>
     </details>

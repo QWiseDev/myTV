@@ -30,6 +30,7 @@ import { useBangumiDetails } from './hooks/useBangumiDetails';
 import { useDanmuController } from './hooks/useDanmuController';
 import { useEpisodeControls } from './hooks/useEpisodeControls';
 import { useEpisodeDanmuSync } from './hooks/useEpisodeDanmuSync';
+import { useEpisodeSubtitles } from './hooks/useEpisodeSubtitles';
 import { useErrorHandler } from './hooks/useErrorHandler';
 import { useFavorite } from './hooks/useFavorite';
 import { MemoryPressure, useMemoryMonitor } from './hooks/useMemoryMonitor';
@@ -164,14 +165,27 @@ function PlayPageClient() {
   const episodeTitle =
     detail?.episodes_titles?.[currentEpisodeIndex]?.trim() || '';
   const episodeTitleRef = useSyncedRef(episodeTitle);
-  const variantEpisodeRef = useSyncedRef(
-    computeVariantOrdinal(detail?.episodes_titles || [], currentEpisodeIndex),
+  const variantEpisode = computeVariantOrdinal(
+    detail?.episodes_titles || [],
+    currentEpisodeIndex,
   );
+  const variantEpisodeRef = useSyncedRef(variantEpisode);
 
   const totalEpisodes = useMemo(
     () => detail?.episodes?.length || 0,
     [detail?.episodes],
   );
+  const isMovieRef = useSyncedRef(totalEpisodes === 1);
+
+  const { episodeSubtitle } = useEpisodeSubtitles({
+    videoTitle: detail?.title || videoTitle,
+    videoYear,
+    currentEpisodeIndex,
+    totalEpisodes,
+    localEpisodeTitle: episodeTitle,
+    variantEpisode,
+    enabled: !loading && totalEpisodes > 1,
+  });
 
   usePlayDocumentTitle({
     videoTitle,
@@ -330,6 +344,7 @@ function PlayPageClient() {
     videoUrlRef,
     episodeTitleRef,
     variantEpisodeRef,
+    isMovieRef,
     danmuLoadingRef: session.danmuLoadingRef,
     lastDanmuLoadKeyRef: session.lastDanmuLoadKeyRef,
     currentSourceRef,
@@ -594,8 +609,9 @@ function PlayPageClient() {
               currentSource,
               currentId,
               detailTitle: detail?.title,
-              episodeName: detail?.episodes_titles?.[currentEpisodeIndex],
+              episodeName: episodeSubtitle,
               episodeIndex: currentEpisodeIndex,
+              totalEpisodes,
               artPlayerRef: session.artPlayerRef,
               duration: videoDuration,
               isSkipSettingOpen,

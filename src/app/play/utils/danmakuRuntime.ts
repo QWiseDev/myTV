@@ -1,6 +1,10 @@
 'use client';
 
-import { matchesDanmakuFilters, readDanmakuFilters } from '@/lib/danmaku';
+import {
+  applyDanmakuTimeOffset,
+  matchesDanmakuFilters,
+  readDanmakuFilters,
+} from '@/lib/danmaku';
 import { danmuItemKey } from '@/lib/danmu/comments';
 import {
   hasEpisodeSplitMark,
@@ -45,6 +49,7 @@ export type DanmakuPluginLike = {
 };
 
 export type ArtPlayerLike = {
+  title?: string;
   currentTime?: number;
   duration?: number;
   paused?: boolean;
@@ -86,6 +91,8 @@ export type DanmakuRequestInput = {
   episodeTitle?: string;
   /** 本地集名在同版式（沉浸版/加更等）内的序数，从 1 起 */
   variantEpisode?: number;
+  /** 单集电影标记：避免 match 强拼集号错配成电视剧 */
+  isMovie?: boolean;
   source?: string;
   allowRemoteCache?: boolean;
   reducedDensity?: boolean;
@@ -135,12 +142,19 @@ function danmakuScale(source?: number, playback?: number) {
     : 1;
 }
 
-function displayItems(session: DanmakuSegmentSession, items = session.items) {
-  if (session.scale === 1) return items;
-  return items.map((item) => ({
-    ...item,
-    time: (item.time ?? 0) * session.scale,
-  }));
+function displayItems(
+  session: DanmakuSegmentSession,
+  items = session.items,
+  timeOffsetSeconds = 0,
+) {
+  const scaled =
+    session.scale === 1
+      ? items
+      : items.map((item) => ({
+          ...item,
+          time: (item.time ?? 0) * session.scale,
+        }));
+  return applyDanmakuTimeOffset(scaled, timeOffsetSeconds);
 }
 
 function sampleAtMost(items: DanmakuItemLike[], limit: number) {
@@ -235,7 +249,9 @@ export function createDanmakuRequest(
   if (variantEpisode && variantEpisode > 0) {
     params.set('variant_episode', String(variantEpisode));
   }
-  if (episode > 0) {
+  if (input.isMovie) {
+    params.set('is_movie', 'true');
+  } else if (episode > 0) {
     params.set('episode', String(episode));
   }
 
@@ -384,7 +400,11 @@ export class DanmakuLoadManager {
     };
   }
 
-  watchPlayback(art: ArtPlayerLike, isCurrent: () => boolean) {
+  watchPlayback(
+    art: ArtPlayerLike,
+    isCurrent: () => boolean,
+    getTimeOffset: () => number = () => 0,
+  ) {
     const session = this.session;
     if (!session) return;
     this.detachPlayback?.();
@@ -394,7 +414,13 @@ export class DanmakuLoadManager {
       const scale = danmakuScale(session.metadata.videoDuration, art.duration);
       if (scale === session.scale) return;
       session.scale = scale;
-      renderDanmakuList(art, displayItems(session), { preserveHidden: true });
+      renderDanmakuList(
+        art,
+        displayItems(session, session.items, getTimeOffset()),
+        {
+          preserveHidden: true,
+        },
+      );
     };
     const update = () => {
       if (!active() || !session.metadata.partial) return;
@@ -403,9 +429,13 @@ export class DanmakuLoadManager {
         (art.currentTime ?? 0) / session.scale,
         (items) => {
           if (active())
-            renderDanmakuList(art, displayItems(session, items), {
-              append: true,
-            });
+            renderDanmakuList(
+              art,
+              displayItems(session, items, getTimeOffset()),
+              {
+                append: true,
+              },
+            );
         },
       );
     };
@@ -433,7 +463,7 @@ export class DanmakuLoadManager {
     art.on?.('destroy', detach);
     session.scale = danmakuScale(session.metadata.videoDuration, art.duration);
     update(); // 续播或暂停时也应立即定位到当前分片。
-    return displayItems(session);
+    return displayItems(session, session.items, getTimeOffset());
   }
 
   private loadSegmentForTime(

@@ -204,6 +204,94 @@ export const DANMAKU_DRAG_FIX_CSS = `
   }
 `;
 
+export const FULLSCREEN_TOP_TITLE_STYLE_ID = 'art-fullscreen-top-title-style';
+export const FULLSCREEN_TOP_TITLE_CSS = `
+  /* 全屏 / 网页全屏顶部标题栏（普通模式由 PlayerContainer 外层渲染，此处仅在全屏态启用） */
+  .art-video-player .art-top-title-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 55;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 20px 24px;
+    background: linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.72) 0%,
+      rgba(0, 0, 0, 0.32) 65%,
+      transparent 100%
+    );
+    color: rgba(255, 255, 255, 0.95);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    box-sizing: border-box;
+  }
+
+  .art-video-player.art-fullscreen .art-top-title-bar,
+  .art-video-player.art-fullscreen-web .art-top-title-bar {
+    display: flex;
+  }
+
+  .art-video-player.art-fullscreen.art-control-show:not(.art-lock) .art-top-title-bar,
+  .art-video-player.art-fullscreen.art-hover:not(.art-lock) .art-top-title-bar,
+  .art-video-player.art-fullscreen-web.art-control-show:not(.art-lock) .art-top-title-bar,
+  .art-video-player.art-fullscreen-web.art-hover:not(.art-lock) .art-top-title-bar {
+    opacity: 1;
+  }
+
+  .art-video-player .art-top-title-main {
+    flex-shrink: 0;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+    font-weight: 600;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  }
+
+  .art-video-player .art-top-title-ep {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.8);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  }
+
+  .art-video-player .art-top-title-sep {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.45);
+  }
+
+  .art-video-player .art-top-title-sub {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.85);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  }
+
+  @media (max-width: ${COMPACT_CONTROLS_MAX_WIDTH}px) {
+    .art-video-player .art-top-title-bar {
+      padding: 10px 14px 18px;
+      gap: 6px;
+    }
+    .art-video-player .art-top-title-main {
+      font-size: 14px;
+    }
+    .art-video-player .art-top-title-ep,
+    .art-video-player .art-top-title-sub {
+      font-size: 12px;
+    }
+  }
+`;
+
 const styleRefCounts = new Map<string, number>();
 
 /**

@@ -1,6 +1,12 @@
 'use client';
 
-import { AlertCircle, CheckCircle, MessageSquare } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle,
+  FileText,
+  MessageSquare,
+  RefreshCw,
+} from 'lucide-react';
 import { useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
@@ -15,6 +21,9 @@ const EXAMPLE_DANMU_API_BASE = 'https://your-danmu-api.example.com';
 const DanmuConfig = ({ config, refreshConfig }: DanmuConfigProps) => {
   const [isLoading, setIsLoading] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [showLogs, setShowLogs] = useState(false);
+  const [serviceLogs, setServiceLogs] = useState('');
   const [message, setMessage] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -61,11 +70,17 @@ const DanmuConfig = ({ config, refreshConfig }: DanmuConfigProps) => {
         throw new Error(result.error || '连接测试失败');
       }
 
+      const rateLimitTip =
+        typeof result.rateLimitMaxRequests === 'number' &&
+        result.rateLimitMaxRequests > 0 &&
+        result.rateLimitMaxRequests <= 10
+          ? `（当前限流 ${result.rateLimitMaxRequests} 次/分，多用户反代建议将 RATE_LIMIT_MAX_REQUESTS 设为 0）`
+          : '';
       showMessage(
         'success',
         result.version
-          ? `弹幕 API 连接正常，版本 ${result.version}`
-          : '弹幕 API 连接正常',
+          ? `弹幕 API 连接正常，版本 ${result.version}${rateLimitTip}`
+          : `弹幕 API 连接正常${rateLimitTip}`,
       );
     } catch (error) {
       showMessage(
@@ -74,6 +89,26 @@ const DanmuConfig = ({ config, refreshConfig }: DanmuConfigProps) => {
       );
     } finally {
       setIsTesting(false);
+    }
+  };
+
+  const handleLoadLogs = async () => {
+    setIsLoadingLogs(true);
+    setShowLogs(true);
+    try {
+      const response = await fetch('/api/admin/danmu/logs');
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || '获取弹幕日志失败');
+      }
+      setServiceLogs(result.logs || '暂无日志');
+    } catch (error) {
+      showMessage(
+        'error',
+        error instanceof Error ? error.message : '获取弹幕日志失败',
+      );
+    } finally {
+      setIsLoadingLogs(false);
     }
   };
 
@@ -162,7 +197,18 @@ const DanmuConfig = ({ config, refreshConfig }: DanmuConfigProps) => {
           </p>
         </div>
 
-        <div className='flex justify-end gap-3'>
+        <div className='flex flex-wrap justify-end gap-3'>
+          {Boolean(config?.DanmuConfig?.apiBaseUrl) && (
+            <button
+              type='button'
+              onClick={handleLoadLogs}
+              disabled={isLoading || isTesting || isLoadingLogs}
+              className='inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50'
+            >
+              <FileText className='h-4 w-4' />
+              {isLoadingLogs ? '加载日志中...' : '查看服务日志'}
+            </button>
+          )}
           <button
             onClick={handleTest}
             disabled={isLoading || isTesting}
@@ -187,6 +233,39 @@ const DanmuConfig = ({ config, refreshConfig }: DanmuConfigProps) => {
             {isLoading ? '保存中...' : '保存配置'}
           </button>
         </div>
+
+        {showLogs && (
+          <div className='mt-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/60 p-3'>
+            <div className='mb-2 flex items-center justify-between gap-2'>
+              <span className='text-xs font-medium text-gray-700 dark:text-gray-300'>
+                弹幕服务近期日志（/api/logs）
+              </span>
+              <div className='flex items-center gap-2'>
+                <button
+                  type='button'
+                  onClick={handleLoadLogs}
+                  disabled={isLoadingLogs}
+                  className='inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 disabled:opacity-50'
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${isLoadingLogs ? 'animate-spin' : ''}`}
+                  />
+                  刷新
+                </button>
+                <button
+                  type='button'
+                  onClick={() => setShowLogs(false)}
+                  className='text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                >
+                  收起
+                </button>
+              </div>
+            </div>
+            <pre className='max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-black/90 p-3 font-mono text-[11px] leading-relaxed text-gray-100'>
+              {serviceLogs || (isLoadingLogs ? '正在拉取日志...' : '暂无日志')}
+            </pre>
+          </div>
+        )}
       </div>
     </div>
   );

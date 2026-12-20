@@ -6,6 +6,7 @@ export interface DanmakuAnime {
   id: string;
   title: string;
   episodeCount: number;
+  typeDescription?: string;
 }
 
 export interface DanmakuEpisode {
@@ -32,6 +33,8 @@ export const DEFAULT_DANMAKU_FILTERS: DanmakuFilters = {
 };
 const SELECTION_KEY = 'player_danmaku_selections_v1';
 const FILTER_KEY = 'player_danmaku_filters_v1';
+const TIME_OFFSET_KEY = 'player_danmaku_time_offsets_v1';
+const MAX_TIME_OFFSET_SECONDS = 600;
 
 export function danmakuMediaKey(
   title: string,
@@ -195,6 +198,66 @@ export function readDanmakuFilters(): DanmakuFilters {
 
 export function saveDanmakuFilters(filters: DanmakuFilters) {
   localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
+}
+
+export function clampDanmakuTimeOffset(offsetSeconds: number): number {
+  if (!Number.isFinite(offsetSeconds)) return 0;
+  const rounded = Math.round(offsetSeconds * 10) / 10;
+  return Math.max(
+    -MAX_TIME_OFFSET_SECONDS,
+    Math.min(MAX_TIME_OFFSET_SECONDS, rounded),
+  );
+}
+
+export function readDanmakuTimeOffset(
+  media: string,
+  episodeIndex: number,
+): number {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TIME_OFFSET_KEY) || '{}');
+    const value = saved[JSON.stringify([media, episodeIndex])];
+    return typeof value === 'number' && Number.isFinite(value)
+      ? clampDanmakuTimeOffset(value)
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveDanmakuTimeOffset(
+  media: string,
+  episodeIndex: number,
+  offsetSeconds: number,
+) {
+  let saved: Record<string, number> = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TIME_OFFSET_KEY) || '{}');
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      saved = parsed;
+    }
+  } catch {
+    /* 损坏的旧缓存不影响写入。 */
+  }
+  const key = JSON.stringify([media, episodeIndex]);
+  delete saved[key];
+  const clamped = clampDanmakuTimeOffset(offsetSeconds);
+  if (clamped !== 0) saved[key] = clamped;
+  localStorage.setItem(
+    TIME_OFFSET_KEY,
+    JSON.stringify(Object.fromEntries(Object.entries(saved).slice(-100))),
+  );
+}
+
+export function applyDanmakuTimeOffset<T extends { time?: number }>(
+  items: T[],
+  offsetSeconds: number,
+): T[] {
+  const offset = clampDanmakuTimeOffset(offsetSeconds);
+  if (offset === 0) return items;
+  return items.map((item) => ({
+    ...item,
+    time: Math.max(0, (item.time ?? 0) + offset),
+  }));
 }
 
 export function matchesDanmakuFilters(

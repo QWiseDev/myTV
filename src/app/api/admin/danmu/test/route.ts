@@ -56,12 +56,22 @@ export async function POST(request: NextRequest) {
       }
 
       const data = await response.json();
+      const rawRateLimit =
+        data?.originalEnvVars?.RATE_LIMIT_MAX_REQUESTS ??
+        data?.envs?.RATE_LIMIT_MAX_REQUESTS;
+      const rateLimit =
+        rawRateLimit !== undefined && rawRateLimit !== ''
+          ? Number(rawRateLimit)
+          : undefined;
       return NextResponse.json({
         success: true,
         message: '弹幕 API 连接正常',
         version: data?.version,
         repository: data?.repository,
         hasAdminToken: data?.hasAdminToken,
+        rateLimitMaxRequests: Number.isFinite(rateLimit)
+          ? rateLimit
+          : undefined,
       });
     } finally {
       clearTimeout(timeoutId);

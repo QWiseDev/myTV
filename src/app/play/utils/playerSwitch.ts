@@ -1,3 +1,5 @@
+import { extractCleanEpisodeSubtitle } from './episodeSubtitles';
+
 export interface SwitchablePlayer {
   currentTime: number;
   duration?: number;
@@ -56,8 +58,8 @@ export function clampRestoreTime(
 }
 
 /**
- * 播放器左上角标题：`影片名 - 第X集 选集名称`，选集名称原样取自选集面板
- * （episodes_titles），无集名时只显示到集数。
+ * 播放器标题：`影片名 - 第X集 小标题`，自动清洗与集数重复的前缀，
+ * 无额外小标题时只显示到集数。
  */
 export function buildDisplayTitle(
   title: string,
@@ -65,8 +67,11 @@ export function buildDisplayTitle(
   episodeTitle?: string,
 ): string {
   const base = `${title} - 第${episodeIndex + 1}集`;
-  const name = episodeTitle?.trim();
-  return name ? `${base} ${name}` : base;
+  const cleanSubtitle = extractCleanEpisodeSubtitle(episodeTitle, {
+    videoTitle: title,
+    episodeNumber: episodeIndex + 1,
+  });
+  return cleanSubtitle ? `${base} ${cleanSubtitle}` : base;
 }
 
 export async function switchPlayerMedia(
@@ -106,6 +111,14 @@ export async function switchPlayerMedia(
   result.restoredTime = restoredTime;
 
   return result;
+}
+
+export function updatePlayerTitle(
+  player: { title?: string } | null | undefined,
+  title: string,
+): void {
+  if (!player) return;
+  player.title = title;
 }
 
 export function applyPlayerMediaSwitch(

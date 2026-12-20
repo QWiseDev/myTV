@@ -130,13 +130,21 @@ export async function GET(request: NextRequest) {
     Number.isFinite(variantEpisodeRaw) && variantEpisodeRaw > 0
       ? variantEpisodeRaw
       : null;
-  const episodeMeta = episodeTitle ? { episodeTitle, variantEpisode } : null;
+  const isMovie = searchParams.get('is_movie') === 'true';
+  const episodeMeta =
+    episodeTitle || isMovie ? { episodeTitle, variantEpisode, isMovie } : null;
 
-  if (segmentStart === undefined && rawDoubanId && !doubanId && !title) {
+  if (
+    segmentStart === undefined &&
+    !episodeId &&
+    rawDoubanId &&
+    !doubanId &&
+    !title
+  ) {
     return NextResponse.json({ error: 'Invalid douban_id' }, { status: 400 });
   }
 
-  if (segmentStart === undefined && !doubanId && !title) {
+  if (segmentStart === undefined && !episodeId && !doubanId && !title) {
     return NextResponse.json(
       {
         error: 'Missing required parameters: douban_id or title',
@@ -146,12 +154,16 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    if (episodeId && segmentStart !== undefined) {
+    if (episodeId) {
       const episodeResult = await fetchDanmuFromKlmEpisodeId(
         episodeId,
         klmSegmentOptions,
       );
-      if (!episodeResult.metadata?.partial && !episodeResult.danmu.length) {
+      if (
+        segmentStart !== undefined &&
+        !episodeResult.metadata?.partial &&
+        !episodeResult.danmu.length
+      ) {
         return segmentUnavailable();
       }
       return klmEpisodeResponse(episodeResult);

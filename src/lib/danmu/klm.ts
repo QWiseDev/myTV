@@ -114,15 +114,181 @@ function normalizeKlmEpisode(
   };
 }
 
+function parseChineseSeasonNum(raw: string): number | null {
+  const digits: Record<string, number> = {
+    一: 1,
+    二: 2,
+    三: 3,
+    四: 4,
+    五: 5,
+    六: 6,
+    七: 7,
+    八: 8,
+    九: 9,
+  };
+  if (raw === '十') return 10;
+  if (/^\d+$/.test(raw)) {
+    const num = Number.parseInt(raw, 10);
+    return Number.isFinite(num) && num > 0 && num <= 99 ? num : null;
+  }
+  const match = raw.match(/^([一二三四五六七八九])?十([一二三四五六七八九])?$/);
+  if (match) {
+    const tens = (match[1] ? digits[match[1]] : 1) * 10;
+    const ones = match[2] ? digits[match[2]] : 0;
+    return tens + ones;
+  }
+  return raw.length === 1 && digits[raw] ? digits[raw] : null;
+}
+
+const SPECIAL_EPISODE_RE = /(?:特别篇|番外|OVA|OAD|\bSP\b|Special)/i;
+
+/**
+ * 构造符合 danmu_api v2 `/api/v2/match` 最佳实践的媒体库文件名：
+ * - 单集电影：`Title (2019)`（不强拼集号，避免被误按电视剧匹配）
+ * - 电视剧/番剧：`Title (2019) - S01E01`（自动识别标题内季号与特别篇 S00）
+ */
+export function buildMatchFileName(params: {
+  title: string;
+  year?: string | null;
+  episode?: string | null;
+  localEpisodeTitle?: string | null;
+  isMovie?: boolean;
+}): string {
+  const rawTitle = params.title.trim();
+  const cleanYear = (params.year || '').trim().match(/^(?:19|20)\d{2}$/)?.[0];
+
+  let baseTitle = rawTitle;
+  let season = 1;
+
+  const cnSeason = baseTitle.match(
+    /\s*第\s*([0-9]{1,2}|[一二三四五六七八九十]{1,3})\s*[季部]\s*$/,
+  );
+  const enSeason = baseTitle.match(/\s*(?:Season\s*|S)(\d{1,2})\s*$/i);
+  if (cnSeason) {
+    const parsed = parseChineseSeasonNum(cnSeason[1]);
+    if (parsed) {
+      season = parsed;
+      baseTitle = baseTitle.slice(0, cnSeason.index).trim() || rawTitle;
+    }
+  } else if (enSeason) {
+    const parsed = Number.parseInt(enSeason[1], 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      season = parsed;
+      baseTitle = baseTitle.slice(0, enSeason.index).trim() || rawTitle;
+    }
+  }
+
+  const titleWithYear = cleanYear ? `${baseTitle} (${cleanYear})` : baseTitle;
+  const episodeNum = Number.parseInt(params.episode || '', 10);
+  if (params.isMovie || !Number.isFinite(episodeNum) || episodeNum <= 0) {
+    return titleWithYear;
+  }
+
+  if (
+    params.localEpisodeTitle &&
+    SPECIAL_EPISODE_RE.test(params.localEpisodeTitle)
+  ) {
+    season = 0;
+  }
+
+  const s = String(season).padStart(2, '0');
+  const e = String(episodeNum).padStart(2, '0');
+  return `${titleWithYear} - S${s}E${e}`;
+}
+
+const SEARCH_EPISODES_CACHE_TTL_MS = 3 * 60_000;
+const MAX_SEARCH_EPISODES_CACHE_ENTRIES = 64;
+
+const searchEpisodesCache = new Map<
+  string,
+  { data: KlmSearchEpisodesResponse; expiresAt: number }
+>();
+const searchEpisodesInFlight = new Map<
+  string,
+  Promise<KlmSearchEpisodesResponse | null>
+>();
+
+export function clearKlmSearchCache(): void {
+  searchEpisodesCache.clear();
+  searchEpisodesInFlight.clear();
+}
+
+/**
+ * 共享短时缓存 + 单飞去重查询 `/api/v2/search/episodes`：
+ * 播放页小标题查询与弹幕匹配同时触发时合并为 1 次上游请求。
+ */
+export async function searchKlmEpisodesCached(
+  apiBaseUrl: string,
+  anime: string,
+  episode?: string | null,
+  timeout = 15000,
+  signal?: AbortSignal,
+): Promise<KlmSearchEpisodesResponse | null> {
+  const normalizedBase = apiBaseUrl.trim().replace(/\/+$/, '');
+  const normalizedAnime = anime.trim();
+  const normalizedEpisode = (episode || '').trim();
+  if (!normalizedBase || !normalizedAnime) return null;
+
+  const cacheKey = `${normalizedBase}\u0000${normalizedAnime.toLowerCase()}\u0000${normalizedEpisode}`;
+  const now = Date.now();
+  const cached = searchEpisodesCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+
+  const existing = searchEpisodesInFlight.get(cacheKey);
+  if (existing && !signal) {
+    return existing;
+  }
+
+  const params = new URLSearchParams({ anime: normalizedAnime });
+  if (normalizedEpisode) params.set('episode', normalizedEpisode);
+
+  const task = (async () => {
+    const data = await fetchKlmJson<KlmSearchEpisodesResponse>(
+      `${normalizedBase}/api/v2/search/episodes?${params}`,
+      signal ? { signal } : {},
+      timeout,
+    );
+    if (data?.success && Array.isArray(data.animes)) {
+      if (searchEpisodesCache.size >= MAX_SEARCH_EPISODES_CACHE_ENTRIES) {
+        const oldest = searchEpisodesCache.keys().next().value;
+        if (oldest) searchEpisodesCache.delete(oldest);
+      }
+      searchEpisodesCache.set(cacheKey, {
+        data,
+        expiresAt: Date.now() + SEARCH_EPISODES_CACHE_TTL_MS,
+      });
+    }
+    return data;
+  })();
+
+  if (!signal) {
+    searchEpisodesInFlight.set(cacheKey, task);
+    void task.finally(() => {
+      if (searchEpisodesInFlight.get(cacheKey) === task) {
+        searchEpisodesInFlight.delete(cacheKey);
+      }
+    });
+  }
+  return task;
+}
+
 async function matchKlmEpisodeByFileName(
   apiBaseUrl: string,
   title: string,
   year?: string | null,
   episode?: string | null,
   timeout = 15000,
+  options: { localEpisodeTitle?: string | null; isMovie?: boolean } = {},
 ): Promise<KlmResolvedEpisode | null> {
-  const episodeNum = Number.parseInt(episode || '1', 10) || 1;
-  const fileName = `${title}${year ? ` ${year}` : ''} 第${episodeNum}集`;
+  const fileName = buildMatchFileName({
+    title,
+    year,
+    episode,
+    localEpisodeTitle: options.localEpisodeTitle,
+    isMovie: options.isMovie,
+  });
   const apiUrl = `${apiBaseUrl}/api/v2/match`;
 
   const data = await fetchKlmJson<KlmMatchResponse>(
@@ -160,14 +326,7 @@ async function searchKlmEpisode(
   year?: string | null,
   episode?: string | null,
 ): Promise<KlmResolvedEpisode | null> {
-  const params = new URLSearchParams({ anime: title });
-  if (episode) params.set('episode', episode);
-
-  const data = await fetchKlmJson<KlmSearchEpisodesResponse>(
-    `${apiBaseUrl}/api/v2/search/episodes?${params}`,
-    {},
-    15000,
-  );
+  const data = await searchKlmEpisodesCached(apiBaseUrl, title, episode, 15000);
 
   if (!data?.success || !Array.isArray(data.animes)) return null;
 
@@ -198,13 +357,7 @@ async function searchKlmEpisodeCandidates(
   title: string,
   timeout = 15000,
 ): Promise<KlmEpisodeMatch[]> {
-  const params = new URLSearchParams({ anime: title });
-
-  const data = await fetchKlmJson<KlmSearchEpisodesResponse>(
-    `${apiBaseUrl}/api/v2/search/episodes?${params}`,
-    {},
-    timeout,
-  );
+  const data = await searchKlmEpisodesCached(apiBaseUrl, title, null, timeout);
 
   if (!data?.success || !Array.isArray(data.animes)) return [];
 
@@ -708,6 +861,7 @@ async function resolveEpisodeByScoring(
       year,
       String(episodeNum || episode || '1'),
       searchTimeout,
+      { localEpisodeTitle: localTitle },
     ),
     searchKlmEpisodeCandidates(apiBaseUrl, title, searchTimeout),
   ]);
@@ -792,6 +946,7 @@ async function fetchDanmuFromKlmEpisode(
   meta?: {
     episodeTitle?: string | null;
     variantEpisode?: number | null;
+    isMovie?: boolean;
   } | null,
   options: KlmCommentFetchOptions = {},
 ): Promise<
@@ -803,7 +958,7 @@ async function fetchDanmuFromKlmEpisode(
   }
 
   // 本地集名可用时走打分匹配（日期 + 中文版式 + 序数）
-  if (meta?.episodeTitle?.trim()) {
+  if (meta?.episodeTitle?.trim() && !meta.isMovie) {
     return resolveEpisodeByScoring(
       apiBaseUrl,
       title,
@@ -817,7 +972,7 @@ async function fetchDanmuFromKlmEpisode(
     );
   }
 
-  // legacy 路径（缺省 episode_title 时行为与历史版本完全一致）
+  // legacy 路径（缺省 episode_title 或单集电影）
   // 三级候选：文件名匹配 → search/episodes → search/anime + bangumi 组合
   const candidates: KlmResolvedEpisode[] = [];
   const pushCandidate = (candidate: KlmResolvedEpisode | null) => {
@@ -830,6 +985,7 @@ async function fetchDanmuFromKlmEpisode(
   };
   // 指定集数时复核候选集标题，拦截 match 按标题相似度错配的集（如「第2集」错配「第1期」）
   const matchesTargetEpisode = (candidate: KlmResolvedEpisode | null) => {
+    if (meta?.isMovie) return true;
     const episodeNum = Number.parseInt(episode || '', 10);
     if (!Number.isFinite(episodeNum) || episodeNum <= 0) return true;
     return extractEpisodeNumber(candidate?.episodeTitle || '') === episodeNum;
@@ -839,7 +995,12 @@ async function fetchDanmuFromKlmEpisode(
     apiBaseUrl,
     title,
     year,
-    episode,
+    meta?.isMovie ? null : episode,
+    15000,
+    {
+      localEpisodeTitle: meta?.episodeTitle,
+      isMovie: meta?.isMovie,
+    },
   );
   if (matchesTargetEpisode(matchCandidate)) {
     pushCandidate(matchCandidate);

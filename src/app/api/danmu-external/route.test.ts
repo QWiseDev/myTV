@@ -31,14 +31,17 @@ const fetchMock = jest.fn();
 
 let GET: typeof import('./route').GET;
 let NextRequest: typeof import('next/server').NextRequest;
+let clearKlmSearchCache: typeof import('@/lib/danmu/klm').clearKlmSearchCache;
 
 beforeAll(async () => {
   global.fetch = fetchMock as unknown as typeof fetch;
   ({ NextRequest } = await import('next/server'));
+  ({ clearKlmSearchCache } = await import('@/lib/danmu/klm'));
   ({ GET } = await import('./route'));
 });
 
 beforeEach(() => {
+  clearKlmSearchCache();
   fetchMock.mockReset();
   mockGetConfig.mockResolvedValue({
     DanmuConfig: { apiBaseUrl: 'https://danmu.example.com' },
@@ -295,7 +298,7 @@ describe('GET /api/danmu-external', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/match'),
       expect.objectContaining({
-        body: JSON.stringify({ fileName: '后会友期 第10集' }),
+        body: JSON.stringify({ fileName: '后会友期 - S01E10' }),
       }),
     );
   });
@@ -708,7 +711,7 @@ describe('GET /api/danmu-external', () => {
       String(calledUrl).includes('/api/v2/match'),
     );
     expect(JSON.parse(String(matchCall?.[1]?.body))).toEqual({
-      fileName: '测试剧 2024 第2集',
+      fileName: '测试剧 (2024) - S01E02',
     });
   });
 

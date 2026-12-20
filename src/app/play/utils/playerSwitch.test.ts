@@ -20,11 +20,14 @@ function createPlayer(overrides: Record<string, unknown> = {}) {
 
 describe('playerSwitch', () => {
   describe('buildDisplayTitle', () => {
-    test('有选集名称时原样追加在集数之后', () => {
+    test('有小标题时追加在集数之后，重复集数自动去重', () => {
       expect(buildDisplayTitle('剧集', 2, '入学篇')).toBe(
         '剧集 - 第3集 入学篇',
       );
-      expect(buildDisplayTitle('剧集', 2, '第3集')).toBe('剧集 - 第3集 第3集');
+      expect(buildDisplayTitle('剧集', 2, '第3集')).toBe('剧集 - 第3集');
+      expect(buildDisplayTitle('剧集', 2, '第03集 暗潮涌动')).toBe(
+        '剧集 - 第3集 暗潮涌动',
+      );
       expect(buildDisplayTitle('综艺', 0, '第20261022期第01期')).toBe(
         '综艺 - 第1集 第20261022期第01期',
       );
