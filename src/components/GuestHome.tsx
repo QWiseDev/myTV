@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { getAuthInfoFromCookieHeader } from '@/lib/auth';
 import { HOME_RENDER_LIMITS } from '@/lib/constants/home';
 import { buildHeroContinueItems } from '@/lib/continue-watching-display';
 import { subscribeToDataUpdates } from '@/lib/db.client';
@@ -332,9 +333,15 @@ export default function GuestHome({
     () => false,
   );
 
-  // SSR 已按访客渲染但浏览器仍残留失效/旧版登录 cookie 时立即清理，避免其他页继续误判为已登录
+  // SSR 按访客渲染后，其他标签页可能已写入新会话。只清理当前格式不完整的 Cookie。
   useEffect(() => {
-    if (hasBrowserAuthCookie()) {
+    if (!hasBrowserAuthCookie()) return;
+    const authInfo = getAuthInfoFromCookieHeader(document.cookie);
+    if (
+      !authInfo?.username ||
+      !authInfo.signature ||
+      !Number.isFinite(authInfo.timestamp)
+    ) {
       clearBrowserAuthCookies();
     }
   }, []);

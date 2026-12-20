@@ -50,7 +50,11 @@ const SEARCH_TYPE_TABS = [
   { key: 'tmdb-actor', label: '演员' },
 ] as const;
 
-function SearchPageClient() {
+interface SearchPageProps {
+  initialLoggedIn: boolean;
+}
+
+function SearchPageClient({ initialLoggedIn }: SearchPageProps) {
   // 📊 搜索页面分析埋点
   const analytics = useSearchPageAnalytics({
     userId: '', // 可以根据实际用户系统传入
@@ -106,7 +110,7 @@ function SearchPageClient() {
   }, [urlQuery]);
 
   // 访客（未登录）仅保留综合影视搜索，隐藏网盘 / YouTube / 演员页签
-  const isLoggedIn = useIsLoggedIn();
+  const isLoggedIn = useIsLoggedIn(initialLoggedIn);
 
   // 网盘搜索相关状态
   const [searchType, setSearchType] = useState<
@@ -633,10 +637,10 @@ function SearchPageClient() {
   );
 }
 
-export default function SearchPage() {
+export default function SearchPage({ initialLoggedIn }: SearchPageProps) {
   return (
     <Suspense>
-      <SearchPageClient />
+      <SearchPageClient initialLoggedIn={initialLoggedIn} />
     </Suspense>
   );
 }

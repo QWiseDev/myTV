@@ -126,13 +126,13 @@ describe('proxy', () => {
     });
   });
 
-  it('rejects expired signed auth cookies on protected routes', async () => {
+  it('rejects an expired session on APIs without setting cookies', async () => {
     await withPassword(async () => {
       const { generateSignature } = await import('@/lib/auth');
       const expiredTimestamp = Date.now() - 8 * 24 * 60 * 60 * 1000;
       const signature = await generateSignature(
         `alice.${expiredTimestamp}`,
-        'test-password',
+        process.env.PASSWORD!,
       );
       const cookieValue = encodeURIComponent(
         JSON.stringify({
@@ -148,8 +148,7 @@ describe('proxy', () => {
       });
       const response = await proxy(request);
       expect(response.status).toBe(401);
-      expect(response.cookies.get('user_auth')?.value).toBe('');
-      expect(response.cookies.get('auth')?.value).toBe('');
+      expect(response.headers.has('set-cookie')).toBe(false);
     });
   });
 

@@ -6,6 +6,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import React from 'react';
+import { renderToString } from 'react-dom/server';
 
 const mockPush = jest.fn();
 
@@ -261,6 +262,31 @@ describe('GuestHome 多源聚合分区', () => {
     await waitFor(() => {
       expect(document.cookie).not.toContain('user_auth=');
     });
+  });
+
+  it('访客首屏水合时保留服务器响应后写入的登录 Cookie', async () => {
+    const GuestHome = (await import('./GuestHome')).default;
+    const page = (
+      <GuestHome initialData={{ sources: [], categoryRows: [row('电影')] }} />
+    );
+    const container = document.createElement('div');
+    container.innerHTML = renderToString(page);
+    document.body.appendChild(container);
+
+    const currentSession = encodeURIComponent(
+      JSON.stringify({
+        username: 'viewer',
+        signature: 'session-fixture',
+        timestamp: Date.now(),
+      }),
+    );
+    document.cookie = `user_auth=${currentSession}; Path=/`;
+
+    await act(async () => {
+      render(page, { container, hydrate: true });
+    });
+
+    expect(document.cookie).toContain(`user_auth=${currentSession}`);
   });
 
   it('点击条目立即跳转 /play 并携带兜底源（不阻塞在首页等待 /api/search）', async () => {

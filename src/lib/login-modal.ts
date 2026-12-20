@@ -33,21 +33,30 @@ export function openLoginModal(): void {
 
 /** 浏览器端是否存在认证 Cookie（含已失效或无法解析的残留值） */
 export function hasBrowserAuthCookie(): boolean {
-  if (typeof document === 'undefined' || !document.cookie) {
-    return false;
-  }
+  return readBrowserCookies(AUTH_COOKIE_NAMES).length > 0;
+}
 
-  return document.cookie.split(';').some((part) => {
-    const trimmed = part.trim();
-    const eqIndex = trimmed.indexOf('=');
-    if (eqIndex <= 0) return false;
-    const key = trimmed.slice(0, eqIndex).trim();
-    const value = trimmed.slice(eqIndex + 1);
-    return (
-      AUTH_COOKIE_NAMES.includes(key as (typeof AUTH_COOKIE_NAMES)[number]) &&
-      Boolean(value)
-    );
-  });
+function readBrowserCookies(names: readonly string[]): string[] {
+  if (typeof document === 'undefined') return [];
+
+  return document.cookie
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => {
+      const separator = part.indexOf('=');
+      return (
+        separator > 0 &&
+        separator < part.length - 1 &&
+        names.includes(part.slice(0, separator).trim())
+      );
+    });
+}
+
+/** 在浏览器内比较请求前后的会话，忽略偏好设置等其他 Cookie。 */
+export function getBrowserAuthCookieSnapshot(): string {
+  return readBrowserCookies([...AUTH_COOKIE_NAMES, SIGNED_OUT_COOKIE])
+    .sort()
+    .join(';');
 }
 
 /** 清除浏览器端残留的登录 Cookie，并通知客户端登录态监听者同步刷新 */

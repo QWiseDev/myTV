@@ -57,18 +57,17 @@ function handleAuthFailure(
   request: NextRequest,
   pathname: string,
 ): NextResponse {
-  // API 路由与图片优化器返回 401 状态码（图片请求重定向到登录页没有意义）
-  const response =
-    pathname.startsWith('/api') || pathname.startsWith(IMAGE_OPTIMIZER_PATH)
-      ? new NextResponse('Unauthorized', { status: 401 })
-      : (() => {
-          const loginUrl = new URL('/login', request.url);
-          // 保留完整的URL，包括查询参数
-          const fullUrl = `${pathname}${request.nextUrl.search}`;
-          loginUrl.searchParams.set('redirect', fullUrl);
-          return NextResponse.redirect(loginUrl);
-        })();
+  // 后台请求的 401 可能晚于其他标签页登录完成，由客户端按当前会话决定是否清理 Cookie。
+  if (
+    pathname.startsWith('/api') ||
+    pathname.startsWith(IMAGE_OPTIMIZER_PATH)
+  ) {
+    return new NextResponse('Unauthorized', { status: 401 });
+  }
 
+  const loginUrl = new URL('/login', request.url);
+  loginUrl.searchParams.set('redirect', `${pathname}${request.nextUrl.search}`);
+  const response = NextResponse.redirect(loginUrl);
   if (hasAuthCookie(request)) {
     clearAuthCookiesOnResponse(response, request);
   }

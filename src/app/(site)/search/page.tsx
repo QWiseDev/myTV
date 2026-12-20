@@ -5,8 +5,9 @@ import { Suspense } from 'react';
 
 import {
   buildPathWithQuery,
-  shouldRedirectGuestToLogin,
+  resolveAuthenticatedUserFromCookieHeader,
 } from '@/lib/guest-access.server';
+import { isGuestModeEnabled } from '@/lib/guest-source';
 
 import SearchPageClient from './SearchPageClient';
 
@@ -17,15 +18,18 @@ async function SearchPageContent({
 }) {
   await io();
   const [headerList, params] = await Promise.all([headers(), searchParams]);
+  const user = await resolveAuthenticatedUserFromCookieHeader(
+    headerList.get('cookie'),
+  );
 
   // 未登录（或登录态失效/被封禁/已吊销）且管理页关闭「访客访问」时，重定向到登录页（回跳保留搜索词）
-  if (await shouldRedirectGuestToLogin(headerList.get('cookie'))) {
+  if (!user && !(await isGuestModeEnabled())) {
     redirect(
       `/login?redirect=${encodeURIComponent(buildPathWithQuery('/search', params))}`,
     );
   }
 
-  return <SearchPageClient />;
+  return <SearchPageClient initialLoggedIn={Boolean(user)} />;
 }
 
 export default function SearchPageRoute({

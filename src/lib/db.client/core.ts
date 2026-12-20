@@ -2,7 +2,11 @@
 'use client';
 
 import { cacheManager } from './cache-manager';
-import { clearBrowserAuthCookies, openLoginModal } from '../login-modal';
+import {
+  clearBrowserAuthCookies,
+  getBrowserAuthCookieSnapshot,
+  openLoginModal,
+} from '../login-modal';
 import type { UserPlayStat } from '../types';
 
 // 全局错误触发函数
@@ -39,28 +43,25 @@ export async function fetchWithAuth(
   url: string,
   options?: RequestInit,
 ): Promise<Response> {
+  const requestSession = getBrowserAuthCookieSnapshot();
   const res = await fetch(url, options);
-  if (!res.ok) {
-    // 如果是 401 未授权，清掉本地登录态并弹出登录弹窗（不跳页，爱奇艺式）
-    if (res.status === 401) {
-      // 调用 logout 接口
-      try {
-        await fetch('/api/logout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-        });
-      } catch (error) {
-        console.error('注销请求失败:', error);
-      }
-      clearBrowserAuthCookies();
-      openLoginModal();
-      const authError = new Error('登录已失效，请重新登录') as any;
-      authError.isAuthError = true;
-      throw authError;
-    }
+  if (res.ok) return res;
+  if (res.status !== 401) {
     throw new Error(`请求 ${url} 失败: ${res.status}`);
   }
-  return res;
+
+  // 401 只影响发出请求时的会话。同步清理可以避免等待注销响应期间写入新 Cookie。
+  const sameSession = requestSession === getBrowserAuthCookieSnapshot();
+  if (sameSession) {
+    clearBrowserAuthCookies();
+    openLoginModal();
+  }
+  throw Object.assign(
+    new Error(
+      sameSession ? '登录已失效，请重新登录' : '请求期间登录状态已变化',
+    ),
+    { isAuthError: true },
+  );
 }
 
 export async function fetchFromApi<T>(path: string): Promise<T> {

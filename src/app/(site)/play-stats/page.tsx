@@ -54,7 +54,8 @@ const getAuthSnapshot = () => {
   }
   return cachedAuthInfo;
 };
-const getAuthServerSnapshot = () => null;
+// 浏览器读取 Cookie 前，登录态还未确定。
+const getAuthServerSnapshot = () => undefined;
 
 const PlayStatsPage = () => {
   const router = useRouter();
@@ -153,8 +154,7 @@ const PlayStatsPage = () => {
   );
 
   useEffect(() => {
-    if (!authInfo) {
-      // 未登录：弹出登录弹窗（页面停留在权限检查态，登录成功后整页刷新）
+    if (authInfo === null) {
       openLoginModal();
     }
   }, [authInfo]);

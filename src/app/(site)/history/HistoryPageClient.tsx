@@ -34,13 +34,17 @@ import { useIsLoggedIn } from '@/hooks/useIsLoggedIn';
 
 type HistoryTab = 'history' | 'favorites';
 
+interface HistoryPageProps {
+  initialLoggedIn: boolean;
+}
+
 /**
  * 观看历史页（爱奇艺式）：观看历史 / 在追 双 tab + 今天/更早时间轴分组
  * + 大横图卡片网格（底部进度条 + 角标），支持清空历史与批量删除。
  */
-function HistoryPageClient() {
+function HistoryPageClient({ initialLoggedIn }: HistoryPageProps) {
   const searchParams = useSearchParams();
-  const isLoggedIn = useIsLoggedIn();
+  const isLoggedIn = useIsLoggedIn(initialLoggedIn);
   const [activeTab, setActiveTab] = useState<HistoryTab>(() =>
     searchParams.get('tab') === 'favorites' ? 'favorites' : 'history',
   );
@@ -509,7 +513,7 @@ function HistoryCard({
   );
 }
 
-export default function HistoryPage() {
+export default function HistoryPage({ initialLoggedIn }: HistoryPageProps) {
   return (
     <Suspense
       fallback={
@@ -519,7 +523,7 @@ export default function HistoryPage() {
         </div>
       }
     >
-      <HistoryPageClient />
+      <HistoryPageClient initialLoggedIn={initialLoggedIn} />
     </Suspense>
   );
 }
