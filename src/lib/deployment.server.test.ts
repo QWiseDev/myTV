@@ -37,6 +37,7 @@ import {
   authorizeMedia,
   localMediaUrl,
   playbackRoutes,
+  signedMediaUrl,
 } from './media-routes.server';
 
 const mockStore = new Map<string, unknown>();
@@ -286,6 +287,30 @@ test('独立代理按优先级在自身代理之前，点播票据绑定 URL', a
   expect((await authorizeMedia(new Request(forged))).response?.status).toBe(
     403,
   );
+  // 独立分片代理：点播签名有效期 4 小时（避免长剧 15 分钟后 403），直播保持 15 分钟
+  const nowSec = Math.floor(Date.now() / 1000);
+  const vodSigned = new URL(
+    signedMediaUrl(
+      { baseUrl: 'https://seg.example', token: 'secret' },
+      'https://media.example/ep1.ts',
+      'Mozilla/5.0',
+      true,
+    ),
+  );
+  const liveSigned = new URL(
+    signedMediaUrl(
+      { baseUrl: 'https://seg.example', token: 'secret' },
+      'https://media.example/live.ts',
+      'Mozilla/5.0',
+      false,
+    ),
+  );
+  expect(
+    Number(vodSigned.searchParams.get('expires')) - nowSec,
+  ).toBeGreaterThanOrEqual(4 * 60 * 60 - 5);
+  expect(
+    Number(liveSigned.searchParams.get('expires')) - nowSec,
+  ).toBeLessThanOrEqual(905);
 });
 test('图片先检查节点权限，缓存按写入时间套用最新策略', async () => {
   const upstream = jest

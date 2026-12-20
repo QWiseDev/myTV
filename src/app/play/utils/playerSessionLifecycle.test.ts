@@ -98,4 +98,69 @@ describe('createSourceFailureCoordinator lazy failover', () => {
       { initiatedBy: 'auto' },
     );
   });
+
+  test('preserves pre-destroy resumeTime in resumeTimeRef when auto-failing over', () => {
+    const primary = createSource({ id: 'id-1', source: 'site-a' });
+    const backup = createSource({
+      id: 'id-2',
+      source: 'site-b',
+      source_name: '站点 B',
+      episodes: ['https://b.example/1.m3u8'],
+    });
+    const availableSourcesRef = { current: [primary, backup] };
+    const resumeTimeRef = { current: null as number | null };
+    const handleSourceChange = jest.fn();
+
+    const host: PlayerSessionHost = {
+      videoUrl: 'https://a.example/1.m3u8',
+      videoTitle: '测试剧集',
+      videoCover: '',
+      detail: primary,
+      currentSource: 'site-a',
+      currentId: 'id-1',
+      currentEpisodeIndex: 0,
+      artPlayerRef: {
+        current: {
+          currentTime: 0,
+          notice: { show: '' },
+        } as unknown as PlayArtplayer,
+      },
+      availableSourcesRef,
+      currentEpisodeIndexRef: { current: 0 },
+      resumeTimeRef,
+      switchPromiseRef: { current: null },
+      danmuPluginStateRef: { current: null },
+      isSourceChangingRef: { current: false },
+      sourceChangeOwnerRef: { current: null },
+      isEpisodeChangingRef: { current: false },
+      setAvailableSources: jest.fn(),
+      setLoading: jest.fn(),
+      setIsVideoLoading: jest.fn(),
+      handleSourceChange,
+      ensureVideoSource: jest.fn(),
+      cleanupPlayer: jest.fn(),
+    };
+
+    const coordinator = createSourceFailureCoordinator({
+      mediaSession: 1,
+      mediaSessionRef: { current: 1 },
+      sourceFailureHandledRef: { current: false },
+      mediaLoadingTimeoutRef: { current: null },
+      dynamicBufferRef: { current: null },
+      latestParamsRef: { current: host },
+    });
+
+    coordinator.handleCurrentSourceFailure('上游 503', {
+      allowAutoSwitch: true,
+      resumeTime: 615,
+    });
+
+    expect(resumeTimeRef.current).toBe(615);
+    expect(handleSourceChange).toHaveBeenCalledWith(
+      'site-b',
+      'id-2',
+      '测试剧集',
+      { initiatedBy: 'auto' },
+    );
+  });
 });

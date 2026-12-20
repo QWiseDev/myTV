@@ -19,9 +19,65 @@ interface PlayerAutoPlayDeps {
   lastVolumeRef: MutableRefObject<number>;
 }
 
+function hasUserActivation(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const activation = (
+    navigator as Navigator & {
+      userActivation?: { hasBeenActive?: boolean };
+    }
+  ).userActivation;
+  if (!activation || typeof activation.hasBeenActive !== 'boolean') {
+    return true;
+  }
+  return activation.hasBeenActive;
+}
+
+/**
+ * 静音起播成功后恢复声音：
+ * - 若页面已有用户交互（userActivation.hasBeenActive），延时直接取消静音；
+ * - 若尚无用户交互，Chrome 强行取消静音会报错并自动暂停视频，改为保持静音播放并在首次交互时恢复声音。
+ */
+function scheduleUnmuteAfterMutedAutoPlay(
+  artPlayer: PlayArtplayer,
+  deps: PlayerAutoPlayDeps,
+): void {
+  const { isActivePlayer, lastVolumeRef } = deps;
+  const restoreVolume = () => {
+    if (!isActivePlayer() || !artPlayer.muted) return;
+    artPlayer.muted = false;
+    artPlayer.volume = lastVolumeRef.current || DEFAULT_VOLUME;
+  };
+
+  if (hasUserActivation()) {
+    setTimeout(restoreVolume, FIRST_PLAY_UNMUTE_DELAY_MS);
+    return;
+  }
+
+  if (artPlayer.notice) {
+    artPlayer.notice.show = '已静音自动播放，点击页面恢复声音';
+  }
+
+  let handled = false;
+  const detach = () => {
+    document.removeEventListener('pointerdown', handleGesture, true);
+    document.removeEventListener('keydown', handleGesture, true);
+    artPlayer.off?.('destroy', detach);
+  };
+  const handleGesture = () => {
+    if (handled) return;
+    handled = true;
+    detach();
+    restoreVolume();
+  };
+
+  document.addEventListener('pointerdown', handleGesture, true);
+  document.addEventListener('keydown', handleGesture, true);
+  artPlayer.on?.('destroy', detach);
+}
+
 /**
  * iOS/Safari 静音起播后恢复音量：自动播放策略要求静音起播，
- * 首次 video:play 后解除静音并恢复上次音量。
+ * 首次 video:play 后在允许取消静音的时机恢复上次音量。
  */
 export function restoreMutedVolumeOnFirstPlay(
   artPlayer: PlayArtplayer,
@@ -29,17 +85,11 @@ export function restoreMutedVolumeOnFirstPlay(
 ): void {
   if (!artPlayer.muted) return;
 
-  const { isActivePlayer, lastVolumeRef } = deps;
+  const { isActivePlayer } = deps;
 
   const handleFirstPlay = () => {
     if (!isActivePlayer()) return;
-    setTimeout(() => {
-      if (isActivePlayer() && artPlayer.muted) {
-        artPlayer.muted = false;
-        artPlayer.volume = lastVolumeRef.current || DEFAULT_VOLUME;
-      }
-    }, FIRST_PLAY_UNMUTE_DELAY_MS);
-
+    scheduleUnmuteAfterMutedAutoPlay(artPlayer, deps);
     artPlayer.off('video:play', handleFirstPlay);
   };
 
@@ -76,7 +126,7 @@ export function scheduleAutoPlayWithFallback(
           if (playErrorName === 'NotAllowedError') {
             if (playAttempts < maxAttempts) {
               // 自动播放策略只认 muted，调低音量无效；
-              // 静音起播（浏览器始终放行），起播成功后再恢复声音。
+              // 静音起播（浏览器始终放行），待允许取消静音时再恢复声音。
               artPlayer.muted = true;
               artPlayer.volume = lastVolumeRef.current || DEFAULT_VOLUME;
               await new Promise((resolve) =>
@@ -84,11 +134,7 @@ export function scheduleAutoPlayWithFallback(
               );
               const mutedPlayOk = await attemptPlay();
               if (mutedPlayOk) {
-                setTimeout(() => {
-                  if (isActivePlayer() && artPlayer.muted) {
-                    artPlayer.muted = false;
-                  }
-                }, FIRST_PLAY_UNMUTE_DELAY_MS);
+                scheduleUnmuteAfterMutedAutoPlay(artPlayer, deps);
               }
               return mutedPlayOk;
             }

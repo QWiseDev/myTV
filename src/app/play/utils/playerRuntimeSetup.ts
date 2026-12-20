@@ -41,6 +41,7 @@ export function createAdaptiveHlsRuntime(deps: {
   blockAdEnabledRef: MutableRefObject<boolean>;
   customAdFilterCodeRef: MutableRefObject<string>;
   mediaSessionRef: MutableRefObject<number>;
+  lastPlayTimeRef?: MutableRefObject<number>;
   dynamicBufferRef: MutableRefObject<DynamicBufferController | null>;
   fragmentPrefetcherRef: MutableRefObject<FragmentPrefetcher | null>;
   latestParamsRef: MutableRefObject<PlayerRuntimeHost>;
@@ -54,6 +55,7 @@ export function createAdaptiveHlsRuntime(deps: {
     blockAdEnabledRef,
     customAdFilterCodeRef,
     mediaSessionRef,
+    lastPlayTimeRef,
     dynamicBufferRef,
     fragmentPrefetcherRef,
     latestParamsRef,
@@ -111,6 +113,23 @@ export function createAdaptiveHlsRuntime(deps: {
         latestParamsRef.current.memoryPressure,
         (event, data) => {
           if (!isActiveHlsSession() || !hls) return;
+          // 在 handleHlsError 调用 hls.destroy()（会触发 detachMedia → video.load() 清零 currentTime/duration/ended）
+          // 之前先快照故障发生时的真实播放位置与片尾状态，避免媒体回退/自动换源丢失续播点从 00:00 重播。
+          const preErrorTime =
+            Number.isFinite(video.currentTime) && video.currentTime > 0
+              ? video.currentTime
+              : (lastPlayTimeRef?.current ?? 0);
+          const preErrorDuration =
+            Number.isFinite(video.duration) && video.duration > 0
+              ? video.duration
+              : 0;
+          const preErrorEnded = Boolean(video.ended);
+          const preErrorNearEnd =
+            preErrorEnded ||
+            isPlaybackAtEpisodeEnd(video) ||
+            (preErrorDuration > 0 &&
+              preErrorTime > 0 &&
+              preErrorDuration - preErrorTime <= 15);
           handleHlsError(event, data, hls, video, (errorMessage: string) => {
             setTimeout(() => {
               if (!isActiveHlsSession()) return;
@@ -124,10 +143,11 @@ export function createAdaptiveHlsRuntime(deps: {
                   ? `${errorMessage.substring(0, 100)}...\n\n没有更多播放源了`
                   : errorMessage;
               // 临近片尾/已播完时尾段分片异常不再触发自动换源，避免跳到其他源重播或破坏记录
-              if (video.ended) return;
-              const nearEnd = isPlaybackAtEpisodeEnd(video);
+              if (preErrorEnded || video.ended) return;
+              const nearEnd = preErrorNearEnd || isPlaybackAtEpisodeEnd(video);
               coordinator.handleCurrentSourceFailure(displayMessage, {
                 allowAutoSwitch: !nearEnd,
+                resumeTime: preErrorTime > 0 ? preErrorTime : undefined,
               });
             }, 100);
           });

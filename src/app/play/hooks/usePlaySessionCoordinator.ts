@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import type { PlayerMediaSwitchResult } from '../utils/playerSwitch';
 import type {
@@ -87,9 +87,15 @@ export function usePlaySessionCoordinator() {
     [refs],
   );
 
+  const resetPlayRecordSync = useCallback(() => {
+    playRecordKeyRef.current = null;
+    playRecordAppliedRef.current = false;
+  }, []);
+
   return {
     refs,
     transitions,
+    resetPlayRecordSync,
     // 以下平铺字段保留向后兼容（现有测试与调用方按名解构）
     getPhase: transitions.getPhase,
     beginSourceSwitch: transitions.beginSourceSwitch,

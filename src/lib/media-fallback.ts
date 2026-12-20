@@ -28,7 +28,11 @@ export async function* mediaFallback(
         ? data.episodes?.[episode]
         : data.data?.find((channel: { id: string }) => channel.id === id)?.url;
       if (signal.aborted) return;
-      if (typeof refreshed === 'string' && /^https?:\/\//i.test(refreshed)) {
+      if (
+        typeof refreshed === 'string' &&
+        /^https?:\/\//i.test(refreshed) &&
+        refreshed !== request.url
+      ) {
         url = refreshed;
         yield url;
       }

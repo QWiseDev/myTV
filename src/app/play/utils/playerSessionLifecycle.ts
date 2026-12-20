@@ -32,7 +32,7 @@ export interface SourceFailureCoordinator {
   clearMediaLoadingTimeout: () => void;
   handleCurrentSourceFailure: (
     finalNotice: string,
-    options?: { allowAutoSwitch?: boolean },
+    options?: { allowAutoSwitch?: boolean; resumeTime?: number },
   ) => void;
   scheduleMediaLoadingTimeout: (
     artPlayer: PlayArtplayer,
@@ -99,11 +99,17 @@ export function createSourceFailureCoordinator(deps: {
 
   const handleCurrentSourceFailure = (
     finalNotice: string,
-    options: { allowAutoSwitch?: boolean } = {},
+    options: { allowAutoSwitch?: boolean; resumeTime?: number } = {},
   ) => {
     if (sourceFailureHandledRef.current) return;
     sourceFailureHandledRef.current = true;
     const allowAutoSwitch = options.allowAutoSwitch ?? true;
+    const preservedResumeTime =
+      typeof options.resumeTime === 'number' &&
+      Number.isFinite(options.resumeTime) &&
+      options.resumeTime > 1
+        ? options.resumeTime
+        : null;
     const activeParams = latestParamsRef.current;
     const activeSource = activeParams.currentSource;
     const activeId = activeParams.currentId;
@@ -135,6 +141,9 @@ export function createSourceFailureCoordinator(deps: {
     finishSourceSwitch('当前源失败');
 
     if (allowAutoSwitch && nextSource) {
+      if (preservedResumeTime !== null && !activeParams.resumeTimeRef.current) {
+        activeParams.resumeTimeRef.current = preservedResumeTime;
+      }
       activeParams.handleSourceChange(
         nextSource.source,
         nextSource.id,
@@ -182,6 +191,9 @@ export function createSourceFailureCoordinator(deps: {
           latest.availableSourcesRef.current = updatedSources;
           latest.setAvailableSources(updatedSources);
           if (lazyNext) {
+            if (preservedResumeTime !== null && !latest.resumeTimeRef.current) {
+              latest.resumeTimeRef.current = preservedResumeTime;
+            }
             latest.handleSourceChange(
               lazyNext.source,
               lazyNext.id,

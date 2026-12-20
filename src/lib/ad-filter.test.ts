@@ -433,6 +433,8 @@ function filterAdsFromM3U8(type, m3u8Content) {
     expect(filtered).toContain('/20261120/ephash/2040kb/hls/body2-2.ts');
     // 广告岛连同各自的 DISCONTINUITY 标记一并移除；正片段间标记保留（3 段正片 2 个边界）
     expect(filtered.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(2);
+    // 片尾广告岛被删后仍必须保留 #EXT-X-ENDLIST，避免 hls.js 将点播流误判为直播流
+    expect(filtered.trimEnd().endsWith('#EXT-X-ENDLIST')).toBe(true);
   });
 
   test('drops same-directory disguised mid-roll ads by duration fingerprint and frame-rate cadence (dytt-kan real sample)', () => {

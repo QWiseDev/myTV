@@ -56,6 +56,14 @@ export function usePlayerLifecycle(deps: {
 
   const requestWakeLock = useCallback(async () => {
     try {
+      // 页面处于后台/不可见时，浏览器规范必然拒绝 Wake Lock（NotAllowedError），
+      // 等 visibilitychange 切回前台时由 usePlayProgress 再申请。
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState !== 'visible'
+      ) {
+        return;
+      }
       if (wakeLockRef.current && !wakeLockRef.current.released) {
         return;
       }
@@ -72,6 +80,9 @@ export function usePlayerLifecycle(deps: {
         sentinel.addEventListener('release', handleSentinelRelease);
       }
     } catch (err) {
+      if (err instanceof Error && err.name === 'NotAllowedError') {
+        return;
+      }
       console.warn('Wake Lock 请求失败:', err);
     }
   }, []);

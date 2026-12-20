@@ -322,7 +322,12 @@ function rewriteM3U8Content(
       if (allowDirect) {
         targetUrl = resolvedUrl;
       } else if (segProxy) {
-        targetUrl = signedMediaUrl(segProxy, resolvedUrl, ua);
+        targetUrl = signedMediaUrl(
+          segProxy,
+          resolvedUrl,
+          ua,
+          proxyBase.kind === 'vod',
+        );
       } else {
         targetUrl = createProxyUrl(proxyBase, 'segment', resolvedUrl, source);
       }
@@ -571,7 +576,12 @@ function rewriteTagUri(
     if (allowDirect) {
       targetUri = resolvedUrl;
     } else if (segProxy && endpoint !== 'm3u8') {
-      targetUri = signedMediaUrl(segProxy, resolvedUrl, ua);
+      targetUri = signedMediaUrl(
+        segProxy,
+        resolvedUrl,
+        ua,
+        proxyBase.kind === 'vod',
+      );
     } else {
       targetUri = createProxyUrl(proxyBase, endpoint, resolvedUrl, source);
     }

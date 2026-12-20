@@ -53,4 +53,45 @@ describe('usePlayerLifecycle', () => {
     expect(transitions.clearPendingTimers).toHaveBeenCalled();
     expect(transitions.finishSourceSwitch).toHaveBeenCalledTimes(1);
   });
+
+  test('skips Wake Lock request when page is hidden', async () => {
+    const requestMock = jest.fn();
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: { request: requestMock },
+    });
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      'visibilityState',
+    );
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+
+    try {
+      const { result } = renderHook(() =>
+        usePlayerLifecycle({
+          artPlayerRef: { current: null },
+          danmuPluginStateRef: { current: null },
+          videoErrorHandlerRef: { current: null },
+          transitions: {
+            clearPendingTimers: jest.fn(),
+            finishSourceSwitch: jest.fn(),
+          },
+          switchPromiseRef: { current: null },
+          isVideoLoading: false,
+          setIsVideoLoading: jest.fn(),
+          resetDanmuLoadState: jest.fn(),
+        }),
+      );
+
+      await result.current.requestWakeLock();
+      expect(requestMock).not.toHaveBeenCalled();
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      }
+    }
+  });
 });

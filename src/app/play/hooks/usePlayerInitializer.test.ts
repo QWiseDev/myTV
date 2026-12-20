@@ -1833,4 +1833,120 @@ describe('usePlayerInitializer', () => {
       }),
     );
   });
+
+  test('preserves playback progress when fatal HLS error destroys hls and resets video.currentTime to 0', async () => {
+    jest.useFakeTimers();
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const handlers = new Map<string, (...args: unknown[]) => void>();
+    const player = createMockPlayer(handlers);
+    const hlsInstance = {
+      config: {},
+      levels: [{ height: 1080 }],
+      on: jest.fn(),
+      off: jest.fn(),
+      destroy: jest.fn(() => {
+        // 模拟 hls.destroy() -> detachMedia() -> video.load() 清零 currentTime
+        player.video.currentTime = 0;
+        player.currentTime = 0;
+      }),
+    };
+    let capturedOnError: ((event: unknown, data: unknown) => void) | undefined;
+    (initAdaptiveHls as jest.Mock).mockImplementation(
+      (
+        video: HTMLVideoElement,
+        _url: string,
+        _opts: unknown,
+        _pressure: unknown,
+        onError?: (event: unknown, data: unknown) => void,
+      ) => {
+        (video as unknown as { hls?: unknown }).hls = hlsInstance;
+        capturedOnError = onError;
+        return hlsInstance;
+      },
+    );
+    (handleHlsError as jest.Mock).mockImplementation(
+      (
+        _event: unknown,
+        _data: unknown,
+        hls: { destroy: () => void },
+        _video: HTMLVideoElement,
+        onFatalError?: (message: string) => void,
+      ) => {
+        hls.destroy();
+        onFatalError?.('网络错误');
+      },
+    );
+    mockArtplayerConstructor.mockImplementation(() => player);
+    (loadArtplayerModules as jest.Mock).mockResolvedValue({
+      Artplayer: mockArtplayerConstructor,
+      artplayerPluginDanmuku: jest.fn(() => ({})),
+    });
+    (createArtplayerConfig as jest.Mock).mockImplementation(
+      (options: unknown) => options,
+    );
+
+    const params = createParams('https://example.com/mid-fail.m3u8');
+    const primaryDetail = params.detail;
+    if (!primaryDetail) throw new Error('expected primary detail');
+    params.availableSourcesRef.current = [
+      primaryDetail,
+      {
+        ...primaryDetail,
+        source: 'source-b',
+        id: 'id-b',
+        source_name: '备用源',
+        episodes: ['https://example.com/backup.m3u8'],
+      },
+    ];
+
+    renderHook(() => usePlayerInitializer(params));
+
+    await waitFor(() => {
+      expect(mockArtplayerConstructor).toHaveBeenCalledTimes(1);
+    });
+
+    const playerOptions = (createArtplayerConfig as jest.Mock).mock.calls[0][0];
+    act(() => {
+      playerOptions.customType.m3u8(
+        player.video,
+        'https://example.com/mid-fail.m3u8',
+      );
+    });
+
+    // 正常播放到 13:00（780s），随后中途触发致命 HLS 错误
+    player.duration = 2400;
+    Object.defineProperty(player.video, 'duration', {
+      configurable: true,
+      value: 2400,
+    });
+    player.currentTime = 780;
+    player.video.currentTime = 780;
+    act(() => {
+      handlers.get('video:timeupdate')?.();
+    });
+
+    await act(async () => {
+      capturedOnError?.('hlsError', {
+        fatal: true,
+        type: 'networkError',
+        details: 'fragLoadError',
+      });
+      await jest.advanceTimersByTimeAsync(150);
+    });
+
+    expect(hlsInstance.destroy).toHaveBeenCalledTimes(1);
+    expect(player.video.currentTime).toBe(0);
+    expect(params.resumeTimeRef.current).toBe(780);
+    expect(params.handleSourceChange).toHaveBeenCalledWith(
+      'source-b',
+      'id-b',
+      primaryDetail.title,
+      { initiatedBy: 'auto' },
+    );
+
+    consoleError.mockRestore();
+    jest.useRealTimers();
+  });
 });

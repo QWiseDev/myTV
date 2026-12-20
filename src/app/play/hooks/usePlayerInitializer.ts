@@ -168,6 +168,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
   const videoUrl = retry?.key === mediaKey ? retry.url : originalUrl;
   const retryNumber = retry?.key === mediaKey ? retry.attempt : 0;
   useEffect(() => {
+    lastPlayTimeRef.current = 0;
     return () => {
       attempts.current?.controller.abort();
       attempts.current = null;
@@ -218,7 +219,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
       ...baseCoordinator,
       handleCurrentSourceFailure: (
         notice: string,
-        options?: { allowAutoSwitch?: boolean },
+        options?: { allowAutoSwitch?: boolean; resumeTime?: number },
       ) => {
         const active = latestParamsRef.current;
         const owner = active.sourceChangeOwnerRef.current;
@@ -264,7 +265,17 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           };
         }
         const attempt = attempts.current;
-        const time = active.artPlayerRef.current?.currentTime;
+        const liveTime = active.artPlayerRef.current?.currentTime;
+        const time =
+          typeof options?.resumeTime === 'number' &&
+          Number.isFinite(options.resumeTime) &&
+          options.resumeTime > 0
+            ? options.resumeTime
+            : typeof liveTime === 'number' &&
+                Number.isFinite(liveTime) &&
+                liveTime > 0
+              ? liveTime
+              : lastPlayTimeRef.current;
         void attempt.routes
           .next()
           .catch(() => null)
@@ -282,7 +293,10 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
             )
               return;
             if (!next || next.done) {
-              baseCoordinator.handleCurrentSourceFailure(notice, options);
+              baseCoordinator.handleCurrentSourceFailure(notice, {
+                ...options,
+                resumeTime: time > 0 ? time : options?.resumeTime,
+              });
               return;
             }
             if (time && Number.isFinite(time))
@@ -386,6 +400,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           blockAdEnabledRef: snapshot.blockAdEnabledRef,
           customAdFilterCodeRef,
           mediaSessionRef,
+          lastPlayTimeRef,
           dynamicBufferRef,
           fragmentPrefetcherRef,
           latestParamsRef,

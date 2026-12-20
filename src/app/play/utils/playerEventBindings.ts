@@ -219,8 +219,13 @@ export function bindPlayerEvents(deps: {
     coordinator.clearMediaLoadingTimeout();
 
     if (videoElement.ended) return;
+    const fallbackTime =
+      Number.isFinite(videoElement.currentTime) && videoElement.currentTime > 0
+        ? videoElement.currentTime
+        : lastPlayTimeRef.current;
     coordinator.handleCurrentSourceFailure(getVideoErrorMessage(error), {
       allowAutoSwitch: !isPlaybackAtEpisodeEnd(videoElement),
+      resumeTime: fallbackTime > 0 ? fallbackTime : undefined,
     });
   };
 
@@ -447,6 +452,8 @@ export function bindPlayerEvents(deps: {
           targetVideo.currentTime = target;
         }
         artPlayer.currentTime = target;
+        // 同步记录已恢复的目标时间，防止在目标位置尚未触发首帧 timeupdate 就遭遇分片错误/超时回退时丢回 00:00
+        lastPlayTimeRef.current = target;
         resetDanmakuTimeline(artPlayer);
 
         activeParams.resumeTimeRef.current = null;
@@ -520,7 +527,14 @@ export function bindPlayerEvents(deps: {
     const currentTime = artPlayer.currentTime || 0;
     const duration = artPlayer.duration || 0;
 
-    lastPlayTimeRef.current = currentTime;
+    // 防止 hls.destroy()/recoverMediaError() 触发 video.load() 清零时用 0 覆盖有效播放进度
+    if (
+      currentTime > 0 ||
+      (videoElement.readyState >= VIDEO_HAVE_CURRENT_DATA &&
+        !videoElement.seeking)
+    ) {
+      lastPlayTimeRef.current = currentTime;
+    }
     activeParams.throttledTimeUpdate(duration);
     lastDanmakuRecoverAt = recoverStoppedDanmaku(
       artPlayer,
@@ -554,8 +568,19 @@ export function bindPlayerEvents(deps: {
   artPlayer.on('video:seeked', () => {
     if (!isActivePlayer()) return;
     resetDanmakuTimeline(artPlayer);
+    const activeParams = latestParamsRef.current;
     const to = artPlayer.currentTime || 0;
-    latestParamsRef.current.analytics.handleSeek(lastPlayTimeRef.current, to);
+    // 若续播跳转已落地（例如 usePlayRecordSync 即时 seek 未再触发 canplay），及时清掉续播点，
+    // 防止滞留的 resumeTimeRef 在后续某次缓冲卡顿触发 canplay 时把播放进度拉回前面。
+    if (
+      activeParams.resumeTimeRef.current &&
+      activeParams.resumeTimeRef.current > 0 &&
+      Math.abs(to - activeParams.resumeTimeRef.current) <= 2
+    ) {
+      activeParams.resumeTimeRef.current = null;
+      activeParams.isRestoringFromRecordRef.current = false;
+    }
+    activeParams.analytics.handleSeek(lastPlayTimeRef.current, to);
     lastPlayTimeRef.current = to;
   });
 

@@ -221,6 +221,7 @@ function PlayPageClient() {
     refs: session,
     transitions,
     finishRecordRestore,
+    resetPlayRecordSync,
   } = usePlaySessionCoordinator();
   const beforeUnmountProgressSaveRef = useRef<(() => void) | null>(null);
 
@@ -247,6 +248,7 @@ function PlayPageClient() {
     actions.setLoadingMovie(false);
     actions.setLoadingBangumi(false);
     finishRecordRestore();
+    resetPlayRecordSync();
     setVideoTitle(routeParams.title);
     setVideoYear(routeParams.year);
     setVideoCover(routeParams.poster);
@@ -254,6 +256,7 @@ function PlayPageClient() {
   }, [
     actions,
     finishRecordRestore,
+    resetPlayRecordSync,
     routeParams.doubanId,
     routeParams.poster,
     routeParams.title,

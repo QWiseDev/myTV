@@ -33,6 +33,7 @@ const HLS_EVENTS = {
   BUFFER_RESET: 'hlsBufferReset',
   DESTROYING: 'hlsDestroying',
   ERROR: 'hlsError',
+  MEDIA_DETACHING: 'hlsMediaDetaching',
 } as const;
 
 interface DeviceInfo {
@@ -62,6 +63,9 @@ interface HlsErrorData {
   context?: {
     url?: string;
   };
+  frag?: {
+    url?: string;
+  };
   url?: string;
 }
 
@@ -78,9 +82,15 @@ const MANIFEST_LIKE_ERROR_DETAILS = new Set<unknown>([
 
 const MAX_FATAL_NETWORK_RETRIES = 2;
 const MAX_FATAL_MEDIA_RETRIES = 2;
+const MEDIA_RECOVERY_COOLDOWN_MS = 3000;
 const hlsFatalRetryCounts = new WeakMap<
   HlsRuntimeInstance,
-  { network: number; media: number }
+  {
+    network: number;
+    media: number;
+    lastMediaRecoveryAt: number;
+    lastRecoveryTime: number;
+  }
 >();
 const destroyedHlsInstances = new WeakSet<HlsRuntimeInstance>();
 
@@ -91,10 +101,27 @@ function markHlsDestroyed(hls: HlsRuntimeInstance): void {
 function getFatalRetryState(hls: HlsRuntimeInstance) {
   let state = hlsFatalRetryCounts.get(hls);
   if (!state) {
-    state = { network: 0, media: 0 };
+    state = {
+      network: 0,
+      media: 0,
+      lastMediaRecoveryAt: 0,
+      lastRecoveryTime: 0,
+    };
     hlsFatalRetryCounts.set(hls, state);
   }
   return state;
+}
+
+function resolveRecoveryPosition(
+  video: HTMLVideoElement,
+  retryState: { lastRecoveryTime: number },
+): number {
+  const current = video.currentTime;
+  if (Number.isFinite(current) && current > 0) {
+    retryState.lastRecoveryTime = current;
+    return current;
+  }
+  return retryState.lastRecoveryTime;
 }
 
 export function extractHlsHttpStatus(errorData: unknown): number | null {
@@ -136,6 +163,16 @@ export function isServerUnavailableManifestError(errorData: unknown): boolean {
   return (
     typeof status === 'number' &&
     status >= 500 &&
+    MANIFEST_LIKE_ERROR_DETAILS.has(errorRecord?.details)
+  );
+}
+
+export function isAuthRejectedManifestError(errorData: unknown): boolean {
+  const status = extractHlsHttpStatus(errorData);
+  const errorRecord = asRecord(errorData);
+
+  return (
+    (status === 401 || status === 403) &&
     MANIFEST_LIKE_ERROR_DETAILS.has(errorRecord?.details)
   );
 }
@@ -333,18 +370,32 @@ export function handleHlsError(
   // 构建用户友好的错误信息
   const getErrorMessage = (errorData: HlsErrorData): string => {
     if (errorData.type === HLS_ERROR_TYPES.NETWORK_ERROR) {
-      // 提取具体网络错误信息
-      const url = errorData.context?.url || errorData.url || '未知地址';
+      // 提取具体网络错误信息（fragLoadError / fragLoadTimeOut 的地址常挂在 frag.url 上）
+      const url =
+        errorData.context?.url ||
+        errorData.frag?.url ||
+        errorData.url ||
+        '未知地址';
       const details = errorData.details || '';
       let message = `网络错误`;
 
       // 尝试从错误中提取更多详细信息
       if (details === 'manifestLoadError') {
         message = `无法加载播放列表 (manifestLoadError)`;
+      } else if (details === 'manifestLoadTimeOut') {
+        message = `加载播放列表超时 (manifestLoadTimeOut)`;
       } else if (details === 'levelLoadError') {
         message = `无法加载播放级别 (levelLoadError)`;
+      } else if (details === 'levelLoadTimeOut') {
+        message = `加载播放级别超时 (levelLoadTimeOut)`;
       } else if (details === 'fragLoadError') {
         message = `无法加载视频片段 (fragLoadError)`;
+      } else if (details === 'fragLoadTimeOut') {
+        message = `加载视频片段超时 (fragLoadTimeOut)`;
+      } else if (details === 'keyLoadError' || details === 'keyLoadTimeOut') {
+        message = `无法加载解密密钥 (${details})`;
+      } else if (details) {
+        message = `网络错误 (${details})`;
       }
 
       // 尝试获取底层网络错误
@@ -407,22 +458,37 @@ export function handleHlsError(
 
   // hls.js 1.6.x 增强：处理片段解析错误（针对initPTS修复）
   if (isRecoverableFragmentParsingError(data)) {
-    hls.startLoad();
+    const retryState = getFatalRetryState(hls);
+    const resumePos = resolveRecoveryPosition(video, retryState);
+    if (resumePos > 0) {
+      hls.startLoad(resumePos);
+    } else {
+      hls.startLoad();
+    }
     return;
   }
 
   // hls.js 1.6.x 增强：处理时间戳相关错误（直播回搜修复）
   if (isRecoverableTimestampAppendError(data)) {
+    const retryState = getFatalRetryState(hls);
+    const currentTime = resolveRecoveryPosition(video, retryState);
     try {
-      const currentTime = video.currentTime;
       hls.trigger(
         HLS_EVENTS.BUFFER_RESET as Parameters<typeof hls.trigger>[0],
         undefined as never,
       );
-      hls.startLoad(currentTime);
+      if (currentTime > 0) {
+        hls.startLoad(currentTime);
+      } else {
+        hls.startLoad();
+      }
     } catch (e) {
       console.warn('缓冲区重置失败:', e);
-      hls.startLoad();
+      if (currentTime > 0) {
+        hls.startLoad(currentTime);
+      } else {
+        hls.startLoad();
+      }
     }
     return;
   }
@@ -434,8 +500,11 @@ export function handleHlsError(
       case HLS_ERROR_TYPES.NETWORK_ERROR: {
         const status = extractHlsHttpStatus(data);
 
-        // 上游 5xx 往往会重试刷屏，直接交给上层自动切源
-        if (isServerUnavailableManifestError(data)) {
+        // 上游 5xx 或 401/403 鉴权拒绝重试同地址无意义，直接交给上层回退下一条代理/换源
+        if (
+          isServerUnavailableManifestError(data) ||
+          isAuthRejectedManifestError(data)
+        ) {
           console.warn(`检测到上游 ${status}，停止当前源并触发切源`);
           try {
             markHlsDestroyed(hls);
@@ -457,9 +526,14 @@ export function handleHlsError(
         // 致命网络错误（含 manifestLoadError / levelLoadError / fragLoadError）统一按有界次数重试，
         // 避免一边 startLoad() 重试一边 500ms 定时器强判源失败，也避免无限重试阻塞自动换源。
         const retryState = getFatalRetryState(hls);
+        const resumePos = resolveRecoveryPosition(video, retryState);
         if (retryState.network < MAX_FATAL_NETWORK_RETRIES) {
           retryState.network += 1;
-          hls.startLoad();
+          if (video.currentTime === 0 && resumePos > 0) {
+            hls.startLoad(resumePos);
+          } else {
+            hls.startLoad();
+          }
         } else {
           try {
             markHlsDestroyed(hls);
@@ -478,6 +552,19 @@ export function handleHlsError(
       }
       case HLS_ERROR_TYPES.MEDIA_ERROR: {
         const retryState = getFatalRetryState(hls);
+        const now = Date.now();
+        const isMidPlaybackZeroDuringRecovery =
+          retryState.media > 0 &&
+          retryState.lastRecoveryTime > 0 &&
+          (!Number.isFinite(video.currentTime) || video.currentTime === 0) &&
+          now - retryState.lastMediaRecoveryAt < MEDIA_RECOVERY_COOLDOWN_MS;
+
+        // 上一次 recoverMediaError() 刚 detachMedia() 将 video.currentTime 暂归 0，
+        // 若在恢复完成前重入第二次 recoverMediaError()，会把 hls.js 内部续播点覆盖为 00:00。
+        if (isMidPlaybackZeroDuringRecovery) {
+          return;
+        }
+
         if (retryState.media >= MAX_FATAL_MEDIA_RETRIES) {
           try {
             markHlsDestroyed(hls);
@@ -493,7 +580,9 @@ export function handleHlsError(
           break;
         }
 
+        resolveRecoveryPosition(video, retryState);
         retryState.media += 1;
+        retryState.lastMediaRecoveryAt = now;
         // 尝试恢复媒体错误
         try {
           hls.recoverMediaError();
@@ -520,7 +609,12 @@ export function handleHlsError(
                       ).index
                     : 0;
                 hls.currentLevel = lowestLevelIndex;
-                hls.startLoad(video.currentTime || 0);
+                const resumePos = resolveRecoveryPosition(video, retryState);
+                if (resumePos > 0) {
+                  hls.startLoad(resumePos);
+                } else {
+                  hls.startLoad();
+                }
               }
             }, 1000);
           }
@@ -587,9 +681,14 @@ export function initAdaptiveHls(
   const hls = new ResolvedHls(
     hlsConfig as Partial<HlsConfig>,
   ) as HlsRuntimeInstance;
+  const detachingEvent =
+    ResolvedHls.Events?.MEDIA_DETACHING ?? HLS_EVENTS.MEDIA_DETACHING;
   const destroyingEvent =
     ResolvedHls.Events?.DESTROYING ?? HLS_EVENTS.DESTROYING;
   if (typeof hls.on === 'function') {
+    hls.on(detachingEvent as Parameters<typeof hls.on>[0], () => {
+      clearRemotePlaybackSource(video);
+    });
     hls.on(destroyingEvent as Parameters<typeof hls.on>[0], () => {
       markHlsDestroyed(hls);
       clearRemotePlaybackSource(video);

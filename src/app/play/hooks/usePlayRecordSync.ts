@@ -100,12 +100,22 @@ export const usePlayRecordSync = ({
 
       lastRecordRef.current = record ? { key, record } : null;
 
-      if (playRecordKeyRef.current !== key) {
+      const previousKey = playRecordKeyRef.current;
+      if (previousKey !== key) {
         playRecordKeyRef.current = key;
-        playRecordAppliedRef.current = false;
+        // 同会话内换源（此前已有已绑定的片源或正处于换源中）不再套用目标源的历史旧记录，
+        // 避免新源记录晚于 video:canplay 返回时把正在播放的进度拉回前面或切回旧集数。
+        playRecordAppliedRef.current =
+          previousKey !== null || transitions.isSourceSwitching();
       }
 
-      if (playRecordAppliedRef.current || !record) {
+      if (playRecordAppliedRef.current) {
+        return;
+      }
+
+      if (!record) {
+        // 已确认当前片源尚无历史记录：标记已同步，避免稍后首次保存进度触发 playRecordsUpdated 时反向回拉。
+        playRecordAppliedRef.current = true;
         return;
       }
 
@@ -152,14 +162,17 @@ export const usePlayRecordSync = ({
 
             try {
               const videoElement = player.video || player.$video;
+              // 跳往未缓冲区间时浏览器会同步把 readyState 降为 1，
+              // 必须以 seek 前后的就绪态共同判定，避免 resumeTimeRef 滞留到后续卡顿 canplay 才误触发回跳。
+              const readyStateBeforeSeek = videoElement?.readyState || 0;
               if (videoElement) {
                 videoElement.currentTime = target;
               }
 
               player.currentTime = target;
 
-              const readyState = videoElement?.readyState || 0;
-              if (readyState >= 2) {
+              const readyStateAfterSeek = videoElement?.readyState || 0;
+              if (readyStateBeforeSeek >= 2 || readyStateAfterSeek >= 2) {
                 transitions.finishRecordRestore();
               }
             } catch (error) {

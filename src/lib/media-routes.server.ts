@@ -94,14 +94,23 @@ export async function assignedProxies() {
   const legacy = resolveSegmentProxy(await getConfig());
   return legacy ? [{ ...legacy, id: 'legacy' }] : [];
 }
+const VOD_SIGNED_MEDIA_TTL_SECONDS = 4 * 60 * 60;
+const LIVE_SIGNED_MEDIA_TTL_SECONDS = 900;
+
 export function signedMediaUrl(
   proxy: SegmentProxyConfig,
   url: string,
   ua: string,
+  vod = false,
 ) {
   const params = new URLSearchParams({ url, ua });
   if (proxy.token) {
-    const expires = String(Math.floor(Date.now() / 1000) + 900);
+    // 点播 m3u8 仅开播拉取一次，分片签名有效期需与 localMediaUrl 一致（4h），
+    // 否则 15 分钟后剩余分片都会因 expires 过期返回 403。
+    const ttl = vod
+      ? VOD_SIGNED_MEDIA_TTL_SECONDS
+      : LIVE_SIGNED_MEDIA_TTL_SECONDS;
+    const expires = String(Math.floor(Date.now() / 1000) + ttl);
     params.set('expires', expires);
     params.set(
       'sig',
@@ -134,7 +143,7 @@ export async function playbackRoutes(
   };
   const proxies = await assignedProxies();
   for (const proxy of proxies) {
-    if (!hls) routes.push(signedMediaUrl(proxy, url, ua));
+    if (!hls) routes.push(signedMediaUrl(proxy, url, ua, vod));
     else if (allow.m3u8) routes.push(playlist(proxy.id));
   }
   if (hls && allow.m3u8 && allow.segment && (vod || allow.live))

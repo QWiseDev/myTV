@@ -26,6 +26,8 @@ import {
   getAdaptiveHlsConfig,
   getOptimizedHlsConfig,
   handleHlsError,
+  initAdaptiveHls,
+  isAuthRejectedManifestError,
   isRecoverableFragmentParsingError,
   isRecoverableTimestampAppendError,
   isServerUnavailableManifestError,
@@ -324,6 +326,135 @@ describe('hlsConfig error guards', () => {
     expect(mseHls.startLoad).not.toHaveBeenCalled();
 
     jest.useRealTimers();
+  });
+
+  test('ignores re-entrant media errors while recoverMediaError has temporarily reset currentTime to 0', () => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'error').mockImplementation();
+    const video = document.createElement('video');
+    video.currentTime = 420;
+    const hls = {
+      recoverMediaError: jest.fn(() => {
+        // 模拟 hls.js detachMedia() -> video.load() 将 currentTime 暂时清零
+        video.currentTime = 0;
+      }),
+      startLoad: jest.fn(),
+      destroy: jest.fn(),
+      trigger: jest.fn(),
+      levels: [{ height: 1080 }, { height: 720 }],
+      currentLevel: 0,
+    } as unknown as HlsErrorHandlerInstance;
+    const onFatalError = jest.fn();
+
+    handleHlsError(
+      'hlsError',
+      { fatal: true, type: 'mediaError', details: 'mseError' },
+      hls,
+      video,
+      onFatalError,
+    );
+    expect(hls.recoverMediaError).toHaveBeenCalledTimes(1);
+    expect(video.currentTime).toBe(0);
+
+    // 冷却窗口内再次触发致命媒体错误：不应重入 recoverMediaError 把续播点覆盖成 0
+    handleHlsError(
+      'hlsError',
+      { fatal: true, type: 'mediaError', details: 'bufferAppendError' },
+      hls,
+      video,
+      onFatalError,
+    );
+    expect(hls.recoverMediaError).toHaveBeenCalledTimes(1);
+    expect(hls.destroy).not.toHaveBeenCalled();
+
+    // MSE 降级定时器到期时即使 video.currentTime 仍为 0，也应使用恢复前记录的 420s
+    jest.advanceTimersByTime(1000);
+    expect(hls.startLoad).toHaveBeenCalledWith(420);
+
+    jest.useRealTimers();
+  });
+
+  test('clears remote playback fallback source on MEDIA_DETACHING before detachMedia', () => {
+    const video = document.createElement('video');
+    const primary = document.createElement('source');
+    primary.src = 'blob:https://example.com/primary';
+    const fallback = document.createElement('source');
+    fallback.dataset.remotePlayback = '';
+    fallback.src = 'https://example.com/ep1.m3u8';
+    video.appendChild(primary);
+    video.appendChild(fallback);
+
+    const listeners = new Map<string, () => void>();
+    const MockHls = jest.fn(() => ({
+      on: jest.fn((event: string, cb: () => void) => {
+        listeners.set(event, cb);
+      }),
+      loadSource: jest.fn(),
+      attachMedia: jest.fn(),
+      destroy: jest.fn(),
+    })) as unknown as typeof import('hls.js').default;
+    (MockHls as unknown as { Events: Record<string, string> }).Events = {
+      MEDIA_DETACHING: 'hlsMediaDetaching',
+      DESTROYING: 'hlsDestroying',
+      ERROR: 'hlsError',
+    };
+
+    initAdaptiveHls(video, 'https://example.com/ep2.m3u8', {
+      deviceInfo: { isMobile: false, isIOS: false, isIOS13: false },
+      blockAdEnabled: true,
+      HlsCtor: MockHls,
+    });
+
+    // 初始化完成后再挂回投屏备用 source，模拟 ManagedMediaSource 播放期间触发 recoverMediaError -> detachMedia
+    const runtimeFallback = document.createElement('source');
+    runtimeFallback.dataset.remotePlayback = '';
+    runtimeFallback.src = 'https://example.com/ep2.m3u8';
+    video.appendChild(runtimeFallback);
+    expect(video.querySelector('source[data-remote-playback]')).not.toBeNull();
+
+    listeners.get('hlsMediaDetaching')?.();
+    expect(video.querySelector('source[data-remote-playback]')).toBeNull();
+  });
+
+  test('fast-fails on fatal 403 fragment errors and reports frag.url instead of 未知地址', () => {
+    jest.spyOn(console, 'error').mockImplementation();
+    jest.spyOn(console, 'warn').mockImplementation();
+    const hls = {
+      recoverMediaError: jest.fn(),
+      startLoad: jest.fn(),
+      destroy: jest.fn(),
+      trigger: jest.fn(),
+      levels: [],
+      currentLevel: -1,
+    } as unknown as HlsErrorHandlerInstance;
+    const onFatalError = jest.fn();
+
+    expect(
+      isAuthRejectedManifestError({
+        details: 'fragLoadError',
+        response: { code: 403 },
+      }),
+    ).toBe(true);
+
+    handleHlsError(
+      'hlsError',
+      {
+        fatal: true,
+        type: 'networkError',
+        details: 'fragLoadError',
+        response: { code: 403 },
+        frag: { url: 'https://proxy.example/seg/segment?url=ep1.ts' },
+      } as Parameters<typeof handleHlsError>[1],
+      hls,
+      document.createElement('video'),
+      onFatalError,
+    );
+
+    expect(hls.startLoad).not.toHaveBeenCalled();
+    expect(hls.destroy).toHaveBeenCalledTimes(1);
+    expect(onFatalError).toHaveBeenCalledWith(
+      expect.stringContaining('https://proxy.example/seg/segment?url=ep1.ts'),
+    );
   });
 });
 

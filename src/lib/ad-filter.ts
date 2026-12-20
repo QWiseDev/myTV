@@ -932,11 +932,18 @@ function filterAdsFromM3U8Default(
     baselineFrameRateGrids: getBaselineFrameRateGrids(sections, statsList),
   };
   let droppedAnySection = false;
+  let droppedEndlistLine: string | null = null;
 
   const filteredLines: string[] = [];
   sections.forEach((section, index) => {
     if (shouldDropM3u8Section(section, statsList[index], context)) {
       droppedAnySection = true;
+      const endlistLine = section.lines.find(
+        (line) => line.trim().toUpperCase() === '#EXT-X-ENDLIST',
+      );
+      if (endlistLine) {
+        droppedEndlistLine = endlistLine;
+      }
       return;
     }
 
@@ -948,6 +955,17 @@ function filterAdsFromM3U8Default(
 
   if (!droppedAnySection) {
     return m3u8Content;
+  }
+
+  // 片尾广告岛携带 #EXT-X-ENDLIST 时必须把结束标记补回，
+  // 否则 hls.js 会把点播列表误判为直播流（live=true）导致定时重载清单和异常跳点。
+  if (
+    droppedEndlistLine &&
+    !filteredLines.some(
+      (line) => line.trim().toUpperCase() === '#EXT-X-ENDLIST',
+    )
+  ) {
+    filteredLines.push(droppedEndlistLine);
   }
 
   const filteredContent = filteredLines.join('\n');

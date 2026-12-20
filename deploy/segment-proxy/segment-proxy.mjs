@@ -149,11 +149,13 @@ function parseRequest(req, isFetchEndpoint) {
   const expectedToken = isFetchEndpoint ? FETCH_TOKEN : PROXY_TOKEN;
   const expires = searchParams.get('expires');
   const now = Math.floor(Date.now() / 1000);
+  // 允许点播 4 小时有效期 + 60 秒时钟漂移，避免长剧集/电影播满 15 分钟后分片签名过期 403
+  const MAX_SIGNED_EXPIRES_WINDOW_SEC = 4 * 60 * 60 + 60;
   const signed =
     !isFetchEndpoint &&
     expires &&
     Number(expires) > now &&
-    Number(expires) <= now + 960 &&
+    Number(expires) <= now + MAX_SIGNED_EXPIRES_WINDOW_SEC &&
     safeTokenEquals(
       searchParams.get('sig'),
       createHmac('sha256', expectedToken)
