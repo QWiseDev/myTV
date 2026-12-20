@@ -6,6 +6,8 @@
 import type Hls from 'hls.js';
 import type { HlsConfig } from 'hls.js';
 
+import { clearRemotePlaybackSource } from '@/lib/hls-playback';
+
 import { MEMORY_PRESSURE_BUFFER_LIMITS } from './hlsBufferLimits';
 import { asRecord } from './playbackPrimitives';
 
@@ -567,7 +569,8 @@ export function initAdaptiveHls(
     return null;
   }
 
-  // 清理旧的 HLS 实例
+  // 清理旧的 HLS 实例前先移除投屏备用 <source>，防止 detachMedia 触发原生 HLS 劫持
+  clearRemotePlaybackSource(video);
   if (video.hls) {
     markHlsDestroyed(video.hls as HlsRuntimeInstance);
     video.hls.destroy();
@@ -589,6 +592,7 @@ export function initAdaptiveHls(
   if (typeof hls.on === 'function') {
     hls.on(destroyingEvent as Parameters<typeof hls.on>[0], () => {
       markHlsDestroyed(hls);
+      clearRemotePlaybackSource(video);
     });
   }
 
