@@ -18,6 +18,7 @@ import { AdminConfig } from './admin.types';
 import {
   canAccessAdultModule,
   clearConfigCache,
+  CONFIG_CACHE_TTL_MS,
   getAdultApiSites,
   getAvailableApiSites,
   getConfig,
@@ -218,7 +219,7 @@ it('配置刷新失败时沿用最后一次成功结果', async () => {
   jest.useFakeTimers();
   try {
     await setCachedConfig(config);
-    jest.advanceTimersByTime(31000);
+    jest.advanceTimersByTime(CONFIG_CACHE_TTL_MS + 1000);
     mockGetAdminConfig.mockRejectedValueOnce(new Error('连接中断'));
     expect(await getConfig()).toEqual(config);
   } finally {
@@ -227,7 +228,7 @@ it('配置刷新失败时沿用最后一次成功结果', async () => {
   }
 });
 
-it('超过 30s 软新鲜期后立即返回缓存并在后台单飞刷新（不阻塞当前请求）', async () => {
+it('超过缓存新鲜期后立即返回缓存并在后台单飞刷新（不阻塞当前请求）', async () => {
   const initialConfig = buildConfig();
   const refreshedConfig = buildConfig();
   refreshedConfig.SiteConfig.SiteName = 'RefreshedSite';
@@ -240,7 +241,11 @@ it('超过 30s 软新鲜期后立即返回缓存并在后台单飞刷新（不�
   try {
     await setCachedConfig(initialConfig);
     mockGetAdminConfig.mockClear();
-    jest.advanceTimersByTime(31000);
+    jest.advanceTimersByTime(CONFIG_CACHE_TTL_MS - 1000);
+    expect(await getConfig()).toEqual(initialConfig);
+    expect(mockGetAdminConfig).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(2000);
     mockGetAdminConfig.mockReturnValueOnce(pendingRefresh);
 
     // 即使后台刷新尚未返回，getConfig 也会在 SWR 窗口内立即返回旧缓存（深拷贝防调用方污染）
@@ -254,6 +259,97 @@ it('超过 30s 软新鲜期后立即返回缓存并在后台单飞刷新（不�
     expect(await getConfig()).toEqual(refreshedConfig);
   } finally {
     jest.useRealTimers();
+    clearConfigCache();
+  }
+});
+
+it('SMEMBERS 返回用户顺序变化时不触发无意义的 admin:config 回写', async () => {
+  const { db } = await import('./db');
+  const prevOwner = process.env.USERNAME;
+  process.env.USERNAME = 'owner1';
+  try {
+    const storedConfig = buildConfig({
+      SiteConfig: {
+        CustomAdFilterCode: '',
+        CustomAdFilterVersion: 0,
+      } as AdminConfig['SiteConfig'],
+      UserConfig: {
+        AllowRegister: true,
+        Users: [
+          { username: 'owner1', role: 'owner', banned: false },
+          { username: 'bob', role: 'user', banned: false },
+          { username: 'alice', role: 'user', banned: false },
+        ],
+      },
+      LiveConfig: [],
+      NetDiskConfig: {
+        enabled: true,
+        pansouUrl: 'https://so.252035.xyz',
+        timeout: 30,
+        enabledCloudTypes: ['baidu', 'aliyun', 'quark'],
+      },
+      AIRecommendConfig: {
+        enabled: false,
+        apiUrl: 'https://api.openai.com/v1',
+        apiKey: '',
+        model: 'gpt-3.5-turbo',
+        temperature: 0.7,
+        maxTokens: 3000,
+      },
+      YouTubeConfig: {
+        enabled: false,
+        apiKey: '',
+        enableDemo: true,
+        maxResults: 25,
+        enabledRegions: ['US'],
+        enabledCategories: ['Music'],
+      },
+      DanmuConfig: { apiBaseUrl: '' },
+      GuestConfig: { enabled: true, sources: [] },
+    });
+
+    clearConfigCache();
+    jest.mocked(db.compareAndSetAdminConfig).mockClear();
+    mockGetAdminConfig.mockResolvedValueOnce(structuredClone(storedConfig));
+    // 模拟 Redis SMEMBERS 返回顺序与现有配置不同
+    mockGetAllUsers.mockResolvedValueOnce(['alice', 'owner1', 'bob']);
+
+    const loaded = await getConfig();
+    expect(loaded.UserConfig.Users.map((u) => u.username)).toEqual([
+      'owner1',
+      'bob',
+      'alice',
+    ]);
+    expect(db.compareAndSetAdminConfig).not.toHaveBeenCalled();
+  } finally {
+    if (prevOwner === undefined) delete process.env.USERNAME;
+    else process.env.USERNAME = prevOwner;
+    clearConfigCache();
+  }
+});
+
+it('getConfig({ fresh: true }) 绕过内存缓存直读最新配置并刷新缓存', async () => {
+  const staleConfig = buildConfig();
+  staleConfig.SiteConfig.SiteName = 'StaleSite';
+  const latestConfig = buildConfig();
+  latestConfig.SiteConfig.SiteName = 'LatestSite';
+
+  try {
+    await setCachedConfig(staleConfig);
+    mockGetAdminConfig.mockClear();
+    mockGetAdminConfig.mockResolvedValueOnce(structuredClone(latestConfig));
+    mockGetAllUsers.mockResolvedValueOnce([]);
+
+    // 普通读取命中缓存
+    expect((await getConfig()).SiteConfig.SiteName).toBe('StaleSite');
+    expect(mockGetAdminConfig).not.toHaveBeenCalled();
+
+    // fresh 读取强制直连 DB 并更新缓存
+    const fresh = await getConfig({ fresh: true });
+    expect(fresh.SiteConfig.SiteName).toBe('LatestSite');
+    expect(mockGetAdminConfig).toHaveBeenCalledTimes(1);
+    expect((await getConfig()).SiteConfig.SiteName).toBe('LatestSite');
+  } finally {
     clearConfigCache();
   }
 });

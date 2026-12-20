@@ -43,7 +43,7 @@ const BASE_URL = `http://${LOCAL_HOST}:${LOCAL_PORT}`;
 const TARGET_URL = `${BASE_URL}/login`;
 
 const MAX_POLL_ATTEMPTS = 120;
-const CRON_INTERVAL_MS = process.env.NODE_ID ? 60_000 : 60 * 60 * 1000;
+const CRON_INTERVAL_MS = process.env.NODE_ID ? 10 * 60 * 1000 : 60 * 60 * 1000;
 
 let pollAttempts = 0;
 let pollInFlight = false;

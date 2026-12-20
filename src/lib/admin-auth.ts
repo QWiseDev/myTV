@@ -97,7 +97,8 @@ export async function requireAdmin(
   }
 
   const { username, timestamp } = auth.authInfo;
-  const config = await getConfig();
+  // 后台接口强制直读最新配置，避免多节点长缓存下拿旧配置覆写新改动
+  const config = await getConfig({ fresh: true });
 
   if (username === process.env.USERNAME) {
     return { username, role: 'owner', config, timestamp };

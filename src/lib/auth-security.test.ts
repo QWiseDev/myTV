@@ -138,6 +138,7 @@ describe('auth, user-access, and admin-auth security', () => {
     expect(ownerOnlyCheck.response?.status).toBe(403);
     const adminCheck = await requireAdmin(modReq);
     expect('role' in adminCheck ? adminCheck.role : undefined).toBe('admin');
+    expect(mockGetConfig).toHaveBeenCalledWith({ fresh: true });
 
     const bannedCookie = await generateAuthCookie('banned-mod', 'admin');
     const bannedReq = new NextRequest('http://localhost/api/admin/config', {

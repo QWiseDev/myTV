@@ -75,9 +75,9 @@ export const API_CONFIG = {
   },
 };
 
-// 在模块加载时根据环境决定配置来源（SWR + 单飞合并 + 代际防覆写，避免 30s 硬过期阻塞 RSC/API）
-const CONFIG_CACHE_TTL_MS = 30 * 1000;
-const CONFIG_STALE_MAX_AGE_MS = 10 * 60 * 1000;
+// 在模块加载时根据环境决定配置来源（SWR + 单飞合并 + 代际防覆写，避免缓存过期阻塞 RSC/API）
+export const CONFIG_CACHE_TTL_MS = 30 * 60 * 1000;
+export const CONFIG_STALE_MAX_AGE_MS = 60 * 60 * 1000;
 let cachedConfig: AdminConfig | null = null;
 let cachedConfigLoadedAt = 0;
 let configLoadPromise: Promise<AdminConfig> | null = null;
@@ -348,8 +348,8 @@ async function getInitConfig(
   return adminConfig;
 }
 
-function startConfigRefresh(): Promise<AdminConfig> {
-  if (configLoadPromise) {
+function startConfigRefresh(forceNew = false): Promise<AdminConfig> {
+  if (!forceNew && configLoadPromise) {
     return configLoadPromise;
   }
 
@@ -372,7 +372,7 @@ function startConfigRefresh(): Promise<AdminConfig> {
       prefetchedUsers = loadedUsers;
     } catch (e) {
       console.error('[CONFIG] 获取管理员配置失败:', e);
-      if (cachedConfig && generation === configCacheGeneration) {
+      if (!forceNew && cachedConfig && generation === configCacheGeneration) {
         return cachedConfig;
       }
       throw e;
@@ -491,14 +491,19 @@ export async function mutateAdminConfig(
   return resultPromise;
 }
 
-export async function getConfig(): Promise<AdminConfig> {
+export async function getConfig(options?: {
+  fresh?: boolean;
+}): Promise<AdminConfig> {
+  if (options?.fresh) {
+    return startConfigRefresh(true);
+  }
   if (cachedConfig) {
     const age = Date.now() - cachedConfigLoadedAt;
     // 返回深拷贝，防止调用方原地修改污染进程内共享缓存
     if (age < CONFIG_CACHE_TTL_MS) {
       return structuredClone(cachedConfig);
     }
-    // SWR 窗口内立即返回上次成功配置并在后台单飞刷新，避免每 30s 阻塞 /play 等 RSC 导航
+    // SWR 窗口内立即返回上次成功配置并在后台单飞刷新，避免缓存过期阻塞 RSC/API
     if (age < CONFIG_STALE_MAX_AGE_MS) {
       retainBackgroundTask(startConfigRefresh());
       return structuredClone(cachedConfig);
@@ -534,30 +539,30 @@ export async function configSelfCheck(
   // 🔥 关键修复：每次都从数据库获取最新的用户列表
   try {
     const dbUsers = restoredUsers ?? (await db.getAllUsers());
+    const dbUserSet = new Set(dbUsers);
     const ownerUser = process.env.USERNAME;
 
-    // 创建用户列表：保留数据库中存在的用户的配置信息
-    const updatedUsers = dbUsers.map((username) => {
-      // 查找现有配置中是否有这个用户
-      const existingUserConfig = adminConfig.UserConfig.Users.find(
-        (u) => u.username === username,
-      );
-
-      if (existingUserConfig) {
-        // 保留现有配置
-        return existingUserConfig;
-      } else {
-        // 新用户，创建默认配置
-        return {
-          username,
-          role: username === ownerUser ? ('owner' as const) : ('user' as const),
-          banned: false,
-        };
+    // 保留现有配置中的用户顺序，避免 Redis SMEMBERS 无序返回触发无意义的 admin:config 回写
+    const existingUsers: AdminConfig['UserConfig']['Users'] = [];
+    const seenExisting = new Set<string>();
+    for (const user of adminConfig.UserConfig.Users) {
+      if (dbUserSet.has(user.username) && !seenExisting.has(user.username)) {
+        existingUsers.push(user);
+        seenExisting.add(user.username);
       }
-    });
+    }
+
+    const newUsers = Array.from(dbUserSet)
+      .filter((username) => !seenExisting.has(username))
+      .sort()
+      .map((username) => ({
+        username,
+        role: username === ownerUser ? ('owner' as const) : ('user' as const),
+        banned: false,
+      }));
 
     // 更新用户列表
-    adminConfig.UserConfig.Users = updatedUsers;
+    adminConfig.UserConfig.Users = [...existingUsers, ...newUsers];
   } catch (e) {
     console.error('获取最新用户列表失败:', e);
     // 失败时继续使用现有配置
