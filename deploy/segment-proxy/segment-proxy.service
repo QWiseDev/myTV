@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/segment-proxy
-ExecStart=/usr/bin/node /opt/segment-proxy/segment-proxy.mjs
+ExecStart=/opt/segment-proxy/segment-proxy
 Environment=PORT=8100
 # 与主站 myTV 的 SEGMENT_PROXY_TOKEN 保持一致；留空则不校验
 Environment=PROXY_TOKEN=__REPLACE_TOKEN__
