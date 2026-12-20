@@ -9,6 +9,10 @@ import {
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { initialDeployment } from '@/lib/deployment';
+import {
+  buildLineProbeScript,
+  EARLY_LINE_PROBE_KEY,
+} from '@/lib/line-probe-bootstrap';
 import { linesChanged } from '@/lib/site-lines';
 
 import LineSelector from './LineSelector';
@@ -27,7 +31,7 @@ const lines = [
   verified: true,
   enabled: true,
   priority: i,
-  mode: i === 2 ? 'lite' : 'full',
+  mode: i === 2 ? ('lite' as const) : ('full' as const),
 }));
 const originalFetch = global.fetch;
 const marker = document.createElement('script');
@@ -53,6 +57,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  delete window[EARLY_LINE_PROBE_KEY];
   global.fetch = originalFetch;
   marker.remove();
   localStorage.clear();
@@ -202,4 +207,26 @@ test('抵达后清除标记，登录用户拒绝跨站时保留偏好', async ()
   await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
   expect(confirm).toHaveBeenCalledWith(expect.stringContaining('站点3'));
   expect(localStorage.getItem('mytv:line')).toBe('0');
+});
+test('水合时直接接管首包测速结果，不重复请求 /api/lines 或 /api/ping', async () => {
+  const script = buildLineProbeScript({
+    version: 1,
+    lines,
+    routing: { ...initialDeployment.routing, auto: false },
+  });
+  new Function(script)();
+  await window[EARLY_LINE_PROBE_KEY]?.done;
+  expect(calls).toBe(9);
+  expect(global.fetch).toHaveBeenCalledTimes(9);
+
+  render(<LineSelector />);
+  const toggle = await screen.findByRole('button', { name: '访问线路' });
+  fireEvent.click(toggle);
+  const menu = screen.getByRole('region', { name: '切换访问线路' });
+  expect(within(menu).getAllByText(/^[0-9]+ ms$/)).toHaveLength(3);
+  expect(calls).toBe(9);
+  expect(global.fetch).toHaveBeenCalledTimes(9);
+
+  fireEvent.click(within(menu).getByRole('button', { name: '重新测速' }));
+  await waitFor(() => expect(calls).toBe(18));
 });

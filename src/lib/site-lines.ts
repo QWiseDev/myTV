@@ -16,8 +16,9 @@ export async function ping(line: SiteLine, timeout: number) {
     credentials: 'omit',
     redirect: 'error',
     cache: 'no-store',
+    priority: 'high',
     signal: AbortSignal.timeout(timeout),
-  });
+  } as RequestInit);
   if (
     !response.ok ||
     !response.headers.get('content-type')?.includes('application/json')

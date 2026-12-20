@@ -17,6 +17,7 @@ import {
   initialDeployment,
   type Mode,
   type NodeInfo,
+  type PublicRoutes,
   type SiteLine,
 } from './deployment';
 
@@ -97,12 +98,17 @@ export function decryptToken(config: StoredDeployment, id: string) {
 }
 let cached: { until: number; id: string; config: StoredDeployment } | undefined;
 let loading: Promise<StoredDeployment> | undefined;
+let routesCache:
+  | { until: number; id: string; routes: PublicRoutes }
+  | undefined;
+let routesLoading: Promise<PublicRoutes> | undefined;
 let lastSeen = 0;
 export async function saveDeployment(config: StoredDeployment) {
   const next = { ...config, version: config.version + 1 };
   if (!(await db.coreStorage().updateDeployment(config.version, next)))
     return false;
   cached = { until: Date.now() + 20000, id: nodeId(), config: next };
+  routesCache = undefined;
   return true;
 }
 async function loadDeployment() {
@@ -137,6 +143,7 @@ async function loadDeployment() {
     return cached.config;
   }
   cached = { until: now + 20000, id, config: result };
+  routesCache = undefined;
   return cached.config;
 }
 export async function deployment(fresh = false): Promise<StoredDeployment> {
@@ -149,6 +156,45 @@ export async function deployment(fresh = false): Promise<StoredDeployment> {
     loading = undefined;
   });
   return loading;
+}
+async function loadPublicRoutes(fresh: boolean): Promise<PublicRoutes> {
+  const { lines, routing, version } = await deployment(fresh);
+  const nodes = lines.length
+    ? await db.coreStorage().readDeploymentHash<NodeInfo>('nodes')
+    : {};
+  const result: PublicRoutes = {
+    version,
+    routing,
+    lines: lines
+      .filter((line) => line.enabled && line.verified && nodes[line.node])
+      .map((line) => ({ ...line, mode: nodes[line.node].mode }))
+      .sort((a, b) => a.priority - b.priority),
+  };
+  const until =
+    cached && cached.id === nodeId() ? cached.until : Date.now() + 20000;
+  routesCache = { until, id: nodeId(), routes: result };
+  return result;
+}
+export async function publicRoutes(fresh = false): Promise<PublicRoutes> {
+  if (!managed()) {
+    return {
+      version: 0,
+      routing: initialDeployment.routing,
+      lines: [],
+    };
+  }
+  if (fresh) return loadPublicRoutes(true);
+  if (
+    routesCache &&
+    routesCache.id === nodeId() &&
+    Date.now() < routesCache.until
+  ) {
+    return routesCache.routes;
+  }
+  routesLoading ??= loadPublicRoutes(false).finally(() => {
+    routesLoading = undefined;
+  });
+  return routesLoading;
 }
 export async function policy() {
   return effectivePolicy(await deployment(), nodeId(), nodeMode());

@@ -7,6 +7,7 @@ import './globals.css';
 import { managed } from '@/lib/deployment.server';
 
 import { ClarityTracker } from '@/components/ClarityTracker';
+import LineProbeBootstrap from '@/components/LineProbeBootstrap';
 
 import { GlobalErrorIndicator } from '../components/GlobalErrorIndicator';
 import GuestCacheMergePrompt from '../components/GuestCacheMergePrompt';
@@ -122,6 +123,9 @@ export default function RootLayout({
         />
       </head>
       <body className='min-h-screen bg-white text-gray-900 dark:bg-[#111214] dark:text-gray-200 font-loading'>
+        <Suspense fallback={null}>
+          <LineProbeBootstrap />
+        </Suspense>
         <ThemeProvider
           attribute='class'
           defaultTheme='system'

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { sharesLoginWith } from '@/lib/auth-cookie';
 import type { PublicRoutes } from '@/lib/deployment';
+import { getEarlyLineProbe } from '@/lib/line-probe-bootstrap';
 import { saveProgressBeforeNavigation } from '@/lib/play-navigation';
 import { safeJsonParse } from '@/lib/safe-storage';
 import {
@@ -59,8 +60,9 @@ async function load(fresh = false): Promise<PublicRoutes> {
   const response = await fetch('/api/lines' + (fresh ? '?fresh=1' : ''), {
     cache: 'no-store',
     redirect: 'error',
+    priority: 'high',
     signal: AbortSignal.timeout(10000),
-  });
+  } as RequestInit);
   if (!response.ok) throw new Error('线路加载失败');
   return response.json();
 }
@@ -73,6 +75,11 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
   const [message, setMessage] = useState('');
   const root = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
+  const detached = useRef(false);
+  const detachBootstrap = useCallback(() => {
+    detached.current = true;
+    getEarlyLineProbe()?.abort();
+  }, []);
   const invalidate = useCallback(() => {
     generation.current++;
   }, []);
@@ -131,6 +138,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
   );
   const test = useCallback(
     async (force = false, smart = false) => {
+      detachBootstrap();
       const run = ++generation.current;
       const onPlayer = playing();
       setBusy(true);
@@ -246,17 +254,38 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
         if (run === generation.current) setBusy(false);
       }
     },
-    [choose],
+    [choose, detachBootstrap],
   );
   useEffect(() => {
-    if (!document.querySelector('script[data-multi-node]')) return;
-    const timer = setTimeout(() => void test(), 0);
+    const probe = getEarlyLineProbe();
+    if (!probe && !document.querySelector('script[data-multi-node]')) return;
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     const reload = () => void test(true);
     window.addEventListener(linesChanged, reload);
     document.addEventListener('pointerdown', outside);
+    if (probe && probe.pathname === location.pathname) {
+      detached.current = false;
+      const sync = () => {
+        if (detached.current) return;
+        if (probe.routes) setRoutes(probe.routes);
+        setResults({ ...probe.results });
+        setFixed(probe.fixed);
+        setBusy(probe.busy);
+        setMessage(probe.message);
+        if (probe.landed) landed.current = true;
+      };
+      sync();
+      const unsubscribe = probe.subscribe(sync);
+      return () => {
+        unsubscribe();
+        invalidate();
+        document.removeEventListener('pointerdown', outside);
+        window.removeEventListener(linesChanged, reload);
+      };
+    }
+    const timer = setTimeout(() => void test(), 0);
     return () => {
       clearTimeout(timer);
       invalidate();
@@ -346,6 +375,7 @@ export default function LineSelector({ dark = false }: { dark?: boolean }) {
                     (selected ? 'bg-emerald-500/10' : '')
                   }
                   onClick={() => {
+                    detachBootstrap();
                     const run = ++generation.current;
                     setBusy(true);
                     setMessage('正在验证线路…');
