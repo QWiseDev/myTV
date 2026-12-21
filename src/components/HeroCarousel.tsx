@@ -11,12 +11,13 @@ import {
   buildHeroSlides,
   type HeroCarouselProps,
   type HeroContinueItem,
+  type HeroCustomItem,
   type HeroRecommendedItem,
   orderHeroSlides,
 } from './hero-carousel/types';
 import { useHeroMediaEnrich } from './hero-carousel/useHeroMediaEnrich';
 
-export type { HeroContinueItem, HeroRecommendedItem };
+export type { HeroContinueItem, HeroCustomItem, HeroRecommendedItem };
 
 const AUTO_ADVANCE_INTERVAL_MS = 5000;
 
@@ -25,6 +26,7 @@ const AUTO_ADVANCE_INTERVAL_MS = 5000;
  * 移动端隐藏右侧海报卡，保留单屏轮播与指示条。
  */
 export default function HeroCarousel({
+  customItems,
   continueItems,
   movies,
   recommendedItems,
@@ -33,8 +35,8 @@ export default function HeroCarousel({
   enableTrailer = true,
 }: HeroCarouselProps) {
   const slides = useMemo(
-    () => buildHeroSlides(continueItems, movies, recommendedItems),
-    [continueItems, movies, recommendedItems],
+    () => buildHeroSlides(continueItems, movies, recommendedItems, customItems),
+    [continueItems, movies, recommendedItems, customItems],
   );
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);

@@ -10,6 +10,7 @@ import {
   DoorOpen,
   FileText,
   FolderOpen,
+  Image as ImageIcon,
   MessageSquare,
   Settings,
   TestTube,
@@ -119,6 +120,11 @@ const SiteConfigPanel = dynamic(() => import('./_components/SiteConfigPanel'), {
   ssr: false,
 });
 
+const HeroBannerConfigPanel = dynamic(
+  () => import('./_components/HeroBannerConfigPanel'),
+  { loading: () => <SectionSkeleton />, ssr: false },
+);
+
 const GuestConfigPanel = dynamic(
   () => import('./_components/GuestConfigPanel'),
   {
@@ -200,6 +206,7 @@ function AdminPageClient() {
     sourceTest: false,
     liveSource: false,
     siteConfig: false,
+    heroBannerConfig: false,
     guestConfig: false,
     customAdFilter: false,
     categoryConfig: false,
@@ -385,6 +392,24 @@ function AdminPageClient() {
             onToggle={() => toggleTab('siteConfig')}
           >
             <SiteConfigPanel config={config} refreshConfig={fetchConfig} />
+          </CollapsibleTab>
+
+          {/* 首页 Banner 配置标签 */}
+          <CollapsibleTab
+            title='首页 Banner 配置'
+            icon={
+              <ImageIcon
+                size={20}
+                className='text-gray-600 dark:text-gray-400'
+              />
+            }
+            isExpanded={expandedTabs.heroBannerConfig}
+            onToggle={() => toggleTab('heroBannerConfig')}
+          >
+            <HeroBannerConfigPanel
+              config={config}
+              refreshConfig={fetchConfig}
+            />
           </CollapsibleTab>
 
           {/* 访客模式配置标签 */}

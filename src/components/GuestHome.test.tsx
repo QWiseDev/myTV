@@ -433,4 +433,41 @@ describe('GuestHome 多源聚合分区', () => {
 
     expect(screen.getByText('无封面')).toBeInTheDocument();
   });
+
+  it('访客首页优先展示管理员自定义 Banner，其余帧位由访客规则补齐', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ info: {} }),
+    }) as unknown as typeof fetch;
+
+    const GuestHome = (await import('./GuestHome')).default;
+    const movieRow = row('电影');
+    movieRow.items[0].poster = 'https://img/movie-guest.jpg';
+
+    render(
+      <GuestHome
+        initialData={{
+          sources: [{ key: 'mtzy.me', name: '奶茶', api: '' }],
+          categoryRows: [movieRow],
+        }}
+        customBanners={[
+          {
+            id: 'gb1',
+            title: '访客置顶精选',
+            backdrop: 'https://img/guest-custom-wide.jpg',
+            badgeLabel: '站长推荐',
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByRole('heading', { name: '访客置顶精选' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('站长推荐')).toBeInTheDocument();
+    const thumbs = Array.from(
+      document.querySelectorAll('.scrollbar-hide a[aria-label]'),
+    ).map((a) => a.getAttribute('aria-label'));
+    expect(thumbs).toEqual(['播放 访客置顶精选', '播放 电影聚合影片']);
+  });
 });

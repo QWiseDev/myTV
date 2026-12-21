@@ -6,6 +6,7 @@ import { Suspense } from 'react';
 import { resolveAuthenticatedUserFromCookieHeader } from '@/lib/guest-access.server';
 import { getServerInitialGuestHomeData } from '@/lib/guest-home.server';
 import { isGuestModeEnabled } from '@/lib/guest-source';
+import { getEnabledHeroBanners } from '@/lib/hero-banner.server';
 import { getServerInitialPlaybackData } from '@/lib/home-data.server';
 import { getCachedServerInitialHomeData } from '@/lib/home-data-cached.server';
 import {
@@ -61,19 +62,27 @@ async function HomeContent() {
   }
 
   if (!authenticatedUser) {
-    const initialGuestData = await loadInitialGuestData();
-    return <GuestHome initialData={initialGuestData} />;
+    const [initialGuestData, customBanners] = await Promise.all([
+      loadInitialGuestData(),
+      getEnabledHeroBanners(),
+    ]);
+    return (
+      <GuestHome initialData={initialGuestData} customBanners={customBanners} />
+    );
   }
 
-  const [initialHomeData, initialPlaybackData] = await Promise.all([
-    loadInitialHomeData(cookieHeader),
-    loadInitialPlaybackData(authenticatedUser.username),
-  ]);
+  const [initialHomeData, initialPlaybackData, customBanners] =
+    await Promise.all([
+      loadInitialHomeData(cookieHeader),
+      loadInitialPlaybackData(authenticatedUser.username),
+      getEnabledHeroBanners(),
+    ]);
 
   return (
     <HomeClient
       initialHomeData={initialHomeData}
       initialPlaybackData={initialPlaybackData}
+      initialCustomBanners={customBanners}
     />
   );
 }

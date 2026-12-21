@@ -3,6 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import { Activity, lazy, Suspense, useMemo } from 'react';
 
+import type { HeroBannerItem } from '@/lib/admin.types';
 import type { HomeData, HomeInitialPlaybackData } from '@/lib/home-data-types';
 import { useAnnouncementVisibility } from '@/hooks/useAnnouncementVisibility';
 import { useFavoriteItems } from '@/hooks/useFavoriteItems';
@@ -27,7 +28,13 @@ const SlotMachineFloatButton = lazy(
 
 type HomeTab = 'home' | 'favorites';
 
-function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
+function HomeContent({
+  initialHomeData,
+  initialCustomBanners,
+}: {
+  initialHomeData?: HomeData;
+  initialCustomBanners?: HeroBannerItem[];
+}) {
   usePrefetchPlayRoute();
   // Tab 状态由 URL ?tab= 派生（顶栏收藏夹入口跳转 /?tab=favorites）
   const searchParams = useSearchParams();
@@ -116,6 +123,7 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
         <Activity mode={activeTab === 'home' ? 'visible' : 'hidden'}>
           <HomeTabContent
             continueWatching={continueWatching}
+            customBanners={initialCustomBanners}
             errors={homeErrors}
             homeData={homeData}
             loading={homeLoading}
@@ -140,13 +148,18 @@ function HomeContent({ initialHomeData }: { initialHomeData?: HomeData }) {
 export default function HomeClient({
   initialHomeData,
   initialPlaybackData,
+  initialCustomBanners,
 }: {
   initialHomeData?: HomeData;
   initialPlaybackData?: HomeInitialPlaybackData;
+  initialCustomBanners?: HeroBannerItem[];
 }) {
   return (
     <PlaybackDataProvider initialPlaybackData={initialPlaybackData}>
-      <HomeContent initialHomeData={initialHomeData} />
+      <HomeContent
+        initialHomeData={initialHomeData}
+        initialCustomBanners={initialCustomBanners}
+      />
     </PlaybackDataProvider>
   );
 }

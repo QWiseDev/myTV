@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import type { HeroBannerItem } from '@/lib/admin.types';
 import { getAuthInfoFromCookieHeader } from '@/lib/auth';
 import { HOME_RENDER_LIMITS } from '@/lib/constants/home';
 import { buildHeroContinueItems } from '@/lib/continue-watching-display';
@@ -302,8 +303,10 @@ function subscribeGuestRecords(onStoreChange: () => void): () => void {
  */
 export default function GuestHome({
   initialData,
+  customBanners,
 }: {
   initialData?: GuestHomeInitialData;
+  customBanners?: HeroBannerItem[];
 }) {
   const router = useRouter();
   usePrefetchPlayRoute();
@@ -396,9 +399,10 @@ export default function GuestHome({
 
   // 首屏 Banner 推荐补齐帧：剧集与综艺为主、热门电影最多 1~2 帧，各品类内优先排已预热清晰 16:9 横图的影片
   const heroRecommendedItems = useMemo<HeroRecommendedItem[]>(() => {
-    const excludeTitles = new Set(
-      heroContinueItems.map((item) => item.title.trim()).filter(Boolean),
-    );
+    const excludeTitles = new Set<string>([
+      ...(customBanners ?? []).map((item) => item.title.trim()).filter(Boolean),
+      ...heroContinueItems.map((item) => item.title.trim()).filter(Boolean),
+    ]);
     const candidates = selectGuestHeroCandidates(rows ?? [], {
       limit: 12,
       prioritizeBackdrop: true,
@@ -427,16 +431,24 @@ export default function GuestHome({
         },
       };
     });
-  }, [rows, primarySourceKey, brokenPosterIds, heroContinueItems, goPlay]);
+  }, [
+    customBanners,
+    rows,
+    primarySourceKey,
+    brokenPosterIds,
+    heroContinueItems,
+    goPlay,
+  ]);
 
   return (
     <div className='overflow-visible pb-10'>
-      {/* 爱奇艺式首屏大轮播：替换原空置「精选推荐」，继续播放取本地缓存，其余帧位由访客源精选补齐 */}
+      {/* 爱奇艺式首屏大轮播：管理员自定义 Banner 优先，其次继续播放，其余帧位由访客源精选补齐 */}
       <HeroCarousel
+        customItems={customBanners}
         continueItems={heroContinueItems}
         recommendedItems={heroRecommendedItems}
-        loading={!rows}
-        deferEnrich={!guestRecordsHydrated}
+        loading={!rows && !customBanners?.length}
+        deferEnrich={!guestRecordsHydrated && (customBanners?.length ?? 0) < 8}
         enableTrailer={false}
       />
 

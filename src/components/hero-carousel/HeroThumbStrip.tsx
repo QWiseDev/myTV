@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 
+import { isExternalBannerHref } from '@/lib/hero-banner';
 import type { TMDBHeroInfo } from '@/lib/tmdb.client';
 import { processImageUrl } from '@/lib/utils';
 import { shouldUseUnoptimizedImage } from '@/lib/video-card-utils';
@@ -40,28 +41,16 @@ export function HeroThumbStrip({
             const isActive = index === activeIndex;
             const thumbInfo = infoByTitle[slide.title.trim()];
             const thumbSrc = processImageUrl(
-              thumbInfo?.backdrop || slide.backdrop || slide.poster,
+              slide.backdrop || thumbInfo?.backdrop || slide.poster,
             );
             const thumbUnoptimized = shouldUseUnoptimizedImage(thumbSrc);
             const activeVideoReady = isActive && !!isVideoReady[slide.key];
             const videoDuration = isActive
               ? (videoDurationByKey[slide.key] ?? 0)
               : 0;
-            return (
-              <Link
-                key={slide.key}
-                href={slide.href}
-                prefetch={false}
-                aria-label={`播放 ${slide.title}`}
-                aria-current={isActive}
-                onMouseEnter={() => {
-                  onActivateSlide(slide.key);
-                  triggerPlayRoutePrefetch();
-                }}
-                onPointerDown={() => triggerPlayRoutePrefetch()}
-                onClick={(e) => handleHeroSlideClick(e, slide, index, 'thumb')}
-                className='group w-[clamp(8rem,11.5vw,15rem)] shrink-0 text-left'
-              >
+            const isExternalLink = isExternalBannerHref(slide.href);
+            const cardInner = (
+              <>
                 <div
                   className={`relative aspect-[16/9] overflow-hidden rounded-md border-2 transition-all duration-300 ${
                     isActive
@@ -108,6 +97,45 @@ export function HeroThumbStrip({
                 >
                   {slide.title}
                 </span>
+              </>
+            );
+
+            if (isExternalLink) {
+              return (
+                <a
+                  key={slide.key}
+                  href={slide.href}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  aria-label={`播放 ${slide.title}`}
+                  aria-current={isActive}
+                  onMouseEnter={() => onActivateSlide(slide.key)}
+                  onClick={(e) =>
+                    handleHeroSlideClick(e, slide, index, 'thumb')
+                  }
+                  className='group w-[clamp(8rem,11.5vw,15rem)] shrink-0 text-left'
+                >
+                  {cardInner}
+                </a>
+              );
+            }
+
+            return (
+              <Link
+                key={slide.key}
+                href={slide.href}
+                prefetch={false}
+                aria-label={`播放 ${slide.title}`}
+                aria-current={isActive}
+                onMouseEnter={() => {
+                  onActivateSlide(slide.key);
+                  triggerPlayRoutePrefetch();
+                }}
+                onPointerDown={() => triggerPlayRoutePrefetch()}
+                onClick={(e) => handleHeroSlideClick(e, slide, index, 'thumb')}
+                className='group w-[clamp(8rem,11.5vw,15rem)] shrink-0 text-left'
+              >
+                {cardInner}
               </Link>
             );
           })}

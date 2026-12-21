@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { MutableRefObject } from 'react';
 
+import { isExternalBannerHref } from '@/lib/hero-banner';
 import type { TMDBHeroInfo } from '@/lib/tmdb.client';
 import { processImageUrl } from '@/lib/utils';
 import { shouldUseUnoptimizedImage } from '@/lib/video-card-utils';
@@ -44,10 +45,11 @@ export function HeroSlideItem({
   onVideoCanPlay,
   onVideoError,
 }: HeroSlideItemProps) {
-  const effectiveBackdrop = info?.backdrop || slide.backdrop || '';
-  const effectiveOverview = info?.overview || slide.overview || '';
-  const effectiveGenres = info?.genres?.length ? info.genres : slide.genres;
-  const effectiveCast = info?.cast?.length ? info.cast : slide.cast;
+  const effectiveBackdrop = slide.backdrop || info?.backdrop || '';
+  const effectiveOverview = slide.overview || info?.overview || '';
+  const effectiveGenres = slide.genres?.length ? slide.genres : info?.genres;
+  const effectiveCast = slide.cast?.length ? slide.cast : info?.cast;
+  const isExternalLink = isExternalBannerHref(slide.href);
   const posterSrc = processImageUrl(slide.poster);
   const posterUnoptimized = shouldUseUnoptimizedImage(posterSrc);
   const backdropUnoptimized = effectiveBackdrop
@@ -194,17 +196,30 @@ export function HeroSlideItem({
         )}
       </div>
 
-      <Link
-        href={slide.href}
-        prefetch={false}
-        tabIndex={isActive ? undefined : -1}
-        onMouseEnter={() => triggerPlayRoutePrefetch()}
-        onPointerDown={() => triggerPlayRoutePrefetch()}
-        onClick={(e) => handleHeroSlideClick(e, slide, index, 'banner')}
-        className='absolute inset-0'
-      >
-        <span className='sr-only'>播放 {slide.title}</span>
-      </Link>
+      {isExternalLink ? (
+        <a
+          href={slide.href}
+          target='_blank'
+          rel='noopener noreferrer'
+          tabIndex={isActive ? undefined : -1}
+          onClick={(e) => handleHeroSlideClick(e, slide, index, 'banner')}
+          className='absolute inset-0'
+        >
+          <span className='sr-only'>播放 {slide.title}</span>
+        </a>
+      ) : (
+        <Link
+          href={slide.href}
+          prefetch={false}
+          tabIndex={isActive ? undefined : -1}
+          onMouseEnter={() => triggerPlayRoutePrefetch()}
+          onPointerDown={() => triggerPlayRoutePrefetch()}
+          onClick={(e) => handleHeroSlideClick(e, slide, index, 'banner')}
+          className='absolute inset-0'
+        >
+          <span className='sr-only'>播放 {slide.title}</span>
+        </Link>
+      )}
     </div>
   );
 }

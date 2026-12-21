@@ -518,4 +518,80 @@ describe('HeroCarousel', () => {
       );
     });
   });
+
+  it('places custom banners first in configured order ahead of continue/recommended items and deduplicates titles', async () => {
+    const trailerClient = jest.requireMock('@/lib/douban-trailer.client') as {
+      __trailerStore: Map<number, string | null>;
+    };
+    trailerClient.__trailerStore.clear();
+
+    render(
+      <HeroCarousel
+        customItems={[
+          {
+            id: 'c1',
+            title: '站长置顶一',
+            backdrop: 'https://img/custom1-wide.jpg',
+            badgeLabel: '强推',
+            year: '2026',
+            overview: '站长手动配置的推荐语',
+          },
+          {
+            id: 'c2',
+            title: '站长置顶二',
+            href: 'https://example.com/special',
+          },
+        ]}
+        continueItems={[
+          {
+            key: 'srcA+idA',
+            title: '正在追的剧',
+            poster: 'https://img/a.jpg',
+            doubanId: 100,
+            href: '/play?source=srcA&id=idA',
+          },
+          {
+            key: 'srcDup+idDup',
+            title: '站长置顶一',
+            poster: 'https://img/dup.jpg',
+            href: '/play?source=srcDup&id=idDup',
+          },
+        ]}
+        recommendedItems={[
+          {
+            key: 'rec-1',
+            title: '热门剧集推荐',
+            poster: 'https://img/rec1.jpg',
+            doubanId: 100,
+            badgeLabel: '剧集',
+            href: '/play?title=rec1',
+          },
+        ]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(trailerClient.__trailerStore.get(100)).toBe(
+        '/api/douban/trailer/video?id=100',
+      );
+    });
+
+    // 自定义 Banner 严格排在最前且保持配置顺序，不被带预告片的继续观看/推荐反超，同时同名继续观看被去重
+    expect(thumbLabels()).toEqual([
+      '播放 站长置顶一',
+      '播放 站长置顶二',
+      '播放 正在追的剧',
+      '播放 热门剧集推荐',
+    ]);
+    expect(
+      screen.getByRole('heading', { name: '站长置顶一' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('强推')).toBeInTheDocument();
+    expect(screen.getByText('站长手动配置的推荐语')).toBeInTheDocument();
+
+    // 外部自定义链接以新标签页打开
+    const extThumb = screen.getByRole('link', { name: '播放 站长置顶二' });
+    expect(extThumb).toHaveAttribute('href', 'https://example.com/special');
+    expect(extThumb).toHaveAttribute('target', '_blank');
+  });
 });

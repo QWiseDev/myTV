@@ -11,6 +11,7 @@ import HomeTabContent, {
 
 const mockHeroCarousel = jest.fn(
   (_props: {
+    customItems?: Array<{ id: string; title: string }>;
     continueItems?: HeroContinueItem[];
     recommendedItems?: HeroRecommendedItem[];
     deferEnrich?: boolean;
@@ -48,6 +49,7 @@ const mockLazyVideoSection = jest.fn(
 jest.mock('./HeroCarousel', () => ({
   __esModule: true,
   default: (props: {
+    customItems?: Array<{ id: string; title: string }>;
     continueItems?: HeroContinueItem[];
     recommendedItems?: HeroRecommendedItem[];
     deferEnrich?: boolean;
@@ -398,5 +400,54 @@ describe('HomeTabContent', () => {
     const settledProps = mockHeroCarousel.mock.calls.at(-1)?.[0];
     expect(settledProps?.deferEnrich).toBe(false);
     expect(settledProps?.recommendedItems).toHaveLength(6);
+  });
+
+  it('passes customBanners to HeroCarousel and excludes their titles from auto recommendations', () => {
+    render(
+      <HomeTabContent
+        continueWatching={continueWatching}
+        customBanners={[
+          { id: 'b1', title: '剧集1', badgeLabel: '站长推荐' },
+          { id: 'b2', title: '独家定制大片' },
+        ]}
+        errors={noErrors}
+        homeData={{
+          hotMovies: [],
+          hotTvShows: [
+            {
+              id: 'tv-1',
+              title: '剧集1',
+              poster: 'https://img/tv1.jpg',
+              rate: '8.5',
+              year: '2026',
+            },
+            {
+              id: 'tv-2',
+              title: '剧集2',
+              poster: 'https://img/tv2.jpg',
+              rate: '8.1',
+              year: '2026',
+            },
+          ],
+          hotVarietyShows: [],
+          bangumiCalendarData: [],
+        }}
+        loading={{
+          criticalLoading: false,
+          tertiaryLoading: false,
+          tvLoading: false,
+          varietyLoading: false,
+        }}
+        retrySection={retrySection}
+      />,
+    );
+
+    const heroProps = mockHeroCarousel.mock.calls.at(-1)?.[0];
+    expect(heroProps?.customItems?.map((i) => i.title)).toEqual([
+      '剧集1',
+      '独家定制大片',
+    ]);
+    // 剧集1 已在自定义 Banner 中，自动推荐位自动跳过它
+    expect(heroProps?.recommendedItems?.map((i) => i.title)).toEqual(['剧集2']);
   });
 });

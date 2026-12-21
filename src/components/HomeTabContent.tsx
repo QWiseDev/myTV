@@ -3,6 +3,7 @@
 import { Film, Sparkles, Tv } from 'lucide-react';
 import { useMemo } from 'react';
 
+import type { HeroBannerItem } from '@/lib/admin.types';
 import {
   HOME_RENDER_LIMITS,
   HOME_VIDEO_CARD_SIZES,
@@ -44,6 +45,7 @@ export interface HomeContinueWatchingState {
 
 interface HomeTabContentProps {
   continueWatching: HomeContinueWatchingState;
+  customBanners?: HeroBannerItem[];
   errors: HomeErrorState;
   homeData: HomeData;
   loading: HomeLoadingState;
@@ -184,6 +186,7 @@ export function buildHomeHeroRecommendedItems({
  */
 export default function HomeTabContent({
   continueWatching,
+  customBanners,
   errors,
   homeData,
   loading,
@@ -207,11 +210,12 @@ export default function HomeTabContent({
     [continueWatching.playRecords, continueWatching.watchingUpdates],
   );
 
-  // 推荐补位：剧集 + 综艺为主，热门电影仅保留 1~2 部最热
+  // 推荐补位：剧集 + 综艺为主，热门电影仅保留 1~2 部最热（排除自定义 Banner 与继续观看中的重复片名）
   const heroRecommendedItems = useMemo<HeroRecommendedItem[]>(() => {
-    const excludeTitles = new Set(
-      heroContinueItems.map((item) => item.title.trim()).filter(Boolean),
-    );
+    const excludeTitles = new Set<string>([
+      ...(customBanners ?? []).map((item) => item.title.trim()).filter(Boolean),
+      ...heroContinueItems.map((item) => item.title.trim()).filter(Boolean),
+    ]);
     return buildHomeHeroRecommendedItems({
       hotTvShows,
       hotVarietyShows,
@@ -220,6 +224,7 @@ export default function HomeTabContent({
       allowMovieBackfill: !tvLoading && !varietyLoading,
     });
   }, [
+    customBanners,
     heroContinueItems,
     hotTvShows,
     hotVarietyShows,
@@ -228,18 +233,27 @@ export default function HomeTabContent({
     varietyLoading,
   ]);
 
+  const hasCustomBanners = Boolean(customBanners?.length);
+  const customFillsAllSlots = (customBanners?.length ?? 0) >= HOME_HERO_LIMIT;
+
   return (
     <>
       {/* 爱奇艺式首屏大轮播 */}
       <HeroCarousel
+        customItems={customBanners}
         continueItems={heroContinueItems}
         recommendedItems={heroRecommendedItems}
         loading={
-          criticalLoading ||
-          continueWatching.loading ||
-          (heroRecommendedItems.length === 0 && (tvLoading || varietyLoading))
+          !hasCustomBanners &&
+          (criticalLoading ||
+            continueWatching.loading ||
+            (heroRecommendedItems.length === 0 &&
+              (tvLoading || varietyLoading)))
         }
-        deferEnrich={continueWatching.loading || tvLoading || varietyLoading}
+        deferEnrich={
+          !customFillsAllSlots &&
+          (continueWatching.loading || tvLoading || varietyLoading)
+        }
       />
 
       {/* 继续观看（首屏同步直出，无二次 chunk 阻塞） */}

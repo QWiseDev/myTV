@@ -7,6 +7,20 @@ export interface Feedback {
   read?: boolean; // 是否已读
 }
 
+export interface HeroBannerItem {
+  id: string; // 唯一ID
+  title: string; // 片名（必填）
+  poster?: string; // 竖版海报 URL（可选）
+  backdrop?: string; // 16:9 横图 URL（可选；留空时前台自动通过 TMDB/豆瓣剧照补齐）
+  year?: string; // 年份（可选）
+  rate?: string; // 评分（可选）
+  badgeLabel?: string; // 角标文字（可选，如「精选」「剧集」「电影」「综艺」）
+  overview?: string; // 简介（可选）
+  doubanId?: number; // 豆瓣 ID（可选，用于预告片与剧照兜底）
+  href?: string; // 自定义跳转链接（可选；留空自动按片名跳转播放页）
+  disabled?: boolean; // 是否禁用
+}
+
 export interface AdminConfig {
   ConfigSubscribtion: {
     URL: string;
@@ -114,6 +128,7 @@ export interface AdminConfig {
     enabled: boolean; // 是否开启访客访问（未登录可浏览首页/播放/搜索），缺省视为 true
     sources: string[]; // 访客源 key 列表（顺序=优先级）；为空时回退默认访客源集合
   };
+  HeroBannerConfig?: HeroBannerItem[]; // 首页自定义 Banner 列表（按顺序优先展示，其余走原规则补齐）
   TVBoxSecurityConfig?: {
     enableAuth: boolean; // 是否启用Token验证
     token: string; // 访问Token

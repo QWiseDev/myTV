@@ -5,6 +5,7 @@ const mockHeaders = jest.fn();
 const mockGetServerInitialHomeData = jest.fn();
 const mockGetServerInitialPlaybackData = jest.fn();
 const mockGetServerInitialGuestHomeData = jest.fn();
+const mockGetEnabledHeroBanners = jest.fn();
 const mockResolveUserAccess = jest.fn();
 const mockIsGuestModeEnabled = jest.fn();
 const mockRedirect = jest.fn();
@@ -38,6 +39,11 @@ jest.mock('@/lib/home-data-cached.server', () => ({
 jest.mock('@/lib/guest-home.server', () => ({
   getServerInitialGuestHomeData: (...args: unknown[]) =>
     mockGetServerInitialGuestHomeData(...args),
+}));
+
+jest.mock('@/lib/hero-banner.server', () => ({
+  getEnabledHeroBanners: (...args: unknown[]) =>
+    mockGetEnabledHeroBanners(...args),
 }));
 
 jest.mock('@/lib/user-access', () => {
@@ -147,6 +153,7 @@ describe('Home page initial data', () => {
       .mockReset()
       .mockResolvedValue(initialPlaybackData);
     mockGetServerInitialGuestHomeData.mockReset().mockResolvedValue(undefined);
+    mockGetEnabledHeroBanners.mockReset().mockResolvedValue([]);
     mockResolveUserAccess.mockReset().mockResolvedValue({ role: 'user' });
     mockIsGuestModeEnabled.mockReset().mockResolvedValue(true);
     mockRedirect.mockReset().mockImplementation((url: string) => {
@@ -265,8 +272,10 @@ describe('Home page initial data', () => {
 
   it('preloads home data and playback data in parallel for authenticated requests', async () => {
     const cookieHeader = await createSignedLoginCookieHeader();
+    const customBanners = [{ id: 'b1', title: '置顶Banner' }];
     mockHeaders.mockReturnValue({ get: () => cookieHeader });
     mockGetServerInitialHomeData.mockResolvedValue(initialHomeData);
+    mockGetEnabledHeroBanners.mockResolvedValueOnce(customBanners);
 
     const element = await getRenderedComponents();
 
@@ -275,6 +284,7 @@ describe('Home page initial data', () => {
     expect(element.type).toBe(HomeClient);
     expect(element.props.initialHomeData).toEqual(initialHomeData);
     expect(element.props.initialPlaybackData).toEqual(initialPlaybackData);
+    expect(element.props.initialCustomBanners).toEqual(customBanners);
   });
 
   it('falls back to empty data when server preloading fails', async () => {

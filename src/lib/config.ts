@@ -275,6 +275,7 @@ async function getInitConfig(
       enabled: true,
       sources: [],
     },
+    HeroBannerConfig: [],
     UserConfig: {
       AllowRegister: true, // 默认允许注册
       Users: [],
@@ -648,6 +649,33 @@ export async function configSelfCheck(
   }
   if (!Array.isArray(adminConfig.GuestConfig.sources)) {
     adminConfig.GuestConfig.sources = [];
+  }
+
+  // 仅当存在首页自定义 Banner 配置时做规范化与按 id 去重，避免对缺省旧配置触发无意义回写
+  if (adminConfig.HeroBannerConfig !== undefined) {
+    if (!Array.isArray(adminConfig.HeroBannerConfig)) {
+      adminConfig.HeroBannerConfig = [];
+    } else {
+      const seenBannerIds = new Set<string>();
+      adminConfig.HeroBannerConfig = adminConfig.HeroBannerConfig.filter(
+        (banner) => {
+          if (
+            !banner ||
+            typeof banner.id !== 'string' ||
+            !banner.id.trim() ||
+            typeof banner.title !== 'string' ||
+            !banner.title.trim()
+          ) {
+            return false;
+          }
+          if (seenBannerIds.has(banner.id)) {
+            return false;
+          }
+          seenBannerIds.add(banner.id);
+          return true;
+        },
+      );
+    }
   }
 
   // 站长变更自检

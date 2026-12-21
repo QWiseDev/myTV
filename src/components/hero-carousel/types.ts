@@ -1,10 +1,17 @@
 import type { MouseEvent } from 'react';
 
+import type { HeroBannerItem } from '@/lib/admin.types';
 import { analytics } from '@/lib/analytics';
+import { isExternalBannerHref, isSafeBannerHref } from '@/lib/hero-banner';
 import { prefetchPlayTarget } from '@/lib/play-prefetch.client';
 import type { TMDBHeroInfo } from '@/lib/tmdb.client';
 import type { DoubanItem } from '@/lib/types';
 import { buildPlayUrl } from '@/lib/video-card-utils';
+
+/** 管理员自定义优先 Banner（按后台顺序排在最前） */
+export type HeroCustomItem = Omit<HeroBannerItem, 'disabled'>;
+
+const FALLBACK_BANNER_POSTER = '/poster-fallback.webp';
 
 /** 继续追轮播帧所需的最小信息（由 HomeTabContent 从播放记录派生） */
 export interface HeroContinueItem {
@@ -39,7 +46,7 @@ export interface HeroRecommendedItem {
 
 export interface HeroSlide {
   key: string;
-  kind: 'continue' | 'douban' | 'recommended';
+  kind: 'custom' | 'continue' | 'douban' | 'recommended';
   title: string;
   poster: string;
   rate?: string;
@@ -56,6 +63,8 @@ export interface HeroSlide {
 }
 
 export interface HeroCarouselProps {
+  /** 管理员自定义优先 Banner（按配置顺序排在最前，其余帧位走原有规则补齐） */
+  customItems?: HeroCustomItem[];
   /** 继续追记录（最近优先），依次作为前几帧 */
   continueItems?: HeroContinueItem[];
   /** 热门电影，补足剩余帧位（整轮最多 8 帧） */
@@ -76,9 +85,45 @@ export function buildHeroSlides(
   continueItems: HeroContinueItem[] | undefined,
   movies: DoubanItem[] | undefined,
   recommendedItems: HeroRecommendedItem[] | undefined,
+  customItems?: HeroCustomItem[] | undefined,
 ): HeroSlide[] {
   const slides: HeroSlide[] = [];
   const seenTitles = new Set<string>();
+
+  for (const item of customItems || []) {
+    const title = item.title?.trim();
+    if (!title || seenTitles.has(title)) continue;
+    seenTitles.add(title);
+    const backdrop = item.backdrop?.trim() || undefined;
+    const poster = item.poster?.trim() || backdrop || FALLBACK_BANNER_POSTER;
+    const rawHref = item.href?.trim();
+    const safeHref = rawHref && isSafeBannerHref(rawHref) ? rawHref : undefined;
+    const doubanId =
+      typeof item.doubanId === 'number' && item.doubanId > 0
+        ? item.doubanId
+        : undefined;
+    slides.push({
+      key: `custom:${item.id}`,
+      kind: 'custom',
+      title,
+      poster,
+      backdrop,
+      rate: item.rate?.trim() || undefined,
+      year: item.year?.trim() || undefined,
+      badgeLabel: item.badgeLabel?.trim() || '精选推荐',
+      doubanId,
+      overview: item.overview?.trim() || undefined,
+      href:
+        safeHref ||
+        buildPlayUrl({
+          from: 'douban',
+          title,
+          year: item.year?.trim() || undefined,
+          doubanId,
+        }),
+    });
+    if (slides.length >= HERO_SLIDE_TOTAL) return slides;
+  }
 
   for (const item of continueItems || []) {
     if (!item.title || !item.poster) continue;
@@ -151,8 +196,9 @@ export function buildHeroSlides(
 
 /**
  * 帧位优先级：
- * 1. 「继续观看」始终排在推荐帧前（组内有预告片视频层的优先）；
- * 2. 推荐补齐帧中：有预告片视频层的优先，其次有清晰横图的帧，最后无横图兜底帧。
+ * 1. 管理员自定义 Banner 始终排在最前，严格保持后台配置顺序；
+ * 2. 「继续观看」排在自定义帧之后、推荐帧之前（组内有预告片视频层的优先）；
+ * 3. 推荐补齐帧中：有预告片视频层的优先，其次有清晰横图的帧，最后无横图兜底帧。
  */
 export function orderHeroSlides(
   slides: HeroSlide[],
@@ -160,6 +206,7 @@ export function orderHeroSlides(
   infoByTitle: Record<string, TMDBHeroInfo>,
   enableTrailer: boolean,
 ): HeroSlide[] {
+  const customSlides: HeroSlide[] = [];
   const continueWithVideo: HeroSlide[] = [];
   const continueRest: HeroSlide[] = [];
   const recWithVideo: HeroSlide[] = [];
@@ -167,6 +214,10 @@ export function orderHeroSlides(
   const recWithoutBackdrop: HeroSlide[] = [];
 
   for (const slide of slides) {
+    if (slide.kind === 'custom') {
+      customSlides.push(slide);
+      continue;
+    }
     const hasTrailer = Boolean(
       enableTrailer && slide.doubanId && trailerByDoubanId[slide.doubanId],
     );
@@ -190,6 +241,7 @@ export function orderHeroSlides(
     }
   }
   return [
+    ...customSlides,
     ...continueWithVideo,
     ...continueRest,
     ...recWithVideo,
@@ -223,7 +275,7 @@ export function handleHeroSlideClick(
     if (slide.onSelect) {
       event.preventDefault();
       slide.onSelect();
-    } else {
+    } else if (!isExternalBannerHref(slide.href)) {
       prefetchPlayTarget(slide.href);
     }
   }
