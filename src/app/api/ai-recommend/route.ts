@@ -14,6 +14,7 @@ import {
 import { toDateKey } from '@/lib/date-utils';
 import { db } from '@/lib/db';
 import { markRequestScoped } from '@/lib/request-scope';
+import { readResponseTextWithLimit, safeFetch } from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 interface OpenAIMessage {
@@ -252,9 +253,11 @@ ${
     };
 
     // 调用AI API
-    const openaiResponse = await fetch(
+    const openaiResponse = await safeFetch(
       chatCompletionsEndpoint(aiConfig.apiUrl),
       {
+        allowPrivateNetwork: true,
+        maxRedirects: 0,
         method: 'POST',
         headers: upstreamHeaders(aiConfig.apiKey),
         body: JSON.stringify(requestBody),
@@ -264,7 +267,10 @@ ${
     );
 
     if (!openaiResponse.ok) {
-      const errorData = await openaiResponse.text();
+      const errorData = await readResponseTextWithLimit(
+        openaiResponse,
+        128 * 1024,
+      ).catch(() => '');
       console.error('OpenAI API Error:', errorData);
 
       // 提供更详细的错误信息

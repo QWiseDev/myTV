@@ -11,6 +11,7 @@ import { parseDoubanCommentsPage } from '@/lib/douban-comments-parser';
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { markRequestScoped } from '@/lib/request-scope';
+import { readResponseTextWithLimit } from '@/lib/url-safety';
 
 // 请求限制器
 let lastRequestTime = 0;
@@ -130,7 +131,7 @@ export async function GET(request: NextRequest) {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
 
-    let html = await response.text();
+    let html = await readResponseTextWithLimit(response, 5 * 1024 * 1024);
     // 豆瓣会将请求 302 到 sec.douban.com 的 PoW 页面，直接解析会得到空数据
     if (isDoubanChallengePage(html)) {
       const bypassed = await bypassDoubanPowChallenge({

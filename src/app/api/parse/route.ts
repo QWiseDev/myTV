@@ -4,7 +4,7 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
 import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
-import { assertPublicHttpUrl } from '@/lib/url-safety';
+import { assertPublicHttpUrl, safeFetch } from '@/lib/url-safety';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 function escapeHtmlAttr(value: string): string {
@@ -113,22 +113,15 @@ async function checkParserHealth(parser: Parser): Promise<boolean> {
     const testUrl = 'https://v.qq.com/x/page/test.html';
     const parseUrl = parser.url + encodeURIComponent(testUrl);
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(
-      () => controller.abort(),
-      parser.timeout || 5000,
-    );
-
-    const response = await fetch(parseUrl, {
+    const response = await safeFetch(parseUrl, {
       method: 'HEAD',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(parser.timeout || 5000),
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
     });
 
-    clearTimeout(timeoutId);
     return response.ok || response.status === 405; // 405 Method Not Allowed 也算正常
   } catch (error) {
     console.warn(`解析器 ${parser.name} 健康检查失败:`, error);

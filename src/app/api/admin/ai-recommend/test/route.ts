@@ -6,7 +6,11 @@ import {
   modelParameters,
   upstreamHeaders,
 } from '@/lib/ai-agent/request.server';
-import { assertPublicHttpUrl, safeFetch } from '@/lib/url-safety';
+import {
+  assertPublicHttpUrl,
+  readResponseTextWithLimit,
+  safeFetch,
+} from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -70,7 +74,10 @@ export async function POST(request: NextRequest) {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readResponseTextWithLimit(
+        response,
+        128 * 1024,
+      ).catch(() => '');
       let errorMessage = 'API连接失败';
 
       try {

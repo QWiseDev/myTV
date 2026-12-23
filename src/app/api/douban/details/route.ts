@@ -15,6 +15,7 @@ import {
 import { resolveActiveRequestUser } from '@/lib/guest-access.server';
 import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { markRequestScoped } from '@/lib/request-scope';
+import { readResponseTextWithLimit } from '@/lib/url-safety';
 
 // 请求限制器
 let lastRequestTime = 0;
@@ -86,14 +87,16 @@ export async function GET(request: NextRequest) {
       },
     };
 
-    const response = await fetchDoubanWithVerification(target, fetchOptions);
-    clearTimeout(timeoutId);
+    const response = await fetchDoubanWithVerification(
+      target,
+      fetchOptions,
+    ).finally(() => clearTimeout(timeoutId));
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
 
-    let html = await response.text();
+    let html = await readResponseTextWithLimit(response, 5 * 1024 * 1024);
     // 豆瓣会将请求 302 到 sec.douban.com 的 PoW 页面，直接解析会得到空数据
     if (isDoubanChallengePage(html)) {
       const bypassed = await bypassDoubanPowChallenge({
@@ -103,6 +106,13 @@ export async function GET(request: NextRequest) {
         timeoutMs: 15000,
       });
       html = bypassed.html;
+    }
+
+    if (isDoubanChallengePage(html)) {
+      return NextResponse.json(
+        { error: '豆瓣暂时要求验证，请稍后重试' },
+        { status: 503 },
+      );
     }
 
     // 解析详细信息

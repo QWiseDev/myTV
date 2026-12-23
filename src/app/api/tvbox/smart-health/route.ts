@@ -1,15 +1,27 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { canCompute } from '@/lib/deployment.server';
-import { detectNetworkEnvironment } from '@/lib/networkDetection';
+import {
+  detectNetworkEnvironment,
+  type NetworkEnvironment,
+} from '@/lib/networkDetection';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   getAllCandidates,
   getSpiderJar,
   getSpiderStatus,
 } from '@/lib/spiderJar';
+import { safeFetch } from '@/lib/url-safety';
+
+interface ReachabilityResult {
+  url: string;
+  success: boolean;
+  responseTime: number;
+  statusCode?: number;
+  error?: string;
+  size?: number;
+}
 
 /**
  * 智能TVBox健康检查API
@@ -30,12 +42,9 @@ async function testUrlReachability(
   const startTime = Date.now();
 
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       method: 'HEAD',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         'User-Agent': 'KLM-HealthCheck/1.0',
         Accept: '*/*',
@@ -43,7 +52,6 @@ async function testUrlReachability(
       },
     });
 
-    clearTimeout(timeoutId);
     const responseTime = Date.now() - startTime;
 
     if (response.ok) {
@@ -52,7 +60,7 @@ async function testUrlReachability(
         success: true,
         responseTime,
         statusCode: response.status,
-        size: contentLength ? parseInt(contentLength) : undefined,
+        size: contentLength ? parseInt(contentLength, 10) : undefined,
       };
     } else {
       return {
@@ -62,21 +70,21 @@ async function testUrlReachability(
         error: `HTTP ${response.status}: ${response.statusText}`,
       };
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     const responseTime = Date.now() - startTime;
     return {
       success: false,
       responseTime,
-      error: error.message || 'Network error',
+      error: error instanceof Error ? error.message : 'Network error',
     };
   }
 }
 
 // 生成针对性的优化建议
 function generateRecommendations(
-  networkEnv: any,
-  spiderStatus: any,
-  testResults: any[],
+  networkEnv: NetworkEnvironment,
+  spiderStatus: ReturnType<typeof getSpiderStatus>,
+  testResults: ReachabilityResult[],
 ): string[] {
   const recommendations: string[] = [];
 
@@ -206,9 +214,10 @@ export async function GET(request: NextRequest) {
 
     // 计算总体健康分数
     const successfulTests = testResults.filter((r) => r.success).length;
-    const healthScore = Math.round(
-      (successfulTests / testSources.length) * 100,
-    );
+    const healthScore =
+      testSources.length > 0
+        ? Math.round((successfulTests / testSources.length) * 100)
+        : 0;
 
     const response = {
       success: true,
@@ -262,12 +271,12 @@ export async function GET(request: NextRequest) {
     };
 
     return NextResponse.json(response);
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('[SmartHealth] 错误:', error);
     return NextResponse.json(
       {
         success: false,
-        error: error.message || 'Health check failed',
+        error: error instanceof Error ? error.message : 'Health check failed',
         timestamp: Date.now(),
       },
       { status: 500 },

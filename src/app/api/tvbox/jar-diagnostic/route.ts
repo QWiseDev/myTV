@@ -2,8 +2,44 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
+import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { getAllCandidates } from '@/lib/spiderJar';
+import { safeFetch } from '@/lib/url-safety';
+
+async function readFirstBytes(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    return buf.subarray(0, maxBytes);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      const slice =
+        value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+    }
+    await reader.cancel().catch(() => undefined);
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
 
 /**
  * TVBox JAR 深度诊断 API
@@ -58,9 +94,6 @@ async function testJarSource(
   };
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-
     // 优化请求头
     const headers: Record<string, string> = {
       Accept: '*/*',
@@ -79,14 +112,13 @@ async function testJarSource(
         'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Mobile Safari/537.36';
     }
 
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       method: 'HEAD',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(10000),
       headers,
       redirect: 'follow',
     });
 
-    clearTimeout(timeout);
     result.responseTime = Date.now() - startTime;
     result.httpStatus = response.status;
 
@@ -113,24 +145,18 @@ async function testJarSource(
       }
     }
 
-    // 如果 HEAD 成功，尝试获取部分内容验证
-    const verifyController = new AbortController();
-    const verifyTimeout = setTimeout(() => verifyController.abort(), 5000);
-
-    const verifyResponse = await fetch(url, {
+    // 如果 HEAD 成功，尝试仅流式读取前 1KB 验证 ZIP 头，防止忽略 Range 的源耗尽内存
+    const verifyResponse = await safeFetch(url, {
       method: 'GET',
-      signal: verifyController.signal,
+      signal: AbortSignal.timeout(5000),
       headers: {
         ...headers,
-        Range: 'bytes=0-1023', // 只获取前 1KB
+        Range: 'bytes=0-1023',
       },
     });
 
-    clearTimeout(verifyTimeout);
-
     if (verifyResponse.ok) {
-      const buffer = await verifyResponse.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
+      const bytes = await readFirstBytes(verifyResponse, 1024);
 
       // 验证 JAR 文件头（ZIP 格式）
       if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
@@ -140,7 +166,7 @@ async function testJarSource(
         // 计算 MD5（只对前 1KB）
         result.md5 = crypto
           .createHash('md5')
-          .update(Buffer.from(buffer))
+          .update(bytes)
           .digest('hex')
           .substring(0, 8);
       } else {
@@ -148,6 +174,8 @@ async function testJarSource(
         result.error = 'Invalid JAR file format (not a ZIP file)';
         result.isValidJar = false;
       }
+    } else {
+      await verifyResponse.body?.cancel().catch(() => undefined);
     }
 
     return result;
@@ -155,7 +183,7 @@ async function testJarSource(
     result.responseTime = Date.now() - startTime;
 
     if (error instanceof Error) {
-      if (error.name === 'AbortError') {
+      if (error.name === 'AbortError' || error.name === 'TimeoutError') {
         result.status = 'timeout';
         result.error = `Timeout after ${result.responseTime}ms`;
       } else {
@@ -191,6 +219,11 @@ function detectEnvironment(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   await markRequestScoped();
+  if (!(await canCompute()))
+    return NextResponse.json(
+      { error: '请在任务执行节点操作' },
+      { status: 403 },
+    );
   const admin = await requireAdmin(request);
   if ('response' in admin) return admin.response;
 
@@ -226,15 +259,18 @@ export async function GET(request: NextRequest) {
   const successResults = results.filter((r) => r.status === 'success');
   const failedResults = results.filter((r) => r.status !== 'success');
 
+  const sortedSuccess = [...successResults].sort(
+    (a, b) => a.responseTime - b.responseTime,
+  );
   const summary = {
     totalTested: results.length,
     successCount: successResults.length,
     failedCount: failedResults.length,
     averageResponseTime:
-      results.reduce((sum, r) => sum + r.responseTime, 0) / results.length,
-    fastestSource: successResults.sort(
-      (a, b) => a.responseTime - b.responseTime,
-    )[0]?.url,
+      results.length > 0
+        ? results.reduce((sum, r) => sum + r.responseTime, 0) / results.length
+        : 0,
+    fastestSource: sortedSuccess[0]?.url,
     recommendedSource: successResults[0]?.url,
   };
 

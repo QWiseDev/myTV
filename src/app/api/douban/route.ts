@@ -4,6 +4,7 @@ import { getCacheTime } from '@/lib/config';
 import { fetchDoubanData } from '@/lib/douban';
 import { markRequestScoped } from '@/lib/request-scope';
 import { DoubanItem, DoubanResult } from '@/lib/types';
+import { readResponseTextWithLimit } from '@/lib/url-safety';
 import { requireActiveUser } from '@/lib/user-access';
 
 interface DoubanApiResponse {
@@ -101,11 +102,8 @@ function handleTop250(pageStart: number) {
   const target = `https://movie.douban.com/top250?start=${pageStart}&filter=`;
 
   // 直接使用 fetch 获取 HTML 页面
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
-
   const fetchOptions = {
-    signal: controller.signal,
+    signal: AbortSignal.timeout(10000),
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
@@ -117,14 +115,15 @@ function handleTop250(pageStart: number) {
 
   return fetch(target, fetchOptions)
     .then(async (fetchResponse) => {
-      clearTimeout(timeoutId);
-
       if (!fetchResponse.ok) {
         throw new Error(`HTTP error! Status: ${fetchResponse.status}`);
       }
 
-      // 获取 HTML 内容
-      const html = await fetchResponse.text();
+      // 获取 HTML 内容（限制最大 5MB 防异常响应耗尽内存）
+      const html = await readResponseTextWithLimit(
+        fetchResponse,
+        5 * 1024 * 1024,
+      );
 
       // 通过正则同时捕获影片 id、标题、封面以及评分
       const moviePattern =
@@ -164,7 +163,6 @@ function handleTop250(pageStart: number) {
       });
     })
     .catch((error) => {
-      clearTimeout(timeoutId);
       return NextResponse.json(
         {
           error: '获取豆瓣 Top250 数据失败',

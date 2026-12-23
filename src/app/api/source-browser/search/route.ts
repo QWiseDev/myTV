@@ -8,6 +8,7 @@ import {
   requireGuestAccessOrResponse,
 } from '@/lib/guest-source';
 import { markRequestScoped } from '@/lib/request-scope';
+import { safeFetch } from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
@@ -23,7 +24,8 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const sourceKey = searchParams.get('source');
   const q = searchParams.get('q');
-  const page = parseInt(searchParams.get('page') || '1', 10) || 1;
+  const rawPage = parseInt(searchParams.get('page') || '1', 10);
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
 
   if (!sourceKey || !q) {
     return NextResponse.json(
@@ -44,17 +46,15 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
     // 常见搜索参数：ac=videolist&wd=<kw>&pg=<page>
     const url = `${source.api}?ac=videolist&wd=${encodeURIComponent(
       q,
     )}&pg=${page}`;
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
+      allowHttp: true,
       headers: API_CONFIG.search.headers,
-      signal: controller.signal,
+      signal: AbortSignal.timeout(15000),
     });
-    clearTimeout(timeoutId);
     if (!res.ok) {
       return NextResponse.json(
         { error: `上游返回错误: ${res.status}` },
@@ -114,7 +114,10 @@ export async function GET(request: NextRequest) {
       source: { key: source.key, name: source.name },
     });
   } catch (error: unknown) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if (
+      error instanceof Error &&
+      (error.name === 'AbortError' || error.name === 'TimeoutError')
+    ) {
       return NextResponse.json({ error: '请求超时' }, { status: 408 });
     }
     return NextResponse.json({ error: '搜索失败' }, { status: 500 });
