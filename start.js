@@ -44,13 +44,17 @@ const TARGET_URL = `${BASE_URL}/login`;
 
 const MAX_POLL_ATTEMPTS = 120;
 const CRON_INTERVAL_MS = process.env.NODE_ID ? 10 * 60 * 1000 : 60 * 60 * 1000;
+const MAX_CRON_LOG_BYTES = 8 * 1024;
 
 let pollAttempts = 0;
 let pollInFlight = false;
+let cronInFlight = false;
 let serverReady = false;
 let shuttingDown = false;
 let initialCronTimer = null;
 let cronIntervalTimer = null;
+let activePollReq = null;
+let activeCronReq = null;
 
 function cleanupTimers() {
   shuttingDown = true;
@@ -62,6 +66,14 @@ function cleanupTimers() {
   if (cronIntervalTimer) {
     clearInterval(cronIntervalTimer);
     cronIntervalTimer = null;
+  }
+  if (activePollReq) {
+    activePollReq.destroy();
+    activePollReq = null;
+  }
+  if (activeCronReq) {
+    activeCronReq.destroy();
+    activeCronReq = null;
   }
 }
 
@@ -95,6 +107,7 @@ const readyPollTimer = setInterval(() => {
   const req = http.get(TARGET_URL, (res) => {
     res.resume();
     pollInFlight = false;
+    activePollReq = null;
 
     if (
       !serverReady &&
@@ -124,13 +137,18 @@ const readyPollTimer = setInterval(() => {
     }
   });
 
+  activePollReq = req;
   req.on('error', () => {
     pollInFlight = false;
+    activePollReq = null;
     // 服务尚未就绪时的 ECONNREFUSED 属于正常轮询阶段，等待下一次重试
   });
 
   req.on('close', () => {
     pollInFlight = false;
+    if (activePollReq === req) {
+      activePollReq = null;
+    }
   });
 
   req.setTimeout(2000, () => {
@@ -141,6 +159,10 @@ readyPollTimer.unref();
 
 // 执行 cron 任务的函数
 function executeCronJob() {
+  if (cronInFlight || shuttingDown) {
+    return;
+  }
+  cronInFlight = true;
   const cronUrl = `${BASE_URL}/api/cron`;
 
   console.log(`Executing cron job: ${cronUrl}`);
@@ -153,22 +175,49 @@ function executeCronJob() {
 
   const req = http.get(cronUrl, { headers }, (res) => {
     let data = '';
+    let truncated = false;
 
     res.on('data', (chunk) => {
-      data += chunk;
+      if (data.length < MAX_CRON_LOG_BYTES) {
+        data += chunk
+          .toString('utf8')
+          .slice(0, MAX_CRON_LOG_BYTES - data.length);
+      } else {
+        truncated = true;
+      }
     });
 
     res.on('end', () => {
+      cronInFlight = false;
+      if (activeCronReq === req) {
+        activeCronReq = null;
+      }
+      const suffix = truncated ? '...(truncated)' : '';
       if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-        console.log('Cron job executed successfully:', data);
+        console.log('Cron job executed successfully:', data + suffix);
       } else {
-        console.error('Cron job failed:', res.statusCode, data);
+        console.error('Cron job failed:', res.statusCode, data + suffix);
       }
     });
   });
 
+  activeCronReq = req;
+
   req.on('error', (err) => {
-    console.error('Error executing cron job:', err);
+    cronInFlight = false;
+    if (activeCronReq === req) {
+      activeCronReq = null;
+    }
+    if (!shuttingDown) {
+      console.error('Error executing cron job:', err);
+    }
+  });
+
+  req.on('close', () => {
+    cronInFlight = false;
+    if (activeCronReq === req) {
+      activeCronReq = null;
+    }
   });
 
   req.setTimeout(100000, () => {

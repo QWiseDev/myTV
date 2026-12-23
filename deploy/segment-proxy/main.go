@@ -31,7 +31,31 @@ const (
 	maxRedirects              = 3
 	defaultUserAgent          = "AptvPlayer/1.4.10"
 	maxSignedExpiresWindowSec = 4*60*60 + 60
+	maxFetchBytes             = 16 * 1024 * 1024 // /fetch 响应上限 16MiB，防止异常流耗尽带宽与内存
 )
+
+// 仅放行常见媒体与二进制分片 MIME，防止上游返回 text/html 或 image/svg+xml 触发代理同源 XSS
+func sanitizeSegmentContentType(raw string) string {
+	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+	if mediaType == "" {
+		return "video/mp2t"
+	}
+	if strings.HasPrefix(mediaType, "video/") || strings.HasPrefix(mediaType, "audio/") {
+		return mediaType
+	}
+	switch mediaType {
+	case "application/octet-stream",
+		"application/vnd.apple.mpegurl",
+		"application/x-mpegurl",
+		"application/mp4",
+		"image/jpeg",
+		"image/png",
+		"image/webp":
+		return mediaType
+	default:
+		return "application/octet-stream"
+	}
+}
 
 type config struct {
 	Port         string
@@ -117,7 +141,7 @@ func isPrivateIP(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if addr.Is4() {
 		b := addr.As4()
-		a, second := b[0], b[1]
+		a, second, third := b[0], b[1], b[2]
 		if a == 0 || a == 10 || a == 127 {
 			return true
 		}
@@ -131,6 +155,19 @@ func isPrivateIP(addr netip.Addr) bool {
 			return true
 		}
 		if a == 100 && second >= 64 && second <= 127 {
+			return true
+		}
+		// RFC 6890 / 5737 / 2544 保留/文档/基准测试网段
+		if a == 192 && second == 0 && (third == 0 || third == 2) {
+			return true
+		}
+		if a == 198 && (second == 18 || second == 19) {
+			return true
+		}
+		if a == 198 && second == 51 && third == 100 {
+			return true
+		}
+		if a == 203 && second == 0 && third == 113 {
 			return true
 		}
 		if a >= 224 {
@@ -151,6 +188,34 @@ func isPrivateIP(addr netip.Addr) bool {
 		if b[0] == 0xfe && b[1]&0xc0 == 0x80 {
 			return true
 		}
+		// ::/96 已弃用 IPv4 兼容地址
+		if b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 &&
+			b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 &&
+			b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
+			return true
+		}
+		// 64:ff9b::/96 NAT64 知名转换前缀（低 32 位为内嵌 IPv4）
+		if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b &&
+			b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 &&
+			b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
+			embedded := netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+			return isPrivateIP(embedded)
+		}
+		// 64:ff9b:1::/48 NAT64 本地使用前缀
+		if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b &&
+			b[4] == 0x00 && b[5] == 0x01 {
+			return true
+		}
+		// 2002::/16 6to4（第 3-6 字节为内嵌 IPv4）
+		if b[0] == 0x20 && b[1] == 0x02 {
+			embedded := netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
+			return isPrivateIP(embedded)
+		}
+		// 2001::/32 Teredo & 2001:db8::/32 文档保留地址
+		if b[0] == 0x20 && b[1] == 0x01 &&
+			((b[2] == 0x00 && b[3] == 0x00) || (b[2] == 0x0d && b[3] == 0xb8)) {
+			return true
+		}
 		return false
 	}
 	return true
@@ -162,7 +227,8 @@ func normalizeHost(hostname string) string {
 	if idx := strings.IndexByte(h, '%'); idx >= 0 {
 		h = h[:idx]
 	}
-	return strings.ToLower(strings.TrimSpace(h))
+	h = strings.ToLower(strings.TrimSpace(h))
+	return strings.TrimRight(h, ".")
 }
 
 func isForbiddenHost(hostname string) bool {
@@ -480,7 +546,20 @@ func (s *proxyServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if isFetch {
+		if cl := resp.Header.Get("Content-Length"); cl != "" {
+			if parsedLen, parseErr := strconv.ParseInt(strings.TrimSpace(cl), 10, 64); parseErr == nil && parsedLen > maxFetchBytes {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+					"error": "Upstream response too large",
+				})
+				return
+			}
+		}
+	}
+
 	dst := w.Header()
+	dst.Set("X-Content-Type-Options", "nosniff")
+	dst.Set("Content-Security-Policy", "sandbox; default-src 'none';")
 	if isFetch {
 		dst.Set("X-Final-Url", finalURL)
 		dst.Set("Cache-Control", "no-store")
@@ -490,11 +569,7 @@ func (s *proxyServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	} else {
-		ct := resp.Header.Get("Content-Type")
-		if ct == "" {
-			ct = "video/mp2t"
-		}
-		dst.Set("Content-Type", ct)
+		dst.Set("Content-Type", sanitizeSegmentContentType(resp.Header.Get("Content-Type")))
 		dst.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS, HEAD")
 		dst.Set("Access-Control-Allow-Headers", "Content-Type, Range, Origin, Accept, User-Agent")
 		dst.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Content-Type, Accept-Ranges")
@@ -513,7 +588,11 @@ func (s *proxyServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	bufPtr := copyBufPool.Get().(*[]byte)
 	defer copyBufPool.Put(bufPtr)
-	_, _ = io.CopyBuffer(w, resp.Body, *bufPtr)
+	var reader io.Reader = resp.Body
+	if isFetch {
+		reader = io.LimitReader(resp.Body, maxFetchBytes)
+	}
+	_, _ = io.CopyBuffer(w, reader, *bufPtr)
 }
 
 func main() {

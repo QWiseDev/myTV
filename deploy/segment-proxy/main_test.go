@@ -151,8 +151,17 @@ func TestSSRFGuards(t *testing.T) {
 		{"fc00::1", true},
 		{"fe80::1", true},
 		{"::ffff:127.0.0.1", true},
+		{"::127.0.0.1", true},
+		{"64:ff9b::127.0.0.1", true},
+		{"64:ff9b:1::1", true},
+		{"2002:7f00:0001::1", true},
+		{"2001::1", true},
+		{"2001:db8::1", true},
+		{"198.18.0.1", true},
 		{"1.1.1.1", false},
 		{"8.8.8.8", false},
+		{"64:ff9b::1.1.1.1", false},
+		{"2002:0101:0101::1", false},
 		{"2606:4700:4700::1111", false},
 	}
 	for _, tc := range cases {
@@ -161,7 +170,63 @@ func TestSSRFGuards(t *testing.T) {
 			t.Errorf("isPrivateIP(%s) = %v, want %v", tc.ip, got, tc.private)
 		}
 	}
-	if !isForbiddenHost("localhost") || !isForbiddenHost("metadata.google.internal") || isForbiddenHost("vip.dytt-kan.com") {
+	if !isForbiddenHost("localhost") ||
+		!isForbiddenHost("localhost.") ||
+		!isForbiddenHost("metadata.google.internal.") ||
+		isForbiddenHost("vip.dytt-kan.com") {
 		t.Fatalf("isForbiddenHost check failed")
+	}
+}
+
+func TestSegmentXSSSanitizationAndFetchSizeLimit(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/xss.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<script>alert(1)</script>")
+		case "/svg.svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = io.WriteString(w, "<svg onload=alert(1)/>")
+		case "/huge.m3u8":
+			w.Header().Set("Content-Length", strconv.Itoa(maxFetchBytes+1))
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	srv := newProxyServer(config{
+		ProxyToken:   "tok-secret",
+		FetchToken:   "tok-secret",
+		FetchTimeout: 5 * time.Second,
+		AllowPrivate: true,
+	})
+
+	for _, path := range []string{"/xss.html", "/svg.svg"} {
+		params := url.Values{"url": {upstream.URL + path}, "token": {"tok-secret"}}
+		req := httptest.NewRequest(http.MethodGet, "/segment?"+params.Encode(), nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got %d", path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/octet-stream" {
+			t.Fatalf("expected application/octet-stream for %s, got %q", path, ct)
+		}
+		if nosniff := rec.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+			t.Fatalf("missing nosniff header: %q", nosniff)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
+			t.Fatalf("missing sandbox CSP header: %q", csp)
+		}
+	}
+
+	hugeParams := url.Values{"url": {upstream.URL + "/huge.m3u8"}, "token": {"tok-secret"}}
+	hugeReq := httptest.NewRequest(http.MethodGet, "/fetch?"+hugeParams.Encode(), nil)
+	hugeRec := httptest.NewRecorder()
+	srv.ServeHTTP(hugeRec, hugeReq)
+	if hugeRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized /fetch, got %d", hugeRec.Code)
 	}
 }
