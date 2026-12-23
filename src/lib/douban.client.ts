@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-case-declarations */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 import {
   buildDoubanCategoryUrl,
@@ -7,6 +7,12 @@ import {
   mapDoubanRecentHotItems,
 } from '@/lib/douban-shared';
 
+import { dedupeInFlight } from './dedupe-in-flight';
+import {
+  type DoubanDataProxyType,
+  getBestDataProxySync,
+  markDataProxyFailed,
+} from './douban-proxy-detector';
 import { createPrefixedCache } from './prefixed-cache';
 import { withAbortableTimeout } from './promise-timeout';
 import { DoubanCommentsResult, DoubanItem, DoubanResult } from './types';
@@ -99,12 +105,6 @@ async function fetchJsonWithTimeout<T>(
   );
 }
 
-import {
-  type DoubanDataProxyType,
-  getBestDataProxySync,
-  markDataProxyFailed,
-} from './douban-proxy-detector';
-
 const VALID_DATA_PROXY_TYPES: ReadonlySet<string> = new Set([
   'cmliussss-cdn-ali',
   'cmliussss-cdn-tencent',
@@ -164,6 +164,51 @@ function getDoubanProxyConfig(): {
   }
 
   return { proxyType: getBestDataProxySync(), proxyUrl: '' };
+}
+
+const CORS_PROXY_ZWEI_URL = 'https://ciao-cors.is-an.org/';
+
+/**
+ * 统一执行「按当前代理配置拉取 + 第三方代理失败自动回退服务端接口」流程。
+ */
+async function fetchWithDoubanProxyFallback<T>(
+  fetchViaProxy: (
+    proxyUrl: string,
+    useTencentCDN: boolean,
+    useAliCDN: boolean,
+  ) => Promise<T>,
+  fetchViaServer: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const { proxyType, proxyUrl } = getDoubanProxyConfig();
+
+  try {
+    switch (proxyType) {
+      case 'cmliussss-cdn-ali':
+        return await fetchViaProxy('', false, true);
+      case 'cmliussss-cdn-tencent':
+        return await fetchViaProxy('', true, false);
+      case 'cors-proxy-zwei':
+        return await fetchViaProxy(CORS_PROXY_ZWEI_URL, false, false);
+      case 'custom':
+        return proxyUrl
+          ? await fetchViaProxy(proxyUrl, false, false)
+          : await fetchViaServer();
+      case 'direct':
+      default:
+        return await fetchViaServer();
+    }
+  } catch (error) {
+    if (signal?.aborted || proxyType === 'direct') {
+      throw error;
+    }
+
+    if (proxyType !== 'custom') {
+      markDataProxyFailed(proxyType);
+    }
+    // 第三方代理/CDN 失败时自动回退服务端接口，避免首屏直接报错
+    return fetchViaServer();
+  }
 }
 
 export async function fetchDoubanCategories(
@@ -273,47 +318,12 @@ export async function getDoubanCategories(
     return cached;
   }
 
-  const { proxyType, proxyUrl } = getDoubanProxyConfig();
-  let result: DoubanResult;
-
-  try {
-    switch (proxyType) {
-      case 'cmliussss-cdn-ali':
-        result = await fetchDoubanCategories(params, '', false, true, signal);
-        break;
-      case 'cmliussss-cdn-tencent':
-        result = await fetchDoubanCategories(params, '', true, false, signal);
-        break;
-      case 'cors-proxy-zwei':
-        result = await fetchDoubanCategories(
-          params,
-          'https://ciao-cors.is-an.org/',
-          false,
-          false,
-          signal,
-        );
-        break;
-      case 'custom':
-        result = proxyUrl
-          ? await fetchDoubanCategories(params, proxyUrl, false, false, signal)
-          : await fetchServerDoubanCategories(params, signal);
-        break;
-      case 'direct':
-      default:
-        result = await fetchServerDoubanCategories(params, signal);
-        break;
-    }
-  } catch (error) {
-    if (signal?.aborted || proxyType === 'direct') {
-      throw error;
-    }
-
-    if (proxyType !== 'custom') {
-      markDataProxyFailed(proxyType);
-    }
-    // 第三方代理/CDN 失败时自动回退服务端接口，避免首屏直接报错
-    result = await fetchServerDoubanCategories(params, signal);
-  }
+  const result = await fetchWithDoubanProxyFallback(
+    (proxyUrl, useTencentCDN, useAliCDN) =>
+      fetchDoubanCategories(params, proxyUrl, useTencentCDN, useAliCDN, signal),
+    () => fetchServerDoubanCategories(params, signal),
+    signal,
+  );
 
   // 本地缓存同步写入，远端回写不占用首页片单的加载时限。
   if (result.code === 200 && !signal?.aborted) {
@@ -330,6 +340,19 @@ interface DoubanListParams {
   pageStart?: number;
 }
 
+async function fetchServerDoubanList(
+  params: DoubanListParams,
+): Promise<DoubanResult> {
+  const { tag, type, pageLimit = 20, pageStart = 0 } = params;
+  const response = await fetch(
+    `/api/douban?tag=${tag}&type=${type}&pageSize=${pageLimit}&pageStart=${pageStart}`,
+  );
+  if (response.ok === false) {
+    throw new Error(`HTTP error! Status: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function getDoubanList(
   params: DoubanListParams,
 ): Promise<DoubanResult> {
@@ -342,33 +365,11 @@ export async function getDoubanList(
     return cached;
   }
 
-  const { proxyType, proxyUrl } = getDoubanProxyConfig();
-  let result: DoubanResult;
-
-  switch (proxyType) {
-    case 'cmliussss-cdn-ali':
-      result = await fetchDoubanList(params, '', false, true);
-      break;
-    case 'cmliussss-cdn-tencent':
-      result = await fetchDoubanList(params, '', true, false);
-      break;
-    case 'cors-proxy-zwei':
-      result = await fetchDoubanList(params, 'https://ciao-cors.is-an.org/');
-      break;
-    case 'custom':
-      if (proxyUrl) {
-        result = await fetchDoubanList(params, proxyUrl);
-        break;
-      }
-    // fallthrough to direct when custom proxyUrl is empty
-    case 'direct':
-    default:
-      const response = await fetch(
-        `/api/douban?tag=${tag}&type=${type}&pageSize=${pageLimit}&pageStart=${pageStart}`,
-      );
-      result = await response.json();
-      break;
-  }
+  const result = await fetchWithDoubanProxyFallback(
+    (proxyUrl, useTencentCDN, useAliCDN) =>
+      fetchDoubanList(params, proxyUrl, useTencentCDN, useAliCDN),
+    () => fetchServerDoubanList(params),
+  );
 
   // 保存到缓存
   if (result.code === 200) {
@@ -457,6 +458,30 @@ interface DoubanRecommendsParams {
   sort?: string;
 }
 
+async function fetchServerDoubanRecommends(
+  params: DoubanRecommendsParams,
+): Promise<DoubanResult> {
+  const {
+    kind,
+    pageLimit = 20,
+    pageStart = 0,
+    category,
+    format,
+    label,
+    region,
+    year,
+    platform,
+    sort,
+  } = params;
+  const response = await fetch(
+    `/api/douban/recommends?kind=${kind}&limit=${pageLimit}&start=${pageStart}&category=${category}&format=${format}&region=${region}&year=${year}&platform=${platform}&sort=${sort}&label=${label}`,
+  );
+  if (response.ok === false) {
+    throw new Error(`HTTP error! Status: ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function getDoubanRecommends(
   params: DoubanRecommendsParams,
 ): Promise<DoubanResult> {
@@ -491,36 +516,11 @@ export async function getDoubanRecommends(
     return cached;
   }
 
-  const { proxyType, proxyUrl } = getDoubanProxyConfig();
-  let result: DoubanResult;
-
-  switch (proxyType) {
-    case 'cmliussss-cdn-ali':
-      result = await fetchDoubanRecommends(params, '', false, true);
-      break;
-    case 'cmliussss-cdn-tencent':
-      result = await fetchDoubanRecommends(params, '', true, false);
-      break;
-    case 'cors-proxy-zwei':
-      result = await fetchDoubanRecommends(
-        params,
-        'https://ciao-cors.is-an.org/',
-      );
-      break;
-    case 'custom':
-      if (proxyUrl) {
-        result = await fetchDoubanRecommends(params, proxyUrl);
-        break;
-      }
-    // fallthrough to direct when custom proxyUrl is empty
-    case 'direct':
-    default:
-      const response = await fetch(
-        `/api/douban/recommends?kind=${kind}&limit=${pageLimit}&start=${pageStart}&category=${category}&format=${format}&region=${region}&year=${year}&platform=${platform}&sort=${sort}&label=${label}`,
-      );
-      result = await response.json();
-      break;
-  }
+  const result = await fetchWithDoubanProxyFallback(
+    (proxyUrl, useTencentCDN, useAliCDN) =>
+      fetchDoubanRecommends(params, proxyUrl, useTencentCDN, useAliCDN),
+    () => fetchServerDoubanRecommends(params),
+  );
 
   // 保存到缓存
   if (result.code === 200) {
@@ -779,61 +779,57 @@ export async function getDoubanComments(
     }
   }
 
-  const pending = pendingDoubanCommentRequests.get(cacheKey);
-  if (pending) return pending;
+  return dedupeInFlight(
+    pendingDoubanCommentRequests,
+    cacheKey,
+    async (): Promise<DoubanCommentsResult> => {
+      try {
+        const response = await fetch(
+          `/api/douban/comments?id=${id}&start=${start}&limit=${limit}&sort=${sort}`,
+        );
 
-  const requestPromise = (async (): Promise<DoubanCommentsResult> => {
-    try {
-      const response = await fetch(
-        `/api/douban/comments?id=${id}&start=${start}&limit=${limit}&sort=${sort}`,
-      );
+        if (!response.ok) {
+          throw new Error(`HTTP error! Status: ${response.status}`);
+        }
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! Status: ${response.status}`);
+        const result = (await response.json()) as DoubanCommentsResult;
+
+        // 保存到缓存：
+        // - 非空：正常 TTL
+        // - 空：写入“负缓存”标记 + 短 TTL，避免反复拉取/刷屏，同时允许较快回填
+        if (result.code === 200) {
+          const comments = result.data?.comments;
+          const commentCount = Array.isArray(comments) ? comments.length : 0;
+          const expireSeconds =
+            commentCount > 0
+              ? DOUBAN_CACHE_EXPIRE.comments
+              : DOUBAN_EMPTY_COMMENTS_EXPIRE;
+          const resultToCache =
+            commentCount > 0
+              ? result
+              : ({
+                  ...result,
+                  data: {
+                    ...(result.data || {
+                      comments: [],
+                      start,
+                      limit,
+                      count: 0,
+                    }),
+                    __empty_cache: true,
+                    __cached_at: Date.now(),
+                  },
+                } as any);
+          await setCache(cacheKey, resultToCache, expireSeconds);
+        }
+
+        return result;
+      } catch (error) {
+        return {
+          code: 500,
+          message: `获取豆瓣短评失败: ${(error as Error).message}`,
+        };
       }
-
-      const result = (await response.json()) as DoubanCommentsResult;
-
-      // 保存到缓存：
-      // - 非空：正常 TTL
-      // - 空：写入“负缓存”标记 + 短 TTL，避免反复拉取/刷屏，同时允许较快回填
-      if (result.code === 200) {
-        const comments = result.data?.comments;
-        const commentCount = Array.isArray(comments) ? comments.length : 0;
-        const expireSeconds =
-          commentCount > 0
-            ? DOUBAN_CACHE_EXPIRE.comments
-            : DOUBAN_EMPTY_COMMENTS_EXPIRE;
-        const resultToCache =
-          commentCount > 0
-            ? result
-            : ({
-                ...result,
-                data: {
-                  ...(result.data || {
-                    comments: [],
-                    start,
-                    limit,
-                    count: 0,
-                  }),
-                  __empty_cache: true,
-                  __cached_at: Date.now(),
-                },
-              } as any);
-        await setCache(cacheKey, resultToCache, expireSeconds);
-      }
-
-      return result;
-    } catch (error) {
-      return {
-        code: 500,
-        message: `获取豆瓣短评失败: ${(error as Error).message}`,
-      };
-    } finally {
-      pendingDoubanCommentRequests.delete(cacheKey);
-    }
-  })();
-
-  pendingDoubanCommentRequests.set(cacheKey, requestPromise);
-  return requestPromise;
+    },
+  );
 }

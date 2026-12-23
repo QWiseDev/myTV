@@ -1,10 +1,9 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { NextResponse } from 'next/server';
 
 import { managed, permits } from '@/lib/deployment.server';
 import { LIVE_MEDIA_CORS_HEADERS } from '@/lib/live-proxy';
 import { authorizeMedia, mediaSource } from '@/lib/media-routes.server';
+import { createProxyErrorResponse } from '@/lib/proxy-error.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
 
@@ -151,33 +150,12 @@ export async function GET(request: Request) {
     // Node fetch 的 body 本身就是 ReadableStream：直接透传，
     // 自带背压（客户端消费慢则上游读取慢），客户端断开时自动取消上游连接
     return new Response(response.body, { status: response.status, headers });
-  } catch (error: any) {
-    // 处理不同类型的错误
-    if (error.name === 'AbortError') {
-      return NextResponse.json(
-        { error: 'Segment request timeout' },
-        { status: 408 },
-      );
-    }
-
-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED') {
-      return NextResponse.json(
-        { error: 'Network connection failed' },
-        { status: 503 },
-      );
-    }
-
-    if (process.env.NODE_ENV === 'development') {
-      console.error('Segment proxy error:', error);
-    }
-    return NextResponse.json(
-      {
-        error: 'Failed to fetch segment',
-        details:
-          process.env.NODE_ENV === 'development' ? error.message : undefined,
-      },
-      { status: 500 },
-    );
+  } catch (error: unknown) {
+    return createProxyErrorResponse(error, {
+      logLabel: 'Segment proxy error',
+      timeoutMessage: 'Segment request timeout',
+      fallbackMessage: 'Failed to fetch segment',
+    });
   } finally {
     clearTimeout(timeoutId);
   }

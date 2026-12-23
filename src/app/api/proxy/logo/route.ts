@@ -1,11 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
 import { managed, policy } from '@/lib/deployment.server';
 import { logoCache } from '@/lib/image-cache.server';
 import { resolveLiveProxySource } from '@/lib/live-proxy';
+import { createProxyErrorResponse } from '@/lib/proxy-error.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   PayloadTooLargeError,
@@ -25,15 +24,6 @@ function applySvgSecurityHeaders(headers: Headers, contentType: string): void {
     headers.set('X-Content-Type-Options', 'nosniff');
   }
 }
-
-// 性能统计
-const logoStats = {
-  requests: 0,
-  errors: 0,
-  cacheHits: 0,
-  avgResponseTime: 0,
-  totalBytes: 0,
-};
 
 // 检测图片格式和大小
 function validateImageResponse(
@@ -83,15 +73,12 @@ export async function GET(request: Request) {
   const ttl = node.ttl.logo;
   const cacheControl =
     'private, max-age=' + (managed() ? Math.min(ttl, 20) : ttl);
-  const startTime = Date.now();
-  logoStats.requests++;
 
   const { searchParams } = new URL(request.url);
   const imageUrl = searchParams.get('url');
   const source = searchParams.get('source'); // 注意这里是 'source' 不是 'klmtv-source'
 
   if (!imageUrl || !source) {
-    logoStats.errors++;
     return NextResponse.json(
       { error: !imageUrl ? 'Missing image URL' : 'Missing source' },
       { status: 400 },
@@ -100,7 +87,6 @@ export async function GET(request: Request) {
 
   const liveSource = resolveLiveProxySource(await getConfig(), source);
   if (!liveSource) {
-    logoStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
   const { ua } = liveSource;
@@ -109,7 +95,6 @@ export async function GET(request: Request) {
   try {
     await resolveAndValidateRemoteUrl(targetUrl, { allowHttp: true });
   } catch (validationError) {
-    logoStats.errors++;
     return NextResponse.json(
       {
         error:
@@ -126,13 +111,6 @@ export async function GET(request: Request) {
   // 检查缓存
   const cached = logoCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < ttl * 1000) {
-    logoStats.cacheHits++;
-
-    const responseTime = Date.now() - startTime;
-    logoStats.avgResponseTime =
-      (logoStats.avgResponseTime * (logoStats.requests - 1) + responseTime) /
-      logoStats.requests;
-
     const hitHeaders = new Headers({
       'Content-Type': cached.contentType,
       'Access-Control-Allow-Origin': '*',
@@ -173,12 +151,6 @@ export async function GET(request: Request) {
     // 如果是 304 Not Modified，返回缓存的数据
     if (imageResponse.status === 304 && cached) {
       cached.timestamp = Date.now();
-      logoStats.cacheHits++;
-
-      const responseTime = Date.now() - startTime;
-      logoStats.avgResponseTime =
-        (logoStats.avgResponseTime * (logoStats.requests - 1) + responseTime) /
-        logoStats.requests;
 
       const notModifiedHeaders = new Headers({
         'Content-Type': cached.contentType,
@@ -195,7 +167,6 @@ export async function GET(request: Request) {
     }
 
     if (!imageResponse.ok) {
-      logoStats.errors++;
       return NextResponse.json(
         {
           error: `Failed to fetch image: ${imageResponse.status} ${imageResponse.statusText}`,
@@ -214,12 +185,10 @@ export async function GET(request: Request) {
     // 验证图片
     const validation = validateImageResponse(contentType, contentLength);
     if (!validation.isValid) {
-      logoStats.errors++;
       return NextResponse.json({ error: validation.reason }, { status: 400 });
     }
 
     if (!imageResponse.body) {
-      logoStats.errors++;
       return NextResponse.json(
         { error: 'Image response has no body' },
         { status: 500 },
@@ -235,7 +204,6 @@ export async function GET(request: Request) {
       );
     } catch (sizeErr) {
       if (sizeErr instanceof PayloadTooLargeError) {
-        logoStats.errors++;
         return NextResponse.json(
           { error: `Image too large (max ${MAX_LOGO_BYTES} bytes)` },
           { status: 413 },
@@ -256,13 +224,6 @@ export async function GET(request: Request) {
         timestamp: Date.now(),
         etag: etag || undefined,
       });
-
-    // 更新统计信息
-    logoStats.totalBytes += imageData.byteLength;
-    const responseTime = Date.now() - startTime;
-    logoStats.avgResponseTime =
-      (logoStats.avgResponseTime * (logoStats.requests - 1) + responseTime) /
-      logoStats.requests;
 
     // 创建响应头
     const headers = new Headers();
@@ -287,36 +248,13 @@ export async function GET(request: Request) {
       status: 200,
       headers,
     });
-  } catch (error: any) {
-    logoStats.errors++;
+  } catch (error: unknown) {
     clearTimeout(timeoutId);
-
-    // 处理不同类型的错误
-    if (error.name === 'AbortError') {
-      return NextResponse.json(
-        { error: 'Image request timeout' },
-        { status: 408 },
-      );
-    }
-
-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED') {
-      return NextResponse.json(
-        { error: 'Network connection failed' },
-        { status: 503 },
-      );
-    }
-
-    if (process.env.NODE_ENV === 'development') {
-      console.error('Logo proxy error:', error);
-    }
-    return NextResponse.json(
-      {
-        error: 'Error fetching image',
-        details:
-          process.env.NODE_ENV === 'development' ? error.message : undefined,
-      },
-      { status: 500 },
-    );
+    return createProxyErrorResponse(error, {
+      logLabel: 'Logo proxy error',
+      timeoutMessage: 'Image request timeout',
+      fallbackMessage: 'Error fetching image',
+    });
   } finally {
     activeLogoRequests--;
     clearTimeout(timeoutId);

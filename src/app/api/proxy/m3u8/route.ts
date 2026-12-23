@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { NextResponse } from 'next/server';
 
 import { filterAdsFromM3U8 } from '@/lib/ad-filter';
@@ -19,10 +17,10 @@ import {
   signedMediaUrl,
 } from '@/lib/media-routes.server';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
+import { createProxyErrorResponse } from '@/lib/proxy-error.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   getRequestOrigin,
-  PayloadTooLargeError,
   readResponseTextWithLimit,
   resolveAndValidateRemoteUrl,
   safeFetch,
@@ -30,29 +28,16 @@ import {
 
 const MAX_M3U8_BYTES = 2 * 1024 * 1024; // 2MB 上限，防止异常大响应耗尽内存
 
-// 强制动态渲染，避免在构建时预生成
-// 性能统计
-const stats = {
-  requests: 0,
-  errors: 0,
-  avgResponseTime: 0,
-  totalBytes: 0,
-};
-
 export async function GET(request: Request) {
   await markRequestScoped();
   const activeUser = await authorizeMedia(request);
   if (activeUser.response) return activeUser.response;
-
-  const startTime = Date.now();
-  stats.requests++;
 
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
   const source = searchParams.get('klmtv-source');
 
   if (!url) {
-    stats.errors++;
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
@@ -64,7 +49,6 @@ export async function GET(request: Request) {
     activeUser.username ?? null,
   );
   if (!liveSource) {
-    stats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
   if (!(await permits('m3u8')))
@@ -92,7 +76,6 @@ export async function GET(request: Request) {
     try {
       await resolveAndValidateRemoteUrl(targetUrl, { allowHttp: true });
     } catch (validationError) {
-      stats.errors++;
       return NextResponse.json(
         {
           error:
@@ -134,8 +117,6 @@ export async function GET(request: Request) {
 
     // 参考 hls.js fetch-loader 的错误处理逻辑
     if (!response.ok) {
-      stats.errors++;
-
       // 直接返回原始的HTTP错误，让hls.js处理
       // 不返回JSON，因为hls.js期望的是M3U8内容或标准HTTP错误
       return new NextResponse(
@@ -152,10 +133,6 @@ export async function GET(request: Request) {
     }
 
     const contentType = response.headers.get('Content-Type') || '';
-    const contentLength = parseInt(
-      response.headers.get('Content-Length') || '0',
-      10,
-    );
 
     // 检查内容是否为 M3U8
     const isM3U8 =
@@ -179,13 +156,6 @@ export async function GET(request: Request) {
         m3u8Content.includes('\0')
       )
         return NextResponse.json({ error: '无效播放列表' }, { status: 415 });
-
-      // 更新统计信息
-      if (contentLength > 0) {
-        stats.totalBytes += contentLength;
-      } else {
-        stats.totalBytes += m3u8Content.length;
-      }
 
       // 使用最终的响应URL作为baseUrl，而不是原始的请求URL
       const baseUrl = getBaseUrl(finalUrl);
@@ -225,12 +195,6 @@ export async function GET(request: Request) {
         Buffer.byteLength(modifiedContent, 'utf8').toString(),
       );
 
-      // 更新性能统计
-      const responseTime = Date.now() - startTime;
-      stats.avgResponseTime =
-        (stats.avgResponseTime * (stats.requests - 1) + responseTime) /
-        stats.requests;
-
       return new Response(modifiedContent, { headers, status: 200 });
     }
 
@@ -238,39 +202,13 @@ export async function GET(request: Request) {
       { error: '接口仅接受 M3U8 播放列表' },
       { status: 415 },
     );
-  } catch (error: any) {
-    stats.errors++;
-
-    if (error instanceof PayloadTooLargeError) {
-      return NextResponse.json(
-        { error: 'M3U8 playlist too large' },
-        { status: 413 },
-      );
-    }
-
-    // 处理不同类型的错误
-    if (error.name === 'TimeoutError' || error.name === 'AbortError') {
-      return NextResponse.json({ error: 'Request timeout' }, { status: 408 });
-    }
-
-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED') {
-      return NextResponse.json(
-        { error: 'Network connection failed' },
-        { status: 503 },
-      );
-    }
-
-    if (process.env.NODE_ENV === 'development') {
-      console.error('M3U8 proxy error:', error);
-    }
-    return NextResponse.json(
-      {
-        error: 'Failed to fetch m3u8',
-        details:
-          process.env.NODE_ENV === 'development' ? error.message : undefined,
-      },
-      { status: 500 },
-    );
+  } catch (error: unknown) {
+    return createProxyErrorResponse(error, {
+      logLabel: 'M3U8 proxy error',
+      timeoutMessage: 'Request timeout',
+      fallbackMessage: 'Failed to fetch m3u8',
+      payloadTooLargeMessage: 'M3U8 playlist too large',
+    });
   } finally {
     // 确保 response 被正确关闭以释放资源
     if (response && !responseUsed) {
@@ -282,8 +220,6 @@ export async function GET(request: Request) {
         }
       }
     }
-
-    // 定期打印统计信息
   }
 }
 

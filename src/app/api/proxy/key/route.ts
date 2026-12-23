@@ -1,10 +1,9 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { NextResponse } from 'next/server';
 
 import { permits } from '@/lib/deployment.server';
 import { LIVE_MEDIA_CORS_HEADERS } from '@/lib/live-proxy';
 import { authorizeMedia, mediaSource } from '@/lib/media-routes.server';
+import { createProxyErrorResponse } from '@/lib/proxy-error.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   PayloadTooLargeError,
@@ -181,33 +180,12 @@ export async function GET(request: Request) {
         ...(etag && { ETag: etag }),
       },
     });
-  } catch (error: any) {
-    // 处理不同类型的错误
-    if (error.name === 'AbortError') {
-      return NextResponse.json(
-        { error: 'Key request timeout' },
-        { status: 408 },
-      );
-    }
-
-    if (error.code === 'ENOTFOUND' || error.code === 'ECONNREFUSED') {
-      return NextResponse.json(
-        { error: 'Network connection failed' },
-        { status: 503 },
-      );
-    }
-
-    if (process.env.NODE_ENV === 'development') {
-      console.error('Key proxy error:', error);
-    }
-    return NextResponse.json(
-      {
-        error: 'Failed to fetch key',
-        details:
-          process.env.NODE_ENV === 'development' ? error.message : undefined,
-      },
-      { status: 500 },
-    );
+  } catch (error: unknown) {
+    return createProxyErrorResponse(error, {
+      logLabel: 'Key proxy error',
+      timeoutMessage: 'Key request timeout',
+      fallbackMessage: 'Failed to fetch key',
+    });
   } finally {
     clearTimeout(timeoutId);
   }
