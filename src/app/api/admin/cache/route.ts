@@ -60,27 +60,27 @@ export async function DELETE(request: NextRequest) {
 
     switch (cacheType) {
       case 'douban':
-        clearedCount = await clearDoubanCache();
+        clearedCount = await DatabaseCacheManager.clearCacheByType('douban');
         message = `已清理 ${clearedCount} 个豆瓣缓存项`;
         break;
 
       case 'tmdb':
-        clearedCount = await clearTmdbCache();
+        clearedCount = await DatabaseCacheManager.clearCacheByType('tmdb');
         message = `已清理 ${clearedCount} 个TMDB缓存项`;
         break;
 
       case 'danmu':
-        clearedCount = await clearDanmuCache();
+        clearedCount = await DatabaseCacheManager.clearCacheByType('danmu');
         message = `已清理 ${clearedCount} 个弹幕缓存项`;
         break;
 
       case 'netdisk':
-        clearedCount = await clearNetdiskCache();
+        clearedCount = await DatabaseCacheManager.clearCacheByType('netdisk');
         message = `已清理 ${clearedCount} 个网盘搜索缓存项`;
         break;
 
       case 'youtube':
-        clearedCount = await clearYouTubeCache();
+        clearedCount = await DatabaseCacheManager.clearCacheByType('youtube');
         message = `已清理 ${clearedCount} 个YouTube搜索缓存项`;
         break;
 
@@ -162,61 +162,6 @@ async function getCacheStats() {
   return dbStats;
 }
 
-// 清理豆瓣缓存
-async function clearDoubanCache(): Promise<number> {
-  let clearedCount = 0;
-
-  // 清理数据库中的豆瓣缓存
-  const dbCleared = await DatabaseCacheManager.clearCacheByType('douban');
-  clearedCount += dbCleared;
-
-  return clearedCount;
-}
-
-// 清理TMDB缓存
-async function clearTmdbCache(): Promise<number> {
-  let clearedCount = 0;
-
-  // 清理数据库中的TMDB缓存
-  const dbCleared = await DatabaseCacheManager.clearCacheByType('tmdb');
-  clearedCount += dbCleared;
-
-  return clearedCount;
-}
-
-// 清理弹幕缓存
-async function clearDanmuCache(): Promise<number> {
-  let clearedCount = 0;
-
-  // 清理数据库中的弹幕缓存
-  const dbCleared = await DatabaseCacheManager.clearCacheByType('danmu');
-  clearedCount += dbCleared;
-
-  return clearedCount;
-}
-
-// 清理YouTube缓存
-async function clearYouTubeCache(): Promise<number> {
-  let clearedCount = 0;
-
-  // 清理数据库中的YouTube缓存
-  const dbCleared = await DatabaseCacheManager.clearCacheByType('youtube');
-  clearedCount += dbCleared;
-
-  return clearedCount;
-}
-
-// 清理网盘搜索缓存
-async function clearNetdiskCache(): Promise<number> {
-  let clearedCount = 0;
-
-  // 清理数据库中的网盘缓存
-  const dbCleared = await DatabaseCacheManager.clearCacheByType('netdisk');
-  clearedCount += dbCleared;
-
-  return clearedCount;
-}
-
 // 清理搜索缓存（同时清理内存 LRU 搜索缓存与数据库持久化缓存）
 async function clearSearchCache(): Promise<number> {
   let clearedCount = clearInMemorySearchCache();
@@ -235,30 +180,14 @@ async function clearSearchCache(): Promise<number> {
 
 // 清理所有缓存
 async function clearAllCache(): Promise<number> {
-  const doubanCount = await clearDoubanCache();
-  const tmdbCount = await clearTmdbCache();
-  const danmuCount = await clearDanmuCache();
-  const netdiskCount = await clearNetdiskCache();
-  const youtubeCount = await clearYouTubeCache();
-  const searchCount = await clearSearchCache();
+  const counts = await Promise.all([
+    DatabaseCacheManager.clearCacheByType('douban'),
+    DatabaseCacheManager.clearCacheByType('tmdb'),
+    DatabaseCacheManager.clearCacheByType('danmu'),
+    DatabaseCacheManager.clearCacheByType('netdisk'),
+    DatabaseCacheManager.clearCacheByType('youtube'),
+    clearSearchCache(),
+  ]);
 
-  return (
-    doubanCount +
-    tmdbCount +
-    danmuCount +
-    netdiskCount +
-    youtubeCount +
-    searchCount
-  );
-}
-
-// 格式化字节大小
-function _formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  return counts.reduce((sum, n) => sum + n, 0);
 }

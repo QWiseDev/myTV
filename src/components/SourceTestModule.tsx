@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 
 import {
   type ApiSite,
@@ -21,10 +20,10 @@ import {
   MagnifyingGlassIcon,
   PlayIcon,
   XCircleIcon,
-  XMarkIcon,
 } from '@/components/OutlineIcons';
 import { PlayTesterDrawer } from '@/components/PlayTesterDrawer';
-import VideoCard from '@/components/VideoCard';
+import { SourceResultsDrawer } from '@/components/source-test/SourceResultsDrawer';
+import { SourceTestRow } from '@/components/source-test/SourceTestRow';
 
 type SortKey =
   | 'status'
@@ -75,7 +74,19 @@ export default function SourceTestModule() {
 
   // 加载所有源
   useEffect(() => {
-    getAllApiSites().then(setSources);
+    let cancelled = false;
+    getAllApiSites()
+      .then((list) => {
+        if (!cancelled) setSources(list);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          console.error('加载源列表失败:', error);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 测试单个源
@@ -88,24 +99,27 @@ export default function SourceTestModule() {
     const source = sources.find((s) => s.key === sourceKey);
     if (!source) return;
 
-    setTestResults(
-      (prev) =>
-        new Map(
-          prev.set(sourceKey, {
-            source: sourceKey,
-            sourceName: source.name,
-            status: 'testing',
-            results: [],
-            disabled: source.disabled,
-          }),
-        ),
-    );
+    setTestResults((prev) => {
+      const next = new Map(prev);
+      next.set(sourceKey, {
+        source: sourceKey,
+        sourceName: source.name,
+        status: 'testing',
+        results: [],
+        disabled: source.disabled,
+      });
+      return next;
+    });
 
     const result = await testSource(sourceKey, searchKeyword);
     result.sourceName = source.name;
     result.disabled = source.disabled;
 
-    setTestResults((prev) => new Map(prev.set(sourceKey, result)));
+    setTestResults((prev) => {
+      const next = new Map(prev);
+      next.set(sourceKey, result);
+      return next;
+    });
   };
 
   // 测试所有源
@@ -135,15 +149,20 @@ export default function SourceTestModule() {
     // 测试范围内的源
     const testPromises = scope.map(async (source) => {
       // 更新状态为测试中
-      setTestResults(
-        (prev) =>
-          new Map(
-            prev.set(source.key, {
-              ...prev.get(source.key)!,
-              status: 'testing',
-            }),
-          ),
-      );
+      setTestResults((prev) => {
+        const next = new Map(prev);
+        const existing = prev.get(source.key);
+        next.set(source.key, {
+          ...(existing ?? {
+            source: source.key,
+            sourceName: source.name,
+            results: [],
+            disabled: source.disabled,
+          }),
+          status: 'testing',
+        });
+        return next;
+      });
 
       const result = await testSource(source.key, searchKeyword);
       result.sourceName = source.name;
@@ -311,20 +330,19 @@ export default function SourceTestModule() {
           s.key === source.key ? { ...s, disabled: !s.disabled } : s,
         ),
       );
-      setTestResults(
-        (prev) =>
-          new Map(
-            prev.set(source.key, {
-              ...(prev.get(source.key) || {
-                source: source.key,
-                sourceName: source.name,
-                status: 'pending',
-                results: [],
-              }),
-              disabled: !source.disabled,
-            }),
-          ),
-      );
+      setTestResults((prev) => {
+        const next = new Map(prev);
+        next.set(source.key, {
+          ...(prev.get(source.key) || {
+            source: source.key,
+            sourceName: source.name,
+            status: 'pending',
+            results: [],
+          }),
+          disabled: !source.disabled,
+        });
+        return next;
+      });
     } catch (e) {
       alert(e instanceof Error ? e.message || '操作失败' : '操作失败');
     }
@@ -873,287 +891,34 @@ export default function SourceTestModule() {
           {sortedSources.map((source) => {
             const result = testResults.get(source.key);
             return (
-              <div
+              <SourceTestRow
                 key={source.key}
-                className={`border rounded-lg p-4 transition-all hover:shadow-md ${
-                  source.disabled
-                    ? 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900'
-                    : 'border-gray-200 dark:border-gray-700 hover:border-blue-300 dark:hover:border-blue-700'
-                }`}
-              >
-                <div className='flex flex-col md:flex-row md:items-center md:justify-between gap-3'>
-                  <div className='flex items-center gap-3 flex-1'>
-                    {getStatusIcon(
-                      result?.status || 'pending',
-                      source.disabled,
-                    )}
-                    <div className='flex-1 min-w-0'>
-                      <div className='flex items-center gap-2 flex-wrap'>
-                        <span
-                          className={`font-medium ${
-                            source.disabled
-                              ? 'text-gray-500 dark:text-gray-400'
-                              : 'text-gray-900 dark:text-white'
-                          }`}
-                        >
-                          {source.name}
-                        </span>
-                        {source.disabled && (
-                          <span className='px-2 py-1 text-xs bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded'>
-                            已禁用
-                          </span>
-                        )}
-                      </div>
-                      <div className='text-sm text-gray-500 dark:text-gray-400 mt-1'>
-                        <div className='font-mono text-xs'>{source.key}</div>
-                        <div
-                          className='truncate hover:whitespace-normal hover:break-all transition-all cursor-pointer'
-                          title={source.api}
-                        >
-                          {source.api}
-                        </div>
-                      </div>
-                    </div>
-
-                    {result && (
-                      <div className='text-right min-w-0 hidden md:block'>
-                        <div className='text-sm text-gray-600 dark:text-gray-400'>
-                          {result.responseTime && `${result.responseTime}ms`}
-                        </div>
-                        {result.status === 'success' && (
-                          <div className='text-sm text-green-600 font-medium'>
-                            {typeof result.resultCount === 'number'
-                              ? result.resultCount
-                              : result.results.length}{' '}
-                            个结果
-                            {typeof result.matchRate === 'number' && (
-                              <span className='ml-2 text-gray-500'>
-                                相关{Math.round((result.matchRate || 0) * 100)}%
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {result.status === 'error' && (
-                          <div className='text-sm text-red-600 font-medium'>
-                            请求失败
-                          </div>
-                        )}
-                        {result.status === 'timeout' && (
-                          <div className='text-sm text-yellow-600 font-medium'>
-                            请求超时
-                          </div>
-                        )}
-                        {result.status === 'testing' && (
-                          <div className='text-sm text-blue-600 font-medium'>
-                            测试中...
-                          </div>
-                        )}
-                        {result.topMatches && result.topMatches.length > 0 && (
-                          <div
-                            className='text-xs text-gray-500 truncate max-w-xs'
-                            title={result.topMatches.join(' | ')}
-                          >
-                            示例: {result.topMatches.join(' | ')}
-                          </div>
-                        )}
-                        <div className='mt-1'>
-                          {renderPlayStatus(source.key)}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className='flex flex-col sm:flex-row items-stretch sm:items-center gap-2 mt-3 sm:mt-0 sm:ml-4'>
-                    {result?.results && result.results.length > 0 && (
-                      <button
-                        onClick={() => handleViewResults(result.results)}
-                        className='px-3 py-2 sm:py-1 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors'
-                      >
-                        查看结果
-                      </button>
-                    )}
-                    {result?.results && result.results.length > 0 && (
-                      <button
-                        onClick={() => handleOpenPlayTester(source)}
-                        className='px-3 py-2 sm:py-1 text-sm bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors whitespace-nowrap'
-                      >
-                        播放检测
-                      </button>
-                    )}
-
-                    <button
-                      onClick={() => handleTestSingle(source.key)}
-                      disabled={result?.status === 'testing'}
-                      className={`px-3 py-2 sm:py-1 text-sm rounded-lg disabled:cursor-not-allowed transition-colors whitespace-nowrap ${
-                        source.disabled
-                          ? 'bg-orange-600 text-white hover:bg-orange-700 disabled:bg-gray-400'
-                          : 'bg-gray-600 text-white hover:bg-gray-700 disabled:bg-gray-400'
-                      }`}
-                    >
-                      {result?.status === 'testing'
-                        ? '测试中'
-                        : source.disabled
-                          ? '测试禁用源'
-                          : '单独测试'}
-                    </button>
-
-                    <button
-                      onClick={() => toggleSource(source)}
-                      className={`px-3 py-2 sm:py-1 text-sm rounded-lg transition-colors ${
-                        source.disabled
-                          ? 'bg-green-600 hover:bg-green-700 text-white'
-                          : 'bg-red-600 hover:bg-red-700 text-white'
-                      }`}
-                    >
-                      {source.disabled ? '启用' : '禁用'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* 移动端结果信息显示 */}
-                {result && (
-                  <div className='mt-3 pt-3 border-t border-gray-200 dark:border-gray-700 md:hidden'>
-                    <div className='flex items-center justify-between text-sm'>
-                      <div className='text-gray-600 dark:text-gray-400'>
-                        {result.responseTime &&
-                          `响应时间: ${result.responseTime}ms`}
-                      </div>
-                      {result.status === 'success' && (
-                        <div className='text-green-600 font-medium'>
-                          {typeof result.resultCount === 'number'
-                            ? result.resultCount
-                            : result.results.length}{' '}
-                          个结果
-                          {typeof result.matchRate === 'number' && (
-                            <span className='ml-2 text-gray-500'>
-                              (相关{Math.round((result.matchRate || 0) * 100)}%)
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {result.status === 'error' && (
-                        <div className='text-red-600 font-medium'>请求失败</div>
-                      )}
-                      {result.status === 'timeout' && (
-                        <div className='text-yellow-600 font-medium'>
-                          请求超时
-                        </div>
-                      )}
-                      {result.status === 'testing' && (
-                        <div className='text-blue-600 font-medium'>
-                          测试中...
-                        </div>
-                      )}
-                    </div>
-                    {result.topMatches && result.topMatches.length > 0 && (
-                      <div
-                        className='text-xs text-gray-500 mt-1'
-                        title={result.topMatches.join(' | ')}
-                      >
-                        示例: {result.topMatches.slice(0, 2).join(', ')}
-                      </div>
-                    )}
-                    <div className='mt-1'>{renderPlayStatus(source.key)}</div>
-                  </div>
+                source={source}
+                result={result}
+                statusIcon={getStatusIcon(
+                  result?.status || 'pending',
+                  source.disabled,
                 )}
-
-                {result?.error && (
-                  <div className='mt-2 pt-2 text-sm text-red-600 dark:text-red-400 border-t border-red-200 dark:border-red-800'>
-                    <span className='font-medium'>错误:</span> {result.error}
-                  </div>
-                )}
-              </div>
+                playStatus={renderPlayStatus(source.key)}
+                onViewResults={handleViewResults}
+                onOpenPlayTester={handleOpenPlayTester}
+                onTestSingle={handleTestSingle}
+                onToggleSource={toggleSource}
+              />
             );
           })}
         </div>
       </div>
 
-      {/* 结果详情侧边抽屉 - 使用 Portal 渲染到 body */}
-      {mounted &&
-        showResultsModal &&
-        createPortal(
-          <>
-            {/* 遮罩层 */}
-            <div
-              className={`fixed inset-0 z-[998] transition-colors duration-300 ${
-                isDrawerAnimating ? 'bg-black/50' : 'bg-black/0'
-              }`}
-              onClick={handleCloseDrawer}
-            />
-
-            {/* 侧边抽屉 */}
-            <div
-              className={`fixed inset-y-0 right-0 z-[1000] w-full sm:w-3/4 md:w-2/3 lg:w-3/5 xl:w-1/2 bg-white dark:bg-gray-800 shadow-2xl transition-transform duration-300 ease-in-out flex flex-col ${
-                isDrawerAnimating ? 'translate-x-0' : 'translate-x-full'
-              }`}
-            >
-              {/* 头部 */}
-              <div className='flex justify-between items-center p-4 sm:p-6 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 sticky top-0 z-10 shadow-sm'>
-                <div className='flex-1 min-w-0 mr-4'>
-                  <div className='flex items-center gap-2'>
-                    <h3 className='text-lg sm:text-xl font-semibold text-gray-900 dark:text-white'>
-                      搜索结果
-                    </h3>
-                    <span className='px-2 py-1 text-xs font-medium bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full'>
-                      {selectedResults.length}
-                    </span>
-                  </div>
-                  {selectedResults.length > 0 && (
-                    <div className='flex items-center gap-2 mt-1'>
-                      <p className='text-sm text-gray-500 dark:text-gray-400'>
-                        来源: {selectedResults[0].source_name}
-                      </p>
-                      <span className='text-gray-300 dark:text-gray-600'>
-                        •
-                      </span>
-                      <p className='text-sm text-gray-500 dark:text-gray-400'>
-                        关键词: {searchKeyword}
-                      </p>
-                    </div>
-                  )}
-                </div>
-                <button
-                  onClick={handleCloseDrawer}
-                  className='flex-shrink-0 p-2 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors'
-                  title='关闭 (ESC)'
-                >
-                  <XMarkIcon className='w-6 h-6' />
-                </button>
-              </div>
-
-              {/* 内容区域 */}
-              <div className='flex-1 overflow-y-auto p-4 sm:p-6 bg-gray-50 dark:bg-gray-900'>
-                {selectedResults.length > 0 ? (
-                  <div className='grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4'>
-                    {selectedResults.map((result, index) => (
-                      <VideoCard
-                        key={`${result.source}-${result.id}-${index}`}
-                        id={result.id}
-                        title={result.title}
-                        poster={result.poster}
-                        year={result.year}
-                        episodes={result.episodes.length}
-                        source={result.source}
-                        source_name={result.source_name}
-                        from='search'
-                        type={result.type_name}
-                        rate={result.desc}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className='flex flex-col items-center justify-center h-full text-center py-12'>
-                    <MagnifyingGlassIcon className='w-16 h-16 text-gray-300 dark:text-gray-600 mb-4' />
-                    <p className='text-gray-500 dark:text-gray-400 text-lg'>
-                      暂无搜索结果
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </>,
-          document.body,
-        )}
+      {/* 结果详情侧边抽屉 */}
+      <SourceResultsDrawer
+        mounted={mounted}
+        show={showResultsModal}
+        animating={isDrawerAnimating}
+        selectedResults={selectedResults}
+        searchKeyword={searchKeyword}
+        onClose={handleCloseDrawer}
+      />
 
       {/* 播放检测抽屉 */}
       <PlayTesterDrawer

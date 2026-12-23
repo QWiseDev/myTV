@@ -676,4 +676,20 @@ function filterAdsFromM3U8(type, m3u8Content) {
     ].join('\n');
     expect(filterAdsFromM3U8(longForeignSection)).toBe(longForeignSection);
   });
+
+  test('handles long unclosed #EXT-X-DATERANGE lines in linear time without ReDoS', () => {
+    const evilLine = `#EXT-X-DATERANGE:ID="normal-check",CLASS="${'x'.repeat(30_000)}`;
+    const manifest = [
+      '#EXTM3U',
+      evilLine,
+      '#EXTINF:4.0,',
+      'seg1.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    const start = Date.now();
+    const output = filterAdsFromM3U8(manifest);
+    const elapsed = Date.now() - start;
+    expect(elapsed).toBeLessThan(200);
+    expect(output).toContain('seg1.ts');
+  });
 });

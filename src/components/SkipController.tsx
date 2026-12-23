@@ -10,13 +10,21 @@ import {
   saveSkipConfig,
   SkipSegment,
 } from '@/lib/db.client';
-import { safeJsonParse } from '@/lib/safe-storage';
 
+import {
+  buildBatchSkipSegments,
+  getEndingBatchTimeValues,
+  mapSkipConfigToBatchSettings,
+  readAutoSkipFlags,
+  resolveActualSegments,
+} from './skip/skipConfigUtils';
 import { SkipSegmentsPanel } from './skip/SkipSegmentsPanel';
 import { SkipSettingsDialog } from './skip/SkipSettingsDialog';
 import { secondsToTime, timeToSeconds } from './skip/skipTimeFormat';
 import type { SkipBatchSettings } from './skip/types';
 import { useDraggablePanel } from './skip/useDraggablePanel';
+
+export { getEndingBatchTimeValues };
 
 interface SkipControllerProps {
   source: string;
@@ -32,56 +40,8 @@ interface SkipControllerProps {
   onNextEpisode?: () => void; // 新增：跳转下一集的回调
 }
 
-export function getEndingBatchTimeValues(
-  endingSegment: SkipSegment | undefined,
-  duration: number,
-): {
-  mode: 'remaining' | 'absolute';
-  startSeconds: number | null;
-  endSeconds: number | null;
-} | null {
-  if (!endingSegment) return null;
-  if (endingSegment.mode === 'absolute') {
-    return {
-      mode: 'absolute',
-      startSeconds: endingSegment.start,
-      endSeconds: endingSegment.end,
-    };
-  }
-
-  return {
-    mode: 'remaining',
-    startSeconds:
-      typeof endingSegment.remainingTime === 'number'
-        ? endingSegment.remainingTime
-        : duration > 0
-          ? Math.max(duration - endingSegment.start, 0)
-          : null,
-    endSeconds:
-      duration > 0 && endingSegment.end < duration
-        ? duration - endingSegment.end
-        : null,
-  };
-}
-
 /** 未保存单剧跳过配置时，仅对正片时长达标的剧集启用默认临时片头/片尾跳过，避免吞噬微短剧或短视频 */
 export const MIN_DEFAULT_SKIP_DURATION_SECONDS = 360;
-
-// 从 localStorage 读取全局自动跳过设置（脏数据安全回退默认值）
-function readAutoSkipFlags() {
-  const savedEnableAutoSkip =
-    typeof window !== 'undefined'
-      ? localStorage.getItem('enableAutoSkip')
-      : null;
-  const savedEnableAutoNextEpisode =
-    typeof window !== 'undefined'
-      ? localStorage.getItem('enableAutoNextEpisode')
-      : null;
-  return {
-    autoSkip: safeJsonParse(savedEnableAutoSkip, false),
-    autoNextEpisode: safeJsonParse(savedEnableAutoNextEpisode, true),
-  };
-}
 
 export default function SkipController({
   source,
@@ -602,77 +562,9 @@ export default function SkipController({
 
   // 保存批量设置的跳过配置
   const handleSaveBatchSettings = useCallback(async () => {
-    const segments: SkipSegment[] = [];
-
-    // 添加片头设置
-    if (batchSettings.openingStart && batchSettings.openingEnd) {
-      const start = timeToSeconds(batchSettings.openingStart);
-      const end = timeToSeconds(batchSettings.openingEnd);
-
-      if (start >= end) {
-        notifyPlayer('片头开始时间必须小于结束时间');
-        return;
-      }
-
-      segments.push({
-        start,
-        end,
-        type: 'opening',
-        title: '片头',
-        autoSkip: batchSettings.autoSkip,
-      });
-    }
-
-    // 添加片尾设置
-    if (batchSettings.endingStart) {
-      const endingStartSeconds = timeToSeconds(batchSettings.endingStart);
-
-      if (batchSettings.endingMode === 'remaining') {
-        // 剩余时间模式：保存剩余时间信息
-        let actualStartSeconds = duration - endingStartSeconds;
-
-        if (actualStartSeconds < 0) {
-          actualStartSeconds = 0;
-        }
-
-        segments.push({
-          start: actualStartSeconds,
-          end: batchSettings.endingEnd
-            ? duration - timeToSeconds(batchSettings.endingEnd)
-            : duration,
-          type: 'ending',
-          title: `剩余${batchSettings.endingStart}时跳转下一集`,
-          autoSkip: batchSettings.autoSkip,
-          autoNextEpisode: batchSettings.autoNextEpisode,
-          mode: 'remaining',
-          remainingTime: endingStartSeconds, // 保存剩余时间
-        });
-      } else {
-        // 绝对时间模式
-        const actualStartSeconds = endingStartSeconds;
-        const actualEndSeconds = batchSettings.endingEnd
-          ? timeToSeconds(batchSettings.endingEnd)
-          : duration;
-
-        if (actualStartSeconds >= actualEndSeconds) {
-          notifyPlayer('片尾开始时间必须小于结束时间');
-          return;
-        }
-
-        segments.push({
-          start: actualStartSeconds,
-          end: actualEndSeconds,
-          type: 'ending',
-          title: '片尾',
-          autoSkip: batchSettings.autoSkip,
-          autoNextEpisode: batchSettings.autoNextEpisode,
-          mode: 'absolute',
-        });
-      }
-    }
-
-    if (segments.length === 0) {
-      notifyPlayer('请至少设置片头或片尾时间');
+    const built = buildBatchSkipSegments(batchSettings, duration);
+    if (!built.ok) {
+      notifyPlayer(built.error);
       return;
     }
 
@@ -681,13 +573,12 @@ export default function SkipController({
         source,
         id,
         title,
-        segments,
+        segments: built.segments,
         updated_time: Date.now(),
       };
 
       await saveSkipConfig(source, id, updatedConfig);
       setSkipConfig(updatedConfig);
-      // batchSettings 会通过 useEffect 自动从 skipConfig 同步，不需要手动重置
       onSettingModeChange?.(false);
 
       notifyPlayer('跳过配置已保存');
@@ -741,56 +632,14 @@ export default function SkipController({
   );
 
   // 计算实际的 segments（处理 remaining 模式）
-  const actualSegments = useMemo(() => {
-    if (!skipConfig?.segments) return [];
-
-    return skipConfig.segments.map((seg) => {
-      if (
-        seg.type === 'ending' &&
-        seg.mode === 'remaining' &&
-        seg.remainingTime &&
-        duration > 0
-      ) {
-        // 基于当前 duration 重新计算片尾时间
-        return {
-          ...seg,
-          start: duration - seg.remainingTime,
-          end: duration,
-        };
-      }
-      return seg;
-    });
-  }, [skipConfig, duration]);
+  const actualSegments = useMemo(
+    () => resolveActualSegments(skipConfig, duration),
+    [skipConfig, duration],
+  );
 
   const buildBatchSettingsFromConfig = useCallback(
-    (prev: SkipBatchSettings): SkipBatchSettings => {
-      const openingSegment = skipConfig?.segments.find(
-        (segment) => segment.type === 'opening',
-      );
-      const endingValues = getEndingBatchTimeValues(
-        skipConfig?.segments.find((segment) => segment.type === 'ending'),
-        duration,
-      );
-
-      return {
-        ...prev,
-        openingStart: openingSegment
-          ? secondsToTime(openingSegment.start)
-          : '0:00',
-        openingEnd: openingSegment ? secondsToTime(openingSegment.end) : '1:30',
-        endingStart:
-          endingValues?.startSeconds !== null &&
-          endingValues?.startSeconds !== undefined
-            ? secondsToTime(endingValues.startSeconds)
-            : '2:00',
-        endingEnd:
-          endingValues?.endSeconds !== null &&
-          endingValues?.endSeconds !== undefined
-            ? secondsToTime(endingValues.endSeconds)
-            : '',
-        endingMode: endingValues?.mode || 'remaining',
-      };
-    },
+    (prev: SkipBatchSettings): SkipBatchSettings =>
+      mapSkipConfigToBatchSettings(prev, skipConfig, duration),
     [duration, skipConfig],
   );
 
@@ -884,6 +733,12 @@ export default function SkipController({
           skipConfigRequestGenerationRef.current === requestGeneration
         ) {
           console.error('❌ 加载跳过配置失败:', err);
+          // 加载失败时仍标记 loaded=true（config: null），确保默认跳过片头片尾规则仍可生效
+          setSkipConfigState({
+            identity: skipConfigIdentity,
+            config: null,
+            loaded: true,
+          });
         }
       });
 

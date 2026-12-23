@@ -23,10 +23,11 @@
 ## 124 上的部署（已按此完成）
 
 ```bash
-# 1. 服务本体 + systemd（注意 node 路径，本机为 /usr/local/bin/node）
-scp segment-proxy.mjs root@124.220.134.40:/opt/segment-proxy/
+# 1. 编译 Go 服务本体 + systemd（已在 deploy/segment-proxy/main.go 实现）
+cd deploy/segment-proxy && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o segment-proxy .
+scp segment-proxy root@124.220.134.40:/opt/segment-proxy/
 scp segment-proxy.service root@124.220.134.40:/etc/systemd/system/
-#    修改 unit 中 PROXY_TOKEN 与 node 路径后：
+#    修改 unit 中 PROXY_TOKEN 后：
 systemctl daemon-reload && systemctl enable --now segment-proxy
 
 # 2. nginx HTTPS 入口：复用已放行端口的 IP 证书站点

@@ -5,7 +5,6 @@ import { arrayMove } from '@dnd-kit/sortable';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AdminConfig } from '@/lib/admin.types';
-import { clearCacheForUrl } from '@/lib/api-cache.client';
 
 import {
   type BatchSourceAction,
@@ -119,17 +118,7 @@ export function useVideoSourceConfig(
         throw new Error(data.error || `操作失败: ${resp.status}`);
       }
 
-      // 检查响应头部或响应体中的配置变更标志
-      const data = (await resp.json().catch(() => ({ ok: true }))) as {
-        ok: boolean;
-        configChanged?: boolean;
-      };
-      const configChangedHeader = resp.headers.get('X-Config-Changed');
-
-      // 如果配置变更了，清除 /api/sources 的缓存
-      if (configChangedHeader === 'true' || data.configChanged === true) {
-        clearCacheForUrl('/api/sources');
-      }
+      await resp.json().catch(() => ({ ok: true }));
 
       // 成功后刷新配置
       if (!skipRefresh) {

@@ -1,5 +1,55 @@
 import { db } from './db';
 
+interface CacheBuckets {
+  douban: { count: number; size: number; types: Record<string, number> };
+  tmdb: { count: number; size: number; types: Record<string, number> };
+  danmu: { count: number; size: number };
+  netdisk: { count: number; size: number };
+  youtube: { count: number; size: number };
+  total: { count: number; size: number };
+}
+
+function createEmptyStats(): CacheBuckets {
+  return {
+    douban: { count: 0, size: 0, types: {} },
+    tmdb: { count: 0, size: 0, types: {} },
+    danmu: { count: 0, size: 0 },
+    netdisk: { count: 0, size: 0 },
+    youtube: { count: 0, size: 0 },
+    total: { count: 0, size: 0 },
+  };
+}
+
+function accumulateCacheEntry(stats: CacheBuckets, key: string, size: number) {
+  if (key.startsWith('douban-')) {
+    stats.douban.count++;
+    stats.douban.size += size;
+    const type = key.split('-')[1];
+    stats.douban.types[type] = (stats.douban.types[type] || 0) + 1;
+  } else if (key.startsWith('tmdb-')) {
+    stats.tmdb.count++;
+    stats.tmdb.size += size;
+    const type = key.split('-')[1];
+    stats.tmdb.types[type] = (stats.tmdb.types[type] || 0) + 1;
+  } else if (
+    key.startsWith('danmu-cache') ||
+    key.startsWith('danmaku-shared-sel:') ||
+    key === 'klmtv_danmu_cache'
+  ) {
+    stats.danmu.count++;
+    stats.danmu.size += size;
+  } else if (key.startsWith('netdisk-search')) {
+    stats.netdisk.count++;
+    stats.netdisk.size += size;
+  } else if (key.startsWith('youtube-search')) {
+    stats.youtube.count++;
+    stats.youtube.size += size;
+  }
+
+  stats.total.count++;
+  stats.total.size += size;
+}
+
 // 格式化字节大小
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -11,53 +61,27 @@ function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
+function formatStatsSizes(stats: CacheBuckets) {
+  return {
+    douban: formatBytes(stats.douban.size),
+    tmdb: formatBytes(stats.tmdb.size),
+    danmu: formatBytes(stats.danmu.size),
+    netdisk: formatBytes(stats.netdisk.size),
+    youtube: formatBytes(stats.youtube.size),
+    total: formatBytes(stats.total.size),
+  };
+}
+
 // 数据库缓存统计和管理模块
 export class DatabaseCacheManager {
   // 获取Redis兼容数据库中的缓存统计（支持KVRocks、Upstash、Redis）
   static async getKVRocksCacheStats() {
-    const stats = {
-      douban: { count: 0, size: 0, types: {} as Record<string, number> },
-      tmdb: { count: 0, size: 0, types: {} as Record<string, number> },
-      danmu: { count: 0, size: 0 },
-      netdisk: { count: 0, size: 0 },
-      youtube: { count: 0, size: 0 },
-      total: { count: 0, size: 0 },
-    };
+    const stats = createEmptyStats();
 
     try {
       const sizes = await db.sampleCacheSizes();
       for (const [fullKey, size] of sizes) {
-        const key = fullKey.slice('cache:'.length);
-        if (key.startsWith('douban-')) {
-          stats.douban.count++;
-          stats.douban.size += size;
-
-          const type = key.split('-')[1];
-          stats.douban.types[type] = (stats.douban.types[type] || 0) + 1;
-        } else if (key.startsWith('tmdb-')) {
-          stats.tmdb.count++;
-          stats.tmdb.size += size;
-
-          const type = key.split('-')[1];
-          stats.tmdb.types[type] = (stats.tmdb.types[type] || 0) + 1;
-        } else if (
-          key.startsWith('danmu-cache') ||
-          key.startsWith('danmaku-shared-sel:') ||
-          key === 'klmtv_danmu_cache'
-        ) {
-          stats.danmu.count++;
-          stats.danmu.size += size;
-        } else if (key.startsWith('netdisk-search')) {
-          stats.netdisk.count++;
-          stats.netdisk.size += size;
-        } else if (key.startsWith('youtube-search')) {
-          stats.youtube.count++;
-          stats.youtube.size += size;
-        }
-        // 移除了search和other分类，只统计明确的缓存类型
-
-        stats.total.count++;
-        stats.total.size += size;
+        accumulateCacheEntry(stats, fullKey.slice('cache:'.length), size);
       }
 
       return stats;
@@ -67,9 +91,8 @@ export class DatabaseCacheManager {
     }
   }
 
-  // 获取缓存统计信息（支持KVRocks/Upstash/Redis，localStorage作为备用）
+  // 获取缓存统计信息（支持KVRocks/Upstash/Redis）
   static async getSimpleCacheStats() {
-    // 从 Redis兼容数据库 获取统计（支持KVRocks、Upstash、Redis）
     const redisStats = await DatabaseCacheManager.getKVRocksCacheStats();
     if (redisStats) {
       return {
@@ -77,93 +100,17 @@ export class DatabaseCacheManager {
         timestamp: new Date().toISOString(),
         source: 'redis-database',
         note: '最多扫描 10 页、统计 500 个缓存键，Hash 大小按字段抽样估算',
-        formattedSizes: {
-          douban: formatBytes(redisStats.douban.size),
-          tmdb: formatBytes(redisStats.tmdb.size),
-          danmu: formatBytes(redisStats.danmu.size),
-          netdisk: formatBytes(redisStats.netdisk.size),
-          youtube: formatBytes(redisStats.youtube.size),
-          total: formatBytes(redisStats.total.size),
-        },
+        formattedSizes: formatStatsSizes(redisStats),
       };
     }
 
-    // 如果 Redis数据库 不可用，使用 localStorage 作为备用
-    const stats = {
-      douban: { count: 0, size: 0, types: {} as Record<string, number> },
-      tmdb: { count: 0, size: 0, types: {} as Record<string, number> },
-      danmu: { count: 0, size: 0 },
-      netdisk: { count: 0, size: 0 },
-      youtube: { count: 0, size: 0 },
-      total: { count: 0, size: 0 },
-    };
-
-    // 从localStorage统计（备用数据源）
-    if (typeof localStorage !== 'undefined') {
-      const keys = Object.keys(localStorage).filter(
-        (key) =>
-          key.startsWith('douban-') ||
-          key.startsWith('tmdb-') ||
-          key.startsWith('danmu-cache') ||
-          key.startsWith('netdisk-search') ||
-          key.startsWith('youtube-search') ||
-          key.startsWith('search-') ||
-          key.startsWith('cache-') ||
-          key === 'klmtv_danmu_cache',
-      );
-
-      keys.forEach((key) => {
-        const data = localStorage.getItem(key);
-        if (!data) return;
-
-        const size = data.length;
-
-        if (key.startsWith('douban-')) {
-          stats.douban.count++;
-          stats.douban.size += size;
-
-          const type = key.split('-')[1];
-          stats.douban.types[type] = (stats.douban.types[type] || 0) + 1;
-        } else if (key.startsWith('tmdb-')) {
-          stats.tmdb.count++;
-          stats.tmdb.size += size;
-
-          const type = key.split('-')[1];
-          stats.tmdb.types[type] = (stats.tmdb.types[type] || 0) + 1;
-        } else if (
-          key.startsWith('danmu-cache') ||
-          key.startsWith('danmaku-shared-sel:') ||
-          key === 'klmtv_danmu_cache'
-        ) {
-          stats.danmu.count++;
-          stats.danmu.size += size;
-        } else if (key.startsWith('netdisk-search')) {
-          stats.netdisk.count++;
-          stats.netdisk.size += size;
-        } else if (key.startsWith('youtube-search')) {
-          stats.youtube.count++;
-          stats.youtube.size += size;
-        }
-        // 移除了search和other分类，只统计明确的缓存类型
-
-        stats.total.count++;
-        stats.total.size += size;
-      });
-    }
-
+    const stats = createEmptyStats();
     return {
       ...stats,
       timestamp: new Date().toISOString(),
-      source: 'localStorage-fallback',
-      note: 'Redis数据库不可用，使用localStorage作为备用数据源',
-      formattedSizes: {
-        douban: formatBytes(stats.douban.size),
-        tmdb: formatBytes(stats.tmdb.size),
-        danmu: formatBytes(stats.danmu.size),
-        netdisk: formatBytes(stats.netdisk.size),
-        youtube: formatBytes(stats.youtube.size),
-        total: formatBytes(stats.total.size),
-      },
+      source: 'failed',
+      note: 'Redis数据库不可用',
+      formattedSizes: formatStatsSizes(stats),
     };
   }
 
@@ -181,30 +128,10 @@ export class DatabaseCacheManager {
         netdisk: 'netdisk-search',
         youtube: 'youtube-search',
       };
-      const prefix = prefixByType[type];
-      clearedCount += await db.clearCacheByPrefix(prefix);
+      clearedCount += await db.clearCacheByPrefix(prefixByType[type]);
 
       if (type === 'danmu') {
         clearedCount += await db.clearCacheByPrefix('danmaku-shared-sel:');
-        if (typeof localStorage !== 'undefined') {
-          if (localStorage.getItem('klmtv_danmu_cache') !== null) {
-            localStorage.removeItem('klmtv_danmu_cache');
-            clearedCount++;
-          }
-        }
-      }
-
-      if (
-        (type === 'tmdb' || type === 'netdisk' || type === 'youtube') &&
-        typeof localStorage !== 'undefined'
-      ) {
-        const keys = Object.keys(localStorage).filter((key) =>
-          key.startsWith(prefix),
-        );
-        keys.forEach((key) => {
-          localStorage.removeItem(key);
-          clearedCount++;
-        });
       }
     } catch (error) {
       console.error(`清理${type}缓存失败:`, error);

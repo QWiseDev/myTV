@@ -2,25 +2,20 @@ import { getConfig } from '@/lib/config';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
-import { danmuItemKey, parseDanmuComment, readCommentList } from './comments';
+import { extractEpisodeNumber } from './episode-match';
 import {
-  type EpisodeMatchTarget,
-  extractEpisodeDate,
-  extractEpisodeNumber,
-  extractEpisodeSplitDirection,
-  extractEpisodeVariant,
-  numberedVariantEpisode,
-  scoreEpisodeCandidate,
-} from './episode-match';
+  type CommentTarget,
+  fetchKlmCommentsWithClient,
+  type KlmCommentFetchOptions,
+} from './klm-comments';
+import {
+  resolveEpisodeByScoringWithDeps,
+  resolveEpisodeViaAnimeSearchWithClient,
+} from './klm-scoring';
 import { isSupportedDanmuPlatformUrl } from './platform-url';
-import { MAX_DANMU_INPUT_ITEMS, sampleDanmuItems } from './sampling';
 import type {
   DanmuItem,
-  KlmDanmuComment,
   KlmDanmuLoadResult,
-  KlmDanmuResponse,
-  KlmDanmuSegment,
-  KlmEpisode,
   KlmEpisodeMatch,
   KlmMatchResponse,
   KlmResolvedEpisode,
@@ -369,231 +364,21 @@ async function searchKlmEpisodeCandidates(
   );
 }
 
-function normalizeKlmComments(
-  comments: KlmDanmuComment[],
-  limit?: number,
-): DanmuItem[] {
-  const seen = new Set<string>();
-  const normalized: DanmuItem[] = [];
-  for (const raw of sampleDanmuItems(comments, MAX_DANMU_INPUT_ITEMS)) {
-    const item = parseDanmuComment(raw);
-    if (
-      !item ||
-      item.text.includes('弹幕正在赶来') ||
-      item.text.includes('官方弹幕库')
-    )
-      continue;
-    const key = danmuItemKey(item);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    normalized.push(item);
-  }
-  return sampleDanmuItems(
-    normalized.sort((a, b) => a.time - b.time),
-    limit,
-  );
-}
-
-type KlmCommentFetchOptions = {
-  segmentMode?: boolean;
-  segmentStart?: number;
-  limit?: number;
-  signal?: AbortSignal;
-};
-
-type CommentTarget = { episodeId: string } | { videoUrl: string };
-type SegmentManifest = {
-  segments: KlmDanmuSegment[];
-  videoDuration?: number;
-  expiresAt: number;
-};
-
-// 原始描述可能包含平台的临时签名。仅在服务端短暂复用，实例切换时可重新获取。
-const manifests = new Map<string, SegmentManifest>();
-const MANIFEST_TTL_MS = 5 * 60_000;
-const MAX_MANIFESTS = 32;
-
-function readDuration(data: KlmDanmuResponse | null) {
-  const info = !Array.isArray(data?.comments) ? data?.comments : undefined;
-  return [data?.videoDuration, info?.duration].find(
-    (value): value is number =>
-      typeof value === 'number' && Number.isFinite(value) && value > 0,
-  );
-}
-
-function readManifest(data: KlmDanmuResponse | null): SegmentManifest | null {
-  if (
-    !data ||
-    data.success === false ||
-    data.errorCode ||
-    Array.isArray(data.comments)
-  )
-    return null;
-  const list = data.comments?.segmentList;
-  // 前两段已经覆盖整集时，直接使用整集接口及其偏移和合并处理。
-  if (!Array.isArray(list) || list.length <= 2) return null;
-  // 分片起点是续载标识，缺项或重复会造成静默漏段，直接走整集兜底。
-  const starts = new Set<number>();
-  for (const part of list) {
-    if (
-      !part ||
-      !Number.isFinite(part.segment_start) ||
-      !Number.isFinite(part.segment_end) ||
-      part.segment_start < 0 ||
-      part.segment_end <= part.segment_start ||
-      starts.has(part.segment_start) ||
-      typeof part.type !== 'string' ||
-      !part.type ||
-      typeof part.url !== 'string' ||
-      !part.url.trim()
-    )
-      return null;
-    starts.add(part.segment_start);
-  }
-  const segments = [...list].sort((a, b) => a.segment_start - b.segment_start);
-  const videoDuration = readDuration(data);
-  if (
-    videoDuration &&
-    segments[segments.length - 1].segment_start >= videoDuration
-  )
-    return null;
-  if (
-    data.videoDuration &&
-    data.comments?.duration &&
-    Math.abs(data.videoDuration - data.comments.duration) > 1
-  ) {
-    // 上游整集偏移已改变片长时，用整集接口保留生效的偏移规则。
-    return null;
-  }
-  return {
-    segments,
-    videoDuration,
-    expiresAt: Date.now() + MANIFEST_TTL_MS,
-  };
-}
-
 async function fetchKlmComments(
   apiBaseUrl: string,
   target: CommentTarget,
   timeout: number,
   options: KlmCommentFetchOptions,
 ): Promise<KlmDanmuLoadResult> {
-  const { segmentStart, signal, limit } = options;
-  const endpoint =
-    apiBaseUrl +
-    '/api/v2/comment' +
-    ('episodeId' in target
-      ? '/' + encodeURIComponent(target.episodeId) + '?'
-      : '?url=' + encodeURIComponent(target.videoUrl) + '&');
-  const whole = (
-    comments: KlmDanmuComment[],
-    videoDuration?: number,
-  ): KlmDanmuLoadResult => ({
-    danmu: normalizeKlmComments(comments, limit),
-    metadata: videoDuration ? { videoDuration } : undefined,
-  });
-  let videoDuration: number | undefined;
-  const trySegments = options.segmentMode || segmentStart !== undefined;
-  if (trySegments) {
-    let manifest = manifests.get(endpoint);
-    if (!manifest || manifest.expiresAt <= Date.now()) {
-      const data = await fetchKlmJson<KlmDanmuResponse>(
-        endpoint + 'format=json&duration=true&segmentflag=true',
-        { signal },
-        timeout,
-      );
-      videoDuration = readDuration(data);
-      // 上游命中整集缓存时，即使请求了分片也可能直接返回评论数组。
-      const comments = readCommentList(data);
-      if (comments?.length) return whole(comments, videoDuration);
-      manifest = readManifest(data) ?? undefined;
-      if (manifest) {
-        manifests.delete(endpoint);
-        if (manifests.size >= MAX_MANIFESTS) {
-          const oldest = manifests.keys().next().value;
-          if (oldest) manifests.delete(oldest);
-        }
-        manifests.set(endpoint, manifest);
-      }
-    }
-    if (manifest && !signal?.aborted) {
-      videoDuration = manifest.videoDuration;
-      const segments = manifest.segments;
-      const selected =
-        segmentStart === undefined
-          ? segments.slice(0, 2)
-          : segments.filter((s) => s.segment_start === segmentStart);
-      const replies = await Promise.all(
-        selected.map(async (part) => {
-          const response = await fetchKlmJson<KlmDanmuResponse>(
-            apiBaseUrl + '/api/v2/segmentcomment?format=json',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(part),
-              signal,
-            },
-            timeout,
-          );
-          const comments = readCommentList(response);
-          return comments ? { start: part.segment_start, comments } : null;
-        }),
-      );
-      const loaded = replies.filter((reply) => reply !== null);
-      if (loaded.length) {
-        const result = whole(
-          loaded.flatMap((reply) => reply.comments),
-          videoDuration,
-        );
-        return {
-          danmu: result.danmu,
-          metadata: {
-            ...target,
-            videoDuration,
-            partial: true,
-            segments:
-              segmentStart === undefined
-                ? segments.map((s) => ({
-                    start: s.segment_start,
-                    end: s.segment_end,
-                  }))
-                : undefined,
-            loadedSegments: loaded.map((reply) => reply.start),
-          },
-        };
-      }
-      if (!signal?.aborted && manifests.get(endpoint) === manifest) {
-        manifests.delete(endpoint);
-      }
-      // 已匹配到目标，但分片暂时失败。让客户端退避重试，避免静默跳过。
-      if (segmentStart !== undefined && selected.length) return { danmu: [] };
-    }
-    if (signal?.aborted) return { danmu: [] };
-  }
-  // 缺少片长时优先请求能同时返回弹幕和片长的格式，避免下载两份整集数据。
-  const formats =
-    trySegments && !videoDuration
-      ? ['json&duration=true', 'artplayer.json']
-      : ['artplayer.json', 'json&duration=true'];
-  for (const format of formats) {
-    const data = await fetchKlmJson<KlmDanmuResponse>(
-      endpoint + 'format=' + format,
-      { signal },
-      timeout,
-    );
-    const comments = readCommentList(data);
-    if (comments) return whole(comments, readDuration(data) ?? videoDuration);
-    if (signal?.aborted) break;
-  }
-  return { danmu: [] };
+  return fetchKlmCommentsWithClient(
+    fetchKlmJson,
+    apiBaseUrl,
+    target,
+    timeout,
+    options,
+  );
 }
 
-function normalizeSearchTitle(text: string): string {
-  return text.replace(/[\s\p{P}]+/gu, '').toLowerCase();
-}
-
-// 第三级兜底：search/anime 找番剧 → bangumi 拿集列表 → 按「第N期/集」选集。
-// 综艺集标题多为「【imgo】 第1期：…」，match 与 search/episodes 接口覆盖不到时仍可命中。
 async function resolveEpisodeViaAnimeSearch(
   apiBaseUrl: string,
   title: string,
@@ -606,200 +391,16 @@ async function resolveEpisodeViaAnimeSearch(
     strictMatch?: boolean;
   } = {},
 ): Promise<KlmEpisodeMatch[]> {
-  if (!title.trim()) return [];
-
-  const searchData = await fetchKlmJson<{
-    success?: boolean;
-    animes?: Array<{ animeId?: number | string; animeTitle?: string }>;
-  }>(
-    `${apiBaseUrl}/api/v2/search/anime?keyword=${encodeURIComponent(title)}`,
-    {},
-    options.strictMatch ? 5000 : 10000,
+  return resolveEpisodeViaAnimeSearchWithClient(
+    fetchKlmJson,
+    apiBaseUrl,
+    title,
+    year,
+    episode,
+    options,
   );
-  if (!searchData?.success || !Array.isArray(searchData.animes)) return [];
-
-  const derivativePattern = /沉浸版|加更|抢鲜|抢先|花絮|预告|纯享|解说/;
-  const queryNorm = normalizeSearchTitle(title);
-  const scoreAnime = (animeTitle: string): number => {
-    let score = 0;
-    const norm = normalizeSearchTitle(animeTitle);
-    if (queryNorm && norm.includes(queryNorm)) score += 30;
-    if (year && animeTitle.includes(year)) score += 20;
-    const animeVariant = extractEpisodeVariant(animeTitle);
-    if (options.preferVariant && options.preferVariant !== '正片') {
-      score += animeVariant === options.preferVariant ? 40 : -10;
-    } else {
-      score += derivativePattern.test(animeTitle) ? -10 : 10;
-    }
-    return score;
-  };
-
-  const animes = searchData.animes
-    .filter((anime) => {
-      if (!anime.animeId) return false;
-      if (options.softYearFilter) return true;
-      if (!year) return true;
-      return anime.animeTitle?.includes(year);
-    })
-    .sort(
-      (a, b) => scoreAnime(b.animeTitle || '') - scoreAnime(a.animeTitle || ''),
-    )
-    .slice(0, 4);
-
-  if (animes.length === 0) return [];
-
-  const episodeNum = Number.parseInt(episode || '1', 10) || 1;
-
-  // 并发拉取各来源的集列表
-  const details = await Promise.allSettled(
-    animes.map((anime) =>
-      fetchKlmJson<{ bangumi?: { episodes?: KlmEpisode[] } }>(
-        `${apiBaseUrl}/api/v2/bangumi/${encodeURIComponent(
-          String(anime.animeId),
-        )}`,
-        {},
-        options.strictMatch ? 4000 : 8000,
-      ).then((data) => ({
-        animeTitle: anime.animeTitle,
-        episodes: data?.bangumi?.episodes || [],
-      })),
-    ),
-  );
-
-  const candidates: KlmEpisodeMatch[] = [];
-  for (const result of details) {
-    if (result.status !== 'fulfilled') continue;
-    const { animeTitle, episodes } = result.value;
-    if (options.allEpisodes) {
-      // 打分路径：交出全部集，由 scoreEpisodeCandidate 统一裁决
-      for (const item of episodes) {
-        if (item.episodeId) {
-          candidates.push({ ...item, animeTitle });
-        }
-      }
-      continue;
-    }
-    const matched = episodes.find(
-      (item) => extractEpisodeNumber(item.episodeTitle || '') === episodeNum,
-    );
-    if (matched?.episodeId) {
-      candidates.push({ ...matched, animeTitle });
-    }
-  }
-
-  return candidates;
 }
 
-// 有些来源仅标注「20261218(加更版)」。每个来源独立按播出日期计期，
-// 同日重复条目只计一次，避免把不同来源的加更混在一起计数。
-function selectNumberedVariant(
-  candidates: KlmEpisodeMatch[],
-  target: EpisodeMatchTarget,
-): KlmEpisodeMatch[] {
-  const exact: KlmEpisodeMatch[] = [];
-  const bySource = new Map<string, Map<string, KlmEpisodeMatch[]>>();
-  for (const item of candidates) {
-    const label = item.episodeTitle || '';
-    const source = item.animeTitle || '';
-    if (extractEpisodeVariant(`${source} ${label}`) !== target.variant)
-      continue;
-    // 前几期可能是整期，后续才拆成上下段。先按日期计期，再校验方向。
-    const samePart =
-      extractEpisodeSplitDirection(label) === target.splitDirection;
-    const number = extractEpisodeNumber(label);
-    if (samePart && number === target.episodeNum) exact.push(item);
-    const date = extractEpisodeDate(label, target.year);
-    if (!date) continue;
-    const dates = bySource.get(source) ?? new Map<string, KlmEpisodeMatch[]>();
-    const entries = dates.get(date) ?? [];
-    if (samePart && number === null) entries.push(item);
-    dates.set(date, entries);
-    bySource.set(source, dates);
-  }
-
-  if (exact.length) return exact;
-  const inferred: KlmEpisodeMatch[] = [];
-  for (const dates of bySource.values()) {
-    const date = [...dates.keys()].sort()[target.episodeNum - 1];
-    if (date) inferred.push(...(dates.get(date) ?? []));
-  }
-  return inferred;
-}
-
-function selectScoringPool(
-  candidates: KlmEpisodeMatch[],
-  target: EpisodeMatchTarget,
-): KlmEpisodeMatch[] {
-  if (target.variant === '正片' && !target.date && target.episodeNum > 0) {
-    const exactOrdinalPool = candidates.filter(
-      (item) =>
-        extractEpisodeNumber(item.episodeTitle || '') === target.episodeNum,
-    );
-    if (exactOrdinalPool.length > 0) {
-      return exactOrdinalPool;
-    }
-
-    // 常规剧集无日期时严禁错绑其他集数；仅当目标为第 1 集/电影且存在无集号条目时允许匹配
-    if (target.episodeNum === 1 && !target.splitDirection) {
-      return candidates.filter(
-        (item) => extractEpisodeNumber(item.episodeTitle || '') === null,
-      );
-    }
-    return [];
-  }
-
-  return candidates;
-}
-
-function matchesEpisodeMetadata(
-  candidate: KlmEpisodeMatch,
-  target: EpisodeMatchTarget,
-  allowMissing: boolean,
-): boolean {
-  const combined = `${candidate.animeTitle || ''} ${candidate.episodeTitle || ''}`;
-  const variant = extractEpisodeVariant(combined);
-  const unspecifiedVariant = variant === '正片' && !combined.includes('正片');
-  if (variant !== target.variant && !(allowMissing && unspecifiedVariant)) {
-    return false;
-  }
-
-  if (target.date) {
-    const candidateDate =
-      extractEpisodeDate(candidate.episodeTitle || '', target.year) ??
-      extractEpisodeDate(candidate.animeTitle || '', target.year);
-    if (candidateDate !== target.date && !(allowMissing && !candidateDate)) {
-      return false;
-    }
-  }
-
-  if (target.splitDirection) {
-    const candidateDirection = extractEpisodeSplitDirection(
-      candidate.episodeTitle || '',
-    );
-    if (
-      candidateDirection !== target.splitDirection &&
-      !(allowMissing && !candidateDirection)
-    ) {
-      return false;
-    }
-  }
-
-  if (!allowMissing && !target.date && target.episodeNum > 0) {
-    const num = extractEpisodeNumber(candidate.episodeTitle || '');
-    if (num !== null && num !== target.episodeNum) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-/**
- * 打分匹配路径：本地集名可解析出日期/版式时启用。
- *
- * 阶段 1 并发拉取 match + search/episodes，若已有高置信度匹配并成功拉到弹幕则直接返回，
- * 避免串行触发 search/anime + bangumi 导致累计超时；未命中时再补全阶段 2 候选。
- */
 async function resolveEpisodeByScoring(
   apiBaseUrl: string,
   title: string,
@@ -810,133 +411,21 @@ async function resolveEpisodeByScoring(
 ): Promise<
   KlmDanmuLoadResult & { resolvedEpisode: KlmResolvedEpisode | null }
 > {
-  const localTitle = meta.episodeTitle.trim();
-  const variant = extractEpisodeVariant(localTitle);
-  const date = extractEpisodeDate(localTitle, year);
-  const globalEpisodeNum = Number.parseInt(episode || '', 10) || 0;
-  const variantNumber = numberedVariantEpisode(localTitle, year);
-  // 旧客户端会按片源中已有的加更条数计数，缺期时以集名为准。
-  const episodeNum =
-    variantNumber ??
-    (variant !== '正片' && meta.variantEpisode > 0
-      ? meta.variantEpisode
-      : globalEpisodeNum);
-
-  const target: EpisodeMatchTarget = {
+  return resolveEpisodeByScoringWithDeps(
+    {
+      fetchKlmJson,
+      matchByFileName: matchKlmEpisodeByFileName,
+      searchCandidates: searchKlmEpisodeCandidates,
+      normalizeEpisode: normalizeKlmEpisode,
+      fetchComments: fetchKlmComments,
+    },
+    apiBaseUrl,
     title,
-    year: year || null,
-    episodeNum,
-    date,
-    variant,
-    splitDirection: extractEpisodeSplitDirection(localTitle),
-  };
-  // 分段正片和带期号的衍生版需要精确匹配，给备用检索和弹幕下载留时间。
-  const splitEpisode = Boolean(
-    target.splitDirection &&
-    variant === '正片' &&
-    !date &&
-    extractEpisodeNumber(localTitle),
+    year,
+    episode,
+    meta,
+    options,
   );
-  const strictMatch = splitEpisode || Boolean(variantNumber);
-  const searchTimeout = strictMatch ? 8000 : 15000;
-  const commentTimeout = strictMatch ? 10000 : 15000;
-
-  const candidates: KlmEpisodeMatch[] = [];
-  const triedEpisodeIds = new Set<string>();
-  const pushAll = (items: KlmEpisodeMatch[]) => {
-    for (const item of items) {
-      if (
-        item.episodeId &&
-        !candidates.some((x) => String(x.episodeId) === String(item.episodeId))
-      ) {
-        candidates.push(item);
-      }
-    }
-  };
-
-  const [matchCandidate, searchCandidates] = await Promise.all([
-    matchKlmEpisodeByFileName(
-      apiBaseUrl,
-      title,
-      year,
-      String(episodeNum || episode || '1'),
-      searchTimeout,
-      { localEpisodeTitle: localTitle },
-    ),
-    searchKlmEpisodeCandidates(apiBaseUrl, title, searchTimeout),
-  ]);
-  if (matchCandidate) pushAll([matchCandidate]);
-  pushAll(searchCandidates);
-
-  const matchingCandidates = (allowMissing: boolean) =>
-    variantNumber
-      ? selectNumberedVariant(candidates, target)
-      : selectScoringPool(candidates, target).filter((item) =>
-          matchesEpisodeMetadata(item, target, allowMissing),
-        );
-  const stage1Pool = matchingCandidates(false);
-  if (stage1Pool.length > 0) {
-    const rankedStage1 = [...stage1Pool].sort(
-      (a, b) =>
-        scoreEpisodeCandidate(b, target) - scoreEpisodeCandidate(a, target),
-    );
-    for (const candidate of rankedStage1.slice(0, 3)) {
-      const resolved = normalizeKlmEpisode(candidate);
-      if (!resolved) continue;
-      triedEpisodeIds.add(resolved.episodeId);
-      const result = await fetchKlmComments(
-        apiBaseUrl,
-        { episodeId: resolved.episodeId },
-        commentTimeout,
-        options,
-      );
-      if (result.danmu.length || result.metadata?.partial) {
-        return { ...result, resolvedEpisode: resolved };
-      }
-    }
-  }
-
-  pushAll(
-    await resolveEpisodeViaAnimeSearch(apiBaseUrl, title, year, episode, {
-      softYearFilter: true,
-      allEpisodes: true,
-      preferVariant: variant,
-      strictMatch,
-    }),
-  );
-  if (candidates.length === 0) {
-    return { danmu: [], resolvedEpisode: null };
-  }
-
-  const pool = matchingCandidates(!strictMatch);
-  if (pool.length === 0) {
-    return { danmu: [], resolvedEpisode: null };
-  }
-
-  const ranked = [...pool].sort(
-    (a, b) =>
-      scoreEpisodeCandidate(b, target) - scoreEpisodeCandidate(a, target),
-  );
-
-  for (const candidate of ranked.slice(0, 3)) {
-    const resolved = normalizeKlmEpisode(candidate);
-    if (!resolved || triedEpisodeIds.has(resolved.episodeId)) continue;
-    triedEpisodeIds.add(resolved.episodeId);
-    const result = await fetchKlmComments(
-      apiBaseUrl,
-      { episodeId: resolved.episodeId },
-      commentTimeout,
-      options,
-    );
-    if (result.danmu.length || result.metadata?.partial) {
-      return { ...result, resolvedEpisode: resolved };
-    }
-  }
-
-  return {
-    danmu: [],
-    resolvedEpisode: normalizeKlmEpisode(ranked[0] || undefined),
-  };
 }
 
 async function fetchDanmuFromKlmEpisode(
