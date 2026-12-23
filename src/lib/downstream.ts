@@ -81,9 +81,26 @@ async function limitedSearch<T>(
   signal: AbortSignal,
   load: (signal: AbortSignal) => Promise<T>,
 ) {
+  signal.throwIfAborted();
   const { concurrency } = await policy();
-  if (activeSearches >= concurrency)
-    await new Promise<void>((resolve) => queuedSearches.push(resolve));
+  signal.throwIfAborted();
+  if (activeSearches >= concurrency) {
+    await new Promise<void>((resolve, reject) => {
+      const onWake = () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const index = queuedSearches.indexOf(onWake);
+        if (index >= 0) {
+          queuedSearches.splice(index, 1);
+        }
+        reject(signal.reason);
+      };
+      queuedSearches.push(onWake);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
   activeSearches++;
   try {
     signal.throwIfAborted();

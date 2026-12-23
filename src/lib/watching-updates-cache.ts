@@ -190,76 +190,6 @@ function normalizeCachedWatchingUpdate(
   };
 }
 
-export function buildWatchingUpdatesFromRecords(
-  playRecords: Record<string, PlayRecord>,
-  timestamp = Date.now(),
-): CachedWatchingUpdate {
-  let updatedCount = 0;
-  let continueWatchingCount = 0;
-  const updatedSeries: CachedWatchingSeries[] = [];
-
-  for (const [recordKey, record] of Object.entries(playRecords)) {
-    const totalEpisodes = parsePositiveNumber(record.total_episodes);
-    if (totalEpisodes <= 1) {
-      continue;
-    }
-
-    const { source, id } = parseRecordKey(recordKey);
-    const originalEpisodes = normalizeOriginalEpisodes(record);
-    const currentEpisode = Math.max(parsePositiveNumber(record.index), 0);
-    const hasNewEpisode = totalEpisodes > originalEpisodes;
-    const hasContinueWatching = currentEpisode < totalEpisodes;
-
-    if (hasNewEpisode) {
-      updatedCount += 1;
-    }
-
-    if (hasContinueWatching) {
-      continueWatchingCount += 1;
-    }
-
-    updatedSeries.push({
-      title: record.title || '未命名剧集',
-      source_name: record.source_name || source,
-      year: record.year || '',
-      douban_id: record.douban_id,
-      cover: record.cover || '',
-      sourceKey: source,
-      videoId: id,
-      currentEpisode,
-      totalEpisodes,
-      hasNewEpisode,
-      hasContinueWatching,
-      newEpisodes: hasNewEpisode ? totalEpisodes - originalEpisodes : 0,
-      remainingEpisodes: hasContinueWatching
-        ? totalEpisodes - currentEpisode
-        : 0,
-      latestEpisodes: totalEpisodes,
-      remarks: record.remarks,
-    });
-  }
-
-  updatedSeries.sort((left, right) => {
-    if (left.hasNewEpisode !== right.hasNewEpisode) {
-      return left.hasNewEpisode ? -1 : 1;
-    }
-
-    if (left.hasContinueWatching !== right.hasContinueWatching) {
-      return left.hasContinueWatching ? -1 : 1;
-    }
-
-    return left.title.localeCompare(right.title, 'zh-CN');
-  });
-
-  return {
-    hasUpdates: updatedCount > 0 || continueWatchingCount > 0,
-    timestamp,
-    updatedCount,
-    continueWatchingCount,
-    updatedSeries,
-  };
-}
-
 export async function buildWatchingUpdatesFromRecordsWithDetails(
   playRecords: Record<string, PlayRecord>,
   timestamp = Date.now(),
@@ -467,6 +397,8 @@ function getWatchingUpdatesRefreshThrottleKey(username: string): string {
   return `${WATCHING_UPDATES_REFRESH_THROTTLE_PREFIX}${username}`;
 }
 
+const inFlightRefreshSlotUsers = new Set<string>();
+
 /**
  * 主动刷新节流：同一用户 30 分钟内只放行一次重建。
  * 节流键带 TTL 自动过期；缓存缺失触发的重建不经过此闸门。
@@ -474,18 +406,26 @@ function getWatchingUpdatesRefreshThrottleKey(username: string): string {
 export async function tryAcquireWatchingUpdatesRefreshSlot(
   username: string,
 ): Promise<boolean> {
-  const throttleKey = getWatchingUpdatesRefreshThrottleKey(username);
-  const lastRefreshAt = await db.getCache(throttleKey);
-  if (lastRefreshAt) {
+  if (inFlightRefreshSlotUsers.has(username)) {
     return false;
   }
+  inFlightRefreshSlotUsers.add(username);
+  try {
+    const throttleKey = getWatchingUpdatesRefreshThrottleKey(username);
+    const lastRefreshAt = await db.getCache(throttleKey);
+    if (lastRefreshAt) {
+      return false;
+    }
 
-  await db.setCache(
-    throttleKey,
-    Date.now(),
-    WATCHING_UPDATES_REFRESH_THROTTLE_SECONDS,
-  );
-  return true;
+    await db.setCache(
+      throttleKey,
+      Date.now(),
+      WATCHING_UPDATES_REFRESH_THROTTLE_SECONDS,
+    );
+    return true;
+  } finally {
+    inFlightRefreshSlotUsers.delete(username);
+  }
 }
 
 /** 释放刷新节流槽位（重建失败时调用，让下次请求可以重试）。 */

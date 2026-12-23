@@ -423,6 +423,33 @@ export function runCustomAdFilterCodeInWorker(
   });
 }
 
+const MAX_COMPILED_AD_FILTER_SCRIPTS = 16;
+const compiledAdFilterScripts = new Map<string, import('vm').Script>();
+
+function getCompiledAdFilterScript(
+  vm: typeof import('vm'),
+  jsCode: string,
+): import('vm').Script {
+  const cached = compiledAdFilterScripts.get(jsCode);
+  if (cached) {
+    // 刷新 LRU 顺序
+    compiledAdFilterScripts.delete(jsCode);
+    compiledAdFilterScripts.set(jsCode, cached);
+    return cached;
+  }
+  const script = new vm.Script(
+    `"use strict";\n${jsCode}\nfilterAdsFromM3U8(__type, __content);`,
+  );
+  if (compiledAdFilterScripts.size >= MAX_COMPILED_AD_FILTER_SCRIPTS) {
+    const oldestKey = compiledAdFilterScripts.keys().next().value;
+    if (oldestKey !== undefined) {
+      compiledAdFilterScripts.delete(oldestKey);
+    }
+  }
+  compiledAdFilterScripts.set(jsCode, script);
+  return script;
+}
+
 export function runCustomAdFilterCode(
   type: string,
   m3u8Content: string,
@@ -444,9 +471,7 @@ export function runCustomAdFilterCode(
       const context = vm.createContext(sandbox, {
         codeGeneration: { strings: false, wasm: false },
       });
-      const script = new vm.Script(
-        `"use strict";\n${jsCode}\nfilterAdsFromM3U8(__type, __content);`,
-      );
+      const script = getCompiledAdFilterScript(vm, jsCode);
       result = script.runInContext(context, { timeout: 50 });
     }
   } else {

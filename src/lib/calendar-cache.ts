@@ -14,8 +14,10 @@ export class CalendarCacheManager {
       const timestamp = Date.now().toString();
       const expireSeconds = Math.floor(CACHE_DURATION / 1000);
 
-      await db.setCache(CALENDAR_DATA_KEY, data, expireSeconds);
-      await db.setCache(CALENDAR_TIME_KEY, timestamp, expireSeconds);
+      await Promise.all([
+        db.setCache(CALENDAR_DATA_KEY, data, expireSeconds),
+        db.setCache(CALENDAR_TIME_KEY, timestamp, expireSeconds),
+      ]);
 
       return true;
     } catch (error) {
@@ -27,8 +29,10 @@ export class CalendarCacheManager {
   // 从数据库获取日历缓存数据
   static async getCalendarData(): Promise<ReleaseCalendarResult | null> {
     try {
-      const dataValue = await db.getCache(CALENDAR_DATA_KEY);
-      const timeStr = await db.getCache(CALENDAR_TIME_KEY);
+      const [dataValue, timeStr] = await Promise.all([
+        db.getCache(CALENDAR_DATA_KEY),
+        db.getCache(CALENDAR_TIME_KEY),
+      ]);
 
       if (!dataValue || !timeStr) {
         return null;
@@ -61,8 +65,10 @@ export class CalendarCacheManager {
   // 清除日历缓存
   static async clearCalendarData(): Promise<void> {
     try {
-      await db.deleteCache(CALENDAR_DATA_KEY);
-      await db.deleteCache(CALENDAR_TIME_KEY);
+      await Promise.all([
+        db.deleteCache(CALENDAR_DATA_KEY),
+        db.deleteCache(CALENDAR_TIME_KEY),
+      ]);
     } catch (error) {
       console.error('❌ 清除数据库日历缓存失败:', error);
     }

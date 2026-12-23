@@ -480,40 +480,70 @@ async function fetchDanmuFromKlmEpisode(
     return extractEpisodeNumber(candidate?.episodeTitle || '') === episodeNum;
   };
 
-  const matchCandidate = await matchKlmEpisodeByFileName(
-    apiBaseUrl,
-    title,
-    year,
-    meta?.isMovie ? null : episode,
-    15000,
-    {
-      localEpisodeTitle: meta?.episodeTitle,
-      isMovie: meta?.isMovie,
-    },
-  );
+  const triedEpisodeIds = new Set<string>();
+  const tryFetchCandidates = async (
+    batch: KlmResolvedEpisode[],
+  ): Promise<
+    (KlmDanmuLoadResult & { resolvedEpisode: KlmResolvedEpisode }) | null
+  > => {
+    for (const candidate of batch) {
+      if (triedEpisodeIds.size >= 3) return null;
+      if (triedEpisodeIds.has(candidate.episodeId)) continue;
+      triedEpisodeIds.add(candidate.episodeId);
+      const result = await fetchKlmComments(
+        apiBaseUrl,
+        { episodeId: candidate.episodeId },
+        15000,
+        options,
+      );
+      if (result.danmu.length || result.metadata?.partial) {
+        return { ...result, resolvedEpisode: candidate };
+      }
+    }
+    return null;
+  };
+
+  // Stage 1：并发拉取文件名匹配与 search/episodes，命中即直接返回，免去重型番剧二级搜索
+  const [matchCandidate, episodeCandidate] = await Promise.all([
+    matchKlmEpisodeByFileName(
+      apiBaseUrl,
+      title,
+      year,
+      meta?.isMovie ? null : episode,
+      15000,
+      {
+        localEpisodeTitle: meta?.episodeTitle,
+        isMovie: meta?.isMovie,
+      },
+    ),
+    searchKlmEpisode(apiBaseUrl, title, year, episode),
+  ]);
   if (matchesTargetEpisode(matchCandidate)) {
     pushCandidate(matchCandidate);
   }
-  pushCandidate(await searchKlmEpisode(apiBaseUrl, title, year, episode));
-  for (const candidate of await resolveEpisodeViaAnimeSearch(
-    apiBaseUrl,
-    title,
-    year,
-    episode,
-  )) {
-    pushCandidate(normalizeKlmEpisode(candidate));
+  pushCandidate(episodeCandidate);
+
+  const stage1Result = await tryFetchCandidates(candidates);
+  if (stage1Result) {
+    return stage1Result;
   }
 
-  // 逐个候选拉弹幕，空结果自动降级到下一候选（最多尝试 3 个，控制最坏耗时）
-  for (const candidate of candidates.slice(0, 3)) {
-    const result = await fetchKlmComments(
+  // Stage 2：仅在 Stage 1 未拉到有效弹幕且仍有尝试配额时，降级执行 search/anime + bangumi 组合
+  if (triedEpisodeIds.size < 3) {
+    const stage2Start = candidates.length;
+    for (const candidate of await resolveEpisodeViaAnimeSearch(
       apiBaseUrl,
-      { episodeId: candidate.episodeId },
-      15000,
-      options,
+      title,
+      year,
+      episode,
+    )) {
+      pushCandidate(normalizeKlmEpisode(candidate));
+    }
+    const stage2Result = await tryFetchCandidates(
+      candidates.slice(stage2Start),
     );
-    if (result.danmu.length || result.metadata?.partial) {
-      return { ...result, resolvedEpisode: candidate };
+    if (stage2Result) {
+      return stage2Result;
     }
   }
 

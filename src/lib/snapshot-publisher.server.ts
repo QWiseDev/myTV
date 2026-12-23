@@ -59,17 +59,33 @@ export async function publishCurrentData() {
     const items = (guest.rows as GuestHomeCategoryRow[])
       .map((row) => row.items[0])
       .filter(Boolean);
-    for (const item of items) {
+    const resolvedGuestItems = items.map((item) => {
       const site = guests.find((source) => source.key === item.sourceKey);
       if (!site) throw new Error('访客源变更');
-      data.set(detailKey(site, item.id), await readDetail(site, item.id));
+      return { site, item };
+    });
+    const guestDetails = await Promise.all(
+      resolvedGuestItems.map(async ({ site, item }) => ({
+        key: detailKey(site, item.id),
+        detail: await readDetail(site, item.id),
+      })),
+    );
+    for (const { key, detail } of guestDetails) {
+      data.set(key, detail);
     }
   }
-  for (const live of config.LiveConfig ?? []) {
-    if (live.disabled) continue;
-    const key = 'live:channels:' + live.key;
-    const snapshot = await db.getCache(key);
-    if (!snapshot?.data?.channels?.length) throw new Error('直播频道未就绪');
+  const enabledLives = (config.LiveConfig ?? []).filter(
+    (live) => !live.disabled,
+  );
+  const liveSnapshots = await Promise.all(
+    enabledLives.map(async (live) => {
+      const key = 'live:channels:' + live.key;
+      const snapshot = await db.getCache(key);
+      if (!snapshot?.data?.channels?.length) throw new Error('直播频道未就绪');
+      return { key, snapshot };
+    }),
+  );
+  for (const { key, snapshot } of liveSnapshots) {
     data.set(key, { ...snapshot, cooldowns: [] });
   }
   await publishSnapshots(data);

@@ -399,85 +399,83 @@ async function cleanupInactiveUsers() {
   const deletedUsers = new Set<string>();
   let failures = 0;
 
-  for (const user of allUsers) {
-    try {
-      // 跳过管理员和owner用户
-      if (user.role === 'admin' || user.role === 'owner') {
-        continue;
-      }
-
-      // 跳过环境变量中的用户
-      if (user.username === envUsername) {
-        continue;
-      }
-
-      const userCreatedAt = user.createdAt || Date.now(); // 如果没有创建时间，使用当前时间（不会被删除）
-
-      // 先基于时间进行预筛选，避免不必要的数据库调用
-      const isOldEnough = userCreatedAt < cutoffTime;
-
-      if (!isOldEnough) {
-        continue;
-      }
-
-      // 只对时间符合的用户进行数据库检查
-      let userExists = true;
-      try {
-        userExists = (await withAbortableTimeout(
-          async () => db.checkUserExist(user.username),
-          5000,
-        )) as boolean;
-      } catch (err) {
-        failures++;
-        console.error(`  ❌ 检查用户存在状态失败: ${err}, 跳过该用户`);
-        continue;
-      }
-
-      if (!userExists) {
-        continue;
-      }
-
-      // 获取用户统计信息（5秒超时）
-      let userStats;
-      try {
-        userStats = (await withAbortableTimeout(
-          async () => db.getUserPlayStat(user.username),
-          5000,
-        )) as {
-          lastLoginTime?: number;
-          firstLoginTime?: number;
-          loginCount?: number;
-          [key: string]: any;
-        };
-      } catch (err) {
-        failures++;
-        console.error(`  ❌ 获取用户统计失败: ${err}, 跳过该用户`);
-        continue;
-      }
-
-      // 检查是否满足删除条件：基于登入时间而不是播放记录
-      const lastLoginTime =
-        userStats.lastLoginTime ||
-        userStats.lastLoginDate ||
-        userStats.firstLoginTime ||
-        0;
-      const hasNeverLoggedIn =
-        lastLoginTime === 0 || (userStats.loginCount || 0) === 0;
-      const loginTooOld = lastLoginTime > 0 && lastLoginTime < cutoffTime;
-
-      // 删除条件：注册时间够久 且 (从未登入 或 最后登入时间超过阈值)
-      const shouldDelete = isOldEnough && (hasNeverLoggedIn || loginTooOld);
-
-      if (shouldDelete) {
-        // 从数据库删除用户数据
-        await db.deleteUser(user.username);
-
-        deletedUsers.add(user.username);
-      }
-    } catch (err) {
-      failures++;
-      console.error(`❌ 处理用户 ${user.username} 时出错:`, err);
+  const eligibleUsers = allUsers.filter((user) => {
+    // 跳过管理员、owner 与环境变量中的用户
+    if (
+      user.role === 'admin' ||
+      user.role === 'owner' ||
+      user.username === envUsername
+    ) {
+      return false;
     }
+    const userCreatedAt = user.createdAt || Date.now();
+    // 先基于注册时间进行预筛选，避免不必要的数据库调用
+    return userCreatedAt < cutoffTime;
+  });
+
+  const CLEANUP_BATCH_SIZE = 6;
+  for (let i = 0; i < eligibleUsers.length; i += CLEANUP_BATCH_SIZE) {
+    const batch = eligibleUsers.slice(i, i + CLEANUP_BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (user) => {
+        try {
+          // 只对时间符合的用户进行数据库检查
+          let userExists = true;
+          try {
+            userExists = (await withAbortableTimeout(
+              async () => db.checkUserExist(user.username),
+              5000,
+            )) as boolean;
+          } catch (err) {
+            failures++;
+            console.error(`  ❌ 检查用户存在状态失败: ${err}, 跳过该用户`);
+            return;
+          }
+
+          if (!userExists) {
+            return;
+          }
+
+          // 获取用户统计信息（5秒超时）
+          let userStats;
+          try {
+            userStats = (await withAbortableTimeout(
+              async () => db.getUserPlayStat(user.username),
+              5000,
+            )) as {
+              lastLoginTime?: number;
+              firstLoginTime?: number;
+              loginCount?: number;
+              [key: string]: any;
+            };
+          } catch (err) {
+            failures++;
+            console.error(`  ❌ 获取用户统计失败: ${err}, 跳过该用户`);
+            return;
+          }
+
+          // 检查是否满足删除条件：基于登入时间而不是播放记录
+          const lastLoginTime =
+            userStats.lastLoginTime ||
+            userStats.lastLoginDate ||
+            userStats.firstLoginTime ||
+            0;
+          const hasNeverLoggedIn =
+            lastLoginTime === 0 || (userStats.loginCount || 0) === 0;
+          const loginTooOld = lastLoginTime > 0 && lastLoginTime < cutoffTime;
+
+          // 删除条件：注册时间够久 且 (从未登入 或 最后登入时间超过阈值)
+          if (hasNeverLoggedIn || loginTooOld) {
+            // 从数据库删除用户数据
+            await db.deleteUser(user.username);
+            deletedUsers.add(user.username);
+          }
+        } catch (err) {
+          failures++;
+          console.error(`❌ 处理用户 ${user.username} 时出错:`, err);
+        }
+      }),
+    );
   }
 
   if (deletedUsers.size) {

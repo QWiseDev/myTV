@@ -252,7 +252,7 @@ export class UpstashRedisStorage extends KvStorageBase {
   }
 
   protected kvEval(script: string, args: string[]): Promise<unknown> {
-    return this.client.eval(script, [], args);
+    return withRetry(() => this.client.eval(script, [], args));
   }
 }
 

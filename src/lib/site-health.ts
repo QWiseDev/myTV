@@ -89,11 +89,18 @@ interface SiteSearchHealthState {
   ewmaLatencyMs: number | null;
 }
 
+const MAX_SITE_HEALTH_STATES = 256;
 const siteStates = new Map<string, SiteSearchHealthState>();
 
 function getSiteState(siteKey: string): SiteSearchHealthState {
   let state = siteStates.get(siteKey);
   if (!state) {
+    if (siteStates.size >= MAX_SITE_HEALTH_STATES) {
+      const oldestKey = siteStates.keys().next().value;
+      if (oldestKey !== undefined) {
+        siteStates.delete(oldestKey);
+      }
+    }
     state = {
       consecutiveFailures: 0,
       lastFailureAt: 0,

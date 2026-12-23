@@ -13,6 +13,8 @@ import {
 } from './deployment.server';
 import { UpstashRedisStorage } from './upstash.db';
 
+const MAX_POOL_CLIENTS = 16;
+const MAX_POOL_COOLDOWN_ENTRIES = 64;
 const clients = new Map<
   string,
   { identity: string; redis: Redis; storage: UpstashRedisStorage }
@@ -21,6 +23,10 @@ export function poolClient(config: StoredDeployment, instance: Instance) {
   const identity = digest(instance.url + config.secrets[instance.id]);
   const cached = clients.get(instance.id);
   if (cached?.identity === identity) return cached;
+  if (!clients.has(instance.id) && clients.size >= MAX_POOL_CLIENTS) {
+    const oldestKey = clients.keys().next().value;
+    if (oldestKey !== undefined) clients.delete(oldestKey);
+  }
   const redis = new Redis({
     url: instance.url,
     token: decryptToken(config, instance.id),
@@ -197,7 +203,18 @@ export async function withPool<T>(
         reason = poolError(retryError);
       }
     }
-    cooldown.set(key, Date.now() + 15000);
+    const now = Date.now();
+    if (!cooldown.has(key) && cooldown.size >= MAX_POOL_COOLDOWN_ENTRIES) {
+      for (const [entryKey, until] of cooldown) {
+        if (until <= now) cooldown.delete(entryKey);
+      }
+      while (cooldown.size >= MAX_POOL_COOLDOWN_ENTRIES) {
+        const oldestKey = cooldown.keys().next().value;
+        if (oldestKey === undefined) break;
+        cooldown.delete(oldestKey);
+      }
+    }
+    cooldown.set(key, now + 15000);
     await db.coreStorage().writeDeploymentField('errors', active.id, reason);
     const next = await switchPool(config, active);
     const target = next.pool.find((p) => p.enabled && p.id === next.active);

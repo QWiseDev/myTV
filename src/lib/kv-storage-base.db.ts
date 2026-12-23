@@ -1029,11 +1029,16 @@ export abstract class KvStorageBase implements IStorage {
     const count = Math.max(1, limit);
     // 清理后名次会前移，重新取榜首，避免并发清理时按偏移量翻页漏人。
     // 逐轮扩大候选范围，脚本不可用时也能跳过失效成员。
-    for (let size = count; ; size *= 2) {
+    const maxScanSize = Math.max(count, 2048);
+    for (let size = count; ; size = Math.min(size * 2, maxScanSize)) {
       const raw = await this.kvZRevRangeWithScores(key, 0, size - 1);
       const members = parseRankMembers(raw);
       const result = await this.getSlotUsersBatched(members);
-      if (result.length >= count || members.length < size)
+      if (
+        result.length >= count ||
+        members.length < size ||
+        size >= maxScanSize
+      )
         return result.slice(0, count);
     }
   }
@@ -1262,14 +1267,18 @@ export abstract class KvStorageBase implements IStorage {
       const firstLoginTime =
         isFirstLogin || !currentStats.firstLoginTime
           ? loginTime
-          : currentStats.firstLoginTime;
+          : Math.min(currentStats.firstLoginTime, loginTime);
+      const lastLoginTime = Math.max(
+        currentStats.lastLoginTime || 0,
+        loginTime,
+      );
 
       // HINCRBY 与 HSET 相互独立，合并为一次 pipeline 往返
       await this.kvPipeline((pipe) => {
         pipe.hIncrBy(loginStatsKey, 'loginCount', 1).hSetObject(loginStatsKey, {
           firstLoginTime: String(firstLoginTime),
-          lastLoginTime: String(loginTime),
-          lastLoginDate: String(loginTime),
+          lastLoginTime: String(lastLoginTime),
+          lastLoginDate: String(lastLoginTime),
         });
       });
       this.invalidateUserStatsCache(userName);

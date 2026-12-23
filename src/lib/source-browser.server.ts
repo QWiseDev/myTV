@@ -557,6 +557,31 @@ export interface SourceVideoListMetaResult {
 /**
  * 获取片源分类下影片列表（Redis hash SWR 缓存 + 并发请求合并）
  */
+const MAX_BACKGROUND_REFRESH_COOLDOWN_ENTRIES = 512;
+
+function markBackgroundRefreshCooldown(field: string) {
+  const now = Date.now();
+  if (
+    !backgroundRefreshFailedUntil.has(field) &&
+    backgroundRefreshFailedUntil.size >= MAX_BACKGROUND_REFRESH_COOLDOWN_ENTRIES
+  ) {
+    for (const [entryKey, until] of backgroundRefreshFailedUntil) {
+      if (until <= now) {
+        backgroundRefreshFailedUntil.delete(entryKey);
+      }
+    }
+    while (
+      backgroundRefreshFailedUntil.size >=
+      MAX_BACKGROUND_REFRESH_COOLDOWN_ENTRIES
+    ) {
+      const oldestKey = backgroundRefreshFailedUntil.keys().next().value;
+      if (oldestKey === undefined) break;
+      backgroundRefreshFailedUntil.delete(oldestKey);
+    }
+  }
+  backgroundRefreshFailedUntil.set(field, now + BACKGROUND_REFRESH_COOLDOWN_MS);
+}
+
 export async function fetchSourceVideoListMeta(
   source: ApiSite,
   typeId: string,
@@ -577,10 +602,7 @@ export async function fetchSourceVideoListMeta(
     now >= (backgroundRefreshFailedUntil.get(field) ?? 0)
   ) {
     const cooldown = () => {
-      backgroundRefreshFailedUntil.set(
-        field,
-        Date.now() + BACKGROUND_REFRESH_COOLDOWN_MS,
-      );
+      markBackgroundRefreshCooldown(field);
     };
     retainBackgroundTask(
       refreshList(field, loader, source.api).then(({ result }) => {

@@ -322,7 +322,7 @@ export abstract class BaseRedisStorage extends KvStorageBase {
   }
 
   protected kvEval(script: string, args: string[]): Promise<unknown> {
-    return this.client.eval(script, { arguments: args });
+    return this.withRetry(() => this.client.eval(script, { arguments: args }));
   }
 
   protected override async onCacheMissInDev(
