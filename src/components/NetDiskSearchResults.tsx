@@ -1,22 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import {
-  ClipboardIcon,
-  EyeIcon,
-  EyeSlashIcon,
-  LinkIcon,
-} from '@/components/OutlineIcons';
-
-interface NetDiskLink {
-  url: string;
-  password: string;
-  note: string;
-  datetime: string;
-  source: string;
-  images?: string[];
-}
+import { CLOUD_TYPES, type NetDiskLink } from '@/components/netdisk/cloudTypes';
+import { NetDiskLinkRow } from '@/components/netdisk/NetDiskLinkRow';
 
 interface NetDiskSearchResultsProps {
   results: { [key: string]: NetDiskLink[] } | null;
@@ -24,100 +11,6 @@ interface NetDiskSearchResultsProps {
   error: string | null;
   total: number;
 }
-
-const CLOUD_TYPES = {
-  baidu: {
-    name: '百度网盘',
-    color: 'bg-blue-500',
-    tintColor: 'bg-blue-500/10 hover:bg-blue-500/20',
-    icon: '📁',
-    domain: 'pan.baidu.com',
-  },
-  aliyun: {
-    name: '阿里云盘',
-    color: 'bg-orange-500',
-    tintColor: 'bg-orange-500/10 hover:bg-orange-500/20',
-    icon: '☁️',
-    domain: 'alipan.com',
-  },
-  quark: {
-    name: '夸克网盘',
-    color: 'bg-purple-500',
-    tintColor: 'bg-purple-500/10 hover:bg-purple-500/20',
-    icon: '⚡',
-    domain: 'pan.quark.cn',
-  },
-  tianyi: {
-    name: '天翼云盘',
-    color: 'bg-red-500',
-    tintColor: 'bg-red-500/10 hover:bg-red-500/20',
-    icon: '📱',
-    domain: 'cloud.189.cn',
-  },
-  uc: {
-    name: 'UC网盘',
-    color: 'bg-green-500',
-    tintColor: 'bg-green-500/10 hover:bg-green-500/20',
-    icon: '🌐',
-    domain: 'drive.uc.cn',
-  },
-  mobile: {
-    name: '移动云盘',
-    color: 'bg-cyan-500',
-    tintColor: 'bg-cyan-500/10 hover:bg-cyan-500/20',
-    icon: '📲',
-    domain: 'caiyun.139.com',
-  },
-  '115': {
-    name: '115网盘',
-    color: 'bg-gray-500',
-    tintColor: 'bg-gray-500/10 hover:bg-gray-500/20',
-    icon: '💾',
-    domain: '115.com',
-  },
-  pikpak: {
-    name: 'PikPak',
-    color: 'bg-pink-500',
-    tintColor: 'bg-pink-500/10 hover:bg-pink-500/20',
-    icon: '📦',
-    domain: 'mypikpak.com',
-  },
-  xunlei: {
-    name: '迅雷网盘',
-    color: 'bg-yellow-500',
-    tintColor: 'bg-yellow-500/10 hover:bg-yellow-500/20',
-    icon: '⚡',
-    domain: 'pan.xunlei.com',
-  },
-  '123': {
-    name: '123网盘',
-    color: 'bg-indigo-500',
-    tintColor: 'bg-indigo-500/10 hover:bg-indigo-500/20',
-    icon: '🔢',
-    domain: '123pan.com',
-  },
-  magnet: {
-    name: '磁力链接',
-    color: 'bg-black',
-    tintColor: 'bg-black/10 hover:bg-black/20',
-    icon: '🧲',
-    domain: 'magnet:',
-  },
-  ed2k: {
-    name: '电驴链接',
-    color: 'bg-teal-500',
-    tintColor: 'bg-teal-500/10 hover:bg-teal-500/20',
-    icon: '🐴',
-    domain: 'ed2k://',
-  },
-  others: {
-    name: '其他',
-    color: 'bg-gray-400',
-    tintColor: 'bg-gray-400/10 hover:bg-gray-400/20',
-    icon: '📄',
-    domain: '',
-  },
-};
 
 export default function NetDiskSearchResults({
   results,
@@ -136,6 +29,17 @@ export default function NetDiskSearchResults({
   const [expandedTitles, setExpandedTitles] = useState<{
     [key: string]: boolean;
   }>({});
+  const copyTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
+
+  useEffect(() => {
+    const timers = copyTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   const togglePasswordVisibility = (key: string) => {
     setVisiblePasswords((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -149,15 +53,18 @@ export default function NetDiskSearchResults({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedItems((prev) => ({ ...prev, [key]: true }));
-      setTimeout(() => {
+      const existing = copyTimersRef.current.get(key);
+      if (existing) clearTimeout(existing);
+      const timerId = setTimeout(() => {
+        copyTimersRef.current.delete(key);
         setCopiedItems((prev) => ({ ...prev, [key]: false }));
       }, 2000);
+      copyTimersRef.current.set(key, timerId);
     } catch (err) {
       console.error('复制失败:', err);
     }
   };
 
-  // 筛选结果
   const filteredResults =
     results && filterMode === 'selected' && selectedFilter.length > 0
       ? Object.fromEntries(
@@ -167,7 +74,6 @@ export default function NetDiskSearchResults({
         )
       : results;
 
-  // 快速跳转到指定网盘类型
   const scrollToCloudType = (type: string) => {
     const element = document.getElementById(`cloud-type-${type}`);
     if (element) {
@@ -175,23 +81,20 @@ export default function NetDiskSearchResults({
     }
   };
 
-  // 切换筛选标签
   const toggleFilterTag = (type: string) => {
     setSelectedFilter((prev) =>
       prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type],
     );
   };
 
-  // 获取有结果的网盘类型统计
   const availableTypes = results
     ? Object.entries(results)
         .map(([type, links]) => ({
           type,
           count: links.length,
-          info:
-            CLOUD_TYPES[type as keyof typeof CLOUD_TYPES] || CLOUD_TYPES.others,
+          info: CLOUD_TYPES[type] || CLOUD_TYPES.others,
         }))
-        .sort((a, b) => b.count - a.count) // 按数量降序排列
+        .sort((a, b) => b.count - a.count)
     : [];
 
   if (loading) {
@@ -206,7 +109,6 @@ export default function NetDiskSearchResults({
   }
 
   if (error) {
-    // 判断是否为功能未启用的错误
     const isFunctionDisabled =
       error.includes('未启用') ||
       error.includes('未配置') ||
@@ -268,7 +170,6 @@ export default function NetDiskSearchResults({
               {error}
             </div>
 
-            {/* 用户友好的解决建议 */}
             <div
               className={`mt-3 p-3 ${
                 isFunctionDisabled
@@ -335,7 +236,6 @@ export default function NetDiskSearchResults({
       {/* 快速筛选和导航栏 */}
       <div className='bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 sticky top-4 z-10'>
         <div className='p-4'>
-          {/* 筛选模式切换 */}
           <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4 space-y-3 sm:space-y-0'>
             <div className='flex items-center space-x-2'>
               <h3 className='text-base sm:text-lg font-medium text-gray-900 dark:text-gray-100'>
@@ -371,6 +271,7 @@ export default function NetDiskSearchResults({
                   : '点击标签筛选显示 →'}
               </span>
               <button
+                type='button'
                 onClick={() => {
                   setFilterMode(filterMode === 'all' ? 'selected' : 'all');
                   if (filterMode === 'selected') {
@@ -394,10 +295,10 @@ export default function NetDiskSearchResults({
             </div>
           </div>
 
-          {/* 网盘类型标签 */}
           <div className='flex flex-wrap gap-2'>
             {availableTypes.map(({ type, count, info }) => (
               <button
+                type='button'
                 key={type}
                 onClick={() => {
                   if (filterMode === 'all') {
@@ -429,7 +330,6 @@ export default function NetDiskSearchResults({
             ))}
           </div>
 
-          {/* 筛选状态提示 */}
           <div className='mt-3'>
             {filterMode === 'all' ? (
               <div className='flex items-center space-x-2 text-sm text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 px-3 py-2 rounded-lg'>
@@ -466,7 +366,7 @@ export default function NetDiskSearchResults({
                     </svg>
                     <span>
                       📌
-                      点击上方标签选择要显示的网盘类型，或切换到"显示全部"模式使用快速跳转
+                      点击上方标签选择要显示的网盘类型，或切换到&ldquo;显示全部&rdquo;模式使用快速跳转
                     </span>
                   </div>
                 ) : (
@@ -493,6 +393,7 @@ export default function NetDiskSearchResults({
           </div>
         </div>
       </div>
+
       {/* 搜索结果统计 */}
       <div className='bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4'>
         <div className='flex items-center'>
@@ -526,8 +427,7 @@ export default function NetDiskSearchResults({
 
       {/* 按网盘类型分组展示 */}
       {Object.entries(filteredResults || {}).map(([type, links]) => {
-        const cloudType =
-          CLOUD_TYPES[type as keyof typeof CLOUD_TYPES] || CLOUD_TYPES.others;
+        const cloudType = CLOUD_TYPES[type] || CLOUD_TYPES.others;
 
         return (
           <div
@@ -535,7 +435,6 @@ export default function NetDiskSearchResults({
             id={`cloud-type-${type}`}
             className='bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 scroll-mt-20'
           >
-            {/* 网盘类型头部 */}
             <div
               className={`${cloudType.color} text-white px-4 py-3 rounded-t-lg`}
             >
@@ -550,252 +449,22 @@ export default function NetDiskSearchResults({
               </div>
             </div>
 
-            {/* 链接列表 */}
             <div className='divide-y divide-gray-200 dark:divide-gray-700'>
               {links.map((link, index) => {
                 const linkKey = `${type}-${index}`;
-                const isPasswordVisible = visiblePasswords[linkKey];
-                const isTitleExpanded = expandedTitles[linkKey];
-                const title = link.note || '未命名资源';
-                const shouldShowExpandMobile = title.length > 30;
-                const shouldShowExpandDesktop = title.length > 80;
-
                 return (
-                  <div
-                    key={index}
-                    className='p-3 sm:p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors'
-                  >
-                    <div className='flex flex-col sm:flex-row sm:items-start sm:justify-between space-y-3 sm:space-y-0'>
-                      <div className='flex-1 min-w-0'>
-                        {/* 资源标题 */}
-                        <div className='mb-2'>
-                          <h4 className='text-sm font-medium text-gray-900 dark:text-gray-100 break-words pr-2'>
-                            {/* 移动端显示 */}
-                            <span className='block sm:hidden'>
-                              {shouldShowExpandMobile ? (
-                                <div className='space-y-2'>
-                                  <span>
-                                    {isTitleExpanded
-                                      ? title
-                                      : `${title.substring(0, 30)}...`}
-                                  </span>
-                                  <div className='flex justify-start'>
-                                    <button
-                                      onClick={() =>
-                                        toggleTitleExpansion(linkKey)
-                                      }
-                                      className='inline-flex items-center space-x-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 dark:hover:bg-blue-800/30 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 text-xs font-medium rounded-md border border-blue-200 dark:border-blue-700 transition-all duration-200 ease-in-out'
-                                    >
-                                      <span>
-                                        {isTitleExpanded ? '收起' : '展开'}
-                                      </span>
-                                      <svg
-                                        className={`h-3 w-3 transition-transform duration-200 ${
-                                          isTitleExpanded ? 'rotate-180' : ''
-                                        }`}
-                                        fill='currentColor'
-                                        viewBox='0 0 20 20'
-                                      >
-                                        <path
-                                          fillRule='evenodd'
-                                          d='M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z'
-                                          clipRule='evenodd'
-                                        />
-                                      </svg>
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                title
-                              )}
-                            </span>
-                            {/* 桌面端显示 */}
-                            <span className='hidden sm:block'>
-                              {shouldShowExpandDesktop ? (
-                                <div className='space-y-2'>
-                                  <span
-                                    className={`block ${
-                                      isTitleExpanded ? '' : 'line-clamp-2'
-                                    }`}
-                                  >
-                                    {title}
-                                  </span>
-                                  <button
-                                    onClick={() =>
-                                      toggleTitleExpansion(linkKey)
-                                    }
-                                    className='inline-flex items-center space-x-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 dark:hover:bg-blue-800/30 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 text-xs font-medium rounded-md border border-blue-200 dark:border-blue-700 transition-all duration-200 ease-in-out'
-                                  >
-                                    <span>
-                                      {isTitleExpanded ? '收起' : '展开'}
-                                    </span>
-                                    <svg
-                                      className={`h-3 w-3 transition-transform duration-200 ${
-                                        isTitleExpanded ? 'rotate-180' : ''
-                                      }`}
-                                      fill='currentColor'
-                                      viewBox='0 0 20 20'
-                                    >
-                                      <path
-                                        fillRule='evenodd'
-                                        d='M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z'
-                                        clipRule='evenodd'
-                                      />
-                                    </svg>
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className='line-clamp-2'>{title}</span>
-                              )}
-                            </span>
-                          </h4>
-                        </div>
-
-                        {/* 链接和密码 */}
-                        <div className='space-y-2'>
-                          <div className='flex items-start space-x-2'>
-                            <LinkIcon className='h-4 w-4 text-gray-400 flex-shrink-0 mt-0.5' />
-                            <div className='flex-1 min-w-0'>
-                              <code className='text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded font-mono break-all block w-full'>
-                                <span className='block sm:hidden'>
-                                  {link.url.length > 40
-                                    ? `${link.url.substring(0, 40)}...`
-                                    : link.url}
-                                </span>
-                                <span className='hidden sm:block'>
-                                  {link.url}
-                                </span>
-                              </code>
-                            </div>
-                            <button
-                              onClick={() =>
-                                copyToClipboard(link.url, `url-${linkKey}`)
-                              }
-                              className={`p-1 transition-colors flex-shrink-0 ${
-                                copiedItems[`url-${linkKey}`]
-                                  ? 'text-green-500'
-                                  : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
-                              }`}
-                              title={
-                                copiedItems[`url-${linkKey}`]
-                                  ? '已复制'
-                                  : '复制链接'
-                              }
-                            >
-                              {copiedItems[`url-${linkKey}`] ? (
-                                <svg
-                                  className='h-4 w-4'
-                                  fill='currentColor'
-                                  viewBox='0 0 20 20'
-                                >
-                                  <path
-                                    fillRule='evenodd'
-                                    d='M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z'
-                                    clipRule='evenodd'
-                                  />
-                                </svg>
-                              ) : (
-                                <ClipboardIcon className='h-4 w-4' />
-                              )}
-                            </button>
-                          </div>
-
-                          {link.password && (
-                            <div className='flex items-start space-x-2'>
-                              <svg
-                                className='h-4 w-4 text-gray-400 flex-shrink-0 mt-0.5'
-                                fill='currentColor'
-                                viewBox='0 0 20 20'
-                              >
-                                <path
-                                  fillRule='evenodd'
-                                  d='M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z'
-                                  clipRule='evenodd'
-                                />
-                              </svg>
-                              <div className='flex-1 min-w-0'>
-                                <code className='text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded font-mono block'>
-                                  {isPasswordVisible ? link.password : '****'}
-                                </code>
-                              </div>
-                              <div className='flex items-center space-x-1 flex-shrink-0'>
-                                <button
-                                  onClick={() =>
-                                    togglePasswordVisibility(linkKey)
-                                  }
-                                  className='p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors'
-                                  title={
-                                    isPasswordVisible ? '隐藏密码' : '显示密码'
-                                  }
-                                >
-                                  {isPasswordVisible ? (
-                                    <EyeSlashIcon className='h-4 w-4' />
-                                  ) : (
-                                    <EyeIcon className='h-4 w-4' />
-                                  )}
-                                </button>
-                                <button
-                                  onClick={() =>
-                                    copyToClipboard(
-                                      link.password,
-                                      `pwd-${linkKey}`,
-                                    )
-                                  }
-                                  className={`p-1 transition-colors ${
-                                    copiedItems[`pwd-${linkKey}`]
-                                      ? 'text-green-500'
-                                      : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
-                                  }`}
-                                  title={
-                                    copiedItems[`pwd-${linkKey}`]
-                                      ? '已复制'
-                                      : '复制密码'
-                                  }
-                                >
-                                  {copiedItems[`pwd-${linkKey}`] ? (
-                                    <svg
-                                      className='h-4 w-4'
-                                      fill='currentColor'
-                                      viewBox='0 0 20 20'
-                                    >
-                                      <path
-                                        fillRule='evenodd'
-                                        d='M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z'
-                                        clipRule='evenodd'
-                                      />
-                                    </svg>
-                                  ) : (
-                                    <ClipboardIcon className='h-4 w-4' />
-                                  )}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* 元信息 */}
-                        <div className='mt-3 flex flex-col sm:flex-row sm:items-center space-y-1 sm:space-y-0 sm:space-x-4 text-xs text-gray-500 dark:text-gray-400'>
-                          <span className='truncate'>来源: {link.source}</span>
-                          <span className='truncate'>
-                            时间:{' '}
-                            {new Date(link.datetime).toLocaleString('zh-CN')}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* 操作按钮 */}
-                      <div className='sm:ml-4 flex-shrink-0'>
-                        <a
-                          href={link.url}
-                          target='_blank'
-                          rel='noopener noreferrer'
-                          className='inline-flex items-center px-3 py-2 sm:py-1 border border-gray-300 dark:border-gray-600 rounded-md text-xs font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors w-full sm:w-auto justify-center'
-                        >
-                          访问链接
-                        </a>
-                      </div>
-                    </div>
-                  </div>
+                  <NetDiskLinkRow
+                    key={linkKey}
+                    link={link}
+                    linkKey={linkKey}
+                    isPasswordVisible={Boolean(visiblePasswords[linkKey])}
+                    isTitleExpanded={Boolean(expandedTitles[linkKey])}
+                    isUrlCopied={Boolean(copiedItems[`url-${linkKey}`])}
+                    isPwdCopied={Boolean(copiedItems[`pwd-${linkKey}`])}
+                    onToggleTitle={toggleTitleExpansion}
+                    onTogglePassword={togglePasswordVisibility}
+                    onCopy={copyToClipboard}
+                  />
                 );
               })}
             </div>

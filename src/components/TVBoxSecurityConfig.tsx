@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 'use client';
 
 import {
@@ -9,23 +7,86 @@ import {
   ExternalLink,
   Shield,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AdminConfig } from '@/lib/admin.types';
+
+import {
+  TVBoxDiagnosePanel,
+  type TVBoxDiagnoseResult,
+} from '@/components/tvbox/TVBoxDiagnosePanel';
 
 interface TVBoxSecurityConfigProps {
   config: AdminConfig | null;
   refreshConfig: () => Promise<void>;
 }
 
-function generateToken() {
-  const chars =
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const TOKEN_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+function generateSecureToken(length = 32): string {
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
   let result = '';
-  for (let i = 0; i < 32; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  for (let i = 0; i < length; i++) {
+    result += TOKEN_ALPHABET.charAt(bytes[i] % TOKEN_ALPHABET.length);
   }
   return result;
+}
+
+function isValidIPv4(ip: string): boolean {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((part) => {
+    if (!/^\d{1,3}$/.test(part)) return false;
+    const num = Number(part);
+    return num >= 0 && num <= 255;
+  });
+}
+
+function isValidIPv6(ip: string): boolean {
+  if (!ip.includes(':')) return false;
+  // 仅允许十六进制、冒号及末尾可选的 IPv4 映射段
+  if (!/^[0-9a-fA-F:.]+$/.test(ip)) return false;
+  const doubleColonParts = ip.split('::');
+  if (doubleColonParts.length > 2) return false;
+  const groups = ip.split(':').filter((g) => g.length > 0);
+  if (groups.length > 8) return false;
+  return groups.every(
+    (g, idx) =>
+      /^[0-9a-fA-F]{1,4}$/.test(g) ||
+      (idx === groups.length - 1 && isValidIPv4(g)),
+  );
+}
+
+export function isValidIPOrCIDR(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const slashParts = trimmed.split('/');
+  if (slashParts.length > 2) return false;
+  const [ip, prefixStr] = slashParts;
+
+  if (isValidIPv4(ip)) {
+    if (prefixStr === undefined) return true;
+    if (!/^\d{1,2}$/.test(prefixStr)) return false;
+    const prefix = Number(prefixStr);
+    return prefix >= 0 && prefix <= 32;
+  }
+
+  if (isValidIPv6(ip)) {
+    if (prefixStr === undefined) return true;
+    if (!/^\d{1,3}$/.test(prefixStr)) return false;
+    const prefix = Number(prefixStr);
+    return prefix >= 0 && prefix <= 128;
+  }
+
+  return false;
 }
 
 function buildSecuritySettings(
@@ -62,8 +123,9 @@ const TVBoxSecurityConfig = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const messageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [defaultToken] = useState(generateToken);
+  const [defaultToken] = useState(() => generateSecureToken());
   const [securitySettings, setSecuritySettings] = useState(() =>
     buildSecuritySettings(config?.TVBoxSecurityConfig, defaultToken),
   );
@@ -81,20 +143,32 @@ const TVBoxSecurityConfig = ({
   const [newIP, setNewIP] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [isDiagnosing, setIsDiagnosing] = useState(false);
-  const [diagnoseResult, setDiagnoseResult] = useState<any>(null);
+  const [diagnoseResult, setDiagnoseResult] =
+    useState<TVBoxDiagnoseResult | null>(null);
 
-  // 显示消息
-  const showMessage = (type: 'success' | 'error', text: string) => {
+  useEffect(() => {
+    return () => {
+      if (messageTimerRef.current) {
+        clearTimeout(messageTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showMessage = useCallback((type: 'success' | 'error', text: string) => {
     setMessage({ type, text });
-    setTimeout(() => setMessage(null), 3000);
-  };
+    if (messageTimerRef.current) {
+      clearTimeout(messageTimerRef.current);
+    }
+    messageTimerRef.current = setTimeout(() => {
+      messageTimerRef.current = null;
+      setMessage(null);
+    }, 3000);
+  }, []);
 
-  // 保存配置
   const handleSave = async () => {
     setIsLoading(true);
 
     try {
-      // 验证IP地址格式
       for (const ip of securitySettings.allowedIPs) {
         if (ip && !isValidIPOrCIDR(ip)) {
           showMessage('error', `无效的IP地址或CIDR格式: ${ip}`);
@@ -116,8 +190,10 @@ const TVBoxSecurityConfig = ({
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || '保存失败');
+        const errorData = (await response.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        throw new Error(errorData?.error || '保存失败');
       }
 
       showMessage('success', 'TVBox安全配置保存成功！');
@@ -129,45 +205,30 @@ const TVBoxSecurityConfig = ({
     }
   };
 
-  // 验证IP地址或CIDR格式
-  function isValidIPOrCIDR(ip: string): boolean {
-    // 简单的IP地址验证
-    const ipRegex = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/;
-    const parts = ip.split('/')[0].split('.');
-
-    if (!ipRegex.test(ip)) return false;
-
-    return parts.every((part) => {
-      const num = parseInt(part, 10);
-      return num >= 0 && num <= 255;
-    });
-  }
-
-  // 添加IP地址
   const addIP = () => {
-    if (!newIP.trim()) return;
+    const trimmed = newIP.trim();
+    if (!trimmed) return;
 
-    if (!isValidIPOrCIDR(newIP.trim())) {
+    if (!isValidIPOrCIDR(trimmed)) {
       showMessage(
         'error',
-        '请输入有效的IP地址或CIDR格式 (例如: 192.168.1.100 或 192.168.1.0/24)',
+        '请输入有效的 IPv4/IPv6 地址或 CIDR 格式 (例如: 192.168.1.100 或 192.168.1.0/24)',
       );
       return;
     }
 
-    if (securitySettings.allowedIPs.includes(newIP.trim())) {
+    if (securitySettings.allowedIPs.includes(trimmed)) {
       showMessage('error', 'IP地址已存在');
       return;
     }
 
     setSecuritySettings((prev) => ({
       ...prev,
-      allowedIPs: [...prev.allowedIPs, newIP.trim()],
+      allowedIPs: [...prev.allowedIPs, trimmed],
     }));
     setNewIP('');
   };
 
-  // 删除IP地址
   const removeIP = (index: number) => {
     setSecuritySettings((prev) => ({
       ...prev,
@@ -175,15 +236,13 @@ const TVBoxSecurityConfig = ({
     }));
   };
 
-  // 复制Token
   const copyToken = () => {
-    navigator.clipboard.writeText(securitySettings.token);
+    void navigator.clipboard.writeText(securitySettings.token);
     showMessage('success', 'Token已复制到剪贴板');
   };
 
-  // 生成URL示例
   const generateExampleURL = () => {
-    const baseUrl = window.location.origin;
+    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
     let url = `${baseUrl}/api/tvbox`;
 
     if (securitySettings.enableAuth) {
@@ -193,20 +252,18 @@ const TVBoxSecurityConfig = ({
     return url;
   };
 
-  // 诊断配置
   const handleDiagnose = async () => {
     setIsDiagnosing(true);
     setDiagnoseResult(null);
 
     try {
-      // 如果有 token，就传递（无论是否启用验证）
       let diagnoseUrl = '/api/tvbox/diagnose';
       if (securitySettings.token) {
         diagnoseUrl += `?token=${encodeURIComponent(securitySettings.token)}`;
       }
 
       const response = await fetch(diagnoseUrl);
-      const result = await response.json();
+      const result = (await response.json()) as TVBoxDiagnoseResult;
 
       setDiagnoseResult(result);
 
@@ -224,6 +281,8 @@ const TVBoxSecurityConfig = ({
       setIsDiagnosing(false);
     }
   };
+
+  const exampleUrl = generateExampleURL();
 
   return (
     <div className='bg-white dark:bg-gray-800 rounded-lg shadow-md p-6'>
@@ -286,7 +345,6 @@ const TVBoxSecurityConfig = ({
                   访问Token
                 </label>
                 <div className='space-y-2'>
-                  {/* Token 输入框 */}
                   <div className='flex gap-2'>
                     <input
                       type={showToken ? 'text' : 'password'}
@@ -308,7 +366,6 @@ const TVBoxSecurityConfig = ({
                     </button>
                   </div>
 
-                  {/* 操作按钮 - 响应式布局 */}
                   <div className='flex flex-col sm:flex-row gap-2'>
                     <button
                       type='button'
@@ -323,7 +380,7 @@ const TVBoxSecurityConfig = ({
                       onClick={() =>
                         setSecuritySettings((prev) => ({
                           ...prev,
-                          token: generateToken(),
+                          token: generateSecureToken(),
                         }))
                       }
                       className='flex-1 sm:flex-none px-4 py-2 text-sm bg-green-100 dark:bg-green-900 hover:bg-green-200 dark:hover:bg-green-800 text-green-700 dark:text-green-300 rounded-lg flex items-center justify-center gap-2 transition-colors'
@@ -401,13 +458,14 @@ const TVBoxSecurityConfig = ({
                 <div className='space-y-2'>
                   {securitySettings.allowedIPs.map((ip, index) => (
                     <div
-                      key={index}
+                      key={`${ip}-${index}`}
                       className='flex items-center justify-between bg-gray-50 dark:bg-gray-700 px-3 py-2 rounded'
                     >
                       <span className='text-gray-900 dark:text-gray-100'>
                         {ip}
                       </span>
                       <button
+                        type='button'
                         onClick={() => removeIP(index)}
                         className='text-red-600 hover:text-red-800 text-sm'
                       >
@@ -419,7 +477,8 @@ const TVBoxSecurityConfig = ({
               )}
 
               <p className='text-xs text-gray-500 dark:text-gray-400'>
-                支持单个IP (192.168.1.100) 和CIDR格式 (192.168.1.0/24)
+                支持单个 IPv4/IPv6 地址 (192.168.1.100) 和 CIDR 格式
+                (192.168.1.0/24、2001:db8::/32)
               </p>
             </div>
           )}
@@ -465,7 +524,7 @@ const TVBoxSecurityConfig = ({
                 onChange={(e) =>
                   setSecuritySettings((prev) => ({
                     ...prev,
-                    rateLimit: parseInt(e.target.value) || 60,
+                    rateLimit: parseInt(e.target.value, 10) || 60,
                   }))
                 }
                 className='w-32 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100'
@@ -483,18 +542,17 @@ const TVBoxSecurityConfig = ({
             TVBox配置URL
           </h3>
           <div className='space-y-2'>
-            {/* URL显示区域 */}
             <div className='bg-white dark:bg-gray-800 px-3 py-2 rounded border'>
               <code className='block text-sm text-gray-900 dark:text-gray-100 break-all leading-relaxed'>
-                {generateExampleURL()}
+                {exampleUrl}
               </code>
             </div>
 
-            {/* 操作按钮 */}
             <div className='flex flex-col sm:flex-row gap-2'>
               <button
+                type='button'
                 onClick={() => {
-                  navigator.clipboard.writeText(generateExampleURL());
+                  void navigator.clipboard.writeText(exampleUrl);
                   showMessage('success', 'URL已复制到剪贴板');
                 }}
                 className='flex-1 sm:flex-none px-4 py-2 text-sm bg-blue-100 dark:bg-blue-800 hover:bg-blue-200 dark:hover:bg-blue-700 text-blue-700 dark:text-blue-300 rounded-lg flex items-center justify-center gap-2 transition-colors'
@@ -503,7 +561,7 @@ const TVBoxSecurityConfig = ({
                 复制URL
               </button>
               <a
-                href={generateExampleURL()}
+                href={exampleUrl}
                 target='_blank'
                 rel='noopener noreferrer'
                 className='flex-1 sm:flex-none px-4 py-2 text-sm bg-green-100 dark:bg-green-800 hover:bg-green-200 dark:hover:bg-green-700 text-green-700 dark:text-green-300 rounded-lg flex items-center justify-center gap-2 transition-colors'
@@ -512,6 +570,7 @@ const TVBoxSecurityConfig = ({
                 测试访问
               </a>
               <button
+                type='button'
                 onClick={handleDiagnose}
                 disabled={isDiagnosing}
                 className='flex-1 sm:flex-none px-4 py-2 text-sm bg-purple-100 dark:bg-purple-800 hover:bg-purple-200 dark:hover:bg-purple-700 disabled:opacity-50 text-purple-700 dark:text-purple-300 rounded-lg flex items-center justify-center gap-2 transition-colors'
@@ -541,280 +600,12 @@ const TVBoxSecurityConfig = ({
         </div>
 
         {/* 诊断结果 */}
-        {diagnoseResult && (
-          <div
-            className={`border rounded-lg p-4 ${
-              diagnoseResult.pass
-                ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-                : 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800'
-            }`}
-          >
-            <div className='flex items-center gap-2 mb-3'>
-              {diagnoseResult.pass ? (
-                <CheckCircle className='h-5 w-5 text-green-600 dark:text-green-400' />
-              ) : (
-                <AlertCircle className='h-5 w-5 text-yellow-600 dark:text-yellow-400' />
-              )}
-              <h3
-                className={`text-sm font-semibold ${
-                  diagnoseResult.pass
-                    ? 'text-green-900 dark:text-green-300'
-                    : 'text-yellow-900 dark:text-yellow-300'
-                }`}
-              >
-                诊断结果 {diagnoseResult.pass ? '✓ 通过' : '⚠ 发现问题'}
-              </h3>
-            </div>
-
-            <div className='space-y-2 text-sm'>
-              {/* 基本信息 */}
-              <div className='grid grid-cols-2 gap-2'>
-                <div className='text-gray-600 dark:text-gray-400'>状态码:</div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.status}
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  Content-Type:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100 text-xs'>
-                  {diagnoseResult.contentType || 'N/A'}
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  JSON解析:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.hasJson ? (
-                    <span className='text-green-600 dark:text-green-400'>
-                      ✓ 成功
-                    </span>
-                  ) : (
-                    <span className='text-red-600 dark:text-red-400'>
-                      ✗ 失败
-                    </span>
-                  )}
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  接收到的Token:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.receivedToken || 'none'}
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  配置大小:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.size} 字节
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  影视源数量:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.sitesCount}
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  直播源数量:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.livesCount}
-                </div>
-
-                <div className='text-gray-600 dark:text-gray-400'>
-                  解析源数量:
-                </div>
-                <div className='text-gray-900 dark:text-gray-100'>
-                  {diagnoseResult.parsesCount}
-                </div>
-
-                {diagnoseResult.privateApis !== undefined && (
-                  <>
-                    <div className='text-gray-600 dark:text-gray-400'>
-                      私网API数量:
-                    </div>
-                    <div className='text-gray-900 dark:text-gray-100'>
-                      {diagnoseResult.privateApis > 0 ? (
-                        <span className='text-yellow-600 dark:text-yellow-400'>
-                          {diagnoseResult.privateApis}
-                        </span>
-                      ) : (
-                        <span className='text-green-600 dark:text-green-400'>
-                          0
-                        </span>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* 配置URL */}
-              {diagnoseResult.configUrl && (
-                <div className='mt-3 pt-3 border-t border-gray-200 dark:border-gray-700'>
-                  <div className='text-gray-600 dark:text-gray-400 mb-1'>
-                    配置URL:
-                  </div>
-                  <div className='text-xs text-gray-900 dark:text-gray-100 break-all bg-white dark:bg-gray-800 p-2 rounded font-mono'>
-                    {diagnoseResult.configUrl}
-                  </div>
-                </div>
-              )}
-
-              {/* Spider 信息 */}
-              {diagnoseResult.spider && (
-                <div className='mt-3 pt-3 border-t border-gray-200 dark:border-gray-700'>
-                  <div className='text-gray-600 dark:text-gray-400 mb-1'>
-                    Spider JAR:
-                  </div>
-                  <div className='text-xs text-gray-900 dark:text-gray-100 break-all bg-white dark:bg-gray-800 p-2 rounded'>
-                    {diagnoseResult.spider}
-                  </div>
-                  <div className='mt-2 space-y-1'>
-                    {diagnoseResult.spiderPrivate !== undefined && (
-                      <div className='text-xs'>
-                        {diagnoseResult.spiderPrivate ? (
-                          <span className='text-yellow-600 dark:text-yellow-400'>
-                            ⚠ Spider 是私网地址
-                          </span>
-                        ) : (
-                          <span className='text-green-600 dark:text-green-400'>
-                            ✓ Spider 是公网地址
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {diagnoseResult.spiderReachable !== undefined && (
-                      <div className='text-xs'>
-                        {diagnoseResult.spiderReachable ? (
-                          <span className='text-green-600 dark:text-green-400'>
-                            ✓ Spider 可访问
-                            {diagnoseResult.spiderStatus &&
-                              ` (状态码: ${diagnoseResult.spiderStatus})`}
-                          </span>
-                        ) : (
-                          <span className='text-red-600 dark:text-red-400'>
-                            ✗ Spider 不可访问
-                            {diagnoseResult.spiderStatus &&
-                              ` (状态码: ${diagnoseResult.spiderStatus})`}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {diagnoseResult.spiderSizeKB !== undefined && (
-                      <div className='text-xs'>
-                        <span
-                          className={
-                            diagnoseResult.spiderSizeKB < 50
-                              ? 'text-yellow-600 dark:text-yellow-400'
-                              : 'text-green-600 dark:text-green-400'
-                          }
-                        >
-                          {diagnoseResult.spiderSizeKB < 50 ? '⚠' : '✓'}{' '}
-                          文件大小: {diagnoseResult.spiderSizeKB}KB
-                        </span>
-                      </div>
-                    )}
-                    {diagnoseResult.spiderLastModified && (
-                      <div className='text-xs text-gray-600 dark:text-gray-400'>
-                        最后修改:{' '}
-                        {new Date(
-                          diagnoseResult.spiderLastModified,
-                        ).toLocaleString('zh-CN')}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Spider Jar 状态（新增）*/}
-                  {((diagnoseResult as any).spider_url ||
-                    (diagnoseResult as any).spider_md5) && (
-                    <div className='mt-2 p-2 bg-blue-50 dark:bg-blue-900/20 rounded text-xs'>
-                      <div className='font-medium text-blue-800 dark:text-blue-200 mb-1'>
-                        Spider Jar 状态:
-                      </div>
-                      <div className='space-y-0.5 text-blue-700 dark:text-blue-300'>
-                        {(diagnoseResult as any).spider_url && (
-                          <div>
-                            • 来源: {(diagnoseResult as any).spider_url}
-                          </div>
-                        )}
-                        {(diagnoseResult as any).spider_md5 && (
-                          <div>• MD5: {(diagnoseResult as any).spider_md5}</div>
-                        )}
-                        {(diagnoseResult as any).spider_cached !==
-                          undefined && (
-                          <div>
-                            • 缓存:{' '}
-                            {(diagnoseResult as any).spider_cached
-                              ? '✓ 是'
-                              : '✗ 否（实时下载）'}
-                          </div>
-                        )}
-                        {(diagnoseResult as any).spider_real_size !==
-                          undefined && (
-                          <div>
-                            • 真实大小:{' '}
-                            {Math.round(
-                              (diagnoseResult as any).spider_real_size / 1024,
-                            )}
-                            KB
-                          </div>
-                        )}
-                        {(diagnoseResult as any).spider_tried !== undefined && (
-                          <div>
-                            • 尝试次数: {(diagnoseResult as any).spider_tried}
-                          </div>
-                        )}
-                        {(diagnoseResult as any).spider_success !==
-                          undefined && (
-                          <div>
-                            • 状态:{' '}
-                            {(diagnoseResult as any).spider_success
-                              ? '✓ 成功'
-                              : '✗ 降级（使用fallback jar）'}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 备用代理地址（新增）*/}
-                  {(diagnoseResult as any).spider_backup && (
-                    <div className='mt-2 p-2 bg-gray-50 dark:bg-gray-800 rounded text-xs'>
-                      <div className='text-gray-600 dark:text-gray-400 mb-1'>
-                        备用代理地址:
-                      </div>
-                      <div className='text-gray-900 dark:text-gray-100 break-all font-mono'>
-                        {(diagnoseResult as any).spider_backup}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 问题列表 */}
-              {diagnoseResult.issues && diagnoseResult.issues.length > 0 && (
-                <div className='mt-3 pt-3 border-t border-yellow-200 dark:border-yellow-800'>
-                  <div className='text-yellow-900 dark:text-yellow-300 font-medium mb-2'>
-                    发现以下问题:
-                  </div>
-                  <ul className='list-disc list-inside space-y-1 text-yellow-800 dark:text-yellow-400'>
-                    {diagnoseResult.issues.map((issue: string, idx: number) => (
-                      <li key={idx}>{issue}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+        {diagnoseResult && <TVBoxDiagnosePanel result={diagnoseResult} />}
       </div>
 
-      {/* 保存按钮 */}
       <div className='flex justify-end pt-6'>
         <button
+          type='button'
           onClick={handleSave}
           disabled={isLoading}
           className='px-6 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white rounded-lg font-medium transition-colors'
