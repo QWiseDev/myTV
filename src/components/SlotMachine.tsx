@@ -4,7 +4,7 @@
 
 import { AnimatePresence, domAnimation, LazyMotion } from 'framer-motion';
 import { Zap } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import './SlotMachine.css';
 
@@ -135,11 +135,50 @@ export default function SlotMachine({
   const playSound = useSlotSound(soundEnabled);
   const { currentBgMusicIndex } = useSlotBackgroundMusic(bgMusicEnabled);
 
+  const isMountedRef = useRef(true);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timers = timersRef.current;
+    return () => {
+      isMountedRef.current = false;
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const timerId = setTimeout(() => {
+      timersRef.current.delete(timerId);
+      if (isMountedRef.current) {
+        fn();
+      }
+    }, ms);
+    timersRef.current.add(timerId);
+    return timerId;
+  }, []);
+
+  const waitTracked = useCallback(
+    (ms: number) =>
+      new Promise<boolean>((resolve) => {
+        const timerId = setTimeout(() => {
+          timersRef.current.delete(timerId);
+          resolve(isMountedRef.current);
+        }, ms);
+        timersRef.current.add(timerId);
+      }),
+    [],
+  );
+
   // 消息提示函数
-  const showMessage = (type: 'success' | 'error' | 'info', text: string) => {
-    setMessage({ type, text });
-    setTimeout(() => setMessage(null), 3000);
-  };
+  const showMessage = useCallback(
+    (type: 'success' | 'error' | 'info', text: string) => {
+      setMessage({ type, text });
+      scheduleTimeout(() => setMessage(null), 3000);
+    },
+    [scheduleTimeout],
+  );
 
   // 旋转老虎机 - 调用后端API
   const spin = useCallback(async () => {
@@ -186,11 +225,23 @@ export default function SlotMachine({
       });
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || '服务器错误');
+        const errorData = (await response.json().catch(() => null)) as {
+          error?: string;
+          penalty?: PenaltyStatus;
+        } | null;
+        const apiError = new Error(
+          errorData?.error || '服务器错误',
+        ) as Error & {
+          penalty?: PenaltyStatus;
+        };
+        if (errorData?.penalty) {
+          apiError.penalty = errorData.penalty;
+        }
+        throw apiError;
       }
 
       const data = await response.json();
+      if (!isMountedRef.current) return;
 
       // 将API结果转换为符号
       const resultSymbols = convertResultsToSymbols(data.results);
@@ -213,7 +264,7 @@ export default function SlotMachine({
 
       // 逐个停止转轴，增加悬念感
       for (let i = 0; i < 4; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 250 + i * 100));
+        if (!(await waitTracked(250 + i * 100))) return;
         setReels((prev) => {
           const newReels = [...prev];
           newReels[i] = resultSymbols[i];
@@ -228,7 +279,7 @@ export default function SlotMachine({
       }
 
       // 等待所有转轴停止后显示结果
-      await new Promise((resolve) => setTimeout(resolve, 125));
+      if (!(await waitTracked(125))) return;
 
       const { result } = data;
       setLastWin(result.winAmount);
@@ -238,7 +289,7 @@ export default function SlotMachine({
       if (data.chestEarned > 0) {
         setShowChestNotif(true);
         playSound('coin');
-        setTimeout(() => setShowChestNotif(false), 3000);
+        scheduleTimeout(() => setShowChestNotif(false), 3000);
       }
 
       // 幸运轮盘奖励
@@ -246,7 +297,7 @@ export default function SlotMachine({
         setLuckyWheelReward(data.luckyWheel);
         setShowLuckyWheel(true);
         playSound('bigwin');
-        setTimeout(() => setShowLuckyWheel(false), 2000); // 缩短到2秒
+        scheduleTimeout(() => setShowLuckyWheel(false), 2000); // 缩短到2秒
       }
 
       // 处理惩罚状态
@@ -256,7 +307,7 @@ export default function SlotMachine({
           setPenaltyWarningMessage(data.penalty.message);
           setShowPenaltyWarning(true);
           playSound('lose'); // 播放惩罚音效
-          setTimeout(() => setShowPenaltyWarning(false), 5000); // 5秒后自动隐藏
+          scheduleTimeout(() => setShowPenaltyWarning(false), 5000); // 5秒后自动隐藏
         }
       }
 
@@ -284,7 +335,7 @@ export default function SlotMachine({
             // 超级惩罚模式：小米汽车3张+律师函1张 或 小米汽车2张+律师函2张
             setShowSuperPenaltyMode(true);
             // 缩短显示时间以减少性能消耗
-            setTimeout(() => setShowSuperPenaltyMode(false), 5000); // 5秒动画
+            scheduleTimeout(() => setShowSuperPenaltyMode(false), 5000); // 5秒动画
 
             // 超级惩罚：20倍投注扣除
             const currentBet = bet * multiplier;
@@ -301,11 +352,11 @@ export default function SlotMachine({
           ) {
             // 法务部出动组合（律师函+任意小米汽车）
             setShowLegalDepartmentGif(true);
-            setTimeout(() => setShowLegalDepartmentGif(false), 5000);
+            scheduleTimeout(() => setShowLegalDepartmentGif(false), 5000);
           } else if (totalPunishmentCount === 2) {
             // 其他2张惩罚牌：显示小米弹窗2.png
             setShowTwoPunishmentGif(true);
-            setTimeout(() => setShowTwoPunishmentGif(false), 5000);
+            scheduleTimeout(() => setShowTwoPunishmentGif(false), 5000);
           } else if (totalPunishmentCount >= 3) {
             // 3张或以上惩罚牌：累积大奖减少
             const oldJackpot = progressiveJackpot;
@@ -334,13 +385,13 @@ export default function SlotMachine({
             if (jackpotChange < 0) {
               setJackpotReductionAmount(Math.abs(jackpotChange));
               setShowJackpotReduction(true);
-              setTimeout(() => setShowJackpotReduction(false), 2500);
+              scheduleTimeout(() => setShowJackpotReduction(false), 2500);
             }
 
             setProgressiveJackpot(newJackpot);
 
             // 5秒后自动关闭gif弹窗
-            setTimeout(() => {
+            scheduleTimeout(() => {
               setShowLawyerGif(false);
               setShowMiCarGif(false);
             }, 5000);
@@ -362,7 +413,7 @@ export default function SlotMachine({
         playSound('lose');
 
         // 3秒后隐藏提示
-        setTimeout(() => setShowWin(false), 3000);
+        scheduleTimeout(() => setShowWin(false), 3000);
       } else if (result.winAmount > 0) {
         // 记录历史
         setSpinHistory((prev) => [
@@ -423,7 +474,7 @@ export default function SlotMachine({
           setTotalWins((prev) => prev + 1);
 
           // 4秒后隐藏徐棋卡特效
-          setTimeout(() => setShowXqCard(false), 4000);
+          scheduleTimeout(() => setShowXqCard(false), 4000);
         } else if (isHouZongBonus) {
           // 侯总特殊奖励 - 播放视频并翻倍奖池
           setShowHouZongVideo(true);
@@ -454,11 +505,11 @@ export default function SlotMachine({
             setTotalWins((prev) => prev + 1);
 
             // 3秒后隐藏奖池翻倍动画
-            setTimeout(() => setShowJackpotDouble(false), 3000);
+            scheduleTimeout(() => setShowJackpotDouble(false), 3000);
           }
 
           // 8秒后隐藏视频弹窗
-          setTimeout(() => setShowHouZongVideo(false), 8000);
+          scheduleTimeout(() => setShowHouZongVideo(false), 8000);
         } else if (isJackpot) {
           setShowJackpot(true);
           playSound('jackpot');
@@ -509,7 +560,7 @@ export default function SlotMachine({
         );
 
         // 3秒后隐藏提示
-        setTimeout(() => setShowWin(false), 3000);
+        scheduleTimeout(() => setShowWin(false), 3000);
       } else {
         // 未中奖
         setLastWin(0);
@@ -528,27 +579,26 @@ export default function SlotMachine({
         ]);
       }
     } catch (error: any) {
+      if (!isMountedRef.current) return;
       console.error('抽奖失败:', error);
 
-      // 尝试解析错误响应中的惩罚信息
-      let penaltyData = null;
-      if (error.response?.data?.penalty) {
-        penaltyData = error.response.data.penalty;
-      } else if (error.message && error.message.includes('penalty')) {
+      // 读取 fetch 错误对象附带的惩罚状态
+      let penaltyData: PenaltyStatus | null = error?.penalty ?? null;
+      if (!penaltyData && error?.message && error.message.includes('penalty')) {
         try {
           const match = error.message.match(/penalty.*?{[^}]+}/);
           if (match) {
             penaltyData = JSON.parse(match[0].replace('penalty', ''));
           }
-        } catch (e) {
-          console.log('Failed to parse penalty from error message');
+        } catch {
+          // ignore malformed error message
         }
       }
 
       // 显示错误信息
       if (
-        error.message?.includes('请求过于频繁') ||
-        error.message?.includes('RATE_LIMIT_EXCEEDED')
+        error?.message?.includes('请求过于频繁') ||
+        error?.message?.includes('RATE_LIMIT_EXCEEDED')
       ) {
         let errorMessage = '操作过于频繁，请稍后再试（每分钟最多30次）';
 
@@ -566,26 +616,31 @@ export default function SlotMachine({
           if (penaltyData.isActive && penaltyData.message) {
             setPenaltyWarningMessage(penaltyData.message);
             setShowPenaltyWarning(true);
-            setTimeout(() => setShowPenaltyWarning(false), 5000);
+            scheduleTimeout(() => setShowPenaltyWarning(false), 5000);
           }
         }
       } else {
-        alert(error.message || '网络错误，请稍后重试');
+        alert(error?.message || '网络错误，请稍后重试');
       }
 
       // 停止所有转轴
       setSpinning([false, false, false, false]);
-
-      // 如果是金币不足错误，更新状态
-      if (error.message?.includes('金币不足')) {
-        // 可以在这里更新UI显示金币不足
-      }
     } finally {
-      setIsPlaying(false);
+      if (isMountedRef.current) {
+        setIsPlaying(false);
+      }
     }
     // 保持原始依赖数组不变：progressiveJackpot 通过闭包读取，与重构前行为一致
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coins, bet, isPlaying, multiplier, playSound]);
+  }, [
+    coins,
+    bet,
+    isPlaying,
+    multiplier,
+    playSound,
+    scheduleTimeout,
+    waitTracked,
+  ]);
 
   // 预加载所有符号图片，避免滚动时加载卡顿
   useEffect(() => {
@@ -658,8 +713,10 @@ export default function SlotMachine({
         });
 
         if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.error || '重置失败');
+          const errorData = (await response.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(errorData?.error || '重置失败');
         }
 
         const data = await response.json();

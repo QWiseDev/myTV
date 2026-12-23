@@ -84,10 +84,6 @@ export function readGuestSearchHistory(): string[] {
   }
 }
 
-export function hasGuestSearchHistory(): boolean {
-  return readGuestSearchHistory().length > 0;
-}
-
 export function addGuestSearchHistory(keyword: string): string[] {
   const normalized = normalizeKeyword(keyword);
   const current = readGuestSearchHistory();

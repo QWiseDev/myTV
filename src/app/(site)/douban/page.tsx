@@ -85,7 +85,6 @@ function DoubanPageClient({ channel }: { channel: string }) {
   const [currentPage, setCurrentPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [selectorsReady, setSelectorsReady] = useState(false);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   // 返回顶部按钮显示状态
   const [showBackToTop, setShowBackToTop] = useState(false);
@@ -138,7 +137,6 @@ function DoubanPageClient({ channel }: { channel: string }) {
     const typeChanged = prevResetDeps.type !== type;
     setPrevResetDeps({ type, tvCategory, customCategories });
     if (typeChanged) {
-      setSelectorsReady(false);
       setLoading(true);
     }
     const defaults = getDefaultSelections(type, tvCategory, customCategories);
@@ -165,15 +163,6 @@ function DoubanPageClient({ channel }: { channel: string }) {
     selectedWeekday,
     currentPage,
   ]);
-
-  // 初始化及参数切换后短暂延迟，确保状态更新完成后标记选择器准备好
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSelectorsReady(true);
-    }, 50);
-
-    return () => clearTimeout(timer);
-  }, [type, tvCategory, customCategories]);
 
   // 生成API请求参数的辅助函数
   const getRequestParams = useCallback(
@@ -346,19 +335,13 @@ function DoubanPageClient({ channel }: { channel: string }) {
     customCategories,
   ]);
 
-  // 只在选择器准备好后才加载数据
+  // 使用防抖机制加载数据，避免连续状态更新触发多次请求
   useEffect(() => {
-    // 只有在选择器准备好时才开始加载
-    if (!selectorsReady) {
-      return;
-    }
-
     // 清除之前的防抖定时器
     if (debounceTimeoutRef.current) {
       clearTimeout(debounceTimeoutRef.current);
     }
 
-    // 使用防抖机制加载数据，避免连续状态更新触发多次请求
     debounceTimeoutRef.current = setTimeout(() => {
       loadInitialData();
     }, 100); // 100ms 防抖延迟
@@ -370,7 +353,6 @@ function DoubanPageClient({ channel }: { channel: string }) {
       }
     };
   }, [
-    selectorsReady,
     type,
     primarySelection,
     secondarySelection,
@@ -705,7 +687,7 @@ function DoubanPageClient({ channel }: { channel: string }) {
             isLoadingMore={isLoadingMore}
             onLoadMore={handleVirtualLoadMore}
             type={type}
-            loading={loading || !selectorsReady}
+            loading={loading}
             primarySelection={primarySelection}
             isBangumi={type === 'anime' && primarySelection === '每日放送'}
           />

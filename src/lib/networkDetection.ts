@@ -165,13 +165,6 @@ export function detectNetworkEnvironment(req: NextRequest): NetworkEnvironment {
 }
 
 /**
- * 简化版：只返回是否国内
- */
-export function isDomesticNetwork(req: NextRequest): boolean {
-  return detectNetworkEnvironment(req).isDomestic;
-}
-
-/**
  * 获取用户地区代码
  */
 export function getUserRegion(req: NextRequest): 'domestic' | 'international' {

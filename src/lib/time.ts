@@ -44,15 +44,3 @@ export function formatTimeToHHMM(timeString: string): string {
     return timeString;
   }
 }
-
-/**
- * 判断时间是否有效
- */
-export function isValidTime(timeString: string): boolean {
-  try {
-    const date = parseCustomTimeFormat(timeString);
-    return !isNaN(date.getTime());
-  } catch {
-    return false;
-  }
-}

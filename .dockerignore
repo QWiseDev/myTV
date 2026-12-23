@@ -35,9 +35,6 @@ CLAUDE.md
 AGENTS.md
 LICENSE
 VERSION.txt
-test-bet-limit.md
-OPTIMIZATION_SUMMARY.md
-fruit-machine-screenshot.png
 
 # 测试与代码风格配置（不参与生产构建，排除可避免缓存击穿与多余 TS 校验）
 jest.config.js
@@ -54,10 +51,3 @@ vercel.json
 # 仅保留构建与运行时必需的 manifest 生成脚本
 scripts/*
 !scripts/generate-manifest.js
-
-# 未使用的静态示例资源
-public/public
-public/delete-sources.html
-public/screenshot1.png
-public/screenshot2.png
-public/screenshot3.png

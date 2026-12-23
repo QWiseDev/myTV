@@ -1,6 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   type ApiSite,
@@ -56,6 +62,29 @@ export default function SourceTestModule() {
   );
   const [isAutoTestingVideos, setIsAutoTestingVideos] = useState(false);
   const [autoPlayTest, setAutoPlayTest] = useState(false); // 是否自动进行播放测试
+  const isMountedRef = useRef(true);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timers = timersRef.current;
+    return () => {
+      isMountedRef.current = false;
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const timerId = setTimeout(() => {
+      timersRef.current.delete(timerId);
+      if (isMountedRef.current) {
+        fn();
+      }
+    }, ms);
+    timersRef.current.add(timerId);
+    return timerId;
+  };
 
   // 播放检测：抽屉状态、播放探测与自动检测（拆分至 usePlayTester）
   const {
@@ -187,9 +216,9 @@ export default function SourceTestModule() {
           : [],
       );
 
-      if (successfulResults.length > 0) {
+      if (successfulResults.length > 0 && isMountedRef.current) {
         // 确保在下一个事件循环中执行，避免状态更新冲突
-        setTimeout(() => {
+        scheduleTimeout(() => {
           handleAutoTestVideos(false, successfulResults); // 传入 false 表示不显示提示
         }, 100);
       }
@@ -226,6 +255,7 @@ export default function SourceTestModule() {
     try {
       // 对所有成功的源进行视频测试
       for (const [sourceKey, result] of successfulResults) {
+        if (!isMountedRef.current) break;
         try {
           // 更新状态为测试中
           updatePlayStatus(sourceKey, {
@@ -239,6 +269,7 @@ export default function SourceTestModule() {
             result.sourceName,
             result.results,
           );
+          if (!isMountedRef.current) break;
 
           // 更新测试状态
           updatePlayStatus(sourceKey, {
@@ -248,6 +279,7 @@ export default function SourceTestModule() {
             autoTested: true,
           });
         } catch (error) {
+          if (!isMountedRef.current) break;
           console.error('单个源测试失败:', sourceKey, error);
           updatePlayStatus(sourceKey, {
             status: 'error',
@@ -259,10 +291,12 @@ export default function SourceTestModule() {
     } catch (error) {
       console.error('自动视频测试过程中发生错误:', error);
     } finally {
-      setIsAutoTestingVideos(false);
+      if (isMountedRef.current) {
+        setIsAutoTestingVideos(false);
 
-      if (showAlert) {
-        alert(`自动视频测试完成！共测试 ${successfulResults.length} 个源`);
+        if (showAlert) {
+          alert(`自动视频测试完成！共测试 ${successfulResults.length} 个源`);
+        }
       }
     }
   };
@@ -272,14 +306,14 @@ export default function SourceTestModule() {
     setSelectedResults(results);
     setShowResultsModal(true);
     // 延迟触发动画，确保元素已渲染
-    setTimeout(() => setIsDrawerAnimating(true), 10);
+    scheduleTimeout(() => setIsDrawerAnimating(true), 10);
   };
 
   // 关闭抽屉
   const handleCloseDrawer = () => {
     setIsDrawerAnimating(false);
     // 等待动画完成后再隐藏
-    setTimeout(() => setShowResultsModal(false), 300);
+    scheduleTimeout(() => setShowResultsModal(false), 300);
   };
 
   // 防止滚动穿透

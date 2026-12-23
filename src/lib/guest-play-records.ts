@@ -144,10 +144,6 @@ export function readGuestPlayRecords(): Record<string, PlayRecord> {
   }
 }
 
-export function hasGuestPlayRecords(): boolean {
-  return Object.keys(readGuestPlayRecords()).length > 0;
-}
-
 export function saveGuestPlayRecord(
   source: string,
   id: string,

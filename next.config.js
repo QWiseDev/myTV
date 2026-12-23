@@ -26,7 +26,6 @@ const nextConfig = {
     },
   },
 
-  // 禁用静态优化，强制所有页面动态渲染
   trailingSlash: false,
 
   // 🔥 生产环境移除 console.* 但保留 console.error 和 console.warn
