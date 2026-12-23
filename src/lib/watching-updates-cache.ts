@@ -12,6 +12,8 @@ const WATCHING_UPDATES_CONCURRENCY = 2;
 const WATCHING_UPDATES_BATCH_PAUSE = 150;
 const WATCHING_UPDATES_REFRESH_THROTTLE_PREFIX = 'watching-updates:refresh:';
 const WATCHING_UPDATES_REFRESH_THROTTLE_SECONDS = 30 * 60; // 首页主动刷新节流：同一用户 30 分钟一次
+const MAX_TRACKED_GENERATION_USERS = 2000;
+const MAX_REBUILD_ATTEMPTS = 3;
 
 const watchingUpdatesCacheGenerations = new Map<string, number>();
 const watchingUpdatesSavedGenerations = new Map<string, number>();
@@ -19,6 +21,22 @@ const watchingUpdatesRebuildPromises = new Map<
   string,
   Promise<CachedWatchingUpdate>
 >();
+
+function setBoundedGeneration(
+  map: Map<string, number>,
+  username: string,
+  value: number,
+) {
+  if (map.has(username)) {
+    map.delete(username);
+  }
+  map.set(username, value);
+  while (map.size > MAX_TRACKED_GENERATION_USERS) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
 
 export interface CachedWatchingSeries {
   title: string;
@@ -437,7 +455,8 @@ export async function getCachedWatchingUpdatesForUser(
 export async function invalidateWatchingUpdatesForUser(
   username: string,
 ): Promise<void> {
-  watchingUpdatesCacheGenerations.set(
+  setBoundedGeneration(
+    watchingUpdatesCacheGenerations,
     username,
     getWatchingUpdatesCacheGeneration(username) + 1,
   );
@@ -489,13 +508,14 @@ export async function applyWatchingUpdatesRecordPatches(
     return;
   }
 
-  for (const { source, id, baselineSaveTime, nextRecord } of recordPatches) {
-    await serializePlayRecordMutation(username, async () => {
+  // 在单次用户级串行锁内完成一次全量读取与批量回写，消除 N+1 HGETALL 与重复抢锁
+  await serializePlayRecordMutation(username, async () => {
+    const allRecords = await db.getAllPlayRecords(username);
+    for (const { source, id, baselineSaveTime, nextRecord } of recordPatches) {
       const key = generateStorageKey(source, id);
-      const allRecords = await db.getAllPlayRecords(username);
       const currentRecord = allRecords[key];
       if (!currentRecord || currentRecord.save_time !== baselineSaveTime) {
-        return;
+        continue;
       }
 
       const isAlreadySynced =
@@ -507,12 +527,13 @@ export async function applyWatchingUpdatesRecordPatches(
         (currentRecord.douban_id ?? undefined) ===
           (nextRecord.douban_id ?? undefined);
       if (isAlreadySynced) {
-        return;
+        continue;
       }
 
       await db.savePlayRecord(username, source, id, nextRecord);
-    });
-  }
+      allRecords[key] = nextRecord;
+    }
+  });
 }
 
 async function saveWatchingUpdatesForUser(
@@ -528,7 +549,7 @@ async function saveWatchingUpdatesForUser(
     return;
   }
 
-  watchingUpdatesSavedGenerations.set(username, generation);
+  setBoundedGeneration(watchingUpdatesSavedGenerations, username, generation);
 }
 
 export async function rebuildWatchingUpdatesForUser(
@@ -541,7 +562,8 @@ export async function rebuildWatchingUpdatesForUser(
   }
 
   const rebuildPromise = (async () => {
-    for (;;) {
+    let lastUpdates: CachedWatchingUpdate | null = null;
+    for (let attempt = 0; attempt < MAX_REBUILD_ATTEMPTS; attempt += 1) {
       const generation = getWatchingUpdatesCacheGeneration(username);
       const records = await db.getAllPlayRecords(username);
 
@@ -556,6 +578,7 @@ export async function rebuildWatchingUpdatesForUser(
           detailResolver,
           username,
         );
+      lastUpdates = updates;
       if (generation !== getWatchingUpdatesCacheGeneration(username)) {
         continue;
       }
@@ -566,6 +589,15 @@ export async function rebuildWatchingUpdatesForUser(
         return updates;
       }
     }
+    return (
+      lastUpdates ?? {
+        hasUpdates: false,
+        timestamp: Date.now(),
+        updatedCount: 0,
+        continueWatchingCount: 0,
+        updatedSeries: [],
+      }
+    );
   })();
   watchingUpdatesRebuildPromises.set(username, rebuildPromise);
 

@@ -7,12 +7,41 @@ import {
   readPolicyCache,
   writePolicyCache,
 } from '@/lib/deployment.server';
-import {
-  getCache,
-  getCacheKey,
-  setCache,
-  TMDB_CACHE_EXPIRE,
-} from '@/lib/tmdb-cache';
+
+// TMDB 服务端数据缓存 TTL（秒）
+const TMDB_CACHE_EXPIRE = {
+  actor_search: 6 * 60 * 60, // 演员搜索6小时
+  movie_credits: 12 * 60 * 60, // 演员电影作品12小时
+  tv_credits: 12 * 60 * 60, // 演员电视剧作品12小时
+} as const;
+
+function getCacheKey(type: string, params: Record<string, unknown>): string {
+  const sortedParams = Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join('&');
+  return `tmdb-${type}-${sortedParams}`;
+}
+
+async function getCache<T>(key: string): Promise<T | null> {
+  try {
+    return (await db.getCache(key)) as T | null;
+  } catch {
+    return null;
+  }
+}
+
+async function setCache(
+  key: string,
+  data: unknown,
+  expireSeconds: number,
+): Promise<void> {
+  try {
+    await db.setCache(key, data, expireSeconds);
+  } catch {
+    // 缓存写入失败不影响主流程
+  }
+}
 
 // TMDB API 配置
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';

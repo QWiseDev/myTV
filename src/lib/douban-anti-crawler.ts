@@ -2,7 +2,7 @@ import * as cheerio from 'cheerio';
 
 import {
   getSetCookies,
-  solvePowNonce,
+  solvePowNonceAsync,
   toCookieHeader,
 } from './douban-challenge';
 
@@ -57,17 +57,19 @@ function writeCachedDoubanCookie(cookie: string): void {
 
 async function solveVerificationByLocation(
   location: string,
-  signal?: AbortSignal,
+  _signal?: AbortSignal,
 ): Promise<string> {
   if (inflightCookiePromise) {
     return inflightCookiePromise;
   }
 
+  // 共享的单飞验证任务使用独立超时信号，避免首个调用方中止连带中断所有并发等待者
   const task = (async () => {
+    const verifySignal = AbortSignal.timeout(15000);
     // Step 2: 获取验证页面
     const verifyResponse = await fetch(location, {
       headers: DEFAULT_DOUBAN_HEADERS,
-      signal,
+      signal: verifySignal,
     });
     if (!verifyResponse.ok) {
       throw new Error(
@@ -83,8 +85,13 @@ async function solveVerificationByLocation(
       throw new Error('Failed to parse verification page');
     }
 
-    // Step 4: 计算工作量证明（复用 douban-challenge 的有上限实现，避免死循环）
-    const sol = solvePowNonce(formData.cha, 4);
+    // Step 4: 异步分片计算工作量证明，避免冻结事件循环
+    const sol = await solvePowNonceAsync(
+      formData.cha,
+      4,
+      5_000_000,
+      verifySignal,
+    );
 
     // Step 5: 提交验证表单
     const formBody = new URLSearchParams({
@@ -102,7 +109,7 @@ async function solveVerificationByLocation(
       },
       body: formBody.toString(),
       redirect: 'manual',
-      signal,
+      signal: AbortSignal.timeout(15000),
     });
 
     // Step 6: 提取 cookie（只保留 name=value，避免把 Path/Expires 等属性当成 cookie 回传）

@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { AdminConfig, AdminConfigResult } from '@/lib/admin.types';
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { markRequestScoped } from '@/lib/request-scope';
 
 // 强制动态渲染，避免在构建时预生成
@@ -52,16 +51,26 @@ export async function POST(request: NextRequest) {
   try {
     const newConfig: AdminConfig = await request.json();
 
-    // 保存新配置
-    if (
-      newConfig.LiveProxyConfig?.baseUrl ===
-        admin.config.LiveProxyConfig?.baseUrl &&
-      newConfig.LiveProxyConfig &&
-      !newConfig.LiveProxyConfig.token
-    )
-      newConfig.LiveProxyConfig.token =
-        admin.config.LiveProxyConfig?.token ?? '';
-    await db.saveAdminConfig(newConfig);
+    // 通过 mutateAdminConfig 串行化并保留现有 LiveProxyConfig.token
+    await mutateAdminConfig((current) => {
+      const merged: AdminConfig = { ...newConfig };
+      if (
+        merged.LiveProxyConfig?.baseUrl === current.LiveProxyConfig?.baseUrl &&
+        merged.LiveProxyConfig &&
+        !merged.LiveProxyConfig.token
+      ) {
+        merged.LiveProxyConfig = {
+          ...merged.LiveProxyConfig,
+          token: current.LiveProxyConfig?.token ?? '',
+        };
+      }
+      for (const key of Object.keys(current) as (keyof AdminConfig)[]) {
+        if (!(key in merged)) {
+          delete current[key];
+        }
+      }
+      Object.assign(current, merged);
+    });
 
     // 清除缓存，强制下次重新从数据库读取
     clearConfigCache();

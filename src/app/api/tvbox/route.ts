@@ -1,13 +1,18 @@
 import { timingSafeEqual } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
+import { getAdminRoleFromRequest } from '@/lib/admin-auth';
 import { getConfig } from '@/lib/config';
-import { db } from '@/lib/db';
 import { getClientIp } from '@/lib/rate-limit';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { readAllCachedSourceCategories } from '@/lib/source-browser.server';
 import { getCandidates, getSpiderJar } from '@/lib/spiderJar';
-import { isIpInWhitelist, isPrivateOrReservedIp } from '@/lib/url-safety';
+import {
+  getRequestOrigin,
+  isIpInWhitelist,
+  isPrivateOrReservedIp,
+} from '@/lib/url-safety';
 
 function safeTokenEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
@@ -18,54 +23,26 @@ function safeTokenEqual(a: string, b: string): boolean {
 
 // Helper function to get base URL with SITE_BASE env support
 function getBaseUrl(request: NextRequest): string {
-  // 优先使用环境变量 SITE_BASE（如果用户设置了）
   const envBase = (process.env.SITE_BASE || '').trim().replace(/\/$/, '');
   if (envBase) return envBase;
-
-  // Fallback：使用原有逻辑（完全保留）
-  const host = request.headers.get('host') || 'localhost:3000';
-  const protocol = request.headers.get('x-forwarded-proto') || 'http';
-  return `${protocol}://${host}`;
+  return getRequestOrigin(request) || 'http://localhost:3000';
 }
 
 // 复用统一的客户端 IP 解析（防左侧 X-Forwarded-For 伪造）
 const getClientIP = getClientIp;
 
-// 生产环境使用Redis/Upstash/Kvrocks的频率限制
+// 复用统一的共享窗口限流（Redis/Upstash/Kvrocks + 本机滑动窗口兜底 + 1.5s 超时）
 async function checkRateLimit(
   ip: string,
   limit = 60,
   windowMs = 60000,
 ): Promise<boolean> {
-  const now = Date.now();
-  const windowStart = Math.floor(now / windowMs) * windowMs; // 对齐到时间窗口开始
-  const key = `rate:tvbox:${ip}:${windowStart}`;
-  const expireSeconds = Math.ceil(windowMs / 1000); // 转换为秒
-
-  try {
-    const redisCount = await db.incrementRateLimit(key, expireSeconds);
-    if (redisCount !== null) {
-      return redisCount <= limit;
-    }
-
-    const cacheKey = `tvbox-rate-limit:${ip}:${windowStart}`;
-    // 获取当前计数
-    const currentCount = (await db.getCache(cacheKey)) || 0;
-
-    if (currentCount >= limit) {
-      return false;
-    }
-
-    // 增加计数并设置过期时间
-    const newCount = currentCount + 1;
-    await db.setCache(cacheKey, newCount, expireSeconds);
-
-    return true;
-  } catch (error) {
-    console.error('Rate limit check failed:', error);
-    // 如果数据库操作失败，允许请求通过（fail-open策略）
-    return true;
-  }
+  const { allowed } = await checkSharedRateLimit(
+    `tvbox:${ip}`,
+    limit,
+    windowMs,
+  );
+  return allowed;
 }
 
 // TVBox 默认兜底分类（定时任务缓存未命中或该源无有效分类能力时使用）
@@ -153,7 +130,12 @@ export async function GET(request: NextRequest) {
     const format = searchParams.get('format') || 'json'; // 支持json和base64格式
     const mode = (searchParams.get('mode') || '').toLowerCase(); // 支持safe|min模式
     const token = searchParams.get('token'); // 获取token参数
-    const forceSpiderRefresh = searchParams.get('forceSpiderRefresh') === '1'; // 强制刷新spider缓存
+    // 仅允许管理员显式强制刷新 spider 缓存，防止普通客户端触发全量候选源重试放大
+    const requestedForceSpiderRefresh =
+      searchParams.get('forceSpiderRefresh') === '1';
+    const forceSpiderRefresh =
+      requestedForceSpiderRefresh &&
+      (await getAdminRoleFromRequest(request)) !== null;
 
     // 读取当前配置
     const config = await getConfig();

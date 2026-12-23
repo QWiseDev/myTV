@@ -53,8 +53,27 @@ export function poolError(error: unknown) {
 export function poolKey(instance: Instance) {
   return instance.id + ':' + digest(instance.url);
 }
-export async function snapshotPointers() {
-  return db.coreStorage().readDeploymentHash<SnapshotPointer>('snapshots');
+const POINTERS_CACHE_TTL_MS = 15_000;
+let cachedPointers: {
+  data: Record<string, SnapshotPointer>;
+  expiresAt: number;
+} | null = null;
+let switchingPromise: Promise<StoredDeployment> | null = null;
+
+function invalidateSnapshotPointersCache() {
+  cachedPointers = null;
+}
+
+export async function snapshotPointers(force = false) {
+  const now = Date.now();
+  if (!force && cachedPointers && cachedPointers.expiresAt > now) {
+    return cachedPointers.data;
+  }
+  const data = await db
+    .coreStorage()
+    .readDeploymentHash<SnapshotPointer>('snapshots');
+  cachedPointers = { data, expiresAt: now + POINTERS_CACHE_TTL_MS };
+  return data;
 }
 const prefix = 'snapshot:v1:';
 type Entries = Record<string, string>;
@@ -109,35 +128,45 @@ export function resetPoolCooldown(instance: Instance) {
   cooldown.delete(poolKey(instance));
 }
 async function switchPool(config: StoredDeployment, failed: Instance) {
-  const pointers = await snapshotPointers();
-  const candidates = config.pool
-    .filter(
-      (p) =>
-        p.enabled &&
-        p.id !== failed.id &&
-        (cooldown.get(poolKey(p)) ?? 0) <= Date.now() &&
-        pointers[poolKey(p)],
-    )
-    .sort(
-      (a, b) =>
-        pointers[poolKey(b)].version - pointers[poolKey(a)].version ||
-        a.priority - b.priority,
-    );
-  for (const candidate of candidates) {
-    try {
-      await verifySnapshot(config, candidate, pointers[poolKey(candidate)]);
-    } catch (error) {
-      await db
-        .coreStorage()
-        .writeDeploymentField('errors', candidate.id, poolError(error));
-      continue;
+  if (switchingPromise) return switchingPromise;
+  const task = (async () => {
+    const pointers = await snapshotPointers(true);
+    const candidates = config.pool
+      .filter(
+        (p) =>
+          p.enabled &&
+          p.id !== failed.id &&
+          (cooldown.get(poolKey(p)) ?? 0) <= Date.now() &&
+          pointers[poolKey(p)],
+      )
+      .sort(
+        (a, b) =>
+          pointers[poolKey(b)].version - pointers[poolKey(a)].version ||
+          a.priority - b.priority,
+      );
+    for (const candidate of candidates) {
+      try {
+        await verifySnapshot(config, candidate, pointers[poolKey(candidate)]);
+      } catch (error) {
+        await db
+          .coreStorage()
+          .writeDeploymentField('errors', candidate.id, poolError(error));
+        continue;
+      }
+      const standby =
+        candidate.id === config.standby ? failed.id : config.standby;
+      await saveDeployment({ ...config, active: candidate.id, standby });
+      invalidateSnapshotPointersCache();
+      return deployment(true);
     }
-    const standby =
-      candidate.id === config.standby ? failed.id : config.standby;
-    await saveDeployment({ ...config, active: candidate.id, standby });
-    return deployment(true);
+    throw new Error('没有可用的完整快照');
+  })();
+  switchingPromise = task;
+  try {
+    return await task;
+  } finally {
+    if (switchingPromise === task) switchingPromise = null;
   }
-  throw new Error('没有可用的完整快照');
 }
 export async function withPool<T>(
   operation: (
@@ -199,7 +228,7 @@ export async function publishSnapshots(data: Map<string, unknown>) {
   if (!config.active) return;
   if (!data.size || !(await canCompute()))
     throw new Error('无法发布空快照或节点未授权');
-  const pointers = await snapshotPointers();
+  const pointers = await snapshotPointers(true);
   const version = Math.max(
     Date.now(),
     ...Object.values(pointers).map((p) => p.version + 1),
@@ -240,12 +269,18 @@ export async function publishSnapshots(data: Map<string, unknown>) {
           await verifySnapshot(config, target, next);
         } catch (error) {
           if (poolError(error) !== '快照不完整') throw error;
-          for (const [hash, value] of blobs)
-            if (known.has(hash)) await redis.set(prefix + hash, value);
+          const missing = Array.from(blobs).filter(([hash]) => known.has(hash));
+          for (let i = 0; i < missing.length; i += 8) {
+            const batch = redis.pipeline();
+            for (const [hash, value] of missing.slice(i, i + 8))
+              batch.set(prefix + hash, value);
+            await batch.exec();
+          }
           await verifySnapshot(config, target, next);
         }
         if (!(await core.commitSnapshot(key, next, config.version)))
           throw new Error('snapshot conflict');
+        invalidateSnapshotPointersCache();
         await core.writeDeploymentField('errors', target.id, '');
         cooldown.delete(key);
         if (old) {

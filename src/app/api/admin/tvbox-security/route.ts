@@ -2,8 +2,7 @@ import net from 'net';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -82,20 +81,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const adminConfig = admin.config;
-
-    // 更新TVBox安全配置
-    adminConfig.TVBoxSecurityConfig = {
-      enableAuth: tvboxSecurityConfig.enableAuth,
-      token: tvboxSecurityConfig.token?.trim() || '',
-      enableIpWhitelist: tvboxSecurityConfig.enableIpWhitelist,
-      allowedIPs: tvboxSecurityConfig.allowedIPs || [],
-      enableRateLimit: tvboxSecurityConfig.enableRateLimit,
-      rateLimit: tvboxSecurityConfig.rateLimit || 60,
-    };
-
-    // 保存配置到数据库
-    await db.saveAdminConfig(adminConfig);
+    // 原子更新TVBox安全配置
+    await mutateAdminConfig((adminConfig) => {
+      adminConfig.TVBoxSecurityConfig = {
+        enableAuth: tvboxSecurityConfig.enableAuth,
+        token: tvboxSecurityConfig.token?.trim() || '',
+        enableIpWhitelist: tvboxSecurityConfig.enableIpWhitelist,
+        allowedIPs: tvboxSecurityConfig.allowedIPs || [],
+        enableRateLimit: tvboxSecurityConfig.enableRateLimit,
+        rateLimit: tvboxSecurityConfig.rateLimit || 60,
+      };
+    });
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

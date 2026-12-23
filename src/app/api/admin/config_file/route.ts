@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache, refineConfig } from '@/lib/config';
-import { db } from '@/lib/db';
+import {
+  clearConfigCache,
+  mutateAdminConfig,
+  refineConfig,
+} from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -13,8 +16,6 @@ export async function POST(request: NextRequest) {
   if ('response' in admin) return admin.response;
 
   try {
-    let adminConfig = admin.config;
-
     // 获取请求体
     const body = await request.json();
     const { configFile, subscriptionUrl, autoUpdate, lastCheckTime } = body;
@@ -36,27 +37,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    adminConfig.ConfigFile = configFile;
-    if (!adminConfig.ConfigSubscribtion) {
-      adminConfig.ConfigSubscribtion = {
-        URL: '',
-        AutoUpdate: false,
-        LastCheck: '',
-      };
-    }
+    await mutateAdminConfig((adminConfig) => {
+      adminConfig.ConfigFile = configFile;
+      if (!adminConfig.ConfigSubscribtion) {
+        adminConfig.ConfigSubscribtion = {
+          URL: '',
+          AutoUpdate: false,
+          LastCheck: '',
+        };
+      }
 
-    // 更新订阅配置
-    if (subscriptionUrl !== undefined) {
-      adminConfig.ConfigSubscribtion.URL = subscriptionUrl;
-    }
-    if (autoUpdate !== undefined) {
-      adminConfig.ConfigSubscribtion.AutoUpdate = autoUpdate;
-    }
-    adminConfig.ConfigSubscribtion.LastCheck = lastCheckTime || '';
+      // 更新订阅配置
+      if (subscriptionUrl !== undefined) {
+        adminConfig.ConfigSubscribtion.URL = subscriptionUrl;
+      }
+      if (autoUpdate !== undefined) {
+        adminConfig.ConfigSubscribtion.AutoUpdate = autoUpdate;
+      }
+      adminConfig.ConfigSubscribtion.LastCheck = lastCheckTime || '';
 
-    adminConfig = refineConfig(adminConfig);
-    // 更新配置文件
-    await db.saveAdminConfig(adminConfig);
+      const refined = refineConfig(adminConfig);
+      Object.assign(adminConfig, refined);
+    });
     clearConfigCache();
     return NextResponse.json({
       success: true,

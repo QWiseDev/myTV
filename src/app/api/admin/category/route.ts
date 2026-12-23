@@ -3,8 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 // 支持的操作类型
@@ -18,7 +17,6 @@ export async function POST(request: NextRequest) {
   try {
     const admin = await requireAdmin(request);
     if ('response' in admin) return admin.response;
-    const adminConfig = admin.config;
 
     const body = (await request.json()) as BaseBody & Record<string, any>;
     const { action } = body;
@@ -29,126 +27,144 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
     }
 
-    switch (action) {
-      case 'add': {
-        const { name, type, query } = body as {
-          name?: string;
-          type?: 'movie' | 'tv';
-          query?: string;
-        };
-        if (!name || !type || !query) {
-          return NextResponse.json({ error: '缺少必要参数' }, { status: 400 });
-        }
-        // 检查是否已存在相同的查询和类型组合
-        if (
-          adminConfig.CustomCategories.some(
-            (c) => c.query === query && c.type === type,
-          )
-        ) {
-          return NextResponse.json({ error: '该分类已存在' }, { status: 400 });
-        }
-        adminConfig.CustomCategories.push({
-          name,
-          type,
-          query,
-          from: 'custom',
-          disabled: false,
-        });
-        break;
-      }
-      case 'disable': {
-        const { query, type } = body as {
-          query?: string;
-          type?: 'movie' | 'tv';
-        };
-        if (!query || !type)
-          return NextResponse.json(
-            { error: '缺少 query 或 type 参数' },
-            { status: 400 },
-          );
-        const entry = adminConfig.CustomCategories.find(
-          (c) => c.query === query && c.type === type,
-        );
-        if (!entry)
-          return NextResponse.json({ error: '分类不存在' }, { status: 404 });
-        entry.disabled = true;
-        break;
-      }
-      case 'enable': {
-        const { query, type } = body as {
-          query?: string;
-          type?: 'movie' | 'tv';
-        };
-        if (!query || !type)
-          return NextResponse.json(
-            { error: '缺少 query 或 type 参数' },
-            { status: 400 },
-          );
-        const entry = adminConfig.CustomCategories.find(
-          (c) => c.query === query && c.type === type,
-        );
-        if (!entry)
-          return NextResponse.json({ error: '分类不存在' }, { status: 404 });
-        entry.disabled = false;
-        break;
-      }
-      case 'delete': {
-        const { query, type } = body as {
-          query?: string;
-          type?: 'movie' | 'tv';
-        };
-        if (!query || !type)
-          return NextResponse.json(
-            { error: '缺少 query 或 type 参数' },
-            { status: 400 },
-          );
-        const idx = adminConfig.CustomCategories.findIndex(
-          (c) => c.query === query && c.type === type,
-        );
-        if (idx === -1)
-          return NextResponse.json({ error: '分类不存在' }, { status: 404 });
-        const entry = adminConfig.CustomCategories[idx];
-        if (entry.from === 'config') {
-          return NextResponse.json(
-            { error: '该分类不可删除' },
-            { status: 400 },
-          );
-        }
-        adminConfig.CustomCategories.splice(idx, 1);
-        break;
-      }
-      case 'sort': {
-        const { order } = body as { order?: string[] };
-        if (!Array.isArray(order)) {
-          return NextResponse.json(
-            { error: '排序列表格式错误' },
-            { status: 400 },
-          );
-        }
-        const map = new Map(
-          adminConfig.CustomCategories.map((c) => [`${c.query}:${c.type}`, c]),
-        );
-        const newList: typeof adminConfig.CustomCategories = [];
-        order.forEach((key) => {
-          const item = map.get(key);
-          if (item) {
-            newList.push(item);
-            map.delete(key);
-          }
-        });
-        // 未在 order 中的保持原顺序
-        adminConfig.CustomCategories.forEach((item) => {
-          if (map.has(`${item.query}:${item.type}`)) newList.push(item);
-        });
-        adminConfig.CustomCategories = newList;
-        break;
-      }
-      default:
-        return NextResponse.json({ error: '未知操作' }, { status: 400 });
-    }
+    let validationError: { status: number; message: string } | null = null;
 
-    // 持久化到存储
-    await db.saveAdminConfig(adminConfig);
+    await mutateAdminConfig((adminConfig) => {
+      validationError = null;
+      switch (action) {
+        case 'add': {
+          const { name, type, query } = body as {
+            name?: string;
+            type?: 'movie' | 'tv';
+            query?: string;
+          };
+          if (!name || !type || !query) {
+            validationError = { status: 400, message: '缺少必要参数' };
+            return;
+          }
+          if (
+            adminConfig.CustomCategories.some(
+              (c) => c.query === query && c.type === type,
+            )
+          ) {
+            validationError = { status: 400, message: '该分类已存在' };
+            return;
+          }
+          adminConfig.CustomCategories.push({
+            name,
+            type,
+            query,
+            from: 'custom',
+            disabled: false,
+          });
+          break;
+        }
+        case 'disable': {
+          const { query, type } = body as {
+            query?: string;
+            type?: 'movie' | 'tv';
+          };
+          if (!query || !type) {
+            validationError = {
+              status: 400,
+              message: '缺少 query 或 type 参数',
+            };
+            return;
+          }
+          const entry = adminConfig.CustomCategories.find(
+            (c) => c.query === query && c.type === type,
+          );
+          if (!entry) {
+            validationError = { status: 404, message: '分类不存在' };
+            return;
+          }
+          entry.disabled = true;
+          break;
+        }
+        case 'enable': {
+          const { query, type } = body as {
+            query?: string;
+            type?: 'movie' | 'tv';
+          };
+          if (!query || !type) {
+            validationError = {
+              status: 400,
+              message: '缺少 query 或 type 参数',
+            };
+            return;
+          }
+          const entry = adminConfig.CustomCategories.find(
+            (c) => c.query === query && c.type === type,
+          );
+          if (!entry) {
+            validationError = { status: 404, message: '分类不存在' };
+            return;
+          }
+          entry.disabled = false;
+          break;
+        }
+        case 'delete': {
+          const { query, type } = body as {
+            query?: string;
+            type?: 'movie' | 'tv';
+          };
+          if (!query || !type) {
+            validationError = {
+              status: 400,
+              message: '缺少 query 或 type 参数',
+            };
+            return;
+          }
+          const idx = adminConfig.CustomCategories.findIndex(
+            (c) => c.query === query && c.type === type,
+          );
+          if (idx === -1) {
+            validationError = { status: 404, message: '分类不存在' };
+            return;
+          }
+          const entry = adminConfig.CustomCategories[idx];
+          if (entry.from === 'config') {
+            validationError = { status: 400, message: '该分类不可删除' };
+            return;
+          }
+          adminConfig.CustomCategories.splice(idx, 1);
+          break;
+        }
+        case 'sort': {
+          const { order } = body as { order?: string[] };
+          if (!Array.isArray(order)) {
+            validationError = { status: 400, message: '排序列表格式错误' };
+            return;
+          }
+          const map = new Map(
+            adminConfig.CustomCategories.map((c) => [
+              `${c.query}:${c.type}`,
+              c,
+            ]),
+          );
+          const newList: typeof adminConfig.CustomCategories = [];
+          order.forEach((key) => {
+            const item = map.get(key);
+            if (item) {
+              newList.push(item);
+              map.delete(key);
+            }
+          });
+          adminConfig.CustomCategories.forEach((item) => {
+            if (map.has(`${item.query}:${item.type}`)) newList.push(item);
+          });
+          adminConfig.CustomCategories = newList;
+          break;
+        }
+        default:
+          validationError = { status: 400, message: '未知操作' };
+      }
+    });
+
+    if (validationError !== null) {
+      const err = validationError as { status: number; message: string };
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

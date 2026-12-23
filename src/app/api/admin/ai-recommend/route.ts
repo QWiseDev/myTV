@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -115,20 +114,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const adminConfig = admin.config;
-
-    // 更新AI推荐配置
-    adminConfig.AIRecommendConfig = {
-      enabled: aiRecommendConfig.enabled,
-      apiUrl: aiRecommendConfig.apiUrl?.trim() || 'https://api.openai.com/v1',
-      apiKey: aiRecommendConfig.apiKey?.trim() || '',
-      model: aiRecommendConfig.model?.trim() || 'gpt-3.5-turbo',
-      temperature: aiRecommendConfig.temperature ?? 0.7,
-      maxTokens: aiRecommendConfig.maxTokens ?? 2000,
-    };
-
-    // 保存配置到数据库
-    await db.saveAdminConfig(adminConfig);
+    // 原子更新AI推荐配置
+    await mutateAdminConfig((adminConfig) => {
+      adminConfig.AIRecommendConfig = {
+        enabled: aiRecommendConfig.enabled,
+        apiUrl: aiRecommendConfig.apiUrl?.trim() || 'https://api.openai.com/v1',
+        apiKey: aiRecommendConfig.apiKey?.trim() || '',
+        model: aiRecommendConfig.model?.trim() || 'gpt-3.5-turbo',
+        temperature: aiRecommendConfig.temperature ?? 0.7,
+        maxTokens: aiRecommendConfig.maxTokens ?? 2000,
+      };
+    });
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

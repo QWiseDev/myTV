@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { managed, withLease } from '@/lib/deployment.server';
 
 export const SLOT_DEFAULT_COINS = 1000;
 export const SLOT_DATA_TTL_SECONDS = 86400 * 30;
@@ -60,25 +61,37 @@ export function normalizeSlotUserData(
 const slotUserLocks = new Map<string, Promise<void>>();
 
 /**
- * 跨所有老虎机路由（spin / user / admin）共享的用户级互斥锁，防止并发读写双花或覆盖。
+ * 跨所有老虎机路由（spin / user / admin）共享的用户级互斥锁；
+ * 多实例受管部署（managed）下额外叠加分布式租约锁，防止跨节点并发读写双花或余额覆盖。
  */
 export async function withSlotUserLock<T>(
   username: string,
   task: () => Promise<T>,
 ): Promise<T> {
   const previous = slotUserLocks.get(username) ?? Promise.resolve();
+  const waitForPrevious = previous.catch(() => undefined);
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
     release = resolve;
   });
-  slotUserLocks.set(username, current);
+  const tail = waitForPrevious.then(() => current);
+  slotUserLocks.set(username, tail);
 
-  await previous;
+  await waitForPrevious;
   try {
-    return await task();
+    if (!managed()) return await task();
+    const leased = await withLease(
+      `slot:${username}`,
+      async () => ({ value: await task() }),
+      8000,
+    );
+    if (!leased) {
+      throw new SlotStorageError('操作过于频繁，请稍后重试');
+    }
+    return leased.value;
   } finally {
     release();
-    if (slotUserLocks.get(username) === current) {
+    if (slotUserLocks.get(username) === tail) {
       slotUserLocks.delete(username);
     }
   }

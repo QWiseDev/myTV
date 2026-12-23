@@ -3,24 +3,20 @@
 import type { NextRequest } from 'next/server';
 
 const mockRequireAdmin = jest.fn();
-const mockSaveAdminConfig = jest.fn();
+const mockMutateAdminConfig = jest.fn();
 const mockClearConfigCache = jest.fn();
 
 jest.mock('@/lib/admin-auth', () => ({
   requireAdmin: mockRequireAdmin,
 }));
 
-jest.mock('@/lib/db', () => ({
-  db: {
-    saveAdminConfig: mockSaveAdminConfig,
-  },
-}));
-
 jest.mock('@/lib/config', () => ({
   clearConfigCache: mockClearConfigCache,
+  mutateAdminConfig: mockMutateAdminConfig,
 }));
 
 let POST: typeof import('./route').POST;
+let currentConfig: { DanmuConfig: { apiBaseUrl: string } };
 
 function createJsonRequest(body: unknown): NextRequest {
   return new Request('http://localhost/api/admin/danmu', {
@@ -35,11 +31,19 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  currentConfig = { DanmuConfig: { apiBaseUrl: '' } };
   mockRequireAdmin.mockReset().mockResolvedValue({
     username: 'admin',
-    config: { DanmuConfig: { apiBaseUrl: '' } },
+    config: currentConfig,
   });
-  mockSaveAdminConfig.mockReset().mockResolvedValue(undefined);
+  mockMutateAdminConfig
+    .mockReset()
+    .mockImplementation(
+      async (mutator: (cfg: typeof currentConfig) => void) => {
+        await mutator(currentConfig);
+        return currentConfig;
+      },
+    );
   mockClearConfigCache.mockReset();
 });
 
@@ -50,7 +54,7 @@ it.each([
 ])('拒绝不安全或格式受限的弹幕 API 地址 (%s)', async (_label, apiBaseUrl) => {
   const response = await POST(createJsonRequest({ apiBaseUrl }));
   expect(response?.status).toBe(400);
-  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
+  expect(mockMutateAdminConfig).not.toHaveBeenCalled();
   expect(mockClearConfigCache).not.toHaveBeenCalled();
 });
 
@@ -62,7 +66,8 @@ it.each([
 ])('允许管理端配置指向内网/回环的弹幕服务 (%s)', async (_label, apiBaseUrl) => {
   const response = await POST(createJsonRequest({ apiBaseUrl }));
   expect(response?.status).toBe(200);
-  expect(mockSaveAdminConfig).toHaveBeenCalledWith({
+  expect(mockMutateAdminConfig).toHaveBeenCalledTimes(1);
+  expect(currentConfig).toEqual({
     DanmuConfig: { apiBaseUrl },
   });
   expect(mockClearConfigCache).toHaveBeenCalledTimes(1);
@@ -71,7 +76,7 @@ it.each([
 it('拒绝非字符串的 apiBaseUrl', async () => {
   const response = await POST(createJsonRequest({ apiBaseUrl: 12345 }));
   expect(response?.status).toBe(400);
-  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
+  expect(mockMutateAdminConfig).not.toHaveBeenCalled();
 });
 
 it('保存合法的公开地址并规范化尾部斜杠，支持清空配置', async () => {
@@ -79,14 +84,14 @@ it('保存合法的公开地址并规范化尾部斜杠，支持清空配置', a
     createJsonRequest({ apiBaseUrl: '  https://danmu.example///  ' }),
   );
   expect(saveResponse?.status).toBe(200);
-  expect(mockSaveAdminConfig).toHaveBeenCalledWith({
+  expect(currentConfig).toEqual({
     DanmuConfig: { apiBaseUrl: 'https://danmu.example' },
   });
   expect(mockClearConfigCache).toHaveBeenCalledTimes(1);
 
   const clearResponse = await POST(createJsonRequest({ apiBaseUrl: '   ' }));
   expect(clearResponse?.status).toBe(200);
-  expect(mockSaveAdminConfig).toHaveBeenLastCalledWith({
+  expect(currentConfig).toEqual({
     DanmuConfig: { apiBaseUrl: '' },
   });
   expect(mockClearConfigCache).toHaveBeenCalledTimes(2);

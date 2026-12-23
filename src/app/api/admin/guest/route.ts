@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 
 /** 访客源数量上限：防止误存超大集合拖慢聚合与搜索 */
@@ -46,37 +46,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 源 key 归一化：trim、去空、去重；只保留非成人 SourceConfig 中存在的 key，
-    // 与管理页候选列表口径对齐（已禁用源保留，运行时按可用源过滤；成人源不允许进入访客源）
-    const knownKeys = new Set(
-      admin.config.SourceConfig.filter((s) => !s.adult).map((s) => s.key),
-    );
-    const normalizedSources: string[] = [];
-    const seen = new Set<string>();
-    for (const raw of sources) {
-      if (typeof raw !== 'string') continue;
-      const key = raw.trim();
-      if (!key || seen.has(key) || !knownKeys.has(key)) continue;
-      seen.add(key);
-      normalizedSources.push(key);
-    }
-    if (normalizedSources.length > MAX_GUEST_SOURCES) {
+    // 源 key 归一化与保存均在 mutateAdminConfig 内基于最新配置原子执行
+    let tooManySources = false;
+    await mutateAdminConfig((adminConfig) => {
+      tooManySources = false;
+      const knownKeys = new Set(
+        adminConfig.SourceConfig.filter((s) => !s.adult).map((s) => s.key),
+      );
+      const normalizedSources: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of sources) {
+        if (typeof raw !== 'string') continue;
+        const key = raw.trim();
+        if (!key || seen.has(key) || !knownKeys.has(key)) continue;
+        seen.add(key);
+        normalizedSources.push(key);
+      }
+      if (normalizedSources.length > MAX_GUEST_SOURCES) {
+        tooManySources = true;
+        return;
+      }
+
+      adminConfig.GuestConfig = {
+        enabled,
+        sources: normalizedSources,
+      };
+    });
+
+    if (tooManySources) {
       return NextResponse.json(
         { error: `访客源最多 ${MAX_GUEST_SOURCES} 个` },
         { status: 400 },
       );
     }
-
-    const adminConfig = admin.config;
-
-    // 更新访客模式配置
-    adminConfig.GuestConfig = {
-      enabled,
-      sources: normalizedSources,
-    };
-
-    // 保存配置到数据库
-    await db.saveAdminConfig(adminConfig);
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

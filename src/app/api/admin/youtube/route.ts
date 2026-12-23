@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -39,34 +38,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const adminConfig = admin.config;
-
-    // 更新YouTube配置
-    adminConfig.YouTubeConfig = {
-      enabled: youtubeConfig.enabled ?? false,
-      apiKey: youtubeConfig.apiKey?.trim() || '',
-      enableDemo: youtubeConfig.enableDemo ?? true,
-      maxResults: youtubeConfig.maxResults ?? 25,
-      enabledRegions: youtubeConfig.enabledRegions ?? [
-        'US',
-        'CN',
-        'JP',
-        'KR',
-        'GB',
-        'DE',
-        'FR',
-      ],
-      enabledCategories: youtubeConfig.enabledCategories ?? [
-        'Film & Animation',
-        'Music',
-        'Gaming',
-        'News & Politics',
-        'Entertainment',
-      ],
-    };
-
-    // 保存配置到数据库
-    await db.saveAdminConfig(adminConfig);
+    // 原子更新YouTube配置
+    await mutateAdminConfig((adminConfig) => {
+      adminConfig.YouTubeConfig = {
+        enabled: youtubeConfig.enabled ?? false,
+        apiKey: youtubeConfig.apiKey?.trim() || '',
+        enableDemo: youtubeConfig.enableDemo ?? true,
+        maxResults: youtubeConfig.maxResults ?? 25,
+        enabledRegions: youtubeConfig.enabledRegions ?? [
+          'US',
+          'CN',
+          'JP',
+          'KR',
+          'GB',
+          'DE',
+          'FR',
+        ],
+        enabledCategories: youtubeConfig.enabledCategories ?? [
+          'Film & Animation',
+          'Music',
+          'Gaming',
+          'News & Politics',
+          'Entertainment',
+        ],
+      };
+    });
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

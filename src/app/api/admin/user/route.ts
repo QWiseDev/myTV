@@ -3,7 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { UserAlreadyExistsError } from '@/lib/storage-shared';
 
@@ -96,9 +96,15 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: '无法操作站长' }, { status: 400 });
       }
 
-      // 权限校验逻辑
-      isTargetAdmin = targetEntry?.role === 'admin';
+      // 权限校验逻辑：站长与管理员均属于特权目标，非站长管理员不可操作站长或其他管理员
+      isTargetAdmin =
+        targetEntry?.role === 'admin' || targetEntry?.role === 'owner';
     }
+
+    // 先执行外部用户库副作用（注册/改密/删号），再在 mutateAdminConfig 原子 CAS 回调内写入配置
+    const nowTs = Date.now();
+    let pendingUserMutation: ((config: typeof adminConfig) => void) | null =
+      null;
 
     switch (action) {
       case 'add': {
@@ -130,24 +136,23 @@ export async function POST(request: NextRequest) {
           throw registerErr;
         }
 
-        // 获取用户组信息
         const { userGroup } = body as { userGroup?: string };
-
-        // 更新配置
         const newUser: any = {
           username: targetUsername,
           role: 'user',
-          createdAt: Date.now(), // 设置创建时间戳
+          createdAt: nowTs,
         };
-
-        // 如果指定了用户组，添加到tags中
         if (userGroup && userGroup.trim()) {
           newUser.tags = [userGroup];
         }
 
-        adminConfig.UserConfig.Users.push(newUser);
-        targetEntry =
-          adminConfig.UserConfig.Users[adminConfig.UserConfig.Users.length - 1];
+        pendingUserMutation = (cfg) => {
+          if (
+            !cfg.UserConfig.Users.some((u) => u.username === targetUsername)
+          ) {
+            cfg.UserConfig.Users.push({ ...newUser });
+          }
+        };
         break;
       }
       case 'ban': {
@@ -157,17 +162,21 @@ export async function POST(request: NextRequest) {
             { status: 404 },
           );
         }
-        if (isTargetAdmin) {
-          // 目标是管理员
-          if (operatorRole !== 'owner') {
-            return NextResponse.json(
-              { error: '仅站长可封禁管理员' },
-              { status: 403 },
-            );
-          }
+        if (isTargetAdmin && operatorRole !== 'owner') {
+          return NextResponse.json(
+            { error: '仅站长可封禁管理员' },
+            { status: 403 },
+          );
         }
-        targetEntry.banned = true;
-        targetEntry.tokenInvalidBefore = Date.now();
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (entry) {
+            entry.banned = true;
+            entry.tokenInvalidBefore = nowTs;
+          }
+        };
         break;
       }
       case 'unban': {
@@ -177,15 +186,20 @@ export async function POST(request: NextRequest) {
             { status: 404 },
           );
         }
-        if (isTargetAdmin) {
-          if (operatorRole !== 'owner') {
-            return NextResponse.json(
-              { error: '仅站长可操作管理员' },
-              { status: 403 },
-            );
-          }
+        if (isTargetAdmin && operatorRole !== 'owner') {
+          return NextResponse.json(
+            { error: '仅站长可操作管理员' },
+            { status: 403 },
+          );
         }
-        targetEntry.banned = false;
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (entry) {
+            entry.banned = false;
+          }
+        };
         break;
       }
       case 'setAdmin': {
@@ -207,7 +221,12 @@ export async function POST(request: NextRequest) {
             { status: 403 },
           );
         }
-        targetEntry.role = 'admin';
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (entry) entry.role = 'admin';
+        };
         break;
       }
       case 'cancelAdmin': {
@@ -229,7 +248,12 @@ export async function POST(request: NextRequest) {
             { status: 403 },
           );
         }
-        targetEntry.role = 'user';
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (entry) entry.role = 'user';
+        };
         break;
       }
       case 'changePassword': {
@@ -249,15 +273,12 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
-
-        // 权限检查：不允许修改站长密码
         if (targetEntry.role === 'owner') {
           return NextResponse.json(
             { error: '无法修改站长密码' },
             { status: 403 },
           );
         }
-
         if (
           isTargetAdmin &&
           operatorRole !== 'owner' &&
@@ -270,7 +291,12 @@ export async function POST(request: NextRequest) {
         }
 
         await db.changePassword(targetUsername!, targetPassword);
-        targetEntry.tokenInvalidBefore = Date.now();
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (entry) entry.tokenInvalidBefore = nowTs;
+        };
         break;
       }
       case 'deleteUser': {
@@ -280,12 +306,9 @@ export async function POST(request: NextRequest) {
             { status: 404 },
           );
         }
-
-        // 权限检查：站长可删除所有用户（除了自己），管理员可删除普通用户
         if (username === targetUsername) {
           return NextResponse.json({ error: '不能删除自己' }, { status: 400 });
         }
-
         if (isTargetAdmin && operatorRole !== 'owner') {
           return NextResponse.json(
             { error: '仅站长可删除管理员' },
@@ -294,15 +317,14 @@ export async function POST(request: NextRequest) {
         }
 
         await db.deleteUser(targetUsername!);
-
-        // 从配置中移除用户
-        const userIndex = adminConfig.UserConfig.Users.findIndex(
-          (u) => u.username === targetUsername,
-        );
-        if (userIndex > -1) {
-          adminConfig.UserConfig.Users.splice(userIndex, 1);
-        }
-
+        pendingUserMutation = (cfg) => {
+          const userIndex = cfg.UserConfig.Users.findIndex(
+            (u) => u.username === targetUsername,
+          );
+          if (userIndex > -1) {
+            cfg.UserConfig.Users.splice(userIndex, 1);
+          }
+        };
         break;
       }
       case 'updateUserApis': {
@@ -312,10 +334,7 @@ export async function POST(request: NextRequest) {
             { status: 404 },
           );
         }
-
         const { enabledApis } = body as { enabledApis?: string[] };
-
-        // 权限检查：站长可配置所有人的采集源，管理员可配置普通用户和自己的采集源
         if (
           isTargetAdmin &&
           operatorRole !== 'owner' &&
@@ -326,95 +345,82 @@ export async function POST(request: NextRequest) {
             { status: 403 },
           );
         }
-
-        // 更新用户的采集源权限
-        if (enabledApis && enabledApis.length > 0) {
-          targetEntry.enabledApis = enabledApis;
-        } else {
-          // 如果为空数组或未提供，则删除该字段，表示无限制
-          delete targetEntry.enabledApis;
-        }
-
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (!entry) return;
+          if (enabledApis && enabledApis.length > 0) {
+            entry.enabledApis = enabledApis;
+          } else {
+            delete entry.enabledApis;
+          }
+        };
         break;
       }
       case 'userGroup': {
-        // 用户组管理操作
         const { groupAction, groupName, enabledApis } = body as {
           groupAction: 'add' | 'edit' | 'delete';
           groupName: string;
           enabledApis?: string[];
         };
 
-        if (!adminConfig.UserConfig.Tags) {
-          adminConfig.UserConfig.Tags = [];
+        if (!['add', 'edit', 'delete'].includes(groupAction)) {
+          return NextResponse.json(
+            { error: '未知的用户组操作' },
+            { status: 400 },
+          );
         }
 
-        switch (groupAction) {
-          case 'add': {
-            // 检查用户组是否已存在
-            if (adminConfig.UserConfig.Tags.find((t) => t.name === groupName)) {
-              return NextResponse.json(
-                { error: '用户组已存在' },
-                { status: 400 },
-              );
+        let groupErr: { status: number; message: string } | null = null;
+        await mutateAdminConfig((cfg) => {
+          groupErr = null;
+          if (!cfg.UserConfig.Tags) {
+            cfg.UserConfig.Tags = [];
+          }
+          if (groupAction === 'add') {
+            if (cfg.UserConfig.Tags.find((t) => t.name === groupName)) {
+              groupErr = { status: 400, message: '用户组已存在' };
+              return;
             }
-            adminConfig.UserConfig.Tags.push({
+            cfg.UserConfig.Tags.push({
               name: groupName,
               enabledApis: enabledApis || [],
             });
-            break;
-          }
-          case 'edit': {
-            const groupIndex = adminConfig.UserConfig.Tags.findIndex(
+          } else if (groupAction === 'edit') {
+            const groupIndex = cfg.UserConfig.Tags.findIndex(
               (t) => t.name === groupName,
             );
             if (groupIndex === -1) {
-              return NextResponse.json(
-                { error: '用户组不存在' },
-                { status: 404 },
-              );
+              groupErr = { status: 404, message: '用户组不存在' };
+              return;
             }
-            adminConfig.UserConfig.Tags[groupIndex].enabledApis =
-              enabledApis || [];
-            break;
-          }
-          case 'delete': {
-            const groupIndex = adminConfig.UserConfig.Tags.findIndex(
+            cfg.UserConfig.Tags[groupIndex].enabledApis = enabledApis || [];
+          } else if (groupAction === 'delete') {
+            const groupIndex = cfg.UserConfig.Tags.findIndex(
               (t) => t.name === groupName,
             );
             if (groupIndex === -1) {
-              return NextResponse.json(
-                { error: '用户组不存在' },
-                { status: 404 },
-              );
+              groupErr = { status: 404, message: '用户组不存在' };
+              return;
             }
-
-            // 查找使用该用户组的所有用户
-            const affectedUsers: string[] = [];
-            adminConfig.UserConfig.Users.forEach((user) => {
+            cfg.UserConfig.Users.forEach((user) => {
               if (user.tags && user.tags.includes(groupName)) {
-                affectedUsers.push(user.username);
-                // 从用户的tags中移除该用户组
                 user.tags = user.tags.filter((tag) => tag !== groupName);
-                // 如果用户没有其他标签了，删除tags字段
                 if (user.tags.length === 0) {
                   delete user.tags;
                 }
               }
             });
-
-            // 删除用户组
-            adminConfig.UserConfig.Tags.splice(groupIndex, 1);
-
-            // 记录删除操作的影响
-
-            break;
+            cfg.UserConfig.Tags.splice(groupIndex, 1);
           }
-          default:
-            return NextResponse.json(
-              { error: '未知的用户组操作' },
-              { status: 400 },
-            );
+        });
+        if (groupErr !== null) {
+          const err = groupErr as { status: number; message: string };
+          return NextResponse.json(
+            { error: err.message },
+            { status: err.status },
+          );
         }
         break;
       }
@@ -425,10 +431,7 @@ export async function POST(request: NextRequest) {
             { status: 404 },
           );
         }
-
         const { userGroups } = body as { userGroups: string[] };
-
-        // 权限检查：站长可配置所有人的用户组，管理员可配置普通用户和自己的用户组
         if (
           isTargetAdmin &&
           operatorRole !== 'owner' &&
@@ -439,15 +442,17 @@ export async function POST(request: NextRequest) {
             { status: 400 },
           );
         }
-
-        // 更新用户的用户组
-        if (userGroups && userGroups.length > 0) {
-          targetEntry.tags = userGroups;
-        } else {
-          // 如果为空数组或未提供，则删除该字段，表示无用户组
-          delete targetEntry.tags;
-        }
-
+        pendingUserMutation = (cfg) => {
+          const entry = cfg.UserConfig.Users.find(
+            (u) => u.username === targetUsername,
+          );
+          if (!entry) return;
+          if (userGroups && userGroups.length > 0) {
+            entry.tags = userGroups;
+          } else {
+            delete entry.tags;
+          }
+        };
         break;
       }
       case 'batchUpdateUserGroups': {
@@ -455,15 +460,12 @@ export async function POST(request: NextRequest) {
           usernames: string[];
           userGroups: string[];
         };
-
         if (!usernames || !Array.isArray(usernames) || usernames.length === 0) {
           return NextResponse.json(
             { error: '缺少用户名列表' },
             { status: 400 },
           );
         }
-
-        // 权限检查：站长可批量配置所有人的用户组，管理员只能批量配置普通用户
         if (operatorRole !== 'owner') {
           for (const targetUsername of usernames) {
             const targetUser = adminConfig.UserConfig.Users.find(
@@ -471,40 +473,39 @@ export async function POST(request: NextRequest) {
             );
             if (
               targetUser &&
-              targetUser.role === 'admin' &&
+              (targetUser.role === 'admin' || targetUser.role === 'owner') &&
               targetUsername !== username
             ) {
               return NextResponse.json(
-                { error: `管理员无法操作其他管理员 ${targetUsername}` },
+                { error: `管理员无法操作站长或其他管理员 ${targetUsername}` },
                 { status: 400 },
               );
             }
           }
         }
-
-        // 批量更新用户组
-        for (const targetUsername of usernames) {
-          const targetUser = adminConfig.UserConfig.Users.find(
-            (u) => u.username === targetUsername,
-          );
-          if (targetUser) {
-            if (userGroups && userGroups.length > 0) {
-              targetUser.tags = userGroups;
-            } else {
-              // 如果为空数组或未提供，则删除该字段，表示无用户组
-              delete targetUser.tags;
+        pendingUserMutation = (cfg) => {
+          for (const targetUsername of usernames) {
+            const targetUser = cfg.UserConfig.Users.find(
+              (u) => u.username === targetUsername,
+            );
+            if (targetUser) {
+              if (userGroups && userGroups.length > 0) {
+                targetUser.tags = userGroups;
+              } else {
+                delete targetUser.tags;
+              }
             }
           }
-        }
-
+        };
         break;
       }
       default:
         return NextResponse.json({ error: '未知操作' }, { status: 400 });
     }
 
-    // 将更新后的配置写入数据库
-    await db.saveAdminConfig(adminConfig);
+    if (pendingUserMutation) {
+      await mutateAdminConfig(pendingUserMutation);
+    }
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

@@ -24,6 +24,7 @@ import {
   type SoftDeadlineOptions,
 } from '@/lib/search-soft-deadline';
 import {
+  finishSiteHealthProbe,
   getSiteHealthState,
   getSiteSearchTimeoutMs,
   isSearchTimeoutError,
@@ -314,7 +315,17 @@ function startSiteSearch(
       if (!managed()) void probeSiteSearchHealth(site);
       else
         void canCompute().then(
-          (allowed) => allowed && probeSiteSearchHealth(site),
+          (allowed) => {
+            if (allowed) {
+              void probeSiteSearchHealth(site);
+            } else {
+              // 非计算节点不执行后台探活时必须立即释放探活锁，避免 probeInFlight 永久卡死
+              finishSiteHealthProbe(site.key);
+            }
+          },
+          () => {
+            finishSiteHealthProbe(site.key);
+          },
         );
     }
     return null;

@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -62,51 +61,54 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
     }
 
-    const adminConfig = admin.config;
+    let forbidden = false;
+    await mutateAdminConfig((adminConfig) => {
+      forbidden = false;
+      const currentCustomAdFilterCode =
+        adminConfig.SiteConfig.CustomAdFilterCode || '';
+      const currentCustomAdFilterVersion =
+        adminConfig.SiteConfig.CustomAdFilterVersion || 0;
 
-    const currentCustomAdFilterCode =
-      adminConfig.SiteConfig.CustomAdFilterCode || '';
-    const currentCustomAdFilterVersion =
-      adminConfig.SiteConfig.CustomAdFilterVersion || 0;
+      if (
+        typeof CustomAdFilterCode === 'string' &&
+        CustomAdFilterCode !== currentCustomAdFilterCode &&
+        admin.role !== 'owner'
+      ) {
+        forbidden = true;
+        return;
+      }
 
-    if (
-      typeof CustomAdFilterCode === 'string' &&
-      CustomAdFilterCode !== currentCustomAdFilterCode &&
-      admin.role !== 'owner'
-    ) {
+      adminConfig.SiteConfig = {
+        SiteName,
+        Announcement,
+        SearchDownstreamMaxPage,
+        SiteInterfaceCacheTime,
+        DoubanProxyType,
+        DoubanProxy,
+        DoubanImageProxyType,
+        DoubanImageProxy,
+        DisableYellowFilter,
+        FluidSearch,
+        CustomAdFilterCode:
+          typeof CustomAdFilterCode === 'string'
+            ? CustomAdFilterCode
+            : currentCustomAdFilterCode,
+        CustomAdFilterVersion:
+          typeof CustomAdFilterVersion === 'number'
+            ? CustomAdFilterVersion
+            : currentCustomAdFilterVersion,
+        TMDBApiKey: TMDBApiKey || '',
+        TMDBLanguage: TMDBLanguage || 'zh-CN',
+        EnableTMDBActorSearch: EnableTMDBActorSearch || false,
+      };
+    });
+
+    if (forbidden) {
       return NextResponse.json(
         { error: '只有站长可以修改自定义去广告脚本' },
         { status: 403 },
       );
     }
-
-    // 更新缓存中的站点设置
-    adminConfig.SiteConfig = {
-      SiteName,
-      Announcement,
-      SearchDownstreamMaxPage,
-      SiteInterfaceCacheTime,
-      DoubanProxyType,
-      DoubanProxy,
-      DoubanImageProxyType,
-      DoubanImageProxy,
-      DisableYellowFilter,
-      FluidSearch,
-      CustomAdFilterCode:
-        typeof CustomAdFilterCode === 'string'
-          ? CustomAdFilterCode
-          : currentCustomAdFilterCode,
-      CustomAdFilterVersion:
-        typeof CustomAdFilterVersion === 'number'
-          ? CustomAdFilterVersion
-          : currentCustomAdFilterVersion,
-      TMDBApiKey: TMDBApiKey || '',
-      TMDBLanguage: TMDBLanguage || 'zh-CN',
-      EnableTMDBActorSearch: EnableTMDBActorSearch || false,
-    };
-
-    // 写入数据库
-    await db.saveAdminConfig(adminConfig);
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();
@@ -124,7 +126,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error: '更新站点配置失败',
-        details: (error as Error).message,
+        details:
+          process.env.NODE_ENV === 'development'
+            ? (error as Error).message
+            : undefined,
       },
       { status: 500 },
     );

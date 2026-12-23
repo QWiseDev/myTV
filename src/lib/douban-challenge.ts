@@ -67,6 +67,37 @@ export function solvePowNonce(
   );
 }
 
+/**
+ * 异步分片 PoW 解算：每 2000 次哈希通过 setImmediate 让出事件循环，避免长时间冻结 Node 主线程。
+ */
+export async function solvePowNonceAsync(
+  cha: string,
+  difficulty = 4,
+  maxIterations = 5_000_000,
+  signal?: AbortSignal,
+): Promise<number> {
+  const targetPrefix = '0'.repeat(difficulty);
+  const YIELD_INTERVAL = 2000;
+  for (let nonce = 1; nonce <= maxIterations; nonce++) {
+    if (sha512Hex(cha + nonce).startsWith(targetPrefix)) return nonce;
+    if (nonce % YIELD_INTERVAL === 0) {
+      if (signal?.aborted) {
+        throw new DOMException('PoW 解算已中止', 'AbortError');
+      }
+      await new Promise<void>((resolve) => {
+        if (typeof setImmediate === 'function') {
+          setImmediate(resolve);
+        } else {
+          setTimeout(resolve, 0);
+        }
+      });
+    }
+  }
+  throw new Error(
+    `PoW 解算失败（difficulty=${difficulty}，max=${maxIterations}）`,
+  );
+}
+
 export async function bypassDoubanPowChallenge(options: {
   challengeUrl: string;
   html: string;
@@ -82,7 +113,7 @@ export async function bypassDoubanPowChallenge(options: {
     throw new Error('Challenge 页面解析失败：缺少 tok/cha/red');
   }
 
-  const sol = solvePowNonce(cha, 4);
+  const sol = await solvePowNonceAsync(cha, 4);
 
   // Challenge 页面一般来自 https://sec.douban.com/c?... ，表单 action="/c"
   // 需要提交到 challengeUrl 的 origin 上的 /c，而不是 movie.douban.com。
@@ -96,48 +127,51 @@ export async function bypassDoubanPowChallenge(options: {
     red,
   }).toString();
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-  const submitResponse = await fetch(submitUrl, {
-    method: 'POST',
-    signal: controller.signal,
-    redirect: 'manual',
-    headers: {
-      'User-Agent': options.userAgent,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Origin: submitOrigin,
-      Referer: options.challengeUrl,
-    },
-    body,
-  });
-
-  clearTimeout(timeoutId);
+  const submitController = new AbortController();
+  const submitTimeoutId = setTimeout(() => submitController.abort(), timeoutMs);
+  let submitResponse: Response;
+  try {
+    submitResponse = await fetch(submitUrl, {
+      method: 'POST',
+      signal: submitController.signal,
+      redirect: 'manual',
+      headers: {
+        'User-Agent': options.userAgent,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: submitOrigin,
+        Referer: options.challengeUrl,
+      },
+      body,
+    });
+  } finally {
+    clearTimeout(submitTimeoutId);
+  }
 
   const setCookies = getSetCookies(submitResponse);
   const cookieHeader = toCookieHeader(setCookies);
   const redirectUrl = submitResponse.headers.get('location') || red;
 
-  // 用解算后下发的 Cookie 回源获取真实页面
+  // 用解算后下发的 Cookie 回源获取真实页面（超时覆盖 body 读取阶段）
   const fetchController = new AbortController();
   const fetchTimeoutId = setTimeout(() => fetchController.abort(), timeoutMs);
+  try {
+    const realResponse = await fetch(redirectUrl, {
+      signal: fetchController.signal,
+      headers: {
+        'User-Agent': options.userAgent,
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        Referer: 'https://movie.douban.com/',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      },
+    });
 
-  const realResponse = await fetch(redirectUrl, {
-    signal: fetchController.signal,
-    headers: {
-      'User-Agent': options.userAgent,
-      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-      Referer: 'https://movie.douban.com/',
-      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    },
-  });
+    if (!realResponse.ok) {
+      throw new Error(`Challenge 绕过失败：HTTP ${realResponse.status}`);
+    }
 
-  clearTimeout(fetchTimeoutId);
-
-  if (!realResponse.ok) {
-    throw new Error(`Challenge 绕过失败：HTTP ${realResponse.status}`);
+    const html = await realResponse.text();
+    return { html };
+  } finally {
+    clearTimeout(fetchTimeoutId);
   }
-
-  const html = await realResponse.text();
-  return { html };
 }

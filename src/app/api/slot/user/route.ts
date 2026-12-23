@@ -49,14 +49,18 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 获取用户数据
-    const userData = await getUserSlotData(auth.username);
-
-    // 检查并清除已过期的封禁
+    // 获取用户数据；若封禁已过期，在用户锁内二次校验并落盘，避免与并发 spin/PATCH 互相覆盖
+    let userData = await getUserSlotData(auth.username);
     if (userData.isBanned && Date.now() >= userData.banEndTime) {
-      userData.isBanned = false;
-      userData.banEndTime = 0;
-      await saveUserSlotData(auth.username, userData);
+      userData = await withSlotUserLock(auth.username, async () => {
+        const latest = await getUserSlotData(auth.username!);
+        if (latest.isBanned && Date.now() >= latest.banEndTime) {
+          latest.isBanned = false;
+          latest.banEndTime = 0;
+          await saveUserSlotData(auth.username!, latest);
+        }
+        return latest;
+      });
     }
 
     return NextResponse.json({

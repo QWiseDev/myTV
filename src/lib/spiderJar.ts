@@ -6,6 +6,11 @@
  */
 import crypto from 'crypto';
 
+import { readResponseBytesWithLimit } from '@/lib/url-safety';
+
+const MAX_SPIDER_JAR_BYTES = 20 * 1024 * 1024; // 20MB 上限，防止异常大响应耗尽内存
+let inflightSpiderPromise: Promise<SpiderJarInfo> | null = null;
+
 // 高可用 JAR 候选源配置 - 针对不同网络环境优化
 // 策略：多源并发检测 + 地区优化 + 实时健康检查
 // 注意：所有源地址都经过实际测试验证（2025-10-06）
@@ -105,10 +110,9 @@ async function fetchRemote(
   let _lastError: string | null = null;
 
   for (let attempt = 0; attempt <= retryCount; attempt++) {
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort('timeout'), timeoutMs);
     try {
-      const controller = new AbortController();
-      const id = setTimeout(() => controller.abort('timeout'), timeoutMs);
-
       // 根据源类型优化请求头
       const headers: Record<string, string> = {
         Accept: '*/*',
@@ -137,7 +141,6 @@ async function fetchRemote(
         headers,
         redirect: 'follow', // 允许重定向
       });
-      clearTimeout(id);
 
       if (!resp.ok) {
         _lastError = `HTTP ${resp.status}: ${resp.statusText}`;
@@ -147,20 +150,22 @@ async function fetchRemote(
         continue; // 其他错误尝试重试
       }
 
-      const ab = await resp.arrayBuffer();
-      if (ab.byteLength < 1000) {
-        _lastError = `File too small: ${ab.byteLength} bytes`;
+      const bytes = await readResponseBytesWithLimit(
+        resp,
+        MAX_SPIDER_JAR_BYTES,
+      );
+      if (bytes.byteLength < 1000) {
+        _lastError = `File too small: ${bytes.byteLength} bytes`;
         continue;
       }
 
       // 验证文件是否为有效的 JAR（简单检查 ZIP 头）
-      const bytes = new Uint8Array(ab);
       if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
         _lastError = 'Invalid JAR file format';
         continue;
       }
 
-      return Buffer.from(ab);
+      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     } catch (error: unknown) {
       _lastError = error instanceof Error ? error.message : 'fetch error';
 
@@ -170,6 +175,8 @@ async function fetchRemote(
           setTimeout(resolve, 1000 * (attempt + 1)),
         );
       }
+    } finally {
+      clearTimeout(id);
     }
   }
 
@@ -205,53 +212,71 @@ export async function getSpiderJar(
     }
   }
 
-  let tried = 0;
-  const candidates = getCandidatesForEnvironment();
-
-  // 过滤掉近期失败的源（但允许一定时间后重试）
-  const activeCandidates = candidates.filter((url) => !failedSources.has(url));
-  const candidatesToTry =
-    activeCandidates.length > 0 ? activeCandidates : candidates;
-
-  for (const url of candidatesToTry) {
-    tried += 1;
-    const buf = await fetchRemote(url);
-    if (buf) {
-      // 成功时从失败列表移除
-      failedSources.delete(url);
-
-      const info: SpiderJarInfo = {
-        buffer: buf,
-        md5: md5(buf),
-        source: url,
-        success: true,
-        cached: false,
-        timestamp: now,
-        size: buf.length,
-        tried,
-      };
-      cache = info;
-      return info;
-    } else {
-      // 失败时添加到失败列表
-      failedSources.add(url);
-    }
+  // 单飞合并并发回源下载，避免缓存失效或强制刷新时多个请求同时重试 7 个上游源
+  if (inflightSpiderPromise) {
+    return inflightSpiderPromise;
   }
 
-  // fallback - 总是成功，永远不返回 404
-  const fb = Buffer.from(FALLBACK_JAR_BASE64, 'base64');
-  const info: SpiderJarInfo = {
-    buffer: fb,
-    md5: md5(fb),
-    source: 'fallback',
-    success: false,
-    cached: false,
-    timestamp: now,
-    size: fb.length,
-    tried,
-  };
-  cache = info;
-  return info;
+  const task = (async (): Promise<SpiderJarInfo> => {
+    let tried = 0;
+    const candidates = getCandidatesForEnvironment();
+
+    // 过滤掉近期失败的源（但允许一定时间后重试）
+    const activeCandidates = candidates.filter(
+      (url) => !failedSources.has(url),
+    );
+    const candidatesToTry =
+      activeCandidates.length > 0 ? activeCandidates : candidates;
+
+    for (const url of candidatesToTry) {
+      tried += 1;
+      const buf = await fetchRemote(url);
+      if (buf) {
+        // 成功时从失败列表移除
+        failedSources.delete(url);
+
+        const info: SpiderJarInfo = {
+          buffer: buf,
+          md5: md5(buf),
+          source: url,
+          success: true,
+          cached: false,
+          timestamp: Date.now(),
+          size: buf.length,
+          tried,
+        };
+        cache = info;
+        return info;
+      } else {
+        // 失败时添加到失败列表
+        failedSources.add(url);
+      }
+    }
+
+    // fallback - 总是成功，永远不返回 404
+    const fb = Buffer.from(FALLBACK_JAR_BASE64, 'base64');
+    const info: SpiderJarInfo = {
+      buffer: fb,
+      md5: md5(fb),
+      source: 'fallback',
+      success: false,
+      cached: false,
+      timestamp: Date.now(),
+      size: fb.length,
+      tried,
+    };
+    cache = info;
+    return info;
+  })();
+
+  inflightSpiderPromise = task;
+  try {
+    return await task;
+  } finally {
+    if (inflightSpiderPromise === task) {
+      inflightSpiderPromise = null;
+    }
+  }
 }
 
 export function getSpiderStatus() {

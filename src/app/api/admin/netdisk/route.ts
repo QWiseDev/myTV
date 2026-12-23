@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 export async function POST(request: NextRequest) {
@@ -72,18 +71,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const adminConfig = admin.config;
-
-    // 更新网盘配置
-    adminConfig.NetDiskConfig = {
-      enabled: netDiskConfig.enabled,
-      pansouUrl: netDiskConfig.pansouUrl.trim(),
-      timeout: netDiskConfig.timeout,
-      enabledCloudTypes: netDiskConfig.enabledCloudTypes,
-    };
-
-    // 保存配置到数据库
-    await db.saveAdminConfig(adminConfig);
+    // 原子更新网盘配置
+    await mutateAdminConfig((adminConfig) => {
+      adminConfig.NetDiskConfig = {
+        enabled: netDiskConfig.enabled,
+        pansouUrl: netDiskConfig.pansouUrl.trim(),
+        timeout: netDiskConfig.timeout,
+        enabledCloudTypes: netDiskConfig.enabledCloudTypes,
+      };
+    });
 
     // 清除配置缓存，强制下次重新从数据库读取
     clearConfigCache();

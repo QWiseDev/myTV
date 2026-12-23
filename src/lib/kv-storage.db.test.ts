@@ -140,6 +140,23 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     await expect(storage.getCacheHash('categories', true)).resolves.toEqual({});
   });
 
+  it('setCacheStorage 委托 getCacheHash 时正确透传 strict 标志', async () => {
+    const redisMock = createRedisMock();
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+    const core = new RedisStorage();
+    const cacheBackendGetCacheHash = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('cache down'));
+    core.setCacheStorage({
+      getCacheHash: cacheBackendGetCacheHash,
+    } as unknown as Parameters<typeof core.setCacheStorage>[0]);
+
+    await expect(core.getCacheHash('categories', true)).rejects.toThrow(
+      'cache down',
+    );
+    expect(cacheBackendGetCacheHash).toHaveBeenCalledWith('categories', true);
+  });
+
   it('Redis 与 Upstash 兼容 JSON 字符串和自动反序列化对象的播放记录读取', async () => {
     const record = makePlayRecord();
 

@@ -163,7 +163,7 @@ export interface IStorage {
   // 通用缓存 hash 聚合（可选）：大批量小条目场景收敛 Redis key 数量，
   // 一个 hash key 承载多个 field，整 key 滑动 EXPIRE
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- field 载荷类型因调用方而异
-  getCacheHash?(key: string): Promise<Record<string, any>>;
+  getCacheHash?(key: string, strict?: boolean): Promise<Record<string, any>>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 同上
   getCacheHashField?(key: string, field: string): Promise<any | null>;
 

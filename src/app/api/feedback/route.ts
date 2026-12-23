@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { resolveRequestUser } from '@/lib/auth';
 import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
-import { db } from '@/lib/db';
 import { getClientIp } from '@/lib/rate-limit';
 import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
@@ -97,7 +96,6 @@ export async function DELETE(req: NextRequest) {
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;
-    const config = admin.config;
 
     const { searchParams } = new URL(req.url);
     const feedbackId = searchParams.get('id');
@@ -106,17 +104,21 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: '缺少留言ID' }, { status: 400 });
     }
 
-    const feedbacks = [...(config.Feedbacks || [])];
-    const index = feedbacks.findIndex((f) => f.id === feedbackId);
+    let found = false;
+    await mutateAdminConfig((config) => {
+      found = false;
+      const feedbacks = [...(config.Feedbacks || [])];
+      const index = feedbacks.findIndex((f) => f.id === feedbackId);
+      if (index === -1) return;
+      found = true;
+      feedbacks.splice(index, 1);
+      config.Feedbacks = feedbacks;
+    });
 
-    if (index === -1) {
+    if (!found) {
       return NextResponse.json({ error: '留言不存在' }, { status: 404 });
     }
 
-    feedbacks.splice(index, 1);
-    config.Feedbacks = feedbacks;
-
-    await db.saveAdminConfig(config);
     clearConfigCache();
 
     return NextResponse.json({ ok: true, message: '留言删除成功' });
@@ -131,7 +133,6 @@ export async function PATCH(req: NextRequest) {
   try {
     const admin = await requireAdmin(req);
     if ('response' in admin) return admin.response;
-    const config = admin.config;
 
     const { id, read } = await req.json();
 
@@ -139,17 +140,21 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: '缺少留言ID' }, { status: 400 });
     }
 
-    const feedbacks = [...(config.Feedbacks || [])];
-    const feedback = feedbacks.find((f) => f.id === id);
+    let found = false;
+    await mutateAdminConfig((config) => {
+      found = false;
+      const feedbacks = [...(config.Feedbacks || [])];
+      const feedback = feedbacks.find((f) => f.id === id);
+      if (!feedback) return;
+      found = true;
+      feedback.read = read !== false;
+      config.Feedbacks = feedbacks;
+    });
 
-    if (!feedback) {
+    if (!found) {
       return NextResponse.json({ error: '留言不存在' }, { status: 404 });
     }
 
-    feedback.read = read !== false;
-    config.Feedbacks = feedbacks;
-
-    await db.saveAdminConfig(config);
     clearConfigCache();
 
     return NextResponse.json({ ok: true });

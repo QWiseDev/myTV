@@ -105,15 +105,18 @@ export function createRedisClient(
     client = createClient({
       url: config.url,
       socket: {
-        // 重连策略：指数退避，最大30秒
+        // 重连策略：指数退避封顶 30 秒，避免短暂网络中断超过 10 次后 socket 永久关闭
         reconnectStrategy: (retries: number) => {
-          if (retries > 10) {
+          const delay = Math.min(
+            1000 * Math.pow(2, Math.min(retries, 5)),
+            30000,
+          );
+          if (retries === 10) {
             console.error(
-              `${config.clientName} max reconnection attempts exceeded`,
+              `${config.clientName} reconnection attempts exceeded 10, continuing with 30s backoff`,
             );
-            return false;
           }
-          return Math.min(1000 * Math.pow(2, retries), 30000);
+          return delay;
         },
         connectTimeout: 10000,
         noDelay: true,
@@ -142,12 +145,21 @@ export abstract class BaseRedisStorage extends KvStorageBase {
   protected client: RedisClientType;
   protected config: RedisConnectionConfig;
   protected readonly clientName: string;
+  private reconnectingPromise: Promise<void> | null = null;
   protected withRetry = createStorageRetry(isConnectionError, async () => {
-    try {
-      if (!this.client.isOpen) await this.client.connect();
-    } catch (error) {
-      console.error('Failed to reconnect:', error);
+    if (this.client.isOpen) return;
+    if (!this.reconnectingPromise) {
+      this.reconnectingPromise = this.client
+        .connect()
+        .then(() => undefined)
+        .catch((error) => {
+          console.error('Failed to reconnect:', error);
+        })
+        .finally(() => {
+          this.reconnectingPromise = null;
+        });
     }
+    await this.reconnectingPromise;
   });
 
   // EXPIRE NX 支持探测（redis ≥7.0 / kvrocks 视版本可能不支持），false 时走两步回退逻辑

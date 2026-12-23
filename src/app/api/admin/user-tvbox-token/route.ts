@@ -2,8 +2,7 @@ import { randomBytes } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 
 // 强制动态渲染，避免在构建时预生成
 // 使用 CSPRNG 生成随机 Token
@@ -27,45 +26,55 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const config = admin.config;
+    const nextToken = regenerateToken ? generateToken() : undefined;
+    let validationError: { status: number; message: string } | null = null;
+    let finalToken = '';
+    let finalEnabledSources: string[] = [];
 
-    // 查找目标用户
-    const targetUser = config.UserConfig.Users.find(
-      (u) => u.username === username,
-    );
-    if (!targetUser) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
-    // admin 不能修改 owner 和其他 admin 的配置
-    if (
-      admin.role === 'admin' &&
-      (targetUser.role === 'owner' || targetUser.role === 'admin')
-    ) {
-      return NextResponse.json(
-        { error: 'Cannot modify admin or owner users' },
-        { status: 403 },
+    await mutateAdminConfig((config) => {
+      validationError = null;
+      const targetUser = config.UserConfig.Users.find(
+        (u) => u.username === username,
       );
+      if (!targetUser) {
+        validationError = { status: 404, message: 'User not found' };
+        return;
+      }
+
+      if (
+        admin.role === 'admin' &&
+        (targetUser.role === 'owner' || targetUser.role === 'admin')
+      ) {
+        validationError = {
+          status: 403,
+          message: 'Cannot modify admin or owner users',
+        };
+        return;
+      }
+
+      if (nextToken || !targetUser.tvboxToken) {
+        targetUser.tvboxToken = nextToken ?? generateToken();
+      }
+
+      if (Array.isArray(tvboxEnabledSources)) {
+        targetUser.tvboxEnabledSources = tvboxEnabledSources;
+      }
+
+      finalToken = targetUser.tvboxToken;
+      finalEnabledSources = targetUser.tvboxEnabledSources || [];
+    });
+
+    if (validationError !== null) {
+      const err = validationError as { status: number; message: string };
+      return NextResponse.json({ error: err.message }, { status: err.status });
     }
 
-    // 生成或保留 Token
-    if (regenerateToken || !targetUser.tvboxToken) {
-      targetUser.tvboxToken = generateToken();
-    }
-
-    // 更新源权限
-    if (Array.isArray(tvboxEnabledSources)) {
-      targetUser.tvboxEnabledSources = tvboxEnabledSources;
-    }
-
-    // 保存配置
-    await db.saveAdminConfig(config);
     clearConfigCache();
 
     return NextResponse.json({
       success: true,
-      token: targetUser.tvboxToken,
-      enabledSources: targetUser.tvboxEnabledSources || [],
+      token: finalToken,
+      enabledSources: finalEnabledSources,
     });
   } catch (error) {
     console.error('Update user TVBox token failed:', error);
@@ -92,33 +101,37 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const config = admin.config;
-
-    // 查找目标用户
-    const targetUser = config.UserConfig.Users.find(
-      (u) => u.username === username,
-    );
-    if (!targetUser) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
-    // admin 不能修改 owner 和其他 admin 的配置
-    if (
-      admin.role === 'admin' &&
-      (targetUser.role === 'owner' || targetUser.role === 'admin')
-    ) {
-      return NextResponse.json(
-        { error: 'Cannot modify admin or owner users' },
-        { status: 403 },
+    let validationError: { status: number; message: string } | null = null;
+    await mutateAdminConfig((config) => {
+      validationError = null;
+      const targetUser = config.UserConfig.Users.find(
+        (u) => u.username === username,
       );
+      if (!targetUser) {
+        validationError = { status: 404, message: 'User not found' };
+        return;
+      }
+
+      if (
+        admin.role === 'admin' &&
+        (targetUser.role === 'owner' || targetUser.role === 'admin')
+      ) {
+        validationError = {
+          status: 403,
+          message: 'Cannot modify admin or owner users',
+        };
+        return;
+      }
+
+      delete targetUser.tvboxToken;
+      delete targetUser.tvboxEnabledSources;
+    });
+
+    if (validationError !== null) {
+      const err = validationError as { status: number; message: string };
+      return NextResponse.json({ error: err.message }, { status: err.status });
     }
 
-    // 删除 Token 和源权限
-    delete targetUser.tvboxToken;
-    delete targetUser.tvboxEnabledSources;
-
-    // 保存配置
-    await db.saveAdminConfig(config);
     clearConfigCache();
 
     return NextResponse.json({ success: true });

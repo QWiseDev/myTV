@@ -3,7 +3,7 @@
 import type { NextRequest } from 'next/server';
 
 const mockRequireAdmin = jest.fn();
-const mockSaveAdminConfig = jest.fn();
+const mockMutateAdminConfig = jest.fn();
 const mockClearConfigCache = jest.fn();
 const mockDeleteCache = jest.fn();
 
@@ -13,16 +13,17 @@ jest.mock('@/lib/admin-auth', () => ({
 
 jest.mock('@/lib/db', () => ({
   db: {
-    saveAdminConfig: mockSaveAdminConfig,
     deleteCache: mockDeleteCache,
   },
 }));
 
 jest.mock('@/lib/config', () => ({
   clearConfigCache: mockClearConfigCache,
+  mutateAdminConfig: mockMutateAdminConfig,
 }));
 
 let POST: typeof import('./route').POST;
+let activeConfig: typeof ADMIN_CONFIG;
 
 function createJsonRequest(body: unknown): NextRequest {
   return new Request('http://localhost/api/admin/guest', {
@@ -39,7 +40,7 @@ const ADMIN_CONFIG = {
     { key: 'jp98.vip', name: '黄果', disabled: false, adult: true },
     { key: 'gone.example', name: '已删源', disabled: false },
   ],
-  GuestConfig: { enabled: true, sources: [] },
+  GuestConfig: { enabled: true, sources: [] as string[] },
 };
 
 beforeAll(async () => {
@@ -47,13 +48,18 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  activeConfig = JSON.parse(JSON.stringify(ADMIN_CONFIG));
   mockRequireAdmin.mockReset().mockResolvedValue({
     username: 'admin',
     role: 'owner',
-    // 深拷贝：路由会原地改写 adminConfig.GuestConfig，避免用例间互相污染
-    config: JSON.parse(JSON.stringify(ADMIN_CONFIG)),
+    config: activeConfig,
   });
-  mockSaveAdminConfig.mockReset().mockResolvedValue(undefined);
+  mockMutateAdminConfig
+    .mockReset()
+    .mockImplementation(async (mutator: (cfg: typeof activeConfig) => void) => {
+      await mutator(activeConfig);
+      return activeConfig;
+    });
   mockClearConfigCache.mockReset();
   mockDeleteCache.mockReset().mockResolvedValue(undefined);
 });
@@ -66,7 +72,7 @@ it('未通过管理员鉴权时直接返回鉴权响应', async () => {
     createJsonRequest({ enabled: true, sources: [] }),
   );
   expect(response?.status).toBe(401);
-  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
+  expect(mockMutateAdminConfig).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -76,7 +82,7 @@ it.each([
 ])('拒绝非法参数（%s）', async (_label, body) => {
   const response = await POST(createJsonRequest(body));
   expect(response?.status).toBe(400);
-  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
+  expect(mockMutateAdminConfig).not.toHaveBeenCalled();
   expect(mockClearConfigCache).not.toHaveBeenCalled();
 });
 
@@ -97,9 +103,8 @@ it('保存访客配置并过滤未知与成人源 key', async () => {
   );
   expect(response?.status).toBe(200);
 
-  expect(mockSaveAdminConfig).toHaveBeenCalledTimes(1);
-  const saved = mockSaveAdminConfig.mock.calls[0][0];
-  expect(saved.GuestConfig).toEqual({
+  expect(mockMutateAdminConfig).toHaveBeenCalledTimes(1);
+  expect(activeConfig.GuestConfig).toEqual({
     enabled: true,
     // trim + 去重 + 过滤未知/成人源 key；已禁用常规源保留（运行时按可用源过滤）
     sources: ['mtzy.me', 'bfzy.tv'],
@@ -121,7 +126,7 @@ it.each([
 
   const response = await POST(req);
   expect(response?.status).toBe(400);
-  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
+  expect(mockMutateAdminConfig).not.toHaveBeenCalled();
 });
 
 it('关闭访客访问同样生效', async () => {
@@ -129,7 +134,7 @@ it('关闭访客访问同样生效', async () => {
     createJsonRequest({ enabled: false, sources: [] }),
   );
   expect(response?.status).toBe(200);
-  expect(mockSaveAdminConfig).toHaveBeenCalledWith({
+  expect(activeConfig).toEqual({
     ...ADMIN_CONFIG,
     GuestConfig: { enabled: false, sources: [] },
   });
@@ -138,18 +143,20 @@ it('关闭访客访问同样生效', async () => {
 it('超过访客源上限时拒绝保存', async () => {
   const sources = Array.from({ length: 21 }, (_, i) => `s${i}`);
   // 上限校验只统计存在于 SourceConfig 的 key，故预置足量源
+  activeConfig = {
+    SourceConfig: sources.map((key) => ({ key, name: key, disabled: false })),
+    GuestConfig: { enabled: true, sources: [] },
+  };
   mockRequireAdmin.mockResolvedValueOnce({
     username: 'admin',
     role: 'owner',
-    config: {
-      SourceConfig: sources.map((key) => ({ key, name: key })),
-      GuestConfig: { enabled: true, sources: [] },
-    },
+    config: activeConfig,
   });
 
   const response = await POST(createJsonRequest({ enabled: true, sources }));
   expect(response?.status).toBe(400);
-  expect(mockSaveAdminConfig).not.toHaveBeenCalled();
+  expect(activeConfig.GuestConfig.sources).toEqual([]);
+  expect(mockClearConfigCache).not.toHaveBeenCalled();
 });
 
 it('保存成功但聚合缓存清理失败不阻塞响应', async () => {
@@ -159,5 +166,5 @@ it('保存成功但聚合缓存清理失败不阻塞响应', async () => {
     createJsonRequest({ enabled: true, sources: ['mtzy.me'] }),
   );
   expect(response?.status).toBe(200);
-  expect(mockSaveAdminConfig).toHaveBeenCalledTimes(1);
+  expect(mockMutateAdminConfig).toHaveBeenCalledTimes(1);
 });

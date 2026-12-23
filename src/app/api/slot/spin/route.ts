@@ -2,6 +2,7 @@ import { randomInt } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { checkWin, getRandomSymbol, SLOT_SYMBOLS } from '@/lib/slot-config';
 import {
@@ -25,9 +26,17 @@ const CLEANUP_INTERVAL_MS = 30 * 1000; // 每30秒清理一次过期记录（更
 const PENALTY_DURATION_MS = 10 * 60 * 1000; // 10分钟惩罚时长
 const PENALTY_MULTIPLIER_INCREMENT = 2; // 每次限速触发增加2倍律师函概率
 
-// 内存中的速率限制存储（生产环境建议使用Redis）
-const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
-const burstStore = new Map<string, { count: number; resetTime: number }>(); // 突发请求限制
+const MAX_TRACKED_SLOT_KEYS = 5000;
+
+function setBoundedMapEntry<T>(map: Map<string, T>, key: string, value: T) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_TRACKED_SLOT_KEYS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 // 限速惩罚存储（用户标识 -> { 触发次数, 惩罚开始时间, 惩罚结束时间 }）
 const penaltyStore = new Map<
@@ -35,22 +44,9 @@ const penaltyStore = new Map<
   { violationCount: number; penaltyStartTime: number; penaltyEndTime: number }
 >();
 
-// 定期清理过期记录（unref 防止阻塞测试或进程退出）
+// 定期清理过期惩罚记录（unref 防止阻塞测试或进程退出）
 const slotCleanupTimer = setInterval(() => {
   const now = Date.now();
-  // 清理过期的速率限制记录
-  Array.from(rateLimitStore.entries()).forEach(([key, value]) => {
-    if (now > value.resetTime) {
-      rateLimitStore.delete(key);
-    }
-  });
-  // 清理过期的突发限制记录
-  Array.from(burstStore.entries()).forEach(([key, value]) => {
-    if (now > value.resetTime) {
-      burstStore.delete(key);
-    }
-  });
-  // 清理过期的惩罚记录
   Array.from(penaltyStore.entries()).forEach(([key, penalty]) => {
     if (now > penalty.penaltyEndTime) {
       penaltyStore.delete(key);
@@ -77,7 +73,7 @@ function handleRateLimitViolation(identifier: string): {
   if (!existingPenalty || now > existingPenalty.penaltyEndTime) {
     // 新惩罚或惩罚已过期，开始新的惩罚
     const penaltyEndTime = now + PENALTY_DURATION_MS;
-    penaltyStore.set(identifier, {
+    setBoundedMapEntry(penaltyStore, identifier, {
       violationCount: 1,
       penaltyStartTime: now,
       penaltyEndTime,
@@ -94,7 +90,7 @@ function handleRateLimitViolation(identifier: string): {
     const penaltyEndTime = existingPenalty.penaltyEndTime; // 保持原有结束时间
     const remainingTime = penaltyEndTime - now;
 
-    penaltyStore.set(identifier, {
+    setBoundedMapEntry(penaltyStore, identifier, {
       violationCount: newViolationCount,
       penaltyStartTime: existingPenalty.penaltyStartTime,
       penaltyEndTime,
@@ -146,66 +142,52 @@ function getUserPenaltyStatus(identifier: string): {
 }
 
 /**
- * 突发速率限制检查（防止短时间大量请求）
+ * 突发速率限制检查（走共享 Redis/Upstash 窗口限流 + 本机有界窗口降级，防多实例绕过）
  */
-function checkBurstLimit(identifier: string): {
+async function checkBurstLimit(identifier: string): Promise<{
   allowed: boolean;
   remaining: number;
   resetTime: number;
-} {
-  const now = Date.now();
-  const record = burstStore.get(identifier);
-
-  if (!record || now > record.resetTime) {
-    // 新窗口或已过期
-    const resetTime = now + BURST_WINDOW_MS;
-    burstStore.set(identifier, { count: 1, resetTime });
-    return { allowed: true, remaining: BURST_LIMIT - 1, resetTime };
-  }
-
-  if (record.count >= BURST_LIMIT) {
-    // 超过突发限制
-    return { allowed: false, remaining: 0, resetTime: record.resetTime };
-  }
-
-  // 增加计数
-  record.count++;
+}> {
+  const result = await checkSharedRateLimit(
+    `slot-burst:${identifier}`,
+    BURST_LIMIT,
+    BURST_WINDOW_MS,
+  );
+  const resetTime =
+    Date.now() +
+    (result.retryAfterSeconds > 0
+      ? result.retryAfterSeconds * 1000
+      : BURST_WINDOW_MS);
   return {
-    allowed: true,
-    remaining: BURST_LIMIT - record.count,
-    resetTime: record.resetTime,
+    allowed: result.allowed,
+    remaining: result.allowed ? 1 : 0,
+    resetTime,
   };
 }
 
 /**
- * 速率限制中间件
+ * 常规速率限制检查（走共享 Redis/Upstash 窗口限流 + 本机有界窗口降级）
  */
-function checkRateLimit(identifier: string): {
+async function checkRateLimit(identifier: string): Promise<{
   allowed: boolean;
   remaining: number;
   resetTime: number;
-} {
-  const now = Date.now();
-  const record = rateLimitStore.get(identifier);
-
-  if (!record || now > record.resetTime) {
-    // 新窗口或已过期
-    const resetTime = now + RATE_LIMIT_WINDOW_MS;
-    rateLimitStore.set(identifier, { count: 1, resetTime });
-    return { allowed: true, remaining: MAX_REQUESTS_PER_WINDOW - 1, resetTime };
-  }
-
-  if (record.count >= MAX_REQUESTS_PER_WINDOW) {
-    // 超过限制
-    return { allowed: false, remaining: 0, resetTime: record.resetTime };
-  }
-
-  // 增加计数
-  record.count++;
+}> {
+  const result = await checkSharedRateLimit(
+    `slot-rate:${identifier}`,
+    MAX_REQUESTS_PER_WINDOW,
+    RATE_LIMIT_WINDOW_MS,
+  );
+  const resetTime =
+    Date.now() +
+    (result.retryAfterSeconds > 0
+      ? result.retryAfterSeconds * 1000
+      : RATE_LIMIT_WINDOW_MS);
   return {
-    allowed: true,
-    remaining: MAX_REQUESTS_PER_WINDOW - record.count,
-    resetTime: record.resetTime,
+    allowed: result.allowed,
+    remaining: result.allowed ? 1 : 0,
+    resetTime,
   };
 }
 
@@ -359,7 +341,7 @@ export async function POST(req: NextRequest) {
     const identifier = `user:${auth.username}`;
 
     // 检查突发限制（10秒内最多5次请求）
-    const burstResult = checkBurstLimit(identifier);
+    const burstResult = await checkBurstLimit(identifier);
     if (!burstResult.allowed) {
       const retryAfter = Math.ceil((burstResult.resetTime - Date.now()) / 1000);
       return new NextResponse(
@@ -382,7 +364,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 常规速率限制检查
-    const rateLimitResult = checkRateLimit(identifier);
+    const rateLimitResult = await checkRateLimit(identifier);
 
     // 添加速率限制响应头
     const headers = new Headers();
@@ -656,7 +638,7 @@ export async function GET(req: NextRequest) {
 
     // ===== 已认证用户的速率限制检查 =====
     const identifier = `user:${auth.username}:GET`;
-    const rateLimitResult = checkRateLimit(identifier);
+    const rateLimitResult = await checkRateLimit(identifier);
 
     const headers = new Headers();
     headers.set('X-RateLimit-Limit', MAX_REQUESTS_PER_WINDOW.toString());

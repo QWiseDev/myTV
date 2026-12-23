@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
-import { clearConfigCache } from '@/lib/config';
-import { db } from '@/lib/db';
+import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
 
 export async function POST(request: NextRequest) {
@@ -47,13 +46,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const adminConfig = admin.config;
-
-    adminConfig.DanmuConfig = {
-      apiBaseUrl,
-    };
-
-    await db.saveAdminConfig(adminConfig);
+    await mutateAdminConfig((adminConfig) => {
+      adminConfig.DanmuConfig = {
+        apiBaseUrl,
+      };
+    });
     clearConfigCache();
 
     return NextResponse.json(
