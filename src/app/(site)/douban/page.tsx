@@ -258,7 +258,7 @@ function DoubanPageClient({ channel }: { channel: string }) {
                 item.images?.medium ||
                 item.images?.small ||
                 item.images?.grid ||
-                '/placeholder-poster.jpg',
+                '/poster-fallback.webp',
               rate: item.rating?.score?.toFixed(1) || '',
               year: item.air_date?.split('-')?.[0] || '',
             })),

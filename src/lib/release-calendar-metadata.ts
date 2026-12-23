@@ -1,5 +1,5 @@
+import { cleanHtmlTags } from './html-clean.server';
 import type { ReleaseCalendarItem } from './types';
-import { cleanHtmlTags } from './utils';
 
 const METADATA_CONCURRENCY = 3;
 const METADATA_BUDGET_MS = 6000;

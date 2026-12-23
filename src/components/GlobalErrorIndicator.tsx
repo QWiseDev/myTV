@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface ErrorInfo {
   id: string;
@@ -12,9 +12,11 @@ export function GlobalErrorIndicator() {
   const [currentError, setCurrentError] = useState<ErrorInfo | null>(null);
   const [isVisible, setIsVisible] = useState(false);
   const [isReplacing, setIsReplacing] = useState(false);
+  const hasErrorRef = useRef(false);
+  const replaceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // 监听自定义错误事件
+    // 监听自定义错误事件（仅绑定一次，避免每次错误变更反复解绑重绑）
     const handleError = (event: CustomEvent) => {
       const { message } = event.detail;
       const newError: ErrorInfo = {
@@ -23,32 +25,41 @@ export function GlobalErrorIndicator() {
         timestamp: Date.now(),
       };
 
-      // 如果已有错误，开始替换动画
-      if (currentError) {
+      if (hasErrorRef.current) {
         setCurrentError(newError);
         setIsReplacing(true);
-
-        // 动画完成后恢复正常
-        setTimeout(() => {
+        if (replaceTimerRef.current) {
+          clearTimeout(replaceTimerRef.current);
+        }
+        replaceTimerRef.current = setTimeout(() => {
+          replaceTimerRef.current = null;
           setIsReplacing(false);
         }, 200);
       } else {
-        // 第一次显示错误
+        hasErrorRef.current = true;
         setCurrentError(newError);
       }
 
       setIsVisible(true);
     };
 
-    // 监听错误事件
     window.addEventListener('globalError', handleError as EventListener);
 
     return () => {
       window.removeEventListener('globalError', handleError as EventListener);
+      if (replaceTimerRef.current) {
+        clearTimeout(replaceTimerRef.current);
+        replaceTimerRef.current = null;
+      }
     };
-  }, [currentError]);
+  }, []);
 
   const handleClose = () => {
+    hasErrorRef.current = false;
+    if (replaceTimerRef.current) {
+      clearTimeout(replaceTimerRef.current);
+      replaceTimerRef.current = null;
+    }
     setIsVisible(false);
     setCurrentError(null);
     setIsReplacing(false);
@@ -59,7 +70,11 @@ export function GlobalErrorIndicator() {
   }
 
   return (
-    <div className='fixed top-4 right-4 z-[2000]'>
+    <div
+      className='fixed top-4 right-4 z-[2000]'
+      role='alert'
+      aria-live='assertive'
+    >
       {/* 错误卡片 */}
       <div
         className={`bg-red-500 text-white px-4 py-3 rounded-lg shadow-lg flex items-center justify-between min-w-[300px] max-w-[400px] transition-all duration-300 ${

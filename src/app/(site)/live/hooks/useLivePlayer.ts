@@ -77,16 +77,16 @@ export function useLivePlayer({
   const artPlayerRef = useRef<ArtPlayerLike | null>(null);
   const artRef = useRef<HTMLDivElement>(null);
 
-  // 每次渲染新建 keyLoadError 计数容器，保留原实现的闭包隔离语义（详见 @/lib/live-hls）
-  const hlsErrorCounters: HlsKeyLoadErrorCounters = {
+  // 使用 ref 持久化 keyLoadError 计数，确保 resetErrorCounters 与播放器内共享同一计数器
+  const hlsErrorCountersRef = useRef<HlsKeyLoadErrorCounters>({
     keyLoadErrorCount: 0,
     lastErrorTime: 0,
-  };
+  });
 
-  const resetErrorCounters = () => {
-    hlsErrorCounters.keyLoadErrorCount = 0;
-    hlsErrorCounters.lastErrorTime = 0;
-  };
+  const resetErrorCounters = useCallback(() => {
+    hlsErrorCountersRef.current.keyLoadErrorCount = 0;
+    hlsErrorCountersRef.current.lastErrorTime = 0;
+  }, []);
 
   // 清理播放器资源的统一函数
   const cleanupPlayer = useCallback(() => {
@@ -200,15 +200,18 @@ export function useLivePlayer({
         if (!active || failed || generation !== attempt) return;
         failed = true;
         clearTimeout(timer);
-        void remaining.next().then((next) => {
-          if (!active || generation !== attempt) return;
-          if (next.done) {
-            setIsVideoLoading(false);
-            setUnsupportedType('channel-unavailable');
-            return;
-          }
-          void initPlayer(next.value);
-        });
+        void remaining
+          .next()
+          .catch(() => ({ done: true as const, value: undefined }))
+          .then((next) => {
+            if (!active || generation !== attempt) return;
+            if (next.done) {
+              setIsVideoLoading(false);
+              setUnsupportedType('channel-unavailable');
+              return;
+            }
+            void initPlayer(next.value);
+          });
       };
 
       try {
@@ -250,7 +253,7 @@ export function useLivePlayer({
               const supported = m3u8Loader(video, url, Hls, hlsRuntime, {
                 // 与原实现一致：每次 load 时实时读取当前直播源 key
                 getSourceKey: () => currentSourceRef.current?.key || '',
-                errorCounters: hlsErrorCounters,
+                errorCounters: hlsErrorCountersRef.current,
                 callbacks: {
                   onFailure: fail,
                   onUnsupportedType: (type) =>
@@ -272,29 +275,37 @@ export function useLivePlayer({
         });
         player.video?.addEventListener('error', fail, { once: true });
 
+        const isCurrentPlayer = () => active && artPlayerRef.current === player;
+
         // 监听播放器事件
         player.on('ready', () => {
+          if (!isCurrentPlayer()) return;
           setError(null);
           setIsVideoLoading(false);
         });
 
         player.on('loadstart', () => {
+          if (!isCurrentPlayer()) return;
           setIsVideoLoading(true);
         });
 
         player.on('loadeddata', () => {
+          if (!isCurrentPlayer()) return;
           setIsVideoLoading(false);
         });
 
         player.on('canplay', () => {
+          if (!isCurrentPlayer()) return;
           setIsVideoLoading(false);
         });
 
         player.on('waiting', () => {
+          if (!isCurrentPlayer()) return;
           setIsVideoLoading(true);
         });
 
         player.on('error', (err: unknown) => {
+          if (!isCurrentPlayer()) return;
           console.error('播放器错误:', err);
           fail();
         });
@@ -313,15 +324,9 @@ export function useLivePlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 保持原有初始化触发条件，避免引用变化导致播放器重复重建
   }, [videoUrl, currentChannel, loading, playbackAttempt]);
 
-  // 组件卸载与页面关闭时清理播放器资源
+  // 组件卸载时清理播放器资源（避免 beforeunload 在用户取消关闭标签页时误毁直播流）
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      cleanupPlayer();
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
       cleanupPlayer();
     };
   }, [cleanupPlayer]);

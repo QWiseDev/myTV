@@ -432,6 +432,7 @@ export function usePlayTester({
   }, []);
 
   useEffect(() => {
+    if (!playTester.visible) return;
     const video = videoRef.current;
     if (!video) return;
     const handlePlaying = () => {
@@ -474,8 +475,8 @@ export function usePlayTester({
       video.removeEventListener('playing', handlePlaying);
       video.removeEventListener('error', handleVideoError);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 刻意 mount-only：仅挂载时为 video 元素绑定一次事件；handlePlaybackFailure 为每渲染重建的普通函数，经 ref 读取最新值，加入依赖会反复解绑/重绑
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- PlayTesterDrawer 仅在 visible=true 时通过 Portal 挂载 <video>，需随 visible 重新绑定事件
+  }, [playTester.visible]);
 
   const selectedPlayContext = useMemo(() => {
     if (!playTester.visible) return null;

@@ -86,7 +86,9 @@ const PlayerContainer = forwardRef<HTMLDivElement, PlayerContainerProps>(
     );
     const [isHovered, setIsHovered] = useState(false);
     const isHoveredRef = useRef(isHovered);
-    isHoveredRef.current = isHovered;
+    useEffect(() => {
+      isHoveredRef.current = isHovered;
+    }, [isHovered]);
     const showOverlay = isCoarsePointer || isHovered;
     const isMultiEpisode = (totalEpisodes ?? 2) > 1;
     const cleanSubtitle = extractCleanEpisodeSubtitle(episodeName, {

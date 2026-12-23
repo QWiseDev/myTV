@@ -130,11 +130,16 @@ const WatchingPanel = () => {
     };
   }, [requestWatching]);
 
-  // 每秒推进「x 秒前」与在线点状态
+  // 仅在有观看记录且页面可见时每秒推进「x 秒前」与在线点状态
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (watching.length === 0) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNow(Date.now());
+      }
+    }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [watching.length]);
 
   const guestCount = watching.filter((item) => item.isGuest).length;
   const userCount = watching.length - guestCount;

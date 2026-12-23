@@ -22,10 +22,27 @@ export type SlotSoundType =
 export function useSlotSound(soundEnabled: boolean) {
   // 全局AudioContext实例（避免重复创建导致内存泄漏）
   const audioContextRef = useRef<AudioContext | null>(null);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const unmountedRef = useRef(false);
+
+  const scheduleSound = useCallback((fn: () => void, delayMs: number) => {
+    if (unmountedRef.current) return;
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      if (unmountedRef.current) return;
+      fn();
+    }, delayMs);
+    timersRef.current.add(id);
+  }, []);
 
   const playSound = useCallback(
     (type: SlotSoundType) => {
-      if (!soundEnabled || typeof window === 'undefined') return;
+      if (
+        !soundEnabled ||
+        unmountedRef.current ||
+        typeof window === 'undefined'
+      )
+        return;
 
       try {
         // 播放真实音频文件 - 确保用户交互后播放
@@ -34,6 +51,7 @@ export function useSlotSound(soundEnabled: boolean) {
           audio.volume = 0.3;
           // 确保音频可以播放，如果失败则使用合成音效作为后备
           audio.play().catch((e) => {
+            if (unmountedRef.current) return;
             console.log('Audio play failed, using synthesized sound:', e);
             // 使用合成音效作为后备
             if (type === 'win' || type === 'bigwin') {
@@ -41,7 +59,7 @@ export function useSlotSound(soundEnabled: boolean) {
               if (!audioContext) return;
               const winNotes = [523, 659, 784]; // C, E, G
               winNotes.forEach((freq, i) => {
-                setTimeout(() => {
+                scheduleSound(() => {
                   const oscillator = audioContext.createOscillator();
                   const gainNode = audioContext.createGain();
                   oscillator.connect(gainNode);
@@ -61,6 +79,7 @@ export function useSlotSound(soundEnabled: boolean) {
         };
 
         const getAudioContext = () => {
+          if (unmountedRef.current) return null;
           if (!audioContextRef.current) {
             type AudioContextCtor = new () => AudioContext;
             const Ctor: AudioContextCtor | undefined =
@@ -83,6 +102,7 @@ export function useSlotSound(soundEnabled: boolean) {
           volume = 0.1,
         ) => {
           const audioContext = getAudioContext();
+          if (!audioContext) return;
           const oscillator = audioContext.createOscillator();
           const gainNode = audioContext.createGain();
 
@@ -105,7 +125,7 @@ export function useSlotSound(soundEnabled: boolean) {
           try {
             // 使用合成音效：清脆的金属声
             playTone(2000, 0.05, 'square', 0.06);
-            setTimeout(() => playTone(2500, 0.03, 'square', 0.04), 30);
+            scheduleSound(() => playTone(2500, 0.03, 'square', 0.04), 30);
           } catch (error) {
             console.log('Playing sound: coin', error);
           }
@@ -120,7 +140,7 @@ export function useSlotSound(soundEnabled: boolean) {
           case 'stop':
             // 使用合成音效：清脆的点击声
             playTone(1200, 0.05, 'square', 0.1);
-            setTimeout(() => playTone(800, 0.05, 'square', 0.08), 50);
+            scheduleSound(() => playTone(800, 0.05, 'square', 0.08), 50);
             break;
 
           case 'bet':
@@ -136,10 +156,10 @@ export function useSlotSound(soundEnabled: boolean) {
             // 播放真实音频文件 + 合成和声
             playAudioFile('mixkit-coin-win-notification-1992.wav');
             // 添加装饰性合成音效
-            setTimeout(() => {
+            scheduleSound(() => {
               const winNotes = [523, 659, 784]; // C, E, G
               winNotes.forEach((freq, i) => {
-                setTimeout(() => playTone(freq, 0.2, 'sine', 0.08), i * 80);
+                scheduleSound(() => playTone(freq, 0.2, 'sine', 0.08), i * 80);
               });
             }, 200);
             break;
@@ -148,13 +168,13 @@ export function useSlotSound(soundEnabled: boolean) {
             // 播放金币获胜音频文件 + 更丰富的合成和声
             playAudioFile('mixkit-coin-win-notification-1992.wav');
             // 添加辉煌的合成和弦
-            setTimeout(() => {
+            scheduleSound(() => {
               const bigwinNotes = [523, 659, 784, 1047]; // C, E, G, High C
               bigwinNotes.forEach((freq, i) => {
-                setTimeout(() => playTone(freq, 0.4, 'sine', 0.15), i * 120);
+                scheduleSound(() => playTone(freq, 0.4, 'sine', 0.15), i * 120);
               });
               // 添加装饰音
-              setTimeout(() => playTone(1319, 0.3, 'triangle', 0.1), 600);
+              scheduleSound(() => playTone(1319, 0.3, 'triangle', 0.1), 600);
             }, 300);
             break;
 
@@ -162,7 +182,7 @@ export function useSlotSound(soundEnabled: boolean) {
             // 播放大胜利音频文件 + 华丽的合成效果
             playAudioFile('mixkit-slot-machine-win-1928.wav');
             // 添加累积大奖的特殊合成音效
-            setTimeout(() => {
+            scheduleSound(() => {
               const jackpotMelody = [
                 { freq: 523, duration: 0.3, delay: 0 },
                 { freq: 659, duration: 0.3, delay: 200 },
@@ -173,11 +193,11 @@ export function useSlotSound(soundEnabled: boolean) {
               ];
 
               jackpotMelody.forEach(({ freq, duration, delay }) => {
-                setTimeout(() => {
+                scheduleSound(() => {
                   playTone(freq, duration, 'sine', 0.2);
                   // 添加和声
                   if (freq > 500) {
-                    setTimeout(
+                    scheduleSound(
                       () =>
                         playTone(freq * 1.5, duration * 0.8, 'triangle', 0.08),
                       50,
@@ -187,12 +207,12 @@ export function useSlotSound(soundEnabled: boolean) {
               });
 
               // 添加打击乐效果
-              setTimeout(() => playTone(100, 0.15, 'square', 0.15), 2200);
+              scheduleSound(() => playTone(100, 0.15, 'square', 0.15), 2200);
             }, 500);
 
             // 添加额外的金币音效
             for (let i = 0; i < 3; i++) {
-              setTimeout(playCoinSound, 1000 + i * 300);
+              scheduleSound(playCoinSound, 1000 + i * 300);
             }
             break;
 
@@ -205,12 +225,17 @@ export function useSlotSound(soundEnabled: boolean) {
         console.log(`Playing sound: ${type}`, error);
       }
     },
-    [soundEnabled],
+    [scheduleSound, soundEnabled],
   );
 
-  // 组件卸载时释放 AudioContext
+  // 组件卸载时取消全部延迟音效并释放 AudioContext，防止卸载后回调重建 AudioContext
   useEffect(() => {
+    unmountedRef.current = false;
+    const timers = timersRef.current;
     return () => {
+      unmountedRef.current = true;
+      timers.forEach((id) => clearTimeout(id));
+      timers.clear();
       if (audioContextRef.current) {
         try {
           audioContextRef.current.close();

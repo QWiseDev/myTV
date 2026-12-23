@@ -4,14 +4,19 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Feedback } from '@/lib/admin.types';
 
-import { buttonStyles, showError, useAlertModal } from './adminShared';
+import {
+  AlertModal,
+  buttonStyles,
+  showError,
+  useAlertModal,
+} from './adminShared';
 
 interface FeedbackPanelProps {
   role: 'owner' | 'admin' | null;
 }
 
 const FeedbackPanel = ({ role }: FeedbackPanelProps) => {
-  const { alertModal, showAlert } = useAlertModal();
+  const { alertModal, showAlert, hideAlert } = useAlertModal();
   const [feedbacks, setFeedbacks] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -154,7 +159,7 @@ const FeedbackPanel = ({ role }: FeedbackPanelProps) => {
         </div>
       ) : (
         <div className='space-y-3 max-h-[400px] overflow-y-auto'>
-          {feedbacks
+          {[...feedbacks]
             .sort((a, b) => b.createdAt - a.createdAt)
             .map((feedback) => (
               <div
@@ -208,20 +213,7 @@ const FeedbackPanel = ({ role }: FeedbackPanelProps) => {
       )}
 
       {/* Alert Modal */}
-      {alertModal && (
-        <div className='fixed inset-0 z-50 flex items-center justify-center bg-black/50'>
-          <div
-            className={`p-4 rounded-lg ${
-              alertModal.type === 'error'
-                ? 'bg-red-50 dark:bg-red-900/50'
-                : 'bg-green-50 dark:bg-green-900/50'
-            }`}
-          >
-            <p className='font-medium'>{alertModal.title}</p>
-            <p className='text-sm mt-1'>{alertModal.message}</p>
-          </div>
-        </div>
-      )}
+      <AlertModal {...alertModal} onClose={hideAlert} />
     </div>
   );
 };

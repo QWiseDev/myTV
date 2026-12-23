@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
+import { cleanHtmlTags } from '@/lib/html-clean.server';
 import { generateSearchVariants } from '@/lib/media/search-variants';
 import {
   getCachedSearchPage,
@@ -15,7 +16,6 @@ import {
   markSiteSearchSuccess,
 } from '@/lib/site-health';
 import { SearchResult } from '@/lib/types';
-import { cleanHtmlTags } from '@/lib/utils';
 
 import { db } from './db';
 import { cacheSeconds, digest, managed, policy } from './deployment.server';
@@ -605,18 +605,21 @@ async function fetchStandardSourceDetail(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-  const response = await fetch(detailUrl, {
-    headers: API_CONFIG.detail.headers,
-    signal: controller.signal,
-  });
+  let data: any;
+  try {
+    const response = await fetch(detailUrl, {
+      headers: API_CONFIG.detail.headers,
+      signal: controller.signal,
+    });
 
-  clearTimeout(timeoutId);
+    if (!response.ok) {
+      throw new Error(`详情请求失败: ${response.status}`);
+    }
 
-  if (!response.ok) {
-    throw new Error(`详情请求失败: ${response.status}`);
+    data = await response.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  const data = await response.json();
 
   if (
     !data ||
@@ -672,18 +675,21 @@ async function handleSpecialSourceDetail(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
 
-  const response = await fetch(detailUrl, {
-    headers: API_CONFIG.detail.headers,
-    signal: controller.signal,
-  });
+  let html: string;
+  try {
+    const response = await fetch(detailUrl, {
+      headers: API_CONFIG.detail.headers,
+      signal: controller.signal,
+    });
 
-  clearTimeout(timeoutId);
+    if (!response.ok) {
+      throw new Error(`详情页请求失败: ${response.status}`);
+    }
 
-  if (!response.ok) {
-    throw new Error(`详情页请求失败: ${response.status}`);
+    html = await response.text();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  const html = await response.text();
   let matches: string[] = [];
 
   if (apiSite.key === 'ffzy') {

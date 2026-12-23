@@ -13,7 +13,7 @@ import { GlobalErrorIndicator } from '../components/GlobalErrorIndicator';
 import GuestCacheMergePrompt from '../components/GuestCacheMergePrompt';
 import LoginModal from '../components/LoginModal';
 import { SessionTracker } from '../components/SessionTracker';
-import { SiteProvider } from '../components/SiteProvider';
+import { SiteProvider, SiteRuntimeSync } from '../components/SiteProvider';
 import { ThemeProvider } from '../components/ThemeProvider';
 
 // 动态生成 metadata，支持配置更新后的标题变化
@@ -34,8 +34,17 @@ export const viewport: Viewport = {
   themeColor: '#111214',
 };
 
-async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
-  // 显式标记请求态边界：确保 Docker 容器运行时注入的环境变量每次请求按实读取，不在构建期固化
+const DEFAULT_SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME || '卡拉米影视';
+const DEFAULT_ANNOUNCEMENT =
+  process.env.ANNOUNCEMENT ||
+  '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。';
+
+/**
+ * 非包裹型运行时配置叶子节点：
+ * 仅自身进入请求态边界，向客户端注入 window.RUNTIME_CONFIG、Clarity 与运行时站点信息，
+ * 不包裹 {children}，让 Next.js 16 cacheComponents / partialPrefetching 可预渲染完整静态壳。
+ */
+async function RuntimeConfigBootstrap() {
   await connection();
 
   const siteName = process.env.NEXT_PUBLIC_SITE_NAME || '卡拉米影视';
@@ -52,14 +61,12 @@ async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
     process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true';
   const fluidSearch = process.env.NEXT_PUBLIC_FLUID_SEARCH !== 'false';
 
-  // 🔥 自定义分类在客户端动态加载，构建时使用空数组
   const customCategories: {
     name: string;
     type: 'movie' | 'tv';
     query: string;
   }[] = [];
 
-  // 将运行时配置注入到全局 window 对象，供客户端在运行时读取
   const runtimeConfig = {
     STORAGE_TYPE:
       process.env.CORE_STORAGE_TYPE ||
@@ -74,12 +81,11 @@ async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
     FLUID_SEARCH: fluidSearch,
     CLARITY_PROJECT_ID:
       process.env.NEXT_PUBLIC_CLARITY_PROJECT_ID || 'u6fla6fy8x',
-    CLARITY_ENABLED: process.env.NODE_ENV === 'production', // 仅在生产环境启用
+    CLARITY_ENABLED: process.env.NODE_ENV === 'production',
   };
 
   return (
     <>
-      {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
       <script
         data-auth-domain={process.env.AUTH_COOKIE_DOMAIN || undefined}
         data-multi-node={managed() ? 'true' : undefined}
@@ -87,17 +93,10 @@ async function RuntimeLayoutShell({ children }: { children: React.ReactNode }) {
           __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)};`,
         }}
       />
-      {/* 仅在生产环境启用 Clarity 埋点 */}
       {runtimeConfig.CLARITY_ENABLED && (
         <ClarityTracker projectId={runtimeConfig.CLARITY_PROJECT_ID} />
       )}
-      <SiteProvider siteName={siteName} announcement={announcement}>
-        <SessionTracker />
-        {children}
-        <LoginModal />
-        <GuestCacheMergePrompt />
-        <GlobalErrorIndicator />
-      </SiteProvider>
+      <SiteRuntimeSync siteName={siteName} announcement={announcement} />
     </>
   );
 }
@@ -132,9 +131,19 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <Suspense fallback={null}>
-            <RuntimeLayoutShell>{children}</RuntimeLayoutShell>
-          </Suspense>
+          <SiteProvider
+            siteName={DEFAULT_SITE_NAME}
+            announcement={DEFAULT_ANNOUNCEMENT}
+          >
+            <Suspense fallback={null}>
+              <RuntimeConfigBootstrap />
+            </Suspense>
+            <SessionTracker />
+            {children}
+            <LoginModal />
+            <GuestCacheMergePrompt />
+            <GlobalErrorIndicator />
+          </SiteProvider>
         </ThemeProvider>
       </body>
     </html>

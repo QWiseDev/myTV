@@ -61,7 +61,7 @@ export function installSuperResolution(
     if (!disposed)
       art.setting.update({ name: 'super-resolution', tooltip: text });
   };
-  const start = async (): Promise<string> => {
+  const start = (): string => {
     suspend();
     if (!enabled || disposed) return '已关闭';
     if (!window.isSecureContext || !navigator.gpu) {
@@ -141,13 +141,8 @@ export function installSuperResolution(
       if (nextEnabled) scale = value;
       setEnabled(nextEnabled);
       save();
-      let immediateTooltip = nextEnabled ? '初始化中' : '已关闭';
-      void start().then((statusText) => {
-        immediateTooltip = statusText;
-      });
-      // start() 的同步前置分支（已关闭 / 不支持 WebGPU / 等待视频 / 初始化中）会立即给出真实状态，
-      // 避免同步返回固定倍率文案覆盖掉“等待视频”或“初始化中”提示。
-      return immediateTooltip;
+      // start() 同步返回前置状态（已关闭 / 等待视频 / 初始化中），避免返回固定文案覆盖真实状态
+      return start();
     },
   });
   art.setting.add({

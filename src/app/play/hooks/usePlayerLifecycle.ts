@@ -30,6 +30,7 @@ export function usePlayerLifecycle(deps: {
     'clearPendingTimers' | 'finishSourceSwitch'
   >;
   switchPromiseRef: MutableRefObject<Promise<PlayerMediaSwitchResult> | null>;
+  isSourceChangingRef?: MutableRefObject<boolean>;
   isVideoLoading: boolean;
   setIsVideoLoading: (loading: boolean) => void;
   resetDanmuLoadState: () => void;
@@ -42,6 +43,7 @@ export function usePlayerLifecycle(deps: {
     videoErrorHandlerRef,
     transitions,
     switchPromiseRef,
+    isSourceChangingRef,
     isVideoLoading,
     setIsVideoLoading,
     resetDanmuLoadState,
@@ -152,6 +154,8 @@ export function usePlayerLifecycle(deps: {
     if (!isVideoLoading) return;
 
     const clearLoadingIfVideoRenderable = () => {
+      // 换源拉取详情期间旧视频元素仍保持可渲染帧，此时不可提前消除加载蒙层
+      if (isSourceChangingRef?.current) return;
       const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
       if (
         video &&
@@ -173,7 +177,7 @@ export function usePlayerLifecycle(deps: {
       window.clearInterval(intervalId);
       window.clearTimeout(timeoutId);
     };
-  }, [artPlayerRef, isVideoLoading, setIsVideoLoading]);
+  }, [artPlayerRef, isSourceChangingRef, isVideoLoading, setIsVideoLoading]);
 
   // 提前预加载播放器与 HLS 核心模块
   useEffect(() => {

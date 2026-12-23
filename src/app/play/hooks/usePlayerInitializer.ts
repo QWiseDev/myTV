@@ -35,6 +35,7 @@ import {
 } from '../utils/playerRuntimeSetup';
 import {
   createSourceFailureCoordinator,
+  type SourceFailureCoordinator,
   tryReuseExistingPlayer,
 } from '../utils/playerSessionLifecycle';
 import {
@@ -147,6 +148,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
   const nextEpisodePrefetchControllerRef = useRef<AbortController | null>(null);
   const prefetchedEpisodeUrlRef = useRef<string>('');
   const lazyFailoverSearchAttemptedRef = useRef(false);
+  const activeCoordinatorRef = useRef<SourceFailureCoordinator | null>(null);
 
   const {
     videoUrl: originalUrl,
@@ -311,6 +313,34 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           });
       },
     };
+    activeCoordinatorRef.current = coordinator;
+
+    // 复用 Artplayer 切集时，customType.m3u8 与 bindPlayerEvents 仅在首集绑定一次；
+    // 通过代理始终委托到最新一集的 coordinator，避免切集后闭包过期导致故障回退/自动换源静默失效。
+    const liveCoordinator: SourceFailureCoordinator = {
+      showPlayerNotice: (message) =>
+        (activeCoordinatorRef.current ?? coordinator).showPlayerNotice(message),
+      finishSourceSwitch: (reason) =>
+        (activeCoordinatorRef.current ?? coordinator).finishSourceSwitch(
+          reason,
+        ),
+      hasUnfailedAlternativeSource: () =>
+        (
+          activeCoordinatorRef.current ?? coordinator
+        ).hasUnfailedAlternativeSource(),
+      clearMediaLoadingTimeout: () =>
+        (
+          activeCoordinatorRef.current ?? coordinator
+        ).clearMediaLoadingTimeout(),
+      handleCurrentSourceFailure: (notice, options) =>
+        (
+          activeCoordinatorRef.current ?? coordinator
+        ).handleCurrentSourceFailure(notice, options),
+      scheduleMediaLoadingTimeout: (artPlayer, graceExtended) =>
+        (
+          activeCoordinatorRef.current ?? coordinator
+        ).scheduleMediaLoadingTimeout(artPlayer, graceExtended),
+    };
     const initPlayer = async (
       { Artplayer, artplayerPluginDanmuku }: ArtplayerRuntimeModules,
       hlsRuntime: HlsConfigRuntime,
@@ -404,7 +434,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           dynamicBufferRef,
           fragmentPrefetcherRef,
           latestParamsRef,
-          coordinator,
+          coordinator: liveCoordinator,
         });
 
         const playerConfig = createArtplayerConfig({
@@ -460,7 +490,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           nextEpisodePrefetchControllerRef,
           latestParamsRef,
           hasUnfailedAlternativeSource:
-            coordinator.hasUnfailedAlternativeSource,
+            liveCoordinator.hasUnfailedAlternativeSource,
         });
 
         const isActivePlayer = () =>
@@ -472,7 +502,7 @@ export function usePlayerInitializer(params: UsePlayerInitializerParams) {
           browser,
           isActivePlayer,
           isNearVideoEnd,
-          coordinator,
+          coordinator: liveCoordinator,
           mediaSessionRef,
           autoPlayFallbackDoneRef,
           bufferStartAtRef,

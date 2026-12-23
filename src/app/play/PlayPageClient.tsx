@@ -49,6 +49,7 @@ import { usePlaySingleRecord } from './hooks/usePlaySingleRecord';
 import { useSourceInitialization } from './hooks/useSourceInitialization';
 import { useSourceSwitcher } from './hooks/useSourceSwitcher';
 import { detectDevice } from './utils/deviceDetection';
+import { isNearVideoEnd } from './utils/playerTimings';
 
 function PlayPageClient() {
   const searchParams = useSearchParams();
@@ -362,6 +363,7 @@ function PlayPageClient() {
       videoErrorHandlerRef: session.videoErrorHandlerRef,
       transitions,
       switchPromiseRef: session.switchPromiseRef,
+      isSourceChangingRef: session.isSourceChangingRef,
       isVideoLoading,
       setIsVideoLoading: actions.setIsVideoLoading,
       resetDanmuLoadState,
@@ -443,9 +445,21 @@ function PlayPageClient() {
   });
   useEffect(() => {
     beforeUnmountProgressSaveRef.current = () => {
+      // cacheComponents (<Activity mode="hidden">) 离开 /play 时只清理 effect 而不重置 refs：
+      // 在 cleanupPlayer() 销毁播放器前把实时进度写入 resumeTimeRef，确保返回 /play 时无缝续播。
+      const player = session.artPlayerRef.current;
+      const currentTime = player?.currentTime ?? 0;
+      const duration = player?.duration ?? 0;
+      if (
+        Number.isFinite(currentTime) &&
+        currentTime > 1 &&
+        !isNearVideoEnd(currentTime, duration)
+      ) {
+        session.resumeTimeRef.current = currentTime;
+      }
       void saveCurrentPlayProgress({ reason: 'unmount' });
     };
-  }, [saveCurrentPlayProgress]);
+  }, [saveCurrentPlayProgress, session.artPlayerRef, session.resumeTimeRef]);
 
   const { handleEpisodeChange, handleNextEpisode } = useEpisodeControls({
     totalEpisodes,

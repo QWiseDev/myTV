@@ -73,10 +73,21 @@ export async function createAnime4KRenderer({
   let bitmapFallback = false;
   let lastTime = -1;
   let firstFrame = true;
+  let wakeupAttached = false;
+  let scheduleDraw = () => {};
+  const detachWakeupListeners = () => {
+    if (!wakeupAttached) return;
+    wakeupAttached = false;
+    video.removeEventListener('play', scheduleDraw);
+    video.removeEventListener('seeked', scheduleDraw);
+    video.removeEventListener('loadeddata', scheduleDraw);
+  };
   const stop = () => {
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(frameId);
+    frameId = 0;
+    detachWakeupListeners();
     signal.removeEventListener('abort', stop);
     canvas.style.visibility = 'hidden';
     context?.unconfigure();
@@ -233,11 +244,27 @@ export async function createAnime4KRenderer({
       } catch (error) {
         fail(error);
       }
-      if (!stopped)
-        frameId = requestAnimationFrame(() => {
-          void draw();
-        });
+      if (!stopped) {
+        // 视频处于暂停且首帧已渲染时不再以 60fps 空转 rAF，待 play/seeked/loadeddata 时再唤醒
+        if (!video.paused || firstFrame || video.currentTime !== lastTime) {
+          frameId = requestAnimationFrame(() => {
+            frameId = 0;
+            void draw();
+          });
+        }
+      }
     };
+    scheduleDraw = () => {
+      if (stopped || frameId !== 0) return;
+      frameId = requestAnimationFrame(() => {
+        frameId = 0;
+        void draw();
+      });
+    };
+    wakeupAttached = true;
+    video.addEventListener('play', scheduleDraw);
+    video.addEventListener('seeked', scheduleDraw);
+    video.addEventListener('loadeddata', scheduleDraw);
     void draw();
     return { stop };
   } catch (error) {
