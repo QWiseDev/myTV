@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAdmin } from '@/lib/admin-auth';
 import { getConfig } from '@/lib/config';
-import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
+import {
+  readResponseTextWithLimit,
+  resolveAndValidateRemoteUrl,
+  safeFetch,
+} from '@/lib/url-safety';
 
 /**
  * 管理员查看已配置弹幕服务（danmu_api）最近日志（GET /api/logs，最多 500 行）。
@@ -43,7 +47,7 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const logs = await response.text();
+      const logs = await readResponseTextWithLimit(response, 2 * 1024 * 1024);
       return NextResponse.json(
         { logs: logs.slice(-200_000) },
         { headers: { 'Cache-Control': 'no-store' } },

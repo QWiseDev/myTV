@@ -10,6 +10,7 @@ import { getClientIp } from '@/lib/rate-limit';
 import { markRequestScoped } from '@/lib/request-scope';
 import {
   isIpInWhitelist,
+  readResponseTextWithLimit,
   resolveAndValidateRemoteUrl,
   safeFetch,
 } from '@/lib/url-safety';
@@ -73,7 +74,10 @@ async function fetchLiveSourceContent(live: {
     return '';
   }
 
-  const m3uContent = await response.text();
+  const m3uContent = await readResponseTextWithLimit(
+    response,
+    10 * 1024 * 1024,
+  );
   const lines = m3uContent.split('\n');
   const currentGroup = live.name;
   let chunk = '';

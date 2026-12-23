@@ -10,7 +10,10 @@ import { requireGuestAccessOrResponse } from '@/lib/guest-source';
 import { getClientIp } from '@/lib/rate-limit';
 import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
-import { resolveAndValidateRemoteUrl } from '@/lib/url-safety';
+import {
+  readResponseTextWithLimit,
+  resolveAndValidateRemoteUrl,
+} from '@/lib/url-safety';
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object'
@@ -118,7 +121,10 @@ export async function GET(request: Request) {
         );
       }
       if (!response.ok) throw new Error('upstream');
-      const assText = await response.text();
+      const assText = await readResponseTextWithLimit(
+        response,
+        10 * 1024 * 1024,
+      );
       if (!assText.includes('[Script Info]')) throw new Error('format');
       return new NextResponse(assText, {
         status: 200,

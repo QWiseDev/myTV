@@ -1,6 +1,11 @@
-import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
+import {
+  readResponseTextWithLimit,
+  resolveAndValidateRemoteUrl,
+  safeFetch,
+} from '@/lib/url-safety';
 
 const CONFIG_SUBSCRIPTION_USER_AGENT = 'KLM-ConfigFetcher/1.0';
+const MAX_CONFIG_SUBSCRIPTION_BYTES = 5 * 1024 * 1024;
 
 export const CONFIG_SUBSCRIPTION_TIMEOUT_MS = 100000;
 
@@ -46,7 +51,10 @@ export async function fetchDecodedConfigSubscription(
       );
     }
 
-    const configContent = await response.text();
+    const configContent = await readResponseTextWithLimit(
+      response,
+      MAX_CONFIG_SUBSCRIPTION_BYTES,
+    );
     return await decodeConfigSubscriptionContent(configContent);
   } finally {
     clearTimeout(timeoutId);

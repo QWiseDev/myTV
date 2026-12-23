@@ -5,6 +5,7 @@ import { getAdminRoleFromRequest } from '@/lib/admin-auth';
 import { API_CONFIG, getConfig } from '@/lib/config';
 import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
+import { safeFetch } from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
@@ -55,12 +56,10 @@ export async function GET(request: NextRequest) {
 
     try {
       const startedAt = Date.now();
-      const response = await fetch(searchUrl, {
+      const response = await safeFetch(searchUrl, {
         headers: API_CONFIG.search.headers,
         signal: controller.signal,
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         return NextResponse.json(
@@ -133,8 +132,6 @@ export async function GET(request: NextRequest) {
         topMatches,
       });
     } catch (fetchError: any) {
-      clearTimeout(timeoutId);
-
       if (fetchError.name === 'AbortError') {
         return NextResponse.json(
           {
@@ -154,6 +151,8 @@ export async function GET(request: NextRequest) {
         },
         { status: 502 },
       );
+    } finally {
+      clearTimeout(timeoutId);
     }
   } catch (error: any) {
     console.error('源测试API错误:', error);

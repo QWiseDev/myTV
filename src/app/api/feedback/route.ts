@@ -7,6 +7,7 @@ import { clearConfigCache, mutateAdminConfig } from '@/lib/config';
 import { getClientIp } from '@/lib/rate-limit';
 import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
+import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 const FEEDBACK_WINDOW_MS = 10 * 60 * 1000;
 const FEEDBACK_MAX_REQUESTS = 10;
@@ -57,6 +58,15 @@ export async function POST(req: NextRequest) {
     }
 
     const verifiedUser = await resolveRequestUser(req);
+    if (verifiedUser) {
+      const guard = await ensureUserAccessOrResponse(
+        verifiedUser.username,
+        verifiedUser.timestamp,
+      );
+      if ('response' in guard) {
+        return guard.response;
+      }
+    }
     const rawGuestName =
       typeof username === 'string' ? username.trim().slice(0, 40) : '';
     const authorName = verifiedUser

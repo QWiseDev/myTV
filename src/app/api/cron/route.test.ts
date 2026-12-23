@@ -38,7 +38,10 @@ jest.mock('@/lib/config-subscription', () => ({
     }),
   ),
 }));
-jest.mock('@/lib/url-safety', () => ({ safeFetch: jest.fn() }));
+jest.mock('@/lib/url-safety', () => ({
+  ...jest.requireActual('@/lib/url-safety'),
+  safeFetch: jest.fn(),
+}));
 
 let stored: AdminConfig;
 const summary = {

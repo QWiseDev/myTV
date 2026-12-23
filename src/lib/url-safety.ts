@@ -657,7 +657,9 @@ export async function readResponseBytesWithLimit(
   response: Response,
   maxBytes: number,
 ): Promise<Uint8Array> {
-  const declaredLength = Number(response.headers.get('content-length') || '0');
+  const declaredLength = Number(
+    response.headers?.get?.('content-length') || '0',
+  );
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     await response.body?.cancel().catch(() => undefined);
     throw new PayloadTooLargeError(maxBytes);
@@ -704,6 +706,17 @@ export async function readResponseTextWithLimit(
   response: Response,
   maxBytes: number,
 ): Promise<string> {
+  if (
+    (!response.body || typeof response.body.getReader !== 'function') &&
+    typeof response.arrayBuffer !== 'function' &&
+    typeof response.text === 'function'
+  ) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new PayloadTooLargeError(maxBytes);
+    }
+    return text;
+  }
   const bytes = await readResponseBytesWithLimit(response, maxBytes);
   return new TextDecoder('utf-8').decode(bytes);
 }

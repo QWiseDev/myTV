@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { markRequestScoped } from '@/lib/request-scope';
+import { safeFetch } from '@/lib/url-safety';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
@@ -44,11 +46,16 @@ export async function GET(request: NextRequest) {
 
   // 网盘搜索缓存：30分钟
   const NETDISK_CACHE_TIME = 30 * 60; // 30分钟（秒）
-  const enabledCloudTypesStr = (netDiskConfig.enabledCloudTypes || [])
+  const enabledCloudTypesStr = [...(netDiskConfig.enabledCloudTypes || [])]
     .sort()
     .join(',');
-  // 缓存key包含功能状态，确保功能开启/关闭时缓存隔离
-  const cacheKey = `netdisk-search-enabled-${query}-${enabledCloudTypesStr}`;
+  // 定长哈希键避免超长/特殊字符查询污染 Redis key
+  const queryDigest = crypto
+    .createHash('sha256')
+    .update(`${query}\u0000${enabledCloudTypesStr}`)
+    .digest('hex')
+    .slice(0, 32);
+  const cacheKey = `netdisk-search-enabled-${queryDigest}`;
 
   // 服务端直接调用数据库（不用ClientCache，避免HTTP循环调用）
   try {
@@ -66,38 +73,34 @@ export async function GET(request: NextRequest) {
     // 缓存失败不影响主流程，继续执行
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    (netDiskConfig.timeout || 30) * 1000,
+  );
   try {
-    // 调用PanSou服务
-    const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      (netDiskConfig.timeout || 30) * 1000,
-    );
-
-    const pansouResponse = await fetch(
-      `${netDiskConfig.pansouUrl}/api/search`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': 'KLM-TV/1.0',
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          kw: query,
-          res: 'merge',
-          cloud_types: netDiskConfig.enabledCloudTypes || [
-            'baidu',
-            'aliyun',
-            'quark',
-            'tianyi',
-            'uc',
-          ],
-        }),
+    // 调用管理端配置的 PanSou 服务（允许 docker 内网地址，仍校验协议与凭据）
+    const pansouBaseUrl = netDiskConfig.pansouUrl.trim().replace(/\/+$/, '');
+    const pansouResponse = await safeFetch(`${pansouBaseUrl}/api/search`, {
+      allowPrivateNetwork: true,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'KLM-TV/1.0',
       },
-    );
-
-    clearTimeout(timeout);
+      signal: controller.signal,
+      body: JSON.stringify({
+        kw: query,
+        res: 'merge',
+        cloud_types: netDiskConfig.enabledCloudTypes || [
+          'baidu',
+          'aliyun',
+          'quark',
+          'tianyi',
+          'uc',
+        ],
+      }),
+    });
 
     if (!pansouResponse.ok) {
       throw new Error(
@@ -145,5 +148,7 @@ export async function GET(request: NextRequest) {
       },
       { status: 500 },
     );
+  } finally {
+    clearTimeout(timeout);
   }
 }

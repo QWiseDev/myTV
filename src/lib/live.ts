@@ -56,10 +56,30 @@ type LiveSnapshot = {
   refreshedAt: number;
   epgRefreshedAt?: number;
 };
+const MAX_LOCAL_CHANNELS = 100;
 const localChannels = new Map<
   string,
   { snapshot: LiveSnapshot; until: number }
 >();
+
+function setLocalChannel(key: string, snapshot: LiveSnapshot) {
+  const now = Date.now();
+  if (localChannels.has(key)) {
+    localChannels.delete(key);
+  } else if (localChannels.size >= MAX_LOCAL_CHANNELS) {
+    for (const [entryKey, entry] of localChannels) {
+      if (entry.until <= now) {
+        localChannels.delete(entryKey);
+      }
+    }
+    while (localChannels.size >= MAX_LOCAL_CHANNELS) {
+      const oldestKey = localChannels.keys().next().value;
+      if (oldestKey === undefined) break;
+      localChannels.delete(oldestKey);
+    }
+  }
+  localChannels.set(key, { snapshot, until: now + LOCAL_CACHE_MS });
+}
 
 function fingerprint(value: unknown) {
   return createHash('sha256')
@@ -107,10 +127,7 @@ async function readSnapshot(key: string, identity: string) {
   const stored: LiveSnapshot | null = await db.getCache(liveCacheKey(key));
   if (stored?.fingerprint !== identity || !Array.isArray(stored.data?.channels))
     return null;
-  localChannels.set(key, {
-    snapshot: stored,
-    until: Date.now() + LOCAL_CACHE_MS,
-  });
+  setLocalChannel(key, stored);
   return stored;
 }
 
@@ -123,7 +140,7 @@ async function saveSnapshot(key: string, snapshot: LiveSnapshot) {
       )
     : LIVE_CACHE_SECONDS;
   await db.setCache(liveCacheKey(key), snapshot, retention);
-  localChannels.set(key, { snapshot, until: Date.now() + LOCAL_CACHE_MS });
+  setLocalChannel(key, snapshot);
 }
 
 async function saveChannelCounts(sources: LiveSource[]) {
@@ -236,10 +253,7 @@ export async function getCachedLiveChannels(
   if (managed() && !(await canCompute())) {
     const published = await readPublished<LiveSnapshot>(liveCacheKey(key));
     if (published?.fingerprint === identity && published.data.channels.length) {
-      localChannels.set(key, {
-        snapshot: published,
-        until: Date.now() + LOCAL_CACHE_MS,
-      });
+      setLocalChannel(key, published);
       return published.data;
     }
     const local = localChannels.get(key);
@@ -352,7 +366,7 @@ async function loadLiveChannels(
   if (!response.ok) {
     throw new Error(`拉取直播源失败: HTTP ${response.status}`);
   }
-  const data = await response.text();
+  const data = await readResponseTextWithLimit(response, 10 * 1024 * 1024);
   const result = parseM3U(liveInfo.key, data);
   if (!result.channels.length) throw new Error('直播源未返回有效的频道列表');
 
@@ -424,10 +438,7 @@ async function loadLiveChannels(
     await saveSnapshot(liveInfo.key, snapshot);
   } catch (error) {
     if (requireWrite) throw error;
-    localChannels.set(liveInfo.key, {
-      snapshot,
-      until: Date.now() + LOCAL_CACHE_MS,
-    });
+    setLocalChannel(liveInfo.key, snapshot);
     console.warn('直播缓存写入失败', error);
   }
   return channels;

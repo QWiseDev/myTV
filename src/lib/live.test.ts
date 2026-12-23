@@ -3,7 +3,10 @@ const mockGetConfig = jest.fn();
 const mockFetch = jest.fn();
 const mockCache = new Map<string, unknown>();
 jest.mock('./config', () => ({ getConfig: mockGetConfig }));
-jest.mock('./url-safety', () => ({ safeFetch: mockFetch }));
+jest.mock('./url-safety', () => ({
+  ...jest.requireActual('./url-safety'),
+  safeFetch: mockFetch,
+}));
 jest.mock('./db', () => ({
   db: {
     coreStorage: () => ({

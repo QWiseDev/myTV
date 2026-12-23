@@ -6,6 +6,7 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { API_CONFIG } from '@/lib/config';
 import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
+import { safeFetch } from '@/lib/url-safety';
 
 // 强制动态渲染，避免在构建时预生成
 export async function GET(request: NextRequest) {
@@ -125,7 +126,7 @@ export async function GET(request: NextRequest) {
               searchKeyword,
             )}`;
 
-            const response = await fetch(searchUrl, {
+            const response = await safeFetch(searchUrl, {
               headers: API_CONFIG.search.headers,
               signal: fetchController.signal,
             });
