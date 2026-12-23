@@ -602,10 +602,8 @@ function rewriteDateRangeUri(
   source: string | null,
   variables?: Map<string, string>,
 ): string {
-  // SCTE-35 或其他可能包含 URI 的属性
-  const uriMatches = Array.from(
-    line.matchAll(/([A-Z-]+)="([^"]*(?:https?:\/\/|\/)[^"]*)"/g),
-  );
+  // SCTE-35 或其他可能包含 URI 的属性（线性扫描避免长行缺少引号时触发二次回溯）
+  const uriMatches = Array.from(line.matchAll(/([A-Z-]+)="([^"]*)"/g));
   let result = line;
 
   for (const match of uriMatches) {

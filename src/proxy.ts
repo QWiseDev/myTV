@@ -98,6 +98,7 @@ const GUEST_PAGE_PATHS = [
 const GUEST_EXACT_PATHS = [
   ...GUEST_PAGE_PATHS,
   '/poster-fallback.webp',
+  '/api/me',
   '/api/proxy/routes',
   '/api/ping',
   '/api/lines',

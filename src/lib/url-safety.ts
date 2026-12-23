@@ -1,5 +1,9 @@
+import type { LookupAddress } from 'dns';
 import dns from 'dns/promises';
+import http from 'http';
+import https from 'https';
 import net from 'net';
+import { Readable } from 'stream';
 
 const PRIVATE_HOSTNAMES = new Set([
   'localhost',
@@ -105,6 +109,25 @@ function expandIpv6ToGroups(ip: string): number[] | null {
   return numbers;
 }
 
+function isPrivateOrReservedIpv4Int(ipInt: number): boolean {
+  return (
+    isIpv4InCidr(ipInt, '0.0.0.0', 8) || // "this" network
+    isIpv4InCidr(ipInt, '10.0.0.0', 8) || // RFC 1918
+    isIpv4InCidr(ipInt, '100.64.0.0', 10) || // CGNAT RFC 6598
+    isIpv4InCidr(ipInt, '127.0.0.0', 8) || // Loopback
+    isIpv4InCidr(ipInt, '169.254.0.0', 16) || // Link-local & cloud metadata
+    isIpv4InCidr(ipInt, '172.16.0.0', 12) || // RFC 1918
+    isIpv4InCidr(ipInt, '192.0.0.0', 24) || // IETF protocol assignments
+    isIpv4InCidr(ipInt, '192.0.2.0', 24) || // TEST-NET-1
+    isIpv4InCidr(ipInt, '192.168.0.0', 16) || // RFC 1918
+    isIpv4InCidr(ipInt, '198.18.0.0', 15) || // Benchmarking
+    isIpv4InCidr(ipInt, '198.51.100.0', 24) || // TEST-NET-2
+    isIpv4InCidr(ipInt, '203.0.113.0', 24) || // TEST-NET-3
+    isIpv4InCidr(ipInt, '224.0.0.0', 4) || // Multicast
+    isIpv4InCidr(ipInt, '240.0.0.0', 4) // Reserved / broadcast
+  );
+}
+
 /**
  * 判断 IPv4 或 IPv6 地址是否属于私网、回环、链路本地、保留或组播地址。
  */
@@ -121,22 +144,7 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
       return true;
     }
 
-    return (
-      isIpv4InCidr(ipInt, '0.0.0.0', 8) || // "this" network
-      isIpv4InCidr(ipInt, '10.0.0.0', 8) || // RFC 1918
-      isIpv4InCidr(ipInt, '100.64.0.0', 10) || // CGNAT RFC 6598
-      isIpv4InCidr(ipInt, '127.0.0.0', 8) || // Loopback
-      isIpv4InCidr(ipInt, '169.254.0.0', 16) || // Link-local & cloud metadata
-      isIpv4InCidr(ipInt, '172.16.0.0', 12) || // RFC 1918
-      isIpv4InCidr(ipInt, '192.0.0.0', 24) || // IETF protocol assignments
-      isIpv4InCidr(ipInt, '192.0.2.0', 24) || // TEST-NET-1
-      isIpv4InCidr(ipInt, '192.168.0.0', 16) || // RFC 1918
-      isIpv4InCidr(ipInt, '198.18.0.0', 15) || // Benchmarking
-      isIpv4InCidr(ipInt, '198.51.100.0', 24) || // TEST-NET-2
-      isIpv4InCidr(ipInt, '203.0.113.0', 24) || // TEST-NET-3
-      isIpv4InCidr(ipInt, '224.0.0.0', 4) || // Multicast
-      isIpv4InCidr(ipInt, '240.0.0.0', 4) // Reserved / broadcast
-    );
+    return isPrivateOrReservedIpv4Int(ipInt);
   }
 
   if (ipVersion === 6) {
@@ -152,27 +160,36 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
       return true;
     }
 
-    // IPv4-mapped ::ffff:0:0/96
-    const isIpv4Mapped =
+    // IPv4-mapped ::ffff:0:0/96 与 IPv4-compatible ::/96
+    const isZeroPrefix5 =
       groups[0] === 0 &&
       groups[1] === 0 &&
       groups[2] === 0 &&
       groups[3] === 0 &&
-      groups[4] === 0 &&
-      groups[5] === 0xffff;
-    if (isIpv4Mapped) {
+      groups[4] === 0;
+    if (isZeroPrefix5 && (groups[5] === 0xffff || groups[5] === 0)) {
       const v4Int = ((groups[6] << 16) | groups[7]) >>> 0;
-      return (
-        isIpv4InCidr(v4Int, '0.0.0.0', 8) ||
-        isIpv4InCidr(v4Int, '10.0.0.0', 8) ||
-        isIpv4InCidr(v4Int, '100.64.0.0', 10) ||
-        isIpv4InCidr(v4Int, '127.0.0.0', 8) ||
-        isIpv4InCidr(v4Int, '169.254.0.0', 16) ||
-        isIpv4InCidr(v4Int, '172.16.0.0', 12) ||
-        isIpv4InCidr(v4Int, '192.168.0.0', 16) ||
-        isIpv4InCidr(v4Int, '224.0.0.0', 4) ||
-        isIpv4InCidr(v4Int, '240.0.0.0', 4)
-      );
+      return isPrivateOrReservedIpv4Int(v4Int);
+    }
+
+    // NAT64 well-known prefix 64:ff9b::/96 与 local-use 64:ff9b:1::/48
+    if (groups[0] === 0x0064 && groups[1] === 0xff9b) {
+      if (groups[2] === 0x0001) return true;
+      if (
+        groups[2] === 0 &&
+        groups[3] === 0 &&
+        groups[4] === 0 &&
+        groups[5] === 0
+      ) {
+        const v4Int = ((groups[6] << 16) | groups[7]) >>> 0;
+        return isPrivateOrReservedIpv4Int(v4Int);
+      }
+    }
+
+    // 6to4 2002::/16 内嵌 IPv4
+    if (groups[0] === 0x2002) {
+      const v4Int = ((groups[1] << 16) | groups[2]) >>> 0;
+      return isPrivateOrReservedIpv4Int(v4Int);
     }
 
     // fc00::/7 (Unique Local), fe80::/10 (Link Local), ff00::/8 (Multicast)
@@ -220,7 +237,8 @@ export function assertPublicHttpUrl(
   const host = parsed.hostname
     .trim()
     .toLowerCase()
-    .replace(/^\[|\]$/g, '');
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (!host) {
     throw new Error('URL 缺少主机名');
   }
@@ -243,6 +261,48 @@ export function assertPublicHttpUrl(
   return parsed;
 }
 
+async function resolveValidatedAddresses(
+  parsed: URL,
+  options?: {
+    skipDnsCheck?: boolean;
+    allowPrivateNetwork?: boolean;
+  },
+): Promise<LookupAddress[]> {
+  const host = parsed.hostname
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+
+  if (options?.allowPrivateNetwork || options?.skipDnsCheck) {
+    return [];
+  }
+
+  const ipVersion = net.isIP(normalizeIpv6(host));
+  if (ipVersion !== 0) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error('禁止访问内网或保留 IP 地址');
+    }
+    return [{ address: host, family: ipVersion as 4 | 6 }];
+  }
+
+  let records: LookupAddress[];
+  try {
+    records = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    // 某些环境或离线测试下 DNS 不可达时由外呼 fetch 报错，不误杀已验证域名格式；
+    // 但若明确解析出了私网 IP 则强制拦截。
+    return [];
+  }
+
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error('目标域名解析到受限内网 IP 地址');
+    }
+  }
+
+  return records;
+}
+
 /**
  * 异步校验远程 URL 及其 DNS 解析结果，拦截指向私网/回环/云元数据地址的 SSRF。
  */
@@ -255,36 +315,182 @@ export async function resolveAndValidateRemoteUrl(
   },
 ): Promise<URL> {
   const parsed = assertPublicHttpUrl(rawUrl, options);
-  const host = parsed.hostname.trim().replace(/^\[|\]$/g, '');
-
-  if (
-    options?.allowPrivateNetwork ||
-    net.isIP(normalizeIpv6(host)) !== 0 ||
-    options?.skipDnsCheck
-  ) {
-    return parsed;
-  }
-
-  let records: Array<{ address: string }>;
-  try {
-    records = await dns.lookup(host, { all: true, verbatim: true });
-  } catch {
-    // 某些环境或离线测试下 DNS 不可达时由外呼 fetch 报错，不误杀已验证域名格式；
-    // 但若明确解析出了私网 IP 则强制拦截。
-    return parsed;
-  }
-
-  for (const record of records) {
-    if (isPrivateOrReservedIp(record.address)) {
-      throw new Error('目标域名解析到受限内网 IP 地址');
-    }
-  }
-
+  await resolveValidatedAddresses(parsed, options);
   return parsed;
 }
 
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function isMockedGlobalFetch(): boolean {
+  const fn = globalThis.fetch as
+    | (typeof fetch & { _isMockFunction?: boolean; mock?: unknown })
+    | undefined;
+  return Boolean(fn && (fn._isMockFunction || fn.mock));
+}
+
+async function normalizeRequestBody(
+  body: RequestInit['body'],
+): Promise<Buffer | null> {
+  if (body === null || body === undefined) return null;
+  if (typeof body === 'string') return Buffer.from(body, 'utf-8');
+  if (Buffer.isBuffer(body)) return body;
+  if (body instanceof Uint8Array) {
+    return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  }
+  if (body instanceof ArrayBuffer) return Buffer.from(body);
+  if (body instanceof URLSearchParams) {
+    return Buffer.from(body.toString(), 'utf-8');
+  }
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return Buffer.from(await body.arrayBuffer());
+  }
+  return null;
+}
+
 /**
- * 带 SSRF 防护与重定向校验的安全 fetch。
+ * 使用 Node 原生 http/https 将连接直接固定到已校验的 IP 列表，
+ * 避免二次 DNS 解析引入 DNS Rebinding TOCTOU 窗口；同时保留流式背压与 SNI。
+ */
+async function pinnedNodeFetch(
+  parsed: URL,
+  init: RequestInit,
+  pinnedAddresses: LookupAddress[],
+): Promise<Response> {
+  const method = (init.method || 'GET').toUpperCase();
+  const headersObj: Record<string, string> = {};
+  if (init.headers) {
+    new Headers(init.headers).forEach((value, key) => {
+      headersObj[key] = value;
+    });
+  }
+  if (!Object.keys(headersObj).some((k) => k.toLowerCase() === 'host')) {
+    headersObj.host = parsed.host;
+  }
+
+  const bodyBuf = await normalizeRequestBody(init.body);
+  if (
+    bodyBuf !== null &&
+    !Object.keys(headersObj).some((k) => k.toLowerCase() === 'content-length')
+  ) {
+    headersObj['content-length'] = String(bodyBuf.byteLength);
+  }
+
+  const isHttps = parsed.protocol === 'https:';
+  const transport = isHttps ? https : http;
+  const signal = init.signal ?? undefined;
+
+  return new Promise<Response>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+
+    const customLookup: http.ClientRequestArgs['lookup'] = (
+      _hostname,
+      lookupOptions,
+      callback,
+    ) => {
+      const safeAddresses = pinnedAddresses.filter(
+        (entry) => !isPrivateOrReservedIp(entry.address),
+      );
+      if (safeAddresses.length === 0) {
+        callback(new Error('目标域名解析到受限内网 IP 地址'), '', 4);
+        return;
+      }
+      if (
+        typeof lookupOptions === 'object' &&
+        lookupOptions !== null &&
+        lookupOptions.all
+      ) {
+        (
+          callback as unknown as (
+            err: NodeJS.ErrnoException | null,
+            addresses: LookupAddress[],
+          ) => void
+        )(null, safeAddresses);
+        return;
+      }
+      callback(null, safeAddresses[0].address, safeAddresses[0].family);
+    };
+
+    const req = transport.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname.replace(/^\[|\]$/g, ''),
+        port: parsed.port || (isHttps ? 443 : 80),
+        path: `${parsed.pathname}${parsed.search}`,
+        method,
+        headers: headersObj,
+        lookup: customLookup,
+        ...(isHttps
+          ? { servername: parsed.hostname.replace(/^\[|\]$/g, '') }
+          : {}),
+      },
+      (res) => {
+        if (signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(res.headers)) {
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const item of value) responseHeaders.append(key, item);
+          } else {
+            responseHeaders.set(key, value);
+          }
+        }
+        const status = res.statusCode ?? 502;
+        const statusText = res.statusMessage ?? '';
+        if (method === 'HEAD' || NULL_BODY_STATUSES.has(status)) {
+          res.resume();
+          resolve(
+            new Response(null, {
+              status,
+              statusText,
+              headers: responseHeaders,
+            }),
+          );
+          return;
+        }
+        const webBody = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+        resolve(
+          new Response(webBody, {
+            status,
+            statusText,
+            headers: responseHeaders,
+          }),
+        );
+      },
+    );
+
+    const onAbort = () => {
+      const abortErr =
+        signal?.reason instanceof Error ||
+        signal?.reason instanceof DOMException
+          ? signal.reason
+          : new DOMException('Aborted', 'AbortError');
+      req.destroy(abortErr);
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    req.on('error', (error) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      reject(error);
+    });
+
+    if (bodyBuf !== null) {
+      req.write(bodyBuf);
+    }
+    req.end();
+  });
+}
+
+/**
+ * 带 SSRF 防护、连接级 IP 固定（防 DNS Rebinding）与重定向校验的安全 fetch。
  */
 export async function safeFetch(
   rawUrl: string,
@@ -302,19 +508,31 @@ export async function safeFetch(
     allowPrivateNetwork = false,
     ...fetchInit
   } = init;
-  let currentUrl = (
-    await resolveAndValidateRemoteUrl(rawUrl, {
-      skipDnsCheck,
-      allowHttp,
-      allowPrivateNetwork,
-    })
-  ).toString();
+  let currentParsed = assertPublicHttpUrl(rawUrl, {
+    allowHttp,
+    allowPrivateNetwork,
+  });
+  let currentPinned = await resolveValidatedAddresses(currentParsed, {
+    skipDnsCheck,
+    allowPrivateNetwork,
+  });
+  let currentUrl = currentParsed.toString();
+  let currentInit: RequestInit = fetchInit;
 
   for (let redirects = 0; redirects <= maxRedirects; redirects += 1) {
-    const response = await fetch(currentUrl, {
-      ...fetchInit,
-      redirect: 'manual',
-    });
+    const usePinnedTransport =
+      !allowPrivateNetwork &&
+      !skipDnsCheck &&
+      currentPinned.length > 0 &&
+      !isMockedGlobalFetch() &&
+      !(currentInit.body instanceof ReadableStream);
+
+    const response = usePinnedTransport
+      ? await pinnedNodeFetch(currentParsed, currentInit, currentPinned)
+      : await fetch(currentUrl, {
+          ...currentInit,
+          redirect: 'manual',
+        });
 
     const locationHeader = response.headers.get('location');
     if (response.status >= 300 && response.status < 400 && locationHeader) {
@@ -324,13 +542,25 @@ export async function safeFetch(
       }
       await response.body?.cancel().catch(() => undefined);
       const nextUrl = new URL(locationHeader, currentUrl).toString();
-      currentUrl = (
-        await resolveAndValidateRemoteUrl(nextUrl, {
-          skipDnsCheck,
-          allowHttp,
-          allowPrivateNetwork,
-        })
-      ).toString();
+      const nextParsed = assertPublicHttpUrl(nextUrl, {
+        allowHttp,
+        allowPrivateNetwork,
+      });
+      const nextPinned = await resolveValidatedAddresses(nextParsed, {
+        skipDnsCheck,
+        allowPrivateNetwork,
+      });
+      // 跨源重定向时剥离敏感认证头，防止 Authorization/Cookie 泄漏到第三方源
+      if (nextParsed.origin !== currentParsed.origin && currentInit.headers) {
+        const sanitizedHeaders = new Headers(currentInit.headers);
+        sanitizedHeaders.delete('authorization');
+        sanitizedHeaders.delete('cookie');
+        sanitizedHeaders.delete('proxy-authorization');
+        currentInit = { ...currentInit, headers: sanitizedHeaders };
+      }
+      currentParsed = nextParsed;
+      currentPinned = nextPinned;
+      currentUrl = nextParsed.toString();
       continue;
     }
 

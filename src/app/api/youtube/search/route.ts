@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { requireUser } from '@/lib/auth';
@@ -9,6 +10,23 @@ import { ensureUserAccessOrResponse } from '@/lib/user-access';
 // 强制动态渲染，避免在构建时预生成
 // YouTube Data API v3 配置
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
+const VALID_YOUTUBE_ORDERS = new Set([
+  'relevance',
+  'date',
+  'rating',
+  'viewCount',
+  'title',
+  'videoCount',
+]);
+
+function hashYouTubeCacheKey(prefix: string, parts: string[]): string {
+  const digest = crypto
+    .createHash('sha256')
+    .update(parts.join('\u0000'))
+    .digest('hex')
+    .slice(0, 32);
+  return `${prefix}:${digest}`;
+}
 
 // 内容类型到搜索关键词的映射
 const getContentTypeQuery = (
@@ -135,7 +153,8 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const query = searchParams.get('q');
   const contentType = searchParams.get('contentType') || 'all';
-  const order = searchParams.get('order') || 'relevance';
+  const rawOrder = searchParams.get('order') || 'relevance';
+  const order = VALID_YOUTUBE_ORDERS.has(rawOrder) ? rawOrder : 'relevance';
 
   if (!query) {
     return NextResponse.json({ error: '搜索关键词不能为空' }, { status: 400 });
@@ -191,26 +210,32 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const maxResults = Math.min(
-      parseInt(
-        searchParams.get('maxResults') ||
-          String(youtubeConfig.maxResults || 25),
-      ),
-      50,
+    const parsedMaxResults = Number.parseInt(
+      searchParams.get('maxResults') || String(youtubeConfig.maxResults || 25),
+      10,
+    );
+    const maxResults = Math.max(
+      1,
+      Math.min(Number.isFinite(parsedMaxResults) ? parsedMaxResults : 25, 50),
     );
 
     // YouTube搜索缓存：60分钟（因为YouTube内容更新频率相对较低）
     const YOUTUBE_CACHE_TIME = 60 * 60; // 60分钟（秒）
     const enabledRegionsStr =
-      (youtubeConfig.enabledRegions || []).sort().join(',') || 'none';
+      [...(youtubeConfig.enabledRegions || [])].sort().join(',') || 'none';
     const enabledCategoriesStr =
-      (youtubeConfig.enabledCategories || []).sort().join(',') || 'none';
-    // 缓存key包含功能状态、演示模式、最大结果数、内容类型、排序，确保配置变化时缓存隔离
-    const cacheKey = `youtube-search-${youtubeConfig.enabled}-${
-      youtubeConfig.enableDemo
-    }-${maxResults}-${encodeURIComponent(
+      [...(youtubeConfig.enabledCategories || [])].sort().join(',') || 'none';
+    // 缓存key使用定长哈希，防止超长或特殊字符查询污染 Redis key
+    const cacheKey = hashYouTubeCacheKey('youtube-search', [
+      String(youtubeConfig.enabled),
+      String(youtubeConfig.enableDemo),
+      String(maxResults),
       query,
-    )}-${contentType}-${order}-${enabledRegionsStr}-${enabledCategoriesStr}`;
+      contentType,
+      order,
+      enabledRegionsStr,
+      enabledCategoriesStr,
+    ]);
 
     // 服务端直接调用数据库（不用ClientCache，避免HTTP循环调用）
     try {
@@ -288,16 +313,19 @@ export async function GET(request: NextRequest) {
 
     // 使用真实的YouTube API
     const enhancedQuery = getContentTypeQuery(query.trim(), contentType);
-    const searchUrl =
-      `${YOUTUBE_API_BASE}/search?` +
-      `key=${youtubeConfig.apiKey}&` +
-      `q=${encodeURIComponent(enhancedQuery)}&` +
-      `part=snippet&` +
-      `type=video&` +
-      `maxResults=${maxResults}&` +
-      `order=${order}`;
+    const apiParams = new URLSearchParams({
+      key: youtubeConfig.apiKey,
+      q: enhancedQuery,
+      part: 'snippet',
+      type: 'video',
+      maxResults: String(maxResults),
+      order,
+    });
+    const searchUrl = `${YOUTUBE_API_BASE}/search?${apiParams.toString()}`;
 
-    const response = await fetch(searchUrl);
+    const response = await fetch(searchUrl, {
+      signal: AbortSignal.timeout(10000),
+    });
 
     if (!response.ok) {
       // 获取错误详细信息
@@ -398,8 +426,9 @@ export async function GET(request: NextRequest) {
 
     // 失败情况的缓存时间设短一点，避免长时间缓存错误状态
     try {
-      // 在catch块中重新构建简化的cacheKey
-      const fallbackCacheKey = `youtube-search-fallback-${query}`;
+      const fallbackCacheKey = hashYouTubeCacheKey('youtube-search-fallback', [
+        query,
+      ]);
       await db.setCache(fallbackCacheKey, fallbackData, 5 * 60); // 5分钟
     } catch (cacheError) {
       console.warn('YouTube搜索备用缓存保存失败:', cacheError);

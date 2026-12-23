@@ -2,6 +2,7 @@
 
 import {
   AUTH_COOKIE_NAME,
+  AUTH_UI_COOKIE,
   browserCookieDomain,
   LEGACY_AUTH_COOKIE_NAME,
   SESSION_MAX_AGE_MS,
@@ -19,6 +20,7 @@ export const OPEN_LOGIN_MODAL_EVENT = 'open-login-modal';
 export const AUTH_STATE_CHANGED_EVENT = 'auth-state-changed';
 
 const AUTH_COOKIE_NAMES = [
+  AUTH_UI_COOKIE,
   AUTH_COOKIE_NAME,
   LEGACY_AUTH_COOKIE_NAME,
   SHARED_AUTH_COOKIE,
@@ -65,6 +67,7 @@ export function clearBrowserAuthCookies(): void {
     const domain = browserCookieDomain();
     if (domain && hasBrowserAuthCookie()) {
       const scope = `Domain=${domain}; Path=/; Secure; SameSite=Lax`;
+      document.cookie = `${AUTH_UI_COOKIE}=; Max-Age=0; ${scope}`;
       document.cookie = `${SHARED_AUTH_COOKIE}=; Max-Age=0; ${scope}`;
       document.cookie = `${SIGNED_OUT_COOKIE}=1; Max-Age=${SESSION_MAX_AGE_MS / 1000}; ${scope}`;
     }

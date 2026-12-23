@@ -23,15 +23,6 @@ const KEY_CACHE_TTL = 300000; // 5分钟
 const MAX_CACHE_SIZE = 200;
 const MAX_KEY_BYTES = 64 * 1024; // 64KB，HLS 密钥通常仅 16 字节
 
-// 性能统计
-const keyStats = {
-  requests: 0,
-  errors: 0,
-  cacheHits: 0,
-  avgResponseTime: 0,
-  totalBytes: 0,
-};
-
 // 清理过期缓存
 function cleanupExpiredCache() {
   const now = Date.now();
@@ -61,15 +52,12 @@ export async function GET(request: Request) {
 
   if (!(await permits('m3u8')))
     return NextResponse.json({ error: '解析已关闭' }, { status: 403 });
-  const startTime = Date.now();
-  keyStats.requests++;
 
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
   const source = searchParams.get('klmtv-source');
 
   if (!url) {
-    keyStats.errors++;
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
@@ -80,7 +68,6 @@ export async function GET(request: Request) {
     activeUser.username ?? null,
   );
   if (!liveSource) {
-    keyStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
   const { ua } = liveSource;
@@ -89,7 +76,6 @@ export async function GET(request: Request) {
   try {
     await resolveAndValidateRemoteUrl(targetUrl, { allowHttp: true });
   } catch (validationError) {
-    keyStats.errors++;
     return NextResponse.json(
       {
         error:
@@ -105,13 +91,6 @@ export async function GET(request: Request) {
   // 检查缓存
   const cached = keyCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < KEY_CACHE_TTL) {
-    keyStats.cacheHits++;
-
-    const responseTime = Date.now() - startTime;
-    keyStats.avgResponseTime =
-      (keyStats.avgResponseTime * (keyStats.requests - 1) + responseTime) /
-      keyStats.requests;
-
     return new Response(cached.data, {
       headers: {
         'Content-Type': 'application/octet-stream',
@@ -138,22 +117,12 @@ export async function GET(request: Request) {
       },
     });
 
-    clearTimeout(timeoutId);
-
     // 如果是 304 Not Modified，返回缓存的数据
     if (response.status === 304 && cached) {
-      keyStats.cacheHits++;
-
-      const responseTime = Date.now() - startTime;
-      keyStats.avgResponseTime =
-        (keyStats.avgResponseTime * (keyStats.requests - 1) + responseTime) /
-        keyStats.requests;
-
       return new Response(cached.data, {
         headers: {
           'Content-Type': 'application/octet-stream',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, HEAD',
+          ...LIVE_MEDIA_CORS_HEADERS,
           'Cache-Control': 'private, no-store',
           'X-Cache': '304-HIT',
           'Content-Length': cached.data.byteLength.toString(),
@@ -162,7 +131,6 @@ export async function GET(request: Request) {
     }
 
     if (!response.ok) {
-      keyStats.errors++;
       return NextResponse.json(
         {
           error: `Failed to fetch key: ${response.status} ${response.statusText}`,
@@ -176,7 +144,6 @@ export async function GET(request: Request) {
       keyBytes = await readResponseBytesWithLimit(response, MAX_KEY_BYTES);
     } catch (sizeErr) {
       if (sizeErr instanceof PayloadTooLargeError) {
-        keyStats.errors++;
         return NextResponse.json(
           { error: 'Key payload too large' },
           { status: 413 },
@@ -199,17 +166,10 @@ export async function GET(request: Request) {
       etag: etag || undefined,
     });
 
-    // 定期清理缓存
-    if (keyCache.size > MAX_CACHE_SIZE || keyStats.requests % 50 === 0) {
+    // 超过容量上限时清理过期条目与最老条目
+    if (keyCache.size > MAX_CACHE_SIZE) {
       cleanupExpiredCache();
     }
-
-    // 更新统计信息
-    keyStats.totalBytes += keyData.byteLength;
-    const responseTime = Date.now() - startTime;
-    keyStats.avgResponseTime =
-      (keyStats.avgResponseTime * (keyStats.requests - 1) + responseTime) /
-      keyStats.requests;
 
     return new Response(keyData, {
       headers: {
@@ -222,9 +182,6 @@ export async function GET(request: Request) {
       },
     });
   } catch (error: any) {
-    keyStats.errors++;
-    clearTimeout(timeoutId);
-
     // 处理不同类型的错误
     if (error.name === 'AbortError') {
       return NextResponse.json(

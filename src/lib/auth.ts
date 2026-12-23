@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import {
   AUTH_COOKIE_NAME,
+  AUTH_UI_COOKIE,
   cookieDomainForHost,
   LEGACY_AUTH_COOKIE_NAME,
   SESSION_MAX_AGE_MS,
@@ -9,7 +10,12 @@ import {
   SIGNED_OUT_COOKIE,
 } from './auth-cookie';
 
-export { AUTH_COOKIE_NAME, LEGACY_AUTH_COOKIE_NAME, SESSION_MAX_AGE_MS };
+export {
+  AUTH_COOKIE_NAME,
+  AUTH_UI_COOKIE,
+  LEGACY_AUTH_COOKIE_NAME,
+  SESSION_MAX_AGE_MS,
+};
 const SESSION_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export interface AuthInfo {
@@ -123,9 +129,51 @@ export function getAuthCookieOptions(
     path: '/',
     expires,
     sameSite: 'lax' as const, // 支持 PWA
-    httpOnly: false, // 客户端 getAuthInfoFromBrowserCookie 需要读取
+    httpOnly: true, // 签名会话 Cookie 禁止浏览器脚本读取，防止 XSS 窃取会话签名
     secure: isHttpsRequest(request),
   };
+}
+
+function getAuthUiCookieOptions(
+  request?: NextRequest,
+  expires: Date = new Date(Date.now() + SESSION_MAX_AGE_MS),
+) {
+  return {
+    path: '/',
+    expires,
+    sameSite: 'lax' as const,
+    httpOnly: false, // 仅存无签名的 UI 展示元数据，供前端同步判断登录态与用户名
+    secure: isHttpsRequest(request),
+  };
+}
+
+function buildAuthUiCookieValue(
+  rawOrAuthInfo: string | AuthInfo,
+  shared: boolean,
+): string | null {
+  const parsed =
+    typeof rawOrAuthInfo === 'string'
+      ? parseAuthCookiePayload(rawOrAuthInfo)
+      : rawOrAuthInfo;
+  if (!parsed?.username) return null;
+  const payload: {
+    username: string;
+    role?: AuthInfo['role'];
+    timestamp?: number;
+    loginTime?: number;
+    shared?: boolean;
+  } = {
+    username: parsed.username,
+    ...(parsed.role ? { role: parsed.role } : {}),
+    ...(typeof parsed.timestamp === 'number'
+      ? { timestamp: parsed.timestamp }
+      : {}),
+    ...(typeof parsed.loginTime === 'number'
+      ? { loginTime: parsed.loginTime }
+      : {}),
+    ...(shared ? { shared: true } : {}),
+  };
+  return JSON.stringify(payload);
 }
 
 function sharedDomain(request?: NextRequest) {
@@ -155,6 +203,11 @@ function clearLocalCookies(response: NextResponse, request?: NextRequest) {
   const expired = getAuthCookieOptions(request, new Date(0));
   response.cookies.set(AUTH_COOKIE_NAME, '', expired);
   response.cookies.set(LEGACY_AUTH_COOKIE_NAME, '', expired);
+  response.cookies.set(
+    AUTH_UI_COOKIE,
+    '',
+    getAuthUiCookieOptions(request, new Date(0)),
+  );
 }
 
 export function setAuthCookie(
@@ -164,13 +217,21 @@ export function setAuthCookie(
   expires?: Date,
 ) {
   const options = getAuthCookieOptions(request, expires);
+  const uiOptions = getAuthUiCookieOptions(request, expires);
   const domain = sharedDomain(request);
+  const uiValue = buildAuthUiCookieValue(value, Boolean(domain));
   if (!domain) {
     response.cookies.set(AUTH_COOKIE_NAME, value, options);
+    if (uiValue) {
+      response.cookies.set(AUTH_UI_COOKIE, uiValue, uiOptions);
+    }
     return response;
   }
   clearLocalCookies(response, request);
   response.cookies.set(SHARED_AUTH_COOKIE, value, { ...options, domain });
+  if (uiValue) {
+    response.cookies.set(AUTH_UI_COOKIE, uiValue, { ...uiOptions, domain });
+  }
   response.cookies.set(SIGNED_OUT_COOKIE, '', {
     ...options,
     domain,
@@ -185,19 +246,45 @@ export function migrateAuthCookie(
   request: NextRequest,
   authInfo: AuthInfo,
 ) {
-  if (!sharedDomain(request) || !hasLocalCookie(request)) return response;
-  if (request.cookies.get(SHARED_AUTH_COOKIE)?.value) {
-    clearLocalCookies(response, request);
-    return response;
+  const domain = sharedDomain(request);
+  const expires = authInfo.timestamp
+    ? new Date(authInfo.timestamp + SESSION_MAX_AGE_MS)
+    : undefined;
+  if (domain && hasLocalCookie(request)) {
+    if (request.cookies.get(SHARED_AUTH_COOKIE)?.value) {
+      clearLocalCookies(response, request);
+      const uiValue = buildAuthUiCookieValue(authInfo, true);
+      if (uiValue && !request.cookies.get(AUTH_UI_COOKIE)?.value) {
+        response.cookies.set(AUTH_UI_COOKIE, uiValue, {
+          ...getAuthUiCookieOptions(request, expires),
+          domain,
+        });
+      }
+      return response;
+    }
+    if (!authInfo.timestamp || request.cookies.get(SIGNED_OUT_COOKIE)?.value)
+      return response;
+    return setAuthCookie(response, request, JSON.stringify(authInfo), expires);
   }
-  if (!authInfo.timestamp || request.cookies.get(SIGNED_OUT_COOKIE)?.value)
-    return response;
-  return setAuthCookie(
-    response,
-    request,
-    JSON.stringify(authInfo),
-    new Date(authInfo.timestamp + SESSION_MAX_AGE_MS),
-  );
+
+  // 为升级前的存量已验签会话补发无签名的 UI 展示 Cookie
+  if (
+    authInfo.username &&
+    !request.cookies.get(AUTH_UI_COOKIE)?.value &&
+    !request.cookies.get(SIGNED_OUT_COOKIE)?.value
+  ) {
+    const isShared = Boolean(
+      domain && request.cookies.get(SHARED_AUTH_COOKIE)?.value,
+    );
+    const uiValue = buildAuthUiCookieValue(authInfo, isShared);
+    if (uiValue) {
+      response.cookies.set(AUTH_UI_COOKIE, uiValue, {
+        ...getAuthUiCookieOptions(request, expires),
+        ...(isShared && domain ? { domain } : {}),
+      });
+    }
+  }
+  return response;
 }
 
 export function clearAuthCookiesOnResponse(
@@ -211,6 +298,10 @@ export function clearAuthCookiesOnResponse(
     response.cookies.set(SHARED_AUTH_COOKIE, '', {
       ...options,
       expires: new Date(0),
+    });
+    response.cookies.set(AUTH_UI_COOKIE, '', {
+      ...getAuthUiCookieOptions(request, new Date(0)),
+      domain,
     });
     // 其他域名的旧单站 Cookie 只能由对应站点清理，退出标记覆盖它们的最长剩余寿命。
     response.cookies.set(SIGNED_OUT_COOKIE, '1', options);
@@ -383,22 +474,38 @@ export async function requireUser(
   };
 }
 
-// 从cookie获取认证信息 (客户端使用)
+// 从浏览器可读 Cookie 获取非敏感认证展示信息（优先读取无签名的 AUTH_UI_COOKIE，兼容历史单测 Cookie）
 export function getAuthInfoFromBrowserCookie(): AuthInfo | null {
   if (typeof window === 'undefined') {
     return null;
   }
 
   try {
-    const authInfo = getAuthInfoFromCookieHeader(document.cookie);
+    const cookieHeader = document.cookie;
+    if (!cookieHeader) return null;
+
+    const cookies = new Map<string, string>();
+    for (const part of cookieHeader.split(';')) {
+      const index = part.indexOf('=');
+      if (index <= 0) continue;
+      const key = part.slice(0, index).trim();
+      const value = part.slice(index + 1).trim();
+      if (value && !cookies.has(key)) cookies.set(key, value);
+    }
+
+    const uiRaw = cookies.get(AUTH_UI_COOKIE);
+    const authInfo = uiRaw
+      ? parseAuthCookiePayload(uiRaw)
+      : readAuthCookie((name) => cookies.get(name));
+    if (!authInfo) return null;
     if (
-      authInfo &&
       authInfo.timestamp !== undefined &&
       !isSessionTimestampValid(authInfo.timestamp)
     ) {
       return null;
     }
-    return authInfo;
+    const { signature: _ignoredSignature, ...safeInfo } = authInfo;
+    return safeInfo;
   } catch {
     return null;
   }

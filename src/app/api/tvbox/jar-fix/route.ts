@@ -215,8 +215,8 @@ export async function GET(request: NextRequest) {
     // 检测用户网络环境
     const userRegion = getUserRegion(request);
 
-    // 根据用户区域排序测试源
-    const sortedSources = VERIFIED_JAR_SOURCES.sort((a, b) => {
+    // 根据用户区域排序测试源（拷贝后再排，避免原地修改模块常量）
+    const sortedSources = [...VERIFIED_JAR_SOURCES].sort((a, b) => {
       if (userRegion === 'domestic') {
         if (a.region === 'domestic' && b.region !== 'domestic') return -1;
         if (a.region !== 'domestic' && b.region === 'domestic') return 1;
@@ -272,10 +272,7 @@ export async function GET(request: NextRequest) {
       // 可直接使用的配置URL
       fixed_config_urls:
         bestSources.length > 0
-          ? [
-              `${request.nextUrl.origin}/api/tvbox?forceSpiderRefresh=1`,
-              `${request.nextUrl.origin}/api/tvbox/config?forceSpiderRefresh=1`,
-            ]
+          ? [`${request.nextUrl.origin}/api/tvbox?forceSpiderRefresh=1`]
           : [],
 
       // 状态评估

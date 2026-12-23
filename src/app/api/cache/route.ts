@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
@@ -14,8 +15,10 @@ const ALLOWED_CACHE_PREFIXES = [
   'danmaku-',
 ] as const;
 
+const DEFAULT_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const MAX_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const MAX_CACHE_PAYLOAD_CHARS = 512 * 1024;
+const CACHE_WRITE_LIMIT_PER_MIN = 120;
 const SHARED_SELECTION_PREFIX = 'danmaku-shared-sel:';
 
 function isAllowedCacheKeyOrPrefix(value: string): boolean {
@@ -91,6 +94,21 @@ export async function POST(request: NextRequest) {
       return guardResult.response;
     }
 
+    const rate = await checkSharedRateLimit(
+      `cache-write:${auth.authInfo.username}`,
+      CACHE_WRITE_LIMIT_PER_MIN,
+      60_000,
+    );
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: '缓存写入过于频繁，请稍后再试' },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rate.retryAfterSeconds) },
+        },
+      );
+    }
+
     const body = await request.json();
     const { key, data, expireSeconds } = body;
 
@@ -122,7 +140,7 @@ export async function POST(request: NextRequest) {
       Number.isFinite(expireSeconds) &&
       expireSeconds > 0
         ? Math.min(Math.floor(expireSeconds), MAX_CACHE_TTL_SECONDS)
-        : undefined;
+        : DEFAULT_CACHE_TTL_SECONDS;
 
     await db.setCache(key, data, normalizedTtl);
     return NextResponse.json({ success: true });

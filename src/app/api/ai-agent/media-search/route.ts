@@ -5,6 +5,7 @@ import {
   type MediaSearchParams,
   performMediaSearch,
 } from '@/lib/ai-agent/media-search.server';
+import { checkAiRateLimit } from '@/lib/ai-agent/rate-limit.server';
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -24,6 +25,9 @@ export async function POST(request: NextRequest) {
         { status: 403, headers: NO_STORE_HEADERS },
       );
     }
+
+    const rateLimited = await checkAiRateLimit(access.username);
+    if (rateLimited) return rateLimited;
 
     const body = (await request.json().catch(() => null)) as Record<
       string,

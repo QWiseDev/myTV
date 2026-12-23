@@ -24,11 +24,16 @@ describe('url-safety', () => {
     expect(isPrivateOrReservedIp('fc00::1')).toBe(true);
     expect(isPrivateOrReservedIp('::ffff:127.0.0.1')).toBe(true);
     expect(isPrivateOrReservedIp('::ffff:7f00:1')).toBe(true);
+    expect(isPrivateOrReservedIp('::127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('64:ff9b::127.0.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('64:ff9b:1::1')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:7f00:0001::1')).toBe(true);
 
     expect(isPrivateOrReservedIp('8.8.8.8')).toBe(false);
     expect(isPrivateOrReservedIp('172.15.255.255')).toBe(false);
     expect(isPrivateOrReservedIp('172.32.0.1')).toBe(false);
     expect(isPrivateOrReservedIp('2606:4700:4700::1111')).toBe(false);
+    expect(isPrivateOrReservedIp('64:ff9b::8.8.8.8')).toBe(false);
   });
 
   test('assertPublicHttpUrl rejects non-http protocols and local targets', () => {
@@ -39,6 +44,14 @@ describe('url-safety', () => {
     ).toThrow();
     expect(() =>
       assertPublicHttpUrl('http://localhost/api/tvbox', { allowHttp: true }),
+    ).toThrow();
+    expect(() =>
+      assertPublicHttpUrl('http://localhost./api/tvbox', { allowHttp: true }),
+    ).toThrow();
+    expect(() =>
+      assertPublicHttpUrl('http://metadata.google.internal./', {
+        allowHttp: true,
+      }),
     ).toThrow();
     expect(() =>
       assertPublicHttpUrl('http://169.254.169.254/latest/meta-data', {

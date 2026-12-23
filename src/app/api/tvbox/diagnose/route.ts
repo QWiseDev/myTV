@@ -4,44 +4,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/admin-auth';
 import { canCompute } from '@/lib/deployment.server';
 import { markRequestScoped } from '@/lib/request-scope';
+import {
+  assertPublicHttpUrl,
+  getRequestOrigin,
+  safeFetch,
+} from '@/lib/url-safety';
 
 import { GET as getTVBoxConfig } from '../route';
 
 function getBaseUrl(req: NextRequest): string {
   const envBase = (process.env.SITE_BASE || '').trim().replace(/\/$/, '');
   if (envBase) return envBase;
-  const proto = (req.headers.get('x-forwarded-proto') || 'https')
-    .split(',')[0]
-    .trim();
-  const host = (
-    req.headers.get('x-forwarded-host') ||
-    req.headers.get('host') ||
-    ''
-  )
-    .split(',')[0]
-    .trim();
-  if (!host) return '';
-  return `${proto}://${host}`;
+  return getRequestOrigin(req);
 }
 
 function isPrivateHost(urlStr: string): boolean {
+  const cleanUrl = urlStr.split(';')[0]?.trim() || '';
+  if (!cleanUrl) return false;
   try {
-    const u = new URL(urlStr);
-    const h = u.hostname;
-    return (
-      h === 'localhost' ||
-      h === '0.0.0.0' ||
-      h === '127.0.0.1' ||
-      h.startsWith('10.') ||
-      h.startsWith('172.16.') ||
-      h.startsWith('172.17.') ||
-      h.startsWith('172.18.') ||
-      h.startsWith('172.19.') ||
-      h.startsWith('172.2') || // 172.20-172.31 简化判断
-      h.startsWith('192.168.')
-    );
-  } catch {
+    assertPublicHttpUrl(cleanUrl, { allowHttp: true });
     return false;
+  } catch {
+    return true;
   }
 }
 
@@ -55,19 +39,14 @@ async function checkSpiderHealth(spider: string): Promise<{
 }> {
   try {
     const cleanUrl = spider.split(';')[0];
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-    const response = await fetch(cleanUrl, {
+    const response = await safeFetch(cleanUrl, {
       method: 'HEAD',
-      signal: controller.signal,
+      signal: AbortSignal.timeout(10000),
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
     });
-
-    clearTimeout(timeoutId);
 
     return {
       accessible: response.ok,

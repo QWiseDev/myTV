@@ -12,6 +12,7 @@ import {
 } from './auth';
 import {
   AUTH_COOKIE_NAME,
+  AUTH_UI_COOKIE,
   LEGACY_AUTH_COOKIE_NAME,
   SESSION_MAX_AGE_MS,
   SHARED_AUTH_COOKIE,
@@ -45,10 +46,23 @@ test.each([domain, 'jp.tv.example.com'])(
     expect(response.cookies.get(SHARED_AUTH_COOKIE)).toMatchObject({
       domain,
       secure: true,
+      httpOnly: true,
       path: '/',
       sameSite: 'lax',
       value,
     });
+    const uiCookie = response.cookies.get(AUTH_UI_COOKIE);
+    expect(uiCookie).toMatchObject({
+      domain,
+      secure: true,
+      httpOnly: false,
+      path: '/',
+      sameSite: 'lax',
+    });
+    const parsedUi = JSON.parse(uiCookie!.value);
+    expect(parsedUi.username).toBe('alice');
+    expect(parsedUi.shared).toBe(true);
+    expect(parsedUi.signature).toBeUndefined();
     const legacy = `user_auth=${encodeURIComponent(await generateAuthCookie('bob'))}`;
     const mixed = `${legacy}; ${SHARED_AUTH_COOKIE}=${encodeURIComponent(value)}`;
     expect(getAuthInfoFromCookieHeader(mixed)?.username).toBe('alice');

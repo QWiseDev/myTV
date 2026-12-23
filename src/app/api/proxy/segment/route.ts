@@ -8,26 +8,38 @@ import { authorizeMedia, mediaSource } from '@/lib/media-routes.server';
 import { markRequestScoped } from '@/lib/request-scope';
 import { resolveAndValidateRemoteUrl, safeFetch } from '@/lib/url-safety';
 
-// 强制动态渲染，避免在构建时预生成
-// 性能统计
-const segmentStats = {
-  requests: 0,
-  errors: 0,
-};
+const SAFE_SEGMENT_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+function sanitizeSegmentContentType(raw: string | null): string {
+  if (!raw) return 'video/mp2t';
+  const base = raw.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (
+    base.startsWith('video/') ||
+    base.startsWith('audio/') ||
+    base === 'application/octet-stream' ||
+    SAFE_SEGMENT_IMAGE_TYPES.has(base)
+  ) {
+    return base;
+  }
+  return 'application/octet-stream';
+}
 
 export async function GET(request: Request) {
   await markRequestScoped();
   const activeUser = await authorizeMedia(request);
   if (activeUser.response) return activeUser.response;
 
-  segmentStats.requests++;
-
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
   const source = searchParams.get('klmtv-source');
 
   if (!url) {
-    segmentStats.errors++;
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
   }
 
@@ -38,7 +50,6 @@ export async function GET(request: Request) {
     activeUser.username ?? null,
   );
   if (!liveSource) {
-    segmentStats.errors++;
     return NextResponse.json({ error: 'Source not found' }, { status: 404 });
   }
   const { ua } = liveSource;
@@ -59,7 +70,6 @@ export async function GET(request: Request) {
   try {
     await resolveAndValidateRemoteUrl(targetUrl, { allowHttp: true });
   } catch (validationError) {
-    segmentStats.errors++;
     return NextResponse.json(
       {
         error:
@@ -89,7 +99,6 @@ export async function GET(request: Request) {
     });
 
     if (!response.ok) {
-      segmentStats.errors++;
       return NextResponse.json(
         {
           error: `Failed to fetch segment: ${response.status} ${response.statusText}`,
@@ -107,13 +116,13 @@ export async function GET(request: Request) {
     }
     const headers = new Headers(LIVE_MEDIA_CORS_HEADERS);
 
-    // 设置内容类型
-    const originalContentType = response.headers.get('Content-Type');
-    if (originalContentType) {
-      headers.set('Content-Type', originalContentType);
-    } else {
-      headers.set('Content-Type', 'video/mp2t');
-    }
+    // 限制为安全媒体/二进制类型并加沙箱头，防止同源 HTML/SVG XSS
+    headers.set(
+      'Content-Type',
+      sanitizeSegmentContentType(response.headers.get('Content-Type')),
+    );
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Content-Security-Policy', "sandbox; default-src 'none';");
 
     headers.set(
       'Access-Control-Expose-Headers',
@@ -143,8 +152,6 @@ export async function GET(request: Request) {
     // 自带背压（客户端消费慢则上游读取慢），客户端断开时自动取消上游连接
     return new Response(response.body, { status: response.status, headers });
   } catch (error: any) {
-    segmentStats.errors++;
-
     // 处理不同类型的错误
     if (error.name === 'AbortError') {
       return NextResponse.json(

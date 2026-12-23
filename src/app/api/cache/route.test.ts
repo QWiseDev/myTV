@@ -102,6 +102,22 @@ it('拒绝超过 512KB 的缓存载荷', async () => {
   expect(mockSetCache).not.toHaveBeenCalled();
 });
 
+it('未传或传入非正 expireSeconds 时强制套用默认有限 TTL（禁止永久键）', async () => {
+  const response = await POST(
+    createPostRequest({
+      key: 'douban-no-ttl-test',
+      data: { ok: true },
+    }),
+  );
+
+  expect(response.status).toBe(200);
+  expect(mockSetCache).toHaveBeenCalledWith(
+    'douban-no-ttl-test',
+    { ok: true },
+    24 * 60 * 60,
+  );
+});
+
 it('拒绝普通用户按前缀批量清空全站缓存（需管理员权限）', async () => {
   const { NextResponse } = await import('next/server');
   mockRequireAdmin.mockResolvedValue({

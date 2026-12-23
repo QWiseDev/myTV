@@ -20,10 +20,16 @@ export async function POST(request: NextRequest) {
     const targetUrl = `${normalizedBaseUrl}/api/config`;
     try {
       // 管理端配置的弹幕服务允许走 docker 内网（如 danmu-api）。
-      await resolveAndValidateRemoteUrl(targetUrl, {
+      const parsedBase = await resolveAndValidateRemoteUrl(normalizedBaseUrl, {
         allowHttp: true,
         allowPrivateNetwork: true,
       });
+      if (parsedBase.search || parsedBase.hash) {
+        return NextResponse.json(
+          { error: '弹幕 API 地址不能包含查询参数或锚点' },
+          { status: 400 },
+        );
+      }
     } catch (validationError) {
       return NextResponse.json(
         {
@@ -36,53 +42,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    const response = await safeFetch(targetUrl, {
+      signal: AbortSignal.timeout(10000),
+      allowPrivateNetwork: true,
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+      },
+    });
 
-    try {
-      const response = await safeFetch(targetUrl, {
-        signal: controller.signal,
-        allowPrivateNetwork: true,
-        headers: {
-          Accept: 'application/json, text/plain, */*',
-        },
-      });
-
-      if (!response.ok) {
-        return NextResponse.json(
-          { error: `弹幕 API 连接失败: HTTP ${response.status}` },
-          { status: 400 },
-        );
-      }
-
-      const data = await response.json();
-      const rawRateLimit =
-        data?.originalEnvVars?.RATE_LIMIT_MAX_REQUESTS ??
-        data?.envs?.RATE_LIMIT_MAX_REQUESTS;
-      const rateLimit =
-        rawRateLimit !== undefined && rawRateLimit !== ''
-          ? Number(rawRateLimit)
-          : undefined;
-      return NextResponse.json({
-        success: true,
-        message: '弹幕 API 连接正常',
-        version: data?.version,
-        repository: data?.repository,
-        hasAdminToken: data?.hasAdminToken,
-        rateLimitMaxRequests: Number.isFinite(rateLimit)
-          ? rateLimit
-          : undefined,
-      });
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      return NextResponse.json(
+        { error: `弹幕 API 连接失败: HTTP ${response.status}` },
+        { status: 400 },
+      );
     }
+
+    const data = await response.json();
+    const rawRateLimit =
+      data?.originalEnvVars?.RATE_LIMIT_MAX_REQUESTS ??
+      data?.envs?.RATE_LIMIT_MAX_REQUESTS;
+    const rateLimit =
+      rawRateLimit !== undefined && rawRateLimit !== ''
+        ? Number(rawRateLimit)
+        : undefined;
+    return NextResponse.json({
+      success: true,
+      message: '弹幕 API 连接正常',
+      version: data?.version,
+      repository: data?.repository,
+      hasAdminToken: data?.hasAdminToken,
+      rateLimitMaxRequests: Number.isFinite(rateLimit) ? rateLimit : undefined,
+    });
   } catch (error) {
-    const message =
-      error instanceof DOMException && error.name === 'AbortError'
-        ? '弹幕 API 连接超时'
-        : error instanceof Error
-          ? error.message
-          : '弹幕 API 连接测试失败';
+    const isTimeout =
+      (error instanceof DOMException || error instanceof Error) &&
+      (error.name === 'AbortError' || error.name === 'TimeoutError');
+    const message = isTimeout
+      ? '弹幕 API 连接超时'
+      : error instanceof Error
+        ? error.message
+        : '弹幕 API 连接测试失败';
 
     return NextResponse.json({ error: message }, { status: 500 });
   }

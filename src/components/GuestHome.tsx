@@ -13,7 +13,7 @@ import {
 } from 'react';
 
 import type { HeroBannerItem } from '@/lib/admin.types';
-import { getAuthInfoFromCookieHeader } from '@/lib/auth';
+import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { HOME_RENDER_LIMITS } from '@/lib/constants/home';
 import { buildHeroContinueItems } from '@/lib/continue-watching-display';
 import { subscribeToDataUpdates } from '@/lib/db.client';
@@ -339,12 +339,8 @@ export default function GuestHome({
   // SSR 按访客渲染后，其他标签页可能已写入新会话。只清理当前格式不完整的 Cookie。
   useEffect(() => {
     if (!hasBrowserAuthCookie()) return;
-    const authInfo = getAuthInfoFromCookieHeader(document.cookie);
-    if (
-      !authInfo?.username ||
-      !authInfo.signature ||
-      !Number.isFinite(authInfo.timestamp)
-    ) {
+    const authInfo = getAuthInfoFromBrowserCookie();
+    if (!authInfo?.username || !Number.isFinite(authInfo.timestamp)) {
       clearBrowserAuthCookies();
     }
   }, []);

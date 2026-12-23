@@ -104,37 +104,57 @@ export function resetRateLimit(...keys: (string | null | undefined)[]): void {
   }
 }
 
+const SAFE_IP_RE = /^[0-9a-fA-F:.]{2,45}$/;
+
+function normalizeCandidateIp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/^\[|\]$/g, '');
+  if (!trimmed || !SAFE_IP_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 /**
  * 从代理头解析客户端 IP：
- * - 优先使用边缘/反代覆盖的 cf-connecting-ip 与 x-real-ip
+ * - 若配置了 TRUSTED_IP_HEADER（如 x-forwarded-for / cf-connecting-ip / x-real-ip），仅信任该头
+ * - 默认优先使用边缘/反代覆盖的 cf-connecting-ip 与 x-real-ip（并校验 IP 字符集避免键注入）
  * - 对于 x-forwarded-for，从右向左按 TRUSTED_PROXY_HOPS（默认 1）取最近可信代理追加的 IP，
  *   防止客户端在左侧伪造 X-Forwarded-For 绕过限流或 IP 白名单
  */
 export function getClientIp(req: Request | NextRequest): string {
-  const cfIp = req.headers.get('cf-connecting-ip')?.trim();
-  if (cfIp) {
-    return cfIp;
-  }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) {
-    return realIp;
-  }
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
+  const trustedHeader = process.env.TRUSTED_IP_HEADER?.trim().toLowerCase();
+
+  const readForwarded = (): string | null => {
+    const forwarded = req.headers.get('x-forwarded-for');
+    if (!forwarded) return null;
     const parts = forwarded
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
-    if (parts.length > 0) {
-      const parsedHops = Number.parseInt(
-        process.env.TRUSTED_PROXY_HOPS || '1',
-        10,
-      );
-      const trustedHops =
-        Number.isFinite(parsedHops) && parsedHops >= 1 ? parsedHops : 1;
-      const index = Math.max(0, parts.length - trustedHops);
-      return parts[index];
-    }
+    if (parts.length === 0) return null;
+    const parsedHops = Number.parseInt(
+      process.env.TRUSTED_PROXY_HOPS || '1',
+      10,
+    );
+    const trustedHops =
+      Number.isFinite(parsedHops) && parsedHops >= 1 ? parsedHops : 1;
+    const index = Math.max(0, parts.length - trustedHops);
+    return normalizeCandidateIp(parts[index]);
+  };
+
+  if (trustedHeader === 'x-forwarded-for') {
+    return readForwarded() ?? 'unknown';
   }
-  return 'unknown';
+  if (trustedHeader === 'cf-connecting-ip' || trustedHeader === 'x-real-ip') {
+    return normalizeCandidateIp(req.headers.get(trustedHeader)) ?? 'unknown';
+  }
+
+  const cfIp = normalizeCandidateIp(req.headers.get('cf-connecting-ip'));
+  if (cfIp) {
+    return cfIp;
+  }
+  const realIp = normalizeCandidateIp(req.headers.get('x-real-ip'));
+  if (realIp) {
+    return realIp;
+  }
+  return readForwarded() ?? 'unknown';
 }
