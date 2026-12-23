@@ -17,10 +17,10 @@
 
 <div align="center">
 
-![Next.js](https://img.shields.io/badge/Next.js-15.5.29-000?logo=nextdotjs)
-![React](https://img.shields.io/badge/React-18.3.1-61dafb?logo=react)
-![TypeScript](https://img.shields.io/badge/TypeScript-4.9.5-3178c6?logo=typescript)
-![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.17-38bdf8?logo=tailwindcss)
+![Next.js](https://img.shields.io/badge/Next.js-16.5.0-000?logo=nextdotjs)
+![React](https://img.shields.io/badge/React-19.3.1-61dafb?logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-3178c6?logo=typescript)
+![TailwindCSS](https://img.shields.io/badge/TailwindCSS-4.3.5-38bdf8?logo=tailwindcss)
 ![ArtPlayer](https://img.shields.io/badge/ArtPlayer-5.4.0-ff6b6b)
 ![HLS.js](https://img.shields.io/badge/HLS.js-1.7.4-ec407a)
 ![Docker Ready](https://img.shields.io/badge/Docker-ready-blue?logo=docker)
@@ -38,6 +38,7 @@
 - [Docker 部署](#docker-部署)
 - [首次配置](#首次配置)
 - [管理后台](#管理后台)
+- [环境变量](#环境变量)
 - [客户端使用](#客户端使用)
 - [运维与更新](#运维与更新)
 - [技术栈](#技术栈)
@@ -157,6 +158,8 @@
 
 ## Docker 部署
 
+Docker 和 Vercel 共用 Upstash 的设计及验收场景见[多服务器部署方案（Docker + Vercel）](docs/multi-server-deployment.md)。
+
 ### 推荐方案：Kvrocks
 
 Kvrocks 是基于 RocksDB 的持久化 Redis 协议兼容存储，推荐用于生产环境。
@@ -164,7 +167,7 @@ Kvrocks 是基于 RocksDB 的持久化 Redis 协议兼容存储，推荐用于�
 ```yml
 services:
   klmtv-core:
-    image: ghcr.io/QWiseDev/klmtv:latest
+    image: ghcr.io/qwisedev/klmtv:latest
     container_name: klmtv-core
     restart: on-failure
     ports:
@@ -205,7 +208,7 @@ Redis 默认配置可能导致数据丢失，必须开启持久化。
 ```yml
 services:
   klmtv-core:
-    image: ghcr.io/QWiseDev/klmtv:latest
+    image: ghcr.io/qwisedev/klmtv:latest
     container_name: klmtv-core
     restart: on-failure
     ports:
@@ -242,7 +245,7 @@ networks:
 ```yml
 services:
   klmtv-core:
-    image: ghcr.io/QWiseDev/klmtv:latest
+    image: ghcr.io/qwisedev/klmtv:latest
     container_name: klmtv-core
     restart: on-failure
     ports:
@@ -449,17 +452,17 @@ services:
 
 ## 技术栈
 
-| 分类      | 主要依赖                                                                                                                                                                                      |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 前端框架  | [Next.js 15.5.29](https://nextjs.org/) · App Router                                                                                                                                           |
-| UI & 样式 | [Tailwind CSS 3.4.17](https://tailwindcss.com/) · [Framer Motion 12](https://www.framer.com/motion/)                                                                                          |
-| 语言      | TypeScript 4.9.5                                                                                                                                                                              |
-| 播放器    | [ArtPlayer 5.4.0](https://github.com/zhw2590582/ArtPlayer) · [HLS.js 1.7.4](https://github.com/video-dev/hls.js/) · [artplayer-plugin-danmuku 5.3.0](https://github.com/zhw2590582/ArtPlayer) |
-| 数据存储  | Kvrocks · Redis · Upstash（客户端弹幕/追更缓存使用 localStorage）                                                                                                                             |
-| 虚拟化    | [react-window 2.5.4](https://github.com/bvaughn/react-window) · ResizeObserver                                                                                                                |
-| UI 组件   | [@headlessui/react 2](https://headlessui.com/) · [Lucide Icons](https://lucide.dev/) · [React Icons 5](https://react-icons.github.io/react-icons/)                                            |
-| 质量工具  | ESLint · Prettier · Jest · Husky                                                                                                                                                              |
-| 部署      | Docker · Docker Compose                                                                                                                                                                       |
+| 分类      | 主要依赖                                                                                                                                                                                                       |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 前端框架  | [Next.js 16.5.0](https://nextjs.org/) · App Router · [React 19.3.1](https://react.dev/)                                                                                                                        |
+| UI & 样式 | [Tailwind CSS 4.3.5](https://tailwindcss.com/) · [Framer Motion 12](https://www.framer.com/motion/)                                                                                                            |
+| 语言      | TypeScript 6.0.3                                                                                                                                                                                               |
+| 播放器    | [ArtPlayer 5.4.0](https://github.com/zhw2590582/ArtPlayer) · [HLS.js 1.7.4](https://github.com/video-dev/hls.js/) · [artplayer-plugin-danmuku 5.3.0](https://github.com/zhw2590582/ArtPlayer) · Anime4K WebGPU |
+| 数据存储  | Kvrocks · Redis · Upstash（客户端弹幕/追更缓存使用 localStorage）                                                                                                                                              |
+| 虚拟化    | [react-window 2.5.4](https://github.com/bvaughn/react-window) · ResizeObserver                                                                                                                                 |
+| UI 组件   | [Lucide Icons](https://lucide.dev/) · [@dnd-kit](https://dndkit.com/)                                                                                                                                          |
+| 质量工具  | ESLint 10 · Prettier · Jest 30 · Husky                                                                                                                                                                         |
+| 部署      | Docker (Node.js 24 Alpine) · Docker Compose                                                                                                                                                                    |
 
 ---
 
