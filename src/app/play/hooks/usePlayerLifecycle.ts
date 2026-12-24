@@ -51,6 +51,16 @@ export function usePlayerLifecycle(deps: {
   } = deps;
 
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const wakeLockReqIdRef = useRef(0);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      wakeLockReqIdRef.current += 1;
+    };
+  }, []);
 
   const clearPendingSwitchTimers = useCallback(() => {
     transitions.clearPendingTimers();
@@ -58,11 +68,11 @@ export function usePlayerLifecycle(deps: {
 
   const requestWakeLock = useCallback(async () => {
     try {
-      // 页面处于后台/不可见时，浏览器规范必然拒绝 Wake Lock（NotAllowedError），
-      // 等 visibilitychange 切回前台时由 usePlayProgress 再申请。
+      // 页面处于后台/不可见或已卸载时，不再申请 Wake Lock
       if (
-        typeof document !== 'undefined' &&
-        document.visibilityState !== 'visible'
+        unmountedRef.current ||
+        (typeof document !== 'undefined' &&
+          document.visibilityState !== 'visible')
       ) {
         return;
       }
@@ -71,8 +81,23 @@ export function usePlayerLifecycle(deps: {
       }
       const wakeLock = navigator.wakeLock;
       if (wakeLock) {
+        const reqId = ++wakeLockReqIdRef.current;
         const sentinel = await wakeLock.request('screen');
+        // 请求挂起期间若已触发释放、卸载、切后台或被更新请求覆盖，立即释放新拿到的 sentinel
+        if (
+          reqId !== wakeLockReqIdRef.current ||
+          unmountedRef.current ||
+          (typeof document !== 'undefined' &&
+            document.visibilityState !== 'visible')
+        ) {
+          await sentinel.release().catch(() => undefined);
+          return;
+        }
+        const previous = wakeLockRef.current;
         wakeLockRef.current = sentinel;
+        if (previous && previous !== sentinel && !previous.released) {
+          void previous.release().catch(() => undefined);
+        }
         const handleSentinelRelease = () => {
           sentinel.removeEventListener('release', handleSentinelRelease);
           if (wakeLockRef.current === sentinel) {
@@ -91,6 +116,7 @@ export function usePlayerLifecycle(deps: {
 
   const releaseWakeLock = useCallback(async () => {
     try {
+      wakeLockReqIdRef.current += 1;
       const sentinel = wakeLockRef.current;
       wakeLockRef.current = null;
       if (sentinel && !sentinel.released) {

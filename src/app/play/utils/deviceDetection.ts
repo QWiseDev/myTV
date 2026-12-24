@@ -2,6 +2,8 @@
  * 设备检测工具模块（增强版）
  */
 
+import { detectPlayerBrowserSupport } from './playerBrowserSupport';
+
 export interface DeviceInfo {
   userAgent: string;
   isIOS: boolean;
@@ -73,28 +75,14 @@ export const detectDevice = (): DeviceInfo => {
     ) || isIPadDesktopMode;
   const isTablet =
     /iPad|Android(?!.*Mobile)/i.test(userAgent) || isIPadDesktopMode;
-  const isSafari = /^(?:(?!chrome|android).)*safari/i.test(userAgent);
-  const isWebKit = isSafari || isIOS;
+  const { isSafari, isWebKit, isChrome } = detectPlayerBrowserSupport({
+    userAgent,
+    isIOS,
+    isIOS13,
+    isMobile,
+  });
   const isEdge = /Edg/i.test(userAgent);
   const isFirefox = /Firefox/i.test(userAgent);
-
-  const isChrome =
-    /Chrome/i.test(userAgent) &&
-    !/Edg/i.test(userAgent) &&
-    !/OPR/i.test(userAgent) &&
-    !/SamsungBrowser/i.test(userAgent) &&
-    !/OPPO/i.test(userAgent) &&
-    !/OppoBrowser/i.test(userAgent) &&
-    !/HeyTapBrowser/i.test(userAgent) &&
-    !/OnePlus/i.test(userAgent) &&
-    !/Xiaomi/i.test(userAgent) &&
-    !/MIUI/i.test(userAgent) &&
-    !/Huawei/i.test(userAgent) &&
-    !/Vivo/i.test(userAgent) &&
-    !/UCBrowser/i.test(userAgent) &&
-    !/QQBrowser/i.test(userAgent) &&
-    !/Baidu/i.test(userAgent) &&
-    !/SogouMobileBrowser/i.test(userAgent);
 
   const devicePerformance = getDevicePerformance();
 

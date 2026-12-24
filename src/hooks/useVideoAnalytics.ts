@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import { useAnalytics } from './useAnalytics';
+import { useSyncedRef } from './useSyncedRef';
 
 interface VideoAnalyticsOptions {
   videoId: string;
@@ -187,15 +188,19 @@ export function useVideoAnalytics(options: VideoAnalyticsOptions) {
     [duration, trackComplete],
   );
 
-  // 清理函数
+  const trackPauseRef = useSyncedRef(trackPause);
+
+  // 仅在组件真正卸载时若仍在播放才记录暂停，避免换源/详情补全重跑 cleanup 误发暂停
   useEffect(() => {
-    return () => {
-      // 组件卸载时如果还在播放，记录暂停事件
+    const invokePause = () => {
       if (isPlayingRef.current) {
-        trackPause();
+        trackPauseRef.current();
       }
     };
-  }, [trackPause]);
+    return () => {
+      invokePause();
+    };
+  }, [trackPauseRef]);
 
   return {
     trackPlay,

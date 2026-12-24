@@ -91,7 +91,7 @@ export function createAdFilterHlsLoader(
       };
       super({ ...config, xhrSetup });
 
-      let cancelled = false;
+      let loadGeneration = 0;
       let loadDeadline = Infinity;
 
       const internals = this as unknown as LoaderInternals;
@@ -139,7 +139,7 @@ export function createAdFilterHlsLoader(
           : null;
       if (rawAbort) {
         lifecycleTarget.abort = (...args: unknown[]) => {
-          cancelled = true;
+          loadGeneration += 1;
           releaseClaim();
           return rawAbort(...args);
         };
@@ -150,17 +150,18 @@ export function createAdFilterHlsLoader(
           : null;
       if (rawDestroy) {
         lifecycleTarget.destroy = (...args: unknown[]) => {
-          cancelled = true;
+          loadGeneration += 1;
           releaseClaim();
           return rawDestroy(...args);
         };
       }
 
       const nativeLoad = this.load.bind(this);
+      let activeLoadGeneration = 0;
       const protectionRuntime: LoaderProtectionRuntime = {
         internals,
         watchers,
-        isCancelled: () => cancelled,
+        isCancelled: () => activeLoadGeneration !== loadGeneration,
         getLoadDeadline: () => loadDeadline,
         perfNow,
         hedgeDelayMs,
@@ -177,7 +178,10 @@ export function createAdFilterHlsLoader(
         conf: unknown,
         callbacks: HlsLoaderCallbacks,
       ) {
-        cancelled = false;
+        loadGeneration += 1;
+        const currentGeneration = loadGeneration;
+        activeLoadGeneration = currentGeneration;
+        const isStaleLoad = () => currentGeneration !== loadGeneration;
         clearAuxiliaryWatchers();
         const loaderConf = conf as HlsLoaderConfiguration | undefined;
         const timeoutMs =
@@ -194,6 +198,7 @@ export function createAdFilterHlsLoader(
               stats: unknown,
               ctx: HlsLoaderContext,
             ) {
+              if (isStaleLoad()) return;
               if (
                 !blockAdEnabledRef.current ||
                 !response.data ||
@@ -214,7 +219,8 @@ export function createAdFilterHlsLoader(
                 return onSuccess(response, stats, ctx, null);
               }
 
-              void filterAdsFromM3U8Async(response.data, {
+              const rawManifest = response.data;
+              void filterAdsFromM3U8Async(rawManifest, {
                 type: activeSource,
                 baseUrl: resolvedBaseUrl,
                 customCode,
@@ -224,11 +230,21 @@ export function createAdFilterHlsLoader(
                     error,
                   );
                 },
-              }).then((filtered) => {
-                if (cancelled) return;
-                response.data = filtered;
-                onSuccess(response, stats, ctx, null);
-              });
+              })
+                .then((filtered) => {
+                  if (isStaleLoad()) return;
+                  response.data = filtered;
+                  onSuccess(response, stats, ctx, null);
+                })
+                .catch((error) => {
+                  console.error('异步去广告过滤异常，回退默认规则:', error);
+                  if (isStaleLoad()) return;
+                  response.data = filterAdsFromM3U8(rawManifest, {
+                    type: activeSource,
+                    baseUrl: resolvedBaseUrl,
+                  });
+                  onSuccess(response, stats, ctx, null);
+                });
             };
           }
 
@@ -244,7 +260,9 @@ export function createAdFilterHlsLoader(
             stats.loaded = stats.total = cachedManifest.text.length;
             stats.aborted = false;
             Promise.resolve().then(() => {
-              if (cancelled || !internals.callbacks || !internals.stats) return;
+              if (isStaleLoad() || !internals.callbacks || !internals.stats) {
+                return;
+              }
               callbacks.onSuccess?.(
                 {
                   url: cachedManifest.url,

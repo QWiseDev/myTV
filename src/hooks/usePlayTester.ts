@@ -3,18 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  formatBandwidth,
+  getHLSStreamInfo,
+  HLSStreamInfo,
+} from '@/lib/media/hls-stream-info';
+import {
   type ApiSite,
   type EpisodeEntry,
   type ParsedSearchResult,
   parseSearchResultsForPlayback,
   type SourceTestResult,
 } from '@/lib/source-test';
-
-import {
-  formatBandwidth,
-  getHLSStreamInfo,
-  HLSStreamInfo,
-} from '../app/play/utils/hlsStreamInfo';
 
 type HlsInstance = InstanceType<typeof import('hls.js').default>;
 
@@ -85,6 +84,7 @@ export function usePlayTester({
   const latestPlayUrlRef = useRef<string | undefined>(undefined);
   const latestPlayRequestIdRef = useRef(0);
   const playTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openDrawerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeDrawerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -97,6 +97,10 @@ export function usePlayTester({
   };
 
   const clearCloseDrawerTimer = () => {
+    if (openDrawerTimerRef.current) {
+      clearTimeout(openDrawerTimerRef.current);
+      openDrawerTimerRef.current = null;
+    }
     if (closeDrawerTimerRef.current) {
       clearTimeout(closeDrawerTimerRef.current);
       closeDrawerTimerRef.current = null;
@@ -187,7 +191,10 @@ export function usePlayTester({
       selectedLineIndex: 0,
       selectedEpisodeIndex: 0,
     });
-    setTimeout(() => setPlayDrawerAnimating(true), 10);
+    openDrawerTimerRef.current = setTimeout(() => {
+      openDrawerTimerRef.current = null;
+      setPlayDrawerAnimating(true);
+    }, 10);
   };
 
   const handleClosePlayTester = () => {
@@ -370,7 +377,7 @@ export function usePlayTester({
         hls.on(Hls.Events.ERROR, (event, data) => {
           if (!isActivePlaySession()) return;
           if (data?.fatal) {
-            clearPlayTimeout();
+            cleanupPlayer();
             const reason =
               data?.response?.code === 0
                 ? '跨域被拒或未开放 CORS'

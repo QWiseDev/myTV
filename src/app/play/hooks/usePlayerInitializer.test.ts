@@ -414,8 +414,8 @@ describe('usePlayerInitializer', () => {
     const trackProgress = params.analytics.trackProgress as jest.Mock;
     expect(releaseWakeLock).toHaveBeenCalledTimes(2);
     expect(trackProgress).toHaveBeenCalledTimes(2);
-    expect(trackProgress).toHaveBeenNthCalledWith(1, 100);
-    expect(trackProgress).toHaveBeenNthCalledWith(2, 100);
+    expect(trackProgress).toHaveBeenNthCalledWith(1, 1000);
+    expect(trackProgress).toHaveBeenNthCalledWith(2, 1000);
     expect(releaseWakeLock.mock.invocationCallOrder[0]).toBeLessThan(
       trackProgress.mock.invocationCallOrder[0],
     );
@@ -446,7 +446,7 @@ describe('usePlayerInitializer', () => {
     });
 
     expect(params.releaseWakeLock).toHaveBeenCalledTimes(1);
-    expect(params.analytics.trackProgress).toHaveBeenCalledWith(100);
+    expect(params.analytics.trackProgress).toHaveBeenCalledWith(1000);
     expect(params.videoEndedHandledRef.current).toBe(true);
     expect(params.setCurrentEpisodeIndex).not.toHaveBeenCalled();
 
@@ -513,7 +513,7 @@ describe('usePlayerInitializer', () => {
     });
 
     expect(params.releaseWakeLock).toHaveBeenCalledTimes(1);
-    expect(params.analytics.trackProgress).toHaveBeenCalledWith(100);
+    expect(params.analytics.trackProgress).toHaveBeenCalledWith(1000);
     expect(params.videoEndedHandledRef.current).toBe(false);
     expect(params.setCurrentEpisodeIndex).not.toHaveBeenCalled();
   });
@@ -532,7 +532,7 @@ describe('usePlayerInitializer', () => {
     });
 
     expect(params.releaseWakeLock).toHaveBeenCalledTimes(1);
-    expect(params.analytics.trackProgress).toHaveBeenCalledWith(100);
+    expect(params.analytics.trackProgress).toHaveBeenCalledWith(1000);
     expect(params.videoEndedHandledRef.current).toBe(false);
     expect(params.setCurrentEpisodeIndex).not.toHaveBeenCalled();
   });

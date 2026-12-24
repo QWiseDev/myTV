@@ -202,15 +202,27 @@ export function createProbeHlsLoader(
                 return originalOnSuccess(response, stats, ctx, networkDetails);
               }
 
-              void filterAdsFromM3U8Async(response.data, {
+              const rawManifest = response.data;
+              void filterAdsFromM3U8Async(rawManifest, {
                 type: options.adFilterType,
                 baseUrl: resolvedBaseUrl,
                 customCode: trimmedCustom,
-              }).then((filtered) => {
-                if (options.isAborted()) return;
-                recordFirstSegment(filtered);
-                originalOnSuccess(response, stats, ctx, networkDetails);
-              });
+              })
+                .then((filtered) => {
+                  if (options.isAborted()) return;
+                  recordFirstSegment(filtered);
+                  originalOnSuccess(response, stats, ctx, networkDetails);
+                })
+                .catch(() => {
+                  if (options.isAborted()) return;
+                  recordFirstSegment(
+                    filterAdsFromM3U8(rawManifest, {
+                      type: options.adFilterType,
+                      baseUrl: resolvedBaseUrl,
+                    }),
+                  );
+                  originalOnSuccess(response, stats, ctx, networkDetails);
+                });
               return;
             }
             return originalOnSuccess(response, stats, ctx, networkDetails);

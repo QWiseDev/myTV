@@ -45,6 +45,7 @@ export interface PlayerAnalyticsHandlers {
     reason?: 'user' | 'buffering' | 'error',
   ) => void;
   trackProgress: (value: number) => void;
+  trackComplete?: () => void;
   handleVolumeChange: (volume: number) => void;
   handleSpeedChange: (speed: number) => void;
   handleBufferStart: () => void;

@@ -34,6 +34,7 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
   const {
     trackPlay,
     trackPause,
+    trackComplete,
     trackFavorite,
     trackUnfavorite,
     trackShare,
@@ -74,8 +75,15 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
     seriesId,
   } = options;
 
-  // 页面访问埋点（片名等业务字段在 lib 层统一脱敏，这里只传通用页面标签）
+  const lastTrackedPageKeyRef = useRef<string>('');
+
+  // 页面访问埋点（按 source+videoId 去重，避免详情异步补全或标题变化触发重复 PV）
   useEffect(() => {
+    if (!videoId) return;
+    const pageKey = `${options.source || ''}::${videoId}`;
+    if (lastTrackedPageKeyRef.current === pageKey) return;
+    lastTrackedPageKeyRef.current = pageKey;
+
     trackPageView('video_play_page', '播放页', {
       video_id: videoId,
       video_type: videoType,
@@ -88,7 +96,6 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
   }, [
     trackPageView,
     videoId,
-    videoTitle,
     videoType,
     episodeNumber,
     seasonNumber,
@@ -324,9 +331,11 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
     const sessionDuration =
       playStartTimeRef.current > 0 ? Date.now() - playStartTimeRef.current : 0;
     const currentDuration = durationRef.current;
+    // totalWatchTime 为毫秒，currentDuration 为秒，需先统一单位再计算完成率
+    const totalWatchSeconds = totalWatchTime / 1000;
     const completionRate =
       currentDuration && currentDuration > 0
-        ? Math.min((totalWatchTime / currentDuration) * 100, 100)
+        ? Math.min((totalWatchSeconds / currentDuration) * 100, 100)
         : 0;
 
     trackFeatureUsage('play_session_end', true, {
@@ -427,6 +436,7 @@ export function usePlayPageAnalytics(options: PlayPageAnalyticsOptions) {
     getTotalWatchTime,
     getCurrentSessionTime,
     trackProgress,
+    trackComplete,
   };
 }
 

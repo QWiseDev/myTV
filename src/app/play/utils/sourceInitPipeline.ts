@@ -603,7 +603,11 @@ export async function runSourceInitializationPipeline(
       return;
     }
 
-    getHost().setAvailableSources(sourcesInfo);
+    const initialHost = getHost();
+    if (initialHost.availableSourcesRef) {
+      initialHost.availableSourcesRef.current = sourcesInfo;
+    }
+    initialHost.setAvailableSources(sourcesInfo);
 
     let detailData: SearchResult = sourcesInfo[0];
     if (hasExplicitSource && !ignoreProvidedSource) {
@@ -758,10 +762,14 @@ export async function runSourceInitializationPipeline(
           current.setVideoCover(nextCover);
         }
         current.setDetail(mergedDetail);
-        const currentList = current.availableSourcesRef?.current || sourcesInfo;
-        current.setAvailableSources(
-          replaceSourceDetail(currentList, mergedDetail),
-        );
+        const refList = current.availableSourcesRef?.current;
+        const currentList =
+          refList && refList.length > 0 ? refList : sourcesInfo;
+        const nextSources = replaceSourceDetail(currentList, mergedDetail);
+        if (current.availableSourcesRef) {
+          current.availableSourcesRef.current = nextSources;
+        }
+        current.setAvailableSources(nextSources);
       });
     }
   } catch (error) {

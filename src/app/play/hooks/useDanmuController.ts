@@ -70,23 +70,30 @@ export function useDanmuController({
   danmuEpisodeOffsetRef,
   canUseSharedCacheRef,
 }: UseDanmuControllerParams) {
-  const loadManagerRef = useRef(createDanmakuLoadManager());
+  const loadManagerRef = useRef<ReturnType<
+    typeof createDanmakuLoadManager
+  > | null>(null);
+  const getLoadManager = useCallback(() => {
+    if (!loadManagerRef.current) {
+      loadManagerRef.current = createDanmakuLoadManager();
+    }
+    return loadManagerRef.current;
+  }, []);
 
   const loadGenerationRef = useRef(0);
 
   const resetDanmuLoadState = useCallback(() => {
     loadGenerationRef.current += 1;
-    loadManagerRef.current.reset();
+    loadManagerRef.current?.reset();
     danmuLoadingRef.current = false;
     lastDanmuLoadKeyRef.current = '';
   }, [danmuLoadingRef, lastDanmuLoadKeyRef]);
 
   // 组件卸载时立即中止在飞的 30s 外部弹幕请求，释放连接与服务端抓取资源
   useEffect(() => {
-    const manager = loadManagerRef.current;
     return () => {
       loadGenerationRef.current += 1;
-      manager.reset();
+      loadManagerRef.current?.reset();
     };
   }, []);
 
@@ -159,8 +166,9 @@ export function useDanmuController({
       // 弹幕加载埋点：耗时 / 条数 / 失败（缓存命中与真实请求一并统计）
       const danmuLoadStartedAt = Date.now();
 
-      const loadPromise = loadManagerRef.current.load(requestInput);
-      const requestKey = loadManagerRef.current.activeKey;
+      const loadManager = getLoadManager();
+      const loadPromise = loadManager.load(requestInput);
+      const requestKey = loadManager.activeKey;
       lastDanmuLoadKeyRef.current = requestKey;
 
       try {
@@ -178,7 +186,7 @@ export function useDanmuController({
         const art = artPlayerRef.current;
         if (!art) return applyDanmakuTimeOffset(danmaku, getTimeOffset());
         return (
-          loadManagerRef.current.watchPlayback(
+          loadManager.watchPlayback(
             art,
             () =>
               generation === loadGenerationRef.current &&
@@ -202,7 +210,7 @@ export function useDanmuController({
         console.error('加载外部弹幕失败:', error);
         throw error;
       } finally {
-        const activeKey = loadManagerRef.current.activeKey;
+        const activeKey = loadManagerRef.current?.activeKey;
         if (!activeKey || activeKey === requestKey) {
           danmuLoadingRef.current = false;
         }
@@ -210,6 +218,7 @@ export function useDanmuController({
     },
     [
       artPlayerRef,
+      getLoadManager,
       isMobile,
       currentSourceRef,
       currentEpisodeIndexRef,

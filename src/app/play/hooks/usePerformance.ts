@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+import { useSyncedRef } from '@/hooks/useSyncedRef';
+
 /**
  * 节流 Hook
- * 限制函数在指定时间内只执行一次
+ * 限制函数在指定时间内只执行一次，同时保持返回引用稳定（不随内联回调重建）。
  *
  * @param callback 要节流的函数
  * @param delay 延迟时间（毫秒）
@@ -12,12 +14,9 @@ export function useThrottle<T extends (...args: never[]) => unknown>(
   callback: T,
   delay: number,
 ): T {
+  const callbackRef = useSyncedRef(callback);
   const lastRun = useRef(0);
   const timeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
-
-  useEffect(() => {
-    lastRun.current = Date.now();
-  }, []);
 
   const throttledCallback = useCallback(
     (...args: Parameters<T>) => {
@@ -25,17 +24,17 @@ export function useThrottle<T extends (...args: never[]) => unknown>(
       const timeSinceLastRun = now - lastRun.current;
 
       if (timeSinceLastRun >= delay) {
-        callback(...args);
+        callbackRef.current(...args);
         lastRun.current = now;
       } else {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = setTimeout(() => {
-          callback(...args);
+          callbackRef.current(...args);
           lastRun.current = Date.now();
         }, delay - timeSinceLastRun);
       }
     },
-    [callback, delay],
+    [callbackRef, delay],
   ) as T;
 
   useEffect(() => {

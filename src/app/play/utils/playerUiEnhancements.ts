@@ -64,6 +64,7 @@ function observePlayerDom(
   let stopped = false;
   let observer: MutationObserver | null = null;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const boundArt = getArtPlayer(artPlayerRef);
 
   const stop = () => {
     if (stopped) return;
@@ -74,7 +75,7 @@ function observePlayerDom(
       clearTimeout(timeoutId);
       timeoutId = null;
     }
-    getArtPlayer(artPlayerRef)?.off?.('ready', handleReady);
+    boundArt?.off?.('ready', handleReady);
   };
 
   const check = () => {
@@ -88,7 +89,7 @@ function observePlayerDom(
     check();
   };
 
-  getArtPlayer(artPlayerRef)?.on?.('ready', handleReady);
+  boundArt?.on?.('ready', handleReady);
 
   const observeTarget =
     getPlayerRoot(artPlayerRef) ||
@@ -239,7 +240,6 @@ export function fixDanmakuProgressConflict(
   let progressControl: HTMLElement | null = null;
   let playerRoot: HTMLElement | null = null;
   let unmountDragStyle: Cleanup | null = null;
-  let resetInterval: NodeJS.Timeout | null = null;
 
   const resolveRoot = () => playerRoot || getPlayerRoot(artPlayerRef);
 
@@ -306,22 +306,11 @@ export function fixDanmakuProgressConflict(
       DANMAKU_DRAG_FIX_STYLE_ID,
       DANMAKU_DRAG_FIX_CSS,
     );
-
-    resetInterval = setInterval(() => {
-      try {
-        if (!isDraggingProgress) {
-          clearInlinePanelSuppression();
-        }
-      } catch (error) {
-        console.warn('弹幕状态重置失败:', error);
-      }
-    }, 300000);
     return true;
   });
 
   return () => {
     stopObserving();
-    if (resetInterval) clearInterval(resetInterval);
 
     progressControl?.removeEventListener('mousedown', handleProgressMouseDown);
     document.removeEventListener('mousemove', handleDocumentMouseMove);
@@ -417,6 +406,8 @@ export function addMobileDanmakuToggle(
     }
   };
 
+  let boundResizeArt: ReturnType<typeof getArtPlayer> = null;
+
   const stopObserving = observePlayerDom(artPlayerRef, () => {
     playerRoot = getPlayerRoot(artPlayerRef);
     const scope = playerRoot || document;
@@ -433,6 +424,7 @@ export function addMobileDanmakuToggle(
 
     const art = getArtPlayer(artPlayerRef);
     if (art?.on) {
+      boundResizeArt = art;
       art.on('resize', handleArtResize);
     }
 
@@ -447,7 +439,8 @@ export function addMobileDanmakuToggle(
     if (resizeTimer) clearTimeout(resizeTimer);
 
     configButton?.removeEventListener('click', handleConfigClick);
-    getArtPlayer(artPlayerRef)?.off?.('resize', handleArtResize);
+    boundResizeArt?.off?.('resize', handleArtResize);
+    boundResizeArt = null;
     window.removeEventListener('orientationchange', handleOrientationChange);
     window.removeEventListener('resize', handleOrientationChange);
     document.removeEventListener('click', handleDocumentClick);

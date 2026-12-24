@@ -216,12 +216,14 @@ export function installPlayerRuntimeControllers(deps: {
     hasUnfailedAlternativeSource,
   } = deps;
 
-  installSuperResolution(artPlayer, {
-    initialEnabled: superResolutionEnabledRef.current,
-    onEnabledChange: (nextEnabled) => {
-      superResolutionEnabledRef.current = nextEnabled;
-    },
-  });
+  disposables.add(
+    installSuperResolution(artPlayer, {
+      initialEnabled: superResolutionEnabledRef.current,
+      onEnabledChange: (nextEnabled) => {
+        superResolutionEnabledRef.current = nextEnabled;
+      },
+    }),
+  );
 
   dynamicBufferRef.current?.dispose();
   const dynamicBuffer = supportsHlsJs

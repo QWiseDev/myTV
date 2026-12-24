@@ -350,7 +350,14 @@ export function bindPlayerEvents(deps: {
     if (!isActivePlayer()) return;
     const activeParams = latestParamsRef.current;
     activeParams.releaseWakeLock();
-    activeParams.analytics.trackProgress(100);
+    if (activeParams.analytics.trackComplete) {
+      activeParams.analytics.trackComplete();
+    } else {
+      const endedDuration = artPlayer.duration || 0;
+      activeParams.analytics.trackProgress(
+        endedDuration > 0 ? endedDuration : 100,
+      );
+    }
 
     if (!isActivePlayer()) return;
     const idx = activeParams.currentEpisodeIndexRef.current;
