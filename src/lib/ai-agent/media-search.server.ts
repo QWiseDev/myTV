@@ -204,7 +204,10 @@ async function fetchJsonWithTimeout<T>(
         });
     if (!response.ok) return null;
     return (await response.json()) as T;
-  } catch {
+  } catch (error) {
+    if (requestSignal?.aborted) {
+      throw error;
+    }
     return null;
   } finally {
     clearTimeout(timer);
@@ -487,15 +490,23 @@ async function fetchTmdbJson<T>(
   path: string,
   apiKey: string,
   params: Record<string, string> = {},
+  language = 'zh-CN',
 ): Promise<T | null> {
+  // v4 Read Access Token（JWT，eyJ 开头）走 Authorization: Bearer 头；v3 key 走 api_key 参数
+  const useBearer = apiKey.startsWith('eyJ');
   const url = new URL(`${TMDB_API_BASE}${path}`);
-  url.searchParams.set('api_key', apiKey);
-  url.searchParams.set('language', 'zh-CN');
+  if (!useBearer) {
+    url.searchParams.set('api_key', apiKey);
+  }
+  url.searchParams.set('language', language);
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v);
   }
   return fetchJsonWithTimeout<T>(url.toString(), {
-    headers: { Accept: 'application/json' },
+    headers: {
+      Accept: 'application/json',
+      ...(useBearer ? { Authorization: `Bearer ${apiKey}` } : {}),
+    },
   });
 }
 
@@ -510,6 +521,7 @@ async function searchTmdbMedia(
 ): Promise<TmdbMediaSummary> {
   const config = await getConfig();
   const apiKey = config.SiteConfig?.TMDBApiKey?.trim();
+  const tmdbLanguage = config.SiteConfig?.TMDBLanguage?.trim() || 'zh-CN';
   if (!apiKey) {
     return { configured: false };
   }
@@ -520,6 +532,7 @@ async function searchTmdbMedia(
       '/search/multi',
       apiKey,
       { query: variant, include_adult: 'false', page: '1' },
+      tmdbLanguage,
     );
     const list = (searchResp?.results || []).filter((item) => {
       if (!item?.id || !item.media_type) return false;
@@ -559,6 +572,7 @@ async function searchTmdbMedia(
       `/person/${matched.id}`,
       apiKey,
       { append_to_response: 'combined_credits' },
+      tmdbLanguage,
     );
     if (!person) return { configured: true };
 
@@ -601,13 +615,20 @@ async function searchTmdbMedia(
       ? Math.max(1, Math.floor(options.seasonNumber || 1))
       : undefined;
   const [details, seasonData] = await Promise.all([
-    fetchTmdbJson<TmdbMediaDetails>(`/${mediaType}/${matched.id}`, apiKey, {
-      append_to_response: 'credits',
-    }),
+    fetchTmdbJson<TmdbMediaDetails>(
+      `/${mediaType}/${matched.id}`,
+      apiKey,
+      {
+        append_to_response: 'credits',
+      },
+      tmdbLanguage,
+    ),
     targetSeason
       ? fetchTmdbJson<TmdbSeasonResponse>(
           `/tv/${matched.id}/season/${targetSeason}`,
           apiKey,
+          {},
+          tmdbLanguage,
         )
       : null,
   ]);

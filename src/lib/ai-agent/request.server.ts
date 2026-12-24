@@ -77,3 +77,45 @@ export function trimConversation<T extends { role: string }>(
 
 export const TRUNCATED_NOTICE =
   '\n\n（回复长度已达上限，内容可能不完整，可以让我继续说完。）';
+
+export const AI_NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Expires: '0',
+  Pragma: 'no-cache',
+  'Surrogate-Control': 'no-store',
+};
+
+/**
+ * 统一解析上游 OpenAI 兼容接口的非 2xx 错误响应：
+ * 仅提取截断详情用于服务端日志，向客户端返回安全的分级中文提示。
+ */
+export function parseUpstreamAiError(
+  status: number,
+  rawErrorText: string,
+  options?: { badRequestMessage?: string },
+): { errorMessage: string; errorDetails: string } {
+  let errorDetails = rawErrorText.slice(0, 240);
+  try {
+    const parsed = JSON.parse(rawErrorText) as {
+      error?: { message?: string };
+    };
+    if (parsed.error?.message) {
+      errorDetails = parsed.error.message;
+    }
+  } catch {
+    // 保留截断后的原始文本用于服务端排查
+  }
+
+  let errorMessage = 'AI 服务暂时不可用，请稍后重试';
+  if (status === 401) {
+    errorMessage = 'API 密钥无效，请联系管理员检查配置';
+  } else if (status === 429) {
+    errorMessage = 'API 请求频率受限，请稍后重试';
+  } else if (status === 400) {
+    errorMessage = options?.badRequestMessage || '请求参数错误，请检查输入内容';
+  } else if (status >= 500) {
+    errorMessage = 'AI 服务器错误，请稍后重试';
+  }
+
+  return { errorMessage, errorDetails };
+}

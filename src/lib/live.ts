@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import { runWithConcurrency } from '@/lib/concurrency';
 import { getConfig, mergeLatestConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { readResponseTextWithLimit, safeFetch } from '@/lib/url-safety';
@@ -459,23 +460,21 @@ export async function refreshEnabledLiveChannels(
   let successCount = 0;
   let failedCount = 0;
 
-  await Promise.all(
-    enabledSources.map(async (liveInfo) => {
-      try {
-        const nums = await refreshLiveChannels(liveInfo, options);
-        if (liveInfo.channelNumber !== nums)
-          updates.push({ ...liveInfo, channelNumber: nums });
-        liveInfo.channelNumber = nums;
-        successCount++;
-      } catch (error) {
-        console.error(
-          `刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`,
-          error,
-        );
-        failedCount++;
-      }
-    }),
-  );
+  await runWithConcurrency(enabledSources, 6, async (liveInfo) => {
+    try {
+      const nums = await refreshLiveChannels(liveInfo, options);
+      if (liveInfo.channelNumber !== nums)
+        updates.push({ ...liveInfo, channelNumber: nums });
+      liveInfo.channelNumber = nums;
+      successCount++;
+    } catch (error) {
+      console.error(
+        `刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`,
+        error,
+      );
+      failedCount++;
+    }
+  });
 
   await saveChannelCounts(updates);
   return {
@@ -485,19 +484,27 @@ export async function refreshEnabledLiveChannels(
   };
 }
 
+const MAX_EPG_BYTES = 32 * 1024 * 1024; // 32MB 上限，防止恶意/超大 EPG XML 触发 OOM
+const MAX_EPG_LINE_CHARS = 64 * 1024;
+
+function normalizeTvgId(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[-_\s财经高清卫视电视台]/g, '')
+    .replace(/cctv(\d+)/g, 'cctv$1');
+}
+
 // 智能匹配 tvg-id 的函数
 function createTvgIdMatcher(tvgIds: string[]) {
   const exactMatch = new Set(tvgIds);
   const normalizedMap = new Map<string, string>();
 
-  // 创建标准化映射
+  // 创建标准化映射（建表与查询共用同一归一化规则）
   tvgIds.forEach((tvgId) => {
-    // 移除特殊字符和空格，转为小写
-    const normalized = tvgId
-      .toLowerCase()
-      .replace(/[-_\s财经高清卫视电视台]/g, '')
-      .replace(/cctv(\d+)/g, 'cctv$1'); // 保持CCTV数字格式
-    normalizedMap.set(normalized, tvgId);
+    const normalized = normalizeTvgId(tvgId);
+    if (normalized) {
+      normalizedMap.set(normalized, tvgId);
+    }
   });
 
   return {
@@ -512,43 +519,25 @@ function createTvgIdMatcher(tvgIds: string[]) {
       }
 
       // 2. 尝试标准化匹配
-      const normalizedChannel = channelId
-        .toLowerCase()
-        .replace(/[-_\s卫视电视台]/g, '')
-        .replace(/cctv(\d+)/g, 'cctv$1');
+      const normalizedChannel = normalizeTvgId(channelId);
+      if (!normalizedChannel) {
+        return null;
+      }
 
-      // 查找最佳匹配
-      const entries = Array.from(normalizedMap.entries());
-      for (const [normalizedTvg, originalTvg] of entries) {
-        // 完全匹配
-        if (normalizedTvg === normalizedChannel) {
-          return originalTvg;
-        }
+      const direct = normalizedMap.get(normalizedChannel);
+      if (direct) {
+        return direct;
+      }
 
-        // 部分匹配：处理常见的频道名称变体
-        // 例如：北京卫视 <-> 北京 或 BTV <-> 北京卫视
-        if (normalizedTvg.length >= 2 && normalizedChannel.length >= 2) {
+      // 部分匹配：处理常见的频道名称变体（如 北京卫视 <-> 北京）
+      if (normalizedChannel.length >= 2) {
+        for (const [normalizedTvg, originalTvg] of normalizedMap.entries()) {
           if (
-            normalizedTvg.includes(normalizedChannel) ||
-            normalizedChannel.includes(normalizedTvg)
+            normalizedTvg.length >= 2 &&
+            (normalizedTvg.includes(normalizedChannel) ||
+              normalizedChannel.includes(normalizedTvg))
           ) {
             return originalTvg;
-          }
-
-          // 特殊处理：卫视频道
-          if (
-            normalizedChannel.includes('卫视') ||
-            normalizedTvg.includes('卫视')
-          ) {
-            const channelCore = normalizedChannel.replace(/卫视/g, '');
-            const tvgCore = normalizedTvg.replace(/卫视/g, '');
-            if (
-              channelCore &&
-              tvgCore &&
-              (channelCore.includes(tvgCore) || tvgCore.includes(channelCore))
-            ) {
-              return originalTvg;
-            }
           }
         }
       }
@@ -594,6 +583,12 @@ async function parseEpg(
       return {};
     }
 
+    const contentLength = Number(response.headers.get('content-length'));
+    if (Number.isFinite(contentLength) && contentLength > MAX_EPG_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      return {};
+    }
+
     // 使用 ReadableStream 逐行处理，避免将整个文件加载到内存
     const reader = response.body?.getReader();
     if (!reader) {
@@ -602,96 +597,119 @@ async function parseEpg(
 
     const decoder = new TextDecoder();
     let buffer = '';
+    let totalBytes = 0;
     let currentEpgChannelId = '';
     let currentMappedTvgId = '';
     let currentProgram: { start: string; end: string; title: string } | null =
       null;
     let shouldSkipCurrentProgram = false;
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    const processLine = (line: string) => {
+      const trimmedLine = line.trim();
+      if (!trimmedLine) return;
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
+      // 解析 <channel> 标签，建立映射关系
+      if (trimmedLine.startsWith('<channel id="')) {
+        const channelIdMatch = trimmedLine.match(/id="([^"]*)"/);
+        if (channelIdMatch) {
+          const epgChannelId = channelIdMatch[1];
+          const matchedTvgId = matcher.findMatch(epgChannelId);
 
-      // 保留最后一行（可能不完整）
-      buffer = lines.pop() || '';
-
-      // 处理完整的行
-      for (const line of lines) {
-        const trimmedLine = line.trim();
-        if (!trimmedLine) continue;
-
-        // 解析 <channel> 标签，建立映射关系
-        if (trimmedLine.startsWith('<channel id="')) {
-          const channelIdMatch = trimmedLine.match(/id="([^"]*)"/);
-          if (channelIdMatch) {
-            const epgChannelId = channelIdMatch[1];
-            const matchedTvgId = matcher.findMatch(epgChannelId);
-
-            if (matchedTvgId) {
-              channelMapping.set(epgChannelId, matchedTvgId);
-            }
+          if (matchedTvgId) {
+            channelMapping.set(epgChannelId, matchedTvgId);
           }
-        }
-        // 解析 <programme> 标签
-        else if (trimmedLine.startsWith('<programme')) {
-          // 提取 channel 属性（EPG中的频道ID）
-          const channelMatch = trimmedLine.match(/channel="([^"]*)"/);
-          currentEpgChannelId = channelMatch ? channelMatch[1] : '';
-
-          // 查找对应的 M3U tvg-id
-          currentMappedTvgId = channelMapping.get(currentEpgChannelId) || '';
-
-          // 提取开始时间
-          const startMatch = trimmedLine.match(/start="([^"]*)"/);
-          const start = startMatch ? startMatch[1] : '';
-
-          // 提取结束时间
-          const endMatch = trimmedLine.match(/stop="([^"]*)"/);
-          const end = endMatch ? endMatch[1] : '';
-
-          if (currentMappedTvgId && start && end) {
-            currentProgram = { start, end, title: '' };
-            shouldSkipCurrentProgram = false;
-          } else {
-            shouldSkipCurrentProgram = true;
-          }
-        }
-        // 解析 <title> 标签 - 只有在需要解析当前节目时才处理
-        else if (
-          trimmedLine.startsWith('<title') &&
-          currentProgram &&
-          !shouldSkipCurrentProgram &&
-          currentMappedTvgId
-        ) {
-          // 处理带有语言属性的title标签，如 <title lang="zh">远方的家2025-60</title>
-          const titleMatch = trimmedLine.match(
-            /<title(?:\s+[^>]*)?>(.*?)<\/title>/,
-          );
-          if (titleMatch && currentProgram) {
-            currentProgram.title = titleMatch[1];
-
-            // 使用映射后的 M3U tvg-id 作为键
-            if (!result[currentMappedTvgId]) {
-              result[currentMappedTvgId] = [];
-            }
-            result[currentMappedTvgId].push({ ...currentProgram });
-
-            currentProgram = null;
-          }
-        }
-        // 处理 </programme> 标签
-        else if (trimmedLine === '</programme>') {
-          currentProgram = null;
-          currentEpgChannelId = '';
-          currentMappedTvgId = '';
-          shouldSkipCurrentProgram = false; // 重置跳过标志
         }
       }
+      // 解析 <programme> 标签
+      else if (trimmedLine.startsWith('<programme')) {
+        // 提取 channel 属性（EPG中的频道ID）
+        const channelMatch = trimmedLine.match(/channel="([^"]*)"/);
+        currentEpgChannelId = channelMatch ? channelMatch[1] : '';
+
+        // 查找对应的 M3U tvg-id
+        currentMappedTvgId = channelMapping.get(currentEpgChannelId) || '';
+
+        // 提取开始时间
+        const startMatch = trimmedLine.match(/start="([^"]*)"/);
+        const start = startMatch ? startMatch[1] : '';
+
+        // 提取结束时间
+        const endMatch = trimmedLine.match(/stop="([^"]*)"/);
+        const end = endMatch ? endMatch[1] : '';
+
+        if (currentMappedTvgId && start && end) {
+          currentProgram = { start, end, title: '' };
+          shouldSkipCurrentProgram = false;
+        } else {
+          shouldSkipCurrentProgram = true;
+        }
+      }
+      // 解析 <title> 标签 - 只有在需要解析当前节目时才处理
+      else if (
+        trimmedLine.startsWith('<title') &&
+        currentProgram &&
+        !shouldSkipCurrentProgram &&
+        currentMappedTvgId
+      ) {
+        // 处理带有语言属性的title标签，如 <title lang="zh">远方的家2025-60</title>
+        const titleMatch = trimmedLine.match(
+          /<title(?:\s+[^>]*)?>(.*?)<\/title>/,
+        );
+        if (titleMatch && currentProgram) {
+          currentProgram.title = titleMatch[1];
+
+          // 使用映射后的 M3U tvg-id 作为键
+          if (!result[currentMappedTvgId]) {
+            result[currentMappedTvgId] = [];
+          }
+          result[currentMappedTvgId].push({ ...currentProgram });
+
+          currentProgram = null;
+        }
+      }
+      // 处理 </programme> 标签
+      else if (trimmedLine === '</programme>') {
+        currentProgram = null;
+        currentEpgChannelId = '';
+        currentMappedTvgId = '';
+        shouldSkipCurrentProgram = false; // 重置跳过标志
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.length > 0 && buffer.length <= MAX_EPG_LINE_CHARS) {
+            processLine(buffer);
+          }
+          break;
+        }
+
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_EPG_BYTES) {
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_EPG_LINE_CHARS && !buffer.includes('\n')) {
+          break;
+        }
+
+        const lines = buffer.split('\n');
+        // 保留最后一行（可能不完整）
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          processLine(line);
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
-  } catch (error) {
+  } catch {
     return {};
   }
 

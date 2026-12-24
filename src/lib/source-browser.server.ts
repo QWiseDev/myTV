@@ -1,4 +1,5 @@
-import { API_CONFIG, type ApiSite } from '@/lib/config';
+import { runWithConcurrency } from '@/lib/concurrency';
+import { type ApiSite } from '@/lib/config';
 import { db } from '@/lib/db';
 import { dedupeInFlight } from '@/lib/dedupe-in-flight';
 import { withAbortableTimeout } from '@/lib/promise-timeout';
@@ -8,6 +9,11 @@ import {
   type SourceCategoryItem,
   type SourceVideoListResult,
 } from '@/lib/source-browser-shared';
+import {
+  loadVideoListFromUpstream,
+  SourceUpstreamError,
+  verifySourceCategoriesFromUpstream,
+} from '@/lib/source-browser-upstream.server';
 
 import { readPublished } from './cache-pool.server';
 import {
@@ -23,6 +29,7 @@ export type {
   SourceVideoItem,
   SourceVideoListResult,
 } from '@/lib/source-browser-shared';
+export { SourceUpstreamError };
 
 export interface SourceFetchOptions {
   /** 跳过现有缓存并直接回源刷新（供 cron 预热等后台任务使用） */
@@ -34,51 +41,6 @@ export interface SourceWarmTarget {
   isAdult?: boolean;
   /** 除默认分类外，最多预热前 N 个分类的第 1 页（默认 1） */
   maxWarmCategories?: number;
-}
-
-type AppleCMSClass = {
-  type_id?: string | number;
-  typeid?: string | number;
-  id?: string | number;
-  type_name?: string;
-  typename?: string;
-  name?: string;
-};
-
-type AppleCMSItem = {
-  vod_id?: string | number;
-  id?: string | number;
-  vod_name?: string;
-  title?: string;
-  vod_pic?: string;
-  pic?: string;
-  vod_year?: string;
-  year?: string;
-  type_name?: string;
-  vod_remarks?: string;
-  remarks?: string;
-  vod_time?: string;
-};
-
-type AppleCMSVideoListResponse = {
-  list?: AppleCMSItem[];
-  data?: AppleCMSItem[];
-  page?: number | string;
-  pagecount?: number | string;
-  pageCount?: number | string;
-  total?: number | string;
-  limit?: number | string;
-  pageSize?: number | string;
-};
-
-export class SourceUpstreamError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'SourceUpstreamError';
-    this.status = status;
-  }
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -305,140 +267,6 @@ function refreshList(
   );
 }
 
-/**
- * 从上游拉取片源分类列表（苹果 CMS ac=list 协议）
- */
-async function loadCategoriesFromUpstream(
-  source: ApiSite,
-): Promise<SourceCategoryItem[]> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
-  try {
-    const res = await fetch(`${source.api}?ac=list`, {
-      headers: API_CONFIG.search.headers,
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new SourceUpstreamError(res.status, `上游返回错误: ${res.status}`);
-    }
-    const data = (await res.json()) as { class?: AppleCMSClass[] };
-    const classes: AppleCMSClass[] = Array.isArray(data.class)
-      ? data.class
-      : [];
-    return classes
-      .map((c) => ({
-        type_id: c.type_id ?? c.typeid ?? c.id,
-        type_name: c.type_name ?? c.typename ?? c.name,
-      }))
-      .filter(
-        (c): c is SourceCategoryItem =>
-          c.type_id !== undefined &&
-          c.type_id !== null &&
-          String(c.type_id).trim() !== '' &&
-          Boolean(c.type_name),
-      );
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-/**
- * 从上游拉取片源分类下影片列表（苹果 CMS ac=videolist 协议）
- */
-async function loadVideoListFromUpstream(
-  source: ApiSite,
-  typeId: string,
-  page: number,
-): Promise<SourceVideoListResult> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
-  try {
-    const url = `${source.api}?ac=videolist&t=${encodeURIComponent(
-      typeId,
-    )}&pg=${page}`;
-    const res = await fetch(url, {
-      headers: API_CONFIG.search.headers,
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new SourceUpstreamError(res.status, `上游返回错误: ${res.status}`);
-    }
-    const data = (await res.json()) as AppleCMSVideoListResponse;
-    const list: AppleCMSItem[] = Array.isArray(data.list)
-      ? data.list
-      : Array.isArray(data.data)
-        ? data.data
-        : [];
-    const items = list
-      .map((r) => ({
-        id: String(r.vod_id ?? r.id ?? ''),
-        title: String(r.vod_name ?? r.title ?? ''),
-        poster: String(r.vod_pic ?? r.pic ?? ''),
-        year: String(r.vod_year ?? r.year ?? ''),
-        type_name: String(r.type_name ?? ''),
-        remarks: String(r.vod_remarks ?? r.remarks ?? ''),
-        ...(r.vod_time ? { updatedAt: String(r.vod_time) } : {}),
-      }))
-      .filter((r) => r.id && r.title);
-
-    return {
-      items,
-      meta: {
-        page: Number(data.page ?? page),
-        pagecount: Number(data.pagecount ?? data.pageCount ?? 1),
-        total: Number(data.total ?? items.length),
-        limit: Number(data.limit ?? data.pageSize ?? 0),
-      },
-    };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-/**
- * 定时任务核验单个源的分类能力：
- * 分类非空 且 存在一个有内容的一级分类（第 1 页列表非空），二者缺一或上游异常均视为无效分类。
- *
- * 不能只看首个分类：许多苹果CMS站把「电影」「连续剧」这类一级聚合分类做成空壳，
- * 真正的内容挂在「动作片」「喜剧片」等子分类下，只校验首分类会把这些活源误判为死源。
- * 因此按顺序探测前若干个分类，命中后把该分类提到首位——下游默认分类、片源库首屏
- * 都取首项，能直接落在有内容的分类上。
- */
-const CATEGORY_VERIFY_MAX_ATTEMPTS = 6;
-
-async function verifySourceCategoriesFromUpstream(
-  source: ApiSite,
-): Promise<{ categories: SourceCategoryItem[]; listWriteFailed: boolean }> {
-  const invalid = { categories: [], listWriteFailed: false };
-  let categories: SourceCategoryItem[];
-  try {
-    categories = await loadCategoriesFromUpstream(source);
-  } catch {
-    return invalid;
-  }
-  if (categories.length === 0) return invalid;
-
-  const attempts = Math.min(categories.length, CATEGORY_VERIFY_MAX_ATTEMPTS);
-  for (let i = 0; i < attempts; i += 1) {
-    try {
-      const { result, freshUntil } = await fetchSourceVideoListMeta(
-        source,
-        String(categories[i].type_id),
-        1,
-        { forceRefresh: true },
-      );
-      if (result.items.length > 0) {
-        // 命中的分类提到首位，保证默认分类与首屏落在有内容的分类上
-        if (i > 0) categories.unshift(...categories.splice(i, 1));
-        return { categories, listWriteFailed: freshUntil === 0 };
-      }
-    } catch {
-      // 单分类探测失败继续尝试下一个，全部失败才判定为无效源
-    }
-  }
-  return invalid;
-}
-
 const EMPTY_CATEGORY_RECORD: CachedSourceCategoryRecord = {
   categories: [],
   freshUntil: 0,
@@ -622,26 +450,6 @@ export async function fetchSourceVideoList(
   return (await fetchSourceVideoListMeta(source, typeId, page, options)).result;
 }
 
-/** 受限并发执行器 */
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return;
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  let cursor = 0;
-  await Promise.all(
-    Array.from({ length: limit }, async () => {
-      while (cursor < items.length) {
-        const index = cursor;
-        cursor += 1;
-        await worker(items[index]);
-      }
-    }),
-  );
-}
-
 function uniqueSourceTargets(targets: SourceWarmTarget[]) {
   const sources = new Map<string, SourceWarmTarget>();
   for (const target of targets) {
@@ -668,7 +476,9 @@ function probeCategory(
     JSON.stringify([source.key, source.api]),
     async () => {
       const { categories, listWriteFailed } =
-        await verifySourceCategoriesFromUpstream(source);
+        await verifySourceCategoriesFromUpstream(source, (target, typeId) =>
+          fetchSourceVideoListMeta(target, typeId, 1, { forceRefresh: true }),
+        );
       if (managed() && !categories.length && prev?.categories.length) {
         return { record: prev, written: false, listWriteFailed };
       }
@@ -885,8 +695,10 @@ export async function warmSourceBrowserSources(
 
   const cachedCategoriesMap = await readAllCachedSourceCategories();
 
-  await Promise.allSettled(
-    uniqueTargets.map(async ({ source, isAdult, maxWarmCategories = 1 }) => {
+  await runWithConcurrency(
+    uniqueTargets,
+    6,
+    async ({ source, isAdult, maxWarmCategories = 1 }) => {
       const categories = cachedCategoriesMap.get(source.key)?.categories ?? [];
       const defaultCategory = pickDefaultSourceCategory(
         categories,
@@ -909,6 +721,6 @@ export async function warmSourceBrowserSources(
           // 单分类预热失败不阻塞同源其余分类预热
         }
       }
-    }),
+    },
   );
 }

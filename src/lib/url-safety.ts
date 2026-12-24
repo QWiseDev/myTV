@@ -4,6 +4,7 @@ import http from 'http';
 import https from 'https';
 import net from 'net';
 import { Readable } from 'stream';
+import zlib from 'zlib';
 
 const PRIVATE_HOSTNAMES = new Set([
   'localhost',
@@ -413,6 +414,30 @@ async function pinnedNodeFetch(
       callback(null, safeAddresses[0].address, safeAddresses[0].family);
     };
 
+    let activeResponse: http.IncomingMessage | null = null;
+    let activeBodyStream:
+      | (NodeJS.ReadableStream & { destroy?: (err?: Error) => void })
+      | null = null;
+
+    const detachAbort = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const onAbort = () => {
+      const abortErr =
+        signal?.reason instanceof Error ||
+        signal?.reason instanceof DOMException
+          ? (signal.reason as Error)
+          : new DOMException('Aborted', 'AbortError');
+      req.destroy(abortErr);
+      activeResponse?.destroy(abortErr);
+      if (activeBodyStream && activeBodyStream !== activeResponse) {
+        activeBodyStream.destroy?.(abortErr);
+      }
+    };
+
     const req = transport.request(
       {
         protocol: parsed.protocol,
@@ -427,9 +452,7 @@ async function pinnedNodeFetch(
           : {}),
       },
       (res) => {
-        if (signal) {
-          signal.removeEventListener('abort', onAbort);
-        }
+        activeResponse = res;
         const responseHeaders = new Headers();
         for (const [key, value] of Object.entries(res.headers)) {
           if (value === undefined) continue;
@@ -442,6 +465,7 @@ async function pinnedNodeFetch(
         const status = res.statusCode ?? 502;
         const statusText = res.statusMessage ?? '';
         if (method === 'HEAD' || NULL_BODY_STATUSES.has(status)) {
+          detachAbort();
           res.resume();
           resolve(
             new Response(null, {
@@ -452,7 +476,39 @@ async function pinnedNodeFetch(
           );
           return;
         }
-        const webBody = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+
+        const encoding = String(res.headers['content-encoding'] || '')
+          .trim()
+          .toLowerCase();
+        let bodyStream: Readable = res;
+        if (encoding === 'gzip' || encoding === 'x-gzip') {
+          const decompressor = zlib.createGunzip();
+          res.on('error', (err) => decompressor.destroy(err));
+          bodyStream = res.pipe(decompressor);
+          responseHeaders.delete('content-encoding');
+          responseHeaders.delete('content-length');
+        } else if (encoding === 'deflate') {
+          const decompressor = zlib.createInflate();
+          res.on('error', (err) => decompressor.destroy(err));
+          bodyStream = res.pipe(decompressor);
+          responseHeaders.delete('content-encoding');
+          responseHeaders.delete('content-length');
+        } else if (encoding === 'br') {
+          const decompressor = zlib.createBrotliDecompress();
+          res.on('error', (err) => decompressor.destroy(err));
+          bodyStream = res.pipe(decompressor);
+          responseHeaders.delete('content-encoding');
+          responseHeaders.delete('content-length');
+        }
+
+        activeBodyStream = bodyStream;
+        bodyStream.once('end', detachAbort);
+        bodyStream.once('close', detachAbort);
+        bodyStream.once('error', detachAbort);
+
+        const webBody = Readable.toWeb(
+          bodyStream,
+        ) as ReadableStream<Uint8Array>;
         resolve(
           new Response(webBody, {
             status,
@@ -463,22 +519,12 @@ async function pinnedNodeFetch(
       },
     );
 
-    const onAbort = () => {
-      const abortErr =
-        signal?.reason instanceof Error ||
-        signal?.reason instanceof DOMException
-          ? signal.reason
-          : new DOMException('Aborted', 'AbortError');
-      req.destroy(abortErr);
-    };
     if (signal) {
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
     req.on('error', (error) => {
-      if (signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
+      detachAbort();
       reject(error);
     });
 
@@ -550,13 +596,35 @@ export async function safeFetch(
         skipDnsCheck,
         allowPrivateNetwork,
       });
-      // 跨源重定向时剥离敏感认证头，防止 Authorization/Cookie 泄漏到第三方源
-      if (nextParsed.origin !== currentParsed.origin && currentInit.headers) {
-        const sanitizedHeaders = new Headers(currentInit.headers);
-        sanitizedHeaders.delete('authorization');
-        sanitizedHeaders.delete('cookie');
-        sanitizedHeaders.delete('proxy-authorization');
-        currentInit = { ...currentInit, headers: sanitizedHeaders };
+      // 按 Fetch 规范处理 301/302/303 方法转换并剥离请求体；跨源重定向剥离敏感认证头和 Host
+      const currentMethod = (currentInit.method || 'GET').toUpperCase();
+      const shouldConvertToGet =
+        ((response.status === 301 || response.status === 302) &&
+          currentMethod === 'POST') ||
+        (response.status === 303 &&
+          currentMethod !== 'GET' &&
+          currentMethod !== 'HEAD');
+      const isCrossOrigin = nextParsed.origin !== currentParsed.origin;
+
+      if (shouldConvertToGet || (isCrossOrigin && currentInit.headers)) {
+        const sanitizedHeaders = currentInit.headers
+          ? new Headers(currentInit.headers)
+          : undefined;
+        if (sanitizedHeaders && isCrossOrigin) {
+          sanitizedHeaders.delete('authorization');
+          sanitizedHeaders.delete('cookie');
+          sanitizedHeaders.delete('proxy-authorization');
+          sanitizedHeaders.delete('host');
+        }
+        if (sanitizedHeaders && shouldConvertToGet) {
+          sanitizedHeaders.delete('content-type');
+          sanitizedHeaders.delete('content-length');
+        }
+        currentInit = {
+          ...currentInit,
+          ...(sanitizedHeaders ? { headers: sanitizedHeaders } : {}),
+          ...(shouldConvertToGet ? { method: 'GET', body: undefined } : {}),
+        };
       }
       currentParsed = nextParsed;
       currentPinned = nextPinned;
@@ -570,8 +638,22 @@ export async function safeFetch(
   throw new Error('重定向次数过多');
 }
 
+function extractMappedIpv4FromV6Groups(groups: number[]): number | null {
+  if (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0xffff
+  ) {
+    return ((groups[6] << 16) | groups[7]) >>> 0;
+  }
+  return null;
+}
+
 /**
- * 准确的 IP / CIDR 白名单匹配（支持 IPv4 位运算掩码与 IPv6 精确/前缀匹配）。
+ * 准确的 IP / CIDR 白名单匹配（支持 IPv4 位运算掩码与 IPv6 精确/前缀匹配，兼容 ::ffff:a.b.c.d 映射地址）。
  */
 export function isIpInWhitelist(
   clientIp: string,
@@ -582,9 +664,12 @@ export function isIpInWhitelist(
     return false;
   }
 
-  const clientV4 = ipv4ToInt(normalizedClient);
+  const directClientV4 = ipv4ToInt(normalizedClient);
   const clientV6 =
-    clientV4 === null ? expandIpv6ToGroups(normalizedClient) : null;
+    directClientV4 === null ? expandIpv6ToGroups(normalizedClient) : null;
+  const clientV4 =
+    directClientV4 ??
+    (clientV6 ? extractMappedIpv4FromV6Groups(clientV6) : null);
 
   return allowedIPs.some((entry) => {
     const trimmed = entry.trim();
@@ -627,16 +712,18 @@ export function isIpInWhitelist(
     }
 
     const normalizedAllowed = normalizeIpv6(trimmed);
-    if (clientV4 !== null) {
-      const allowedV4 = ipv4ToInt(normalizedAllowed);
-      return allowedV4 !== null && allowedV4 === clientV4;
+    const directAllowedV4 = ipv4ToInt(normalizedAllowed);
+    const allowedV6 =
+      directAllowedV4 === null ? expandIpv6ToGroups(normalizedAllowed) : null;
+    const allowedV4 =
+      directAllowedV4 ??
+      (allowedV6 ? extractMappedIpv4FromV6Groups(allowedV6) : null);
+
+    if (clientV4 !== null && allowedV4 !== null) {
+      return allowedV4 === clientV4;
     }
-    if (clientV6) {
-      const allowedV6 = expandIpv6ToGroups(normalizedAllowed);
-      return (
-        allowedV6 !== null &&
-        clientV6.every((group, idx) => group === allowedV6[idx])
-      );
+    if (clientV6 && allowedV6) {
+      return clientV6.every((group, idx) => group === allowedV6[idx]);
     }
 
     return normalizedClient === normalizedAllowed;

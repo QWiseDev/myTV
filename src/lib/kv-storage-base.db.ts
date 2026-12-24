@@ -1,10 +1,45 @@
 import { AdminConfig } from './admin.types';
 import {
-  aggregateContentStatsFromRecords,
-  buildUserPlayStatFromRecords,
-} from './kv-storage-stats';
+  clearKvCacheByPrefix,
+  deleteKvCache,
+  deleteKvCacheHashField,
+  getKvCache,
+  getKvCacheHash,
+  getKvCacheHashField,
+  type KvCacheOps,
+  pruneKvListCache,
+  sampleKvCacheSizes,
+  scanKvKeys,
+  setKvCache,
+  setKvCacheHashField,
+} from './kv-storage/cache';
+import {
+  commitDeploymentSnapshot,
+  type KvDeploymentOps,
+  readDeploymentHash as readKvDeploymentHash,
+  readDeploymentValue as readKvDeploymentValue,
+  runDeploymentLease,
+  updateDeploymentConfig,
+  writeDeploymentField as writeKvDeploymentField,
+} from './kv-storage/deployment';
+import {
+  getKvSlotLeaderboard,
+  getKvSlotUserData,
+  type KvSlotOps,
+  listKvSlotUsers,
+  setKvSlotUserData,
+} from './kv-storage/slot';
+import {
+  getKvContentStats,
+  getKvPlayStats,
+  getKvUserPlayStat,
+  getKvUserPlayStatWithRecords,
+  type KvStatsOps,
+  updateKvPlayStatistics,
+  updateKvUserLoginStats,
+  UserStatsLruCache,
+} from './kv-storage/stats';
 import { hashPassword, isPasswordHash, verifyPassword } from './password';
-import { aggregatePlayStats, PlayStatsUserInput } from './play-stats-shared';
 import {
   exportStorageBackup,
   publishStorageRestore,
@@ -12,15 +47,8 @@ import {
   type StorageRestore,
 } from './storage-backup';
 import {
-  decodeHashObject,
-  decodeHashValue,
-  encodeHashObject,
   ensureString,
   ensureStringArray,
-  getSlotRankScore,
-  LoginStats,
-  normalizeLoginStats,
-  parseRankMembers,
   SEARCH_HISTORY_LIMIT,
   SLOT_RANK_TYPES,
   slotRankKey,
@@ -38,20 +66,6 @@ import {
   PlayStatsResult,
   UserPlayStat,
 } from './types';
-
-const SLOT_BATCH_SIZE = 64;
-
-// 读取后用户可能已重新进入游戏，必须在清理索引的同一脚本内复查数据键。
-const PRUNE_EXPIRED_SLOT_USERS = `
-local ranks = cjson.decode(ARGV[3])
-for i = 4, #ARGV do
-  local user = ARGV[i]
-  if redis.call('EXISTS', ARGV[1] .. user) == 0 then
-    redis.call('SREM', ARGV[2], user)
-    for _, rank in ipairs(ranks) do redis.call('ZREM', rank, user) end
-  end
-end
-return 1`;
 
 /**
  * 跨 Redis（node-redis）与 Upstash REST 客户端统一的批量命令构造器。
@@ -461,21 +475,27 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   // 节点配置和调度状态独立于普通缓存，清理 cache:* 时保留。
+  private get deploymentOps(): KvDeploymentOps {
+    return {
+      kvGet: (key) => this.kvGet(key),
+      kvHGetAll: (key) => this.kvHGetAll(key),
+      kvHSet: (key, field, value) => this.kvHSet(key, field, value),
+      kvEval: (script, args) => this.kvEval(script, args),
+      parseStoredObject: (value) => this.parseStoredObject(value),
+      parseHashRecords: (entries) => this.parseHashRecords(entries),
+    };
+  }
+
   async readDeploymentValue<T>(name: string): Promise<T | null> {
-    return this.parseStoredObject<T>(await this.kvGet('deployment:' + name));
+    return readKvDeploymentValue<T>(this.deploymentOps, name);
   }
 
   async readDeploymentHash<T>(name: string) {
-    const entries = await this.kvHGetAll('deployment:' + name);
-    return this.parseHashRecords<T>(entries);
+    return readKvDeploymentHash<T>(this.deploymentOps, name);
   }
 
   async writeDeploymentField(name: string, field: string, data: unknown) {
-    await this.kvHSet(
-      'deployment:' + name,
-      field,
-      JSON.stringify(name === 'errors' ? { reason: data } : data),
-    );
+    await writeKvDeploymentField(this.deploymentOps, name, field, data);
   }
 
   async commitSnapshot(
@@ -483,39 +503,11 @@ export abstract class KvStorageBase implements IStorage {
     pointer: { version: number; manifest: string; count: number },
     version: number,
   ) {
-    return (
-      Number(
-        await this.kvEval(
-          `local raw = redis.call('GET','deployment:config')
-       if not raw or cjson.decode(raw).version ~= tonumber(ARGV[1]) then return 0 end
-       local previous = redis.call('HGET','deployment:snapshots',ARGV[2])
-       if previous and cjson.decode(previous).version >= tonumber(ARGV[3]) then return 0 end
-       redis.call('HSET','deployment:snapshots',ARGV[2],ARGV[4])
-       return 1`,
-          [
-            String(version),
-            key,
-            String(pointer.version),
-            JSON.stringify(pointer),
-          ],
-        ),
-      ) === 1
-    );
+    return commitDeploymentSnapshot(this.deploymentOps, key, pointer, version);
   }
 
   async updateDeployment(version: number, data: unknown) {
-    return (
-      Number(
-        await this.kvEval(
-          `local raw = redis.call('GET', ARGV[1])
-       local version = raw and cjson.decode(raw).version or 0
-       if version ~= tonumber(ARGV[2]) then return 0 end
-       redis.call('SET', ARGV[1], ARGV[3])
-       return 1`,
-          ['deployment:config', String(version), JSON.stringify(data)],
-        ),
-      ) === 1
-    );
+    return updateDeploymentConfig(this.deploymentOps, version, data);
   }
 
   async lease(
@@ -524,20 +516,12 @@ export abstract class KvStorageBase implements IStorage {
     seconds: number,
     action: 'claim' | 'extend' | 'release',
   ) {
-    return (
-      Number(
-        await this.kvEval(
-          `local key,holder = ARGV[1],ARGV[2]
-       if ARGV[4]=='claim' then
-         if redis.call('SET',key,holder,'NX','EX',ARGV[3]) then return 1 end
-         return 0
-       end
-       if redis.call('GET',key) ~= holder then return 0 end
-       if ARGV[4]=='release' then return redis.call('DEL',key) end
-       return redis.call('EXPIRE',key,ARGV[3])`,
-          ['deployment:lease:' + name, holder, String(seconds), action],
-        ),
-      ) === 1
+    return runDeploymentLease(
+      this.deploymentOps,
+      name,
+      holder,
+      seconds,
+      action,
     );
   }
 
@@ -679,45 +663,30 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   // ---------- 通用缓存方法 ----------
+  private get cacheOps(): KvCacheOps {
+    return {
+      clientName: this.clientName,
+      strictCacheReads: this.strictCacheReads,
+      cacheBackend: this.cacheBackend,
+      cacheKey: (key) => this.cacheKey(key),
+      kvGet: (key) => this.kvGet(key),
+      kvSet: (key, value) => this.kvSet(key, value),
+      kvSetEx: (key, ttlSeconds, value) => this.kvSetEx(key, ttlSeconds, value),
+      kvDel: (keys) => this.kvDel(keys),
+      kvHGet: (key, field) => this.kvHGet(key, field),
+      kvHGetAll: (key) => this.kvHGetAll(key),
+      kvHSet: (key, field, value) => this.kvHSet(key, field, value),
+      kvHDel: (key, field) => this.kvHDel(key, field),
+      kvPipeline: (queue) => this.kvPipeline(queue),
+      kvScanKeys: (pattern) => this.kvScanKeys(pattern),
+      kvEval: (script, args) => this.kvEval(script, args),
+      onCacheMissInDev: (key, cacheKey) => this.onCacheMissInDev(key, cacheKey),
+      onCacheSetInDev: (key, cacheKey) => this.onCacheSetInDev(key, cacheKey),
+    };
+  }
+
   async getCache(key: string): Promise<unknown> {
-    if (this.cacheBackend) return this.cacheBackend.getCache(key);
-    try {
-      const cacheKey = this.cacheKey(key);
-      const val = await this.kvGet(cacheKey);
-
-      if (val === null || val === undefined || val === '') {
-        if (process.env.NODE_ENV === 'development') {
-          await this.onCacheMissInDev(key, cacheKey);
-        }
-        return null;
-      }
-
-      if (typeof val === 'string') {
-        const trimmed = val.trim();
-        if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) {
-          console.error(
-            `${this.clientName} returned HTML instead of JSON. Connection issue detected.`,
-          );
-          return null;
-        }
-
-        try {
-          return JSON.parse(val) as unknown;
-        } catch (parseError) {
-          console.warn(
-            `${this.clientName} JSON解析失败，返回原字符串 (key: ${key}):`,
-            parseError,
-          );
-          return val;
-        }
-      }
-
-      return val;
-    } catch (error) {
-      if (this.strictCacheReads) throw error;
-      console.error(`${this.clientName} getCache error (key: ${key}):`, error);
-      return null;
-    }
+    return getKvCache(this.cacheOps, key);
   }
 
   async setCache(
@@ -725,47 +694,11 @@ export abstract class KvStorageBase implements IStorage {
     data: unknown,
     expireSeconds?: number,
   ): Promise<void> {
-    if (this.cacheBackend) {
-      return this.cacheBackend.setCache(key, data, expireSeconds);
-    }
-    try {
-      const cacheKey = this.cacheKey(key);
-      const value = JSON.stringify(data);
-
-      if (expireSeconds !== undefined) {
-        if (expireSeconds <= 0) {
-          const error = new Error(
-            `${this.clientName} Invalid TTL: ${expireSeconds} seconds. TTL must be positive.`,
-          );
-          console.error(error.message);
-          throw error;
-        }
-
-        // Kvrocks 兼容性：确保 TTL 是整数
-        const ttl = Math.floor(expireSeconds);
-        if (ttl !== expireSeconds) {
-          console.warn(
-            `${this.clientName} TTL rounded from ${expireSeconds} to ${ttl} seconds`,
-          );
-        }
-
-        await this.kvSetEx(cacheKey, ttl, value);
-
-        if (process.env.NODE_ENV === 'development') {
-          await this.onCacheSetInDev(key, cacheKey);
-        }
-      } else {
-        await this.kvSet(cacheKey, value);
-      }
-    } catch (error) {
-      console.error(`${this.clientName} setCache error (key: ${key}):`, error);
-      throw error;
-    }
+    return setKvCache(this.cacheOps, key, data, expireSeconds);
   }
 
   async deleteCache(key: string): Promise<void> {
-    if (this.cacheBackend) return this.cacheBackend.deleteCache(key);
-    await this.kvDel(this.cacheKey(key));
+    return deleteKvCache(this.cacheOps, key);
   }
 
   // ---------- 通用缓存 hash 聚合 ----------
@@ -773,40 +706,11 @@ export abstract class KvStorageBase implements IStorage {
     key: string,
     strict = false,
   ): Promise<Record<string, unknown>> {
-    if (this.cacheBackend) {
-      return this.cacheBackend.getCacheHash?.(key, strict) ?? {};
-    }
-    try {
-      const all = await this.kvHGetAll(this.cacheKey(key));
-      if (!all || Object.keys(all).length === 0) return {};
-      return decodeHashObject(all);
-    } catch (error) {
-      if (this.strictCacheReads) throw error;
-      console.error(
-        `${this.clientName} getCacheHash error (key: ${key}):`,
-        error,
-      );
-      if (strict) throw error;
-      return {};
-    }
+    return getKvCacheHash(this.cacheOps, key, strict);
   }
 
   async getCacheHashField(key: string, field: string): Promise<unknown> {
-    if (this.cacheBackend) {
-      return (await this.cacheBackend.getCacheHashField?.(key, field)) ?? null;
-    }
-    try {
-      const val = await this.kvHGet(this.cacheKey(key), field);
-      if (val === null || val === undefined) return null;
-      return decodeHashValue(val);
-    } catch (error) {
-      if (this.strictCacheReads) throw error;
-      console.error(
-        `${this.clientName} getCacheHashField error (key: ${key}, field: ${field}):`,
-        error,
-      );
-      return null;
-    }
+    return getKvCacheHashField(this.cacheOps, key, field);
   }
 
   async setCacheHashField(
@@ -815,139 +719,43 @@ export abstract class KvStorageBase implements IStorage {
     data: unknown,
     expireSeconds?: number,
   ): Promise<void> {
-    if (this.cacheBackend) {
-      await this.cacheBackend.setCacheHashField?.(
-        key,
-        field,
-        data,
-        expireSeconds,
-      );
-      return;
-    }
-    try {
-      const cacheKey = this.cacheKey(key);
-      const value = JSON.stringify(data);
-      if (!expireSeconds || expireSeconds <= 0) {
-        await this.kvHSet(cacheKey, field, value);
-        return;
-      }
-      await this.kvPipeline((pipe) => {
-        pipe
-          .hSet(cacheKey, field, value)
-          .expire(cacheKey, Math.floor(expireSeconds));
-      });
-    } catch (error) {
-      console.error(
-        `${this.clientName} setCacheHashField error (key: ${key}, field: ${field}):`,
-        error,
-      );
-      throw error;
-    }
+    return setKvCacheHashField(this.cacheOps, key, field, data, expireSeconds);
   }
 
   async deleteCacheHashField(key: string, field: string): Promise<void> {
-    if (this.cacheBackend) {
-      await this.cacheBackend.deleteCacheHashField?.(key, field);
-      return;
-    }
-    await this.kvHDel(this.cacheKey(key), field);
+    return deleteKvCacheHashField(this.cacheOps, key, field);
   }
 
-  // 每页只返回键名和数据长度，避免后台统计下载整份列表与直播节目单。
   async sampleCacheSizes() {
-    const result = new Map<string, number>();
-    let cursor = '0';
-    // SCAN 的 COUNT 仅是提示，同时限制扫描页数与样本量。
-    for (let page = 0; page < 10 && result.size < 500; page++) {
-      const [next, entries] = (await this.kvEval(
-        `local page = redis.call('SCAN', ARGV[1], 'MATCH', 'cache:*', 'COUNT', 100)
-         local entries = {}
-         for _, key in ipairs(page[2]) do
-           if #entries >= tonumber(ARGV[2]) then break end
-           local kind = redis.call('TYPE', key).ok
-           if kind == 'string' then
-             table.insert(entries, {key, redis.call('STRLEN', key)})
-           elseif kind == 'hash' then
-             local sample = redis.call('HSCAN', key, '0', 'COUNT', 10)[2]
-             local bytes = 0
-             for _, value in ipairs(sample) do bytes = bytes + #value end
-             if #sample > 0 then
-               table.insert(entries, {key, math.floor(bytes * 2 * redis.call('HLEN', key) / #sample)})
-             end
-           end
-         end
-         return {page[1], entries}`,
-        [cursor, String(500 - result.size)],
-      )) as [string, [string, number][]];
-      for (const [key, bytes] of entries) result.set(key, Number(bytes));
-      cursor = String(next);
-      if (cursor === '0') break;
-    }
-    return result;
+    return sampleKvCacheSizes(this.cacheOps);
   }
 
-  // 在同一页扫描中检查并删除过期项，避免客户端拉回整张 Hash 后误删刚刚刷新的条目。
   async pruneListCache(key: string, owners: string[], cutoff: number) {
-    let cursor = '0';
-    const allowed = JSON.stringify(owners);
-    do {
-      cursor = String(
-        await this.kvEval(
-          `local active = {}
-         for _, name in ipairs(cjson.decode(ARGV[3])) do active[name] = true end
-         local page = redis.call('HSCAN', ARGV[1], ARGV[2], 'COUNT', 32)
-         local expired = {}
-         for i = 1, #page[2], 2 do
-           local field = page[2][i]
-           local owner = field:match('^[^|]+')
-           local ok, entry = pcall(cjson.decode, page[2][i+1])
-           local fresh = ok and type(entry) == 'table' and tonumber(entry.freshUntil)
-           if not active[owner] or not fresh or fresh < tonumber(ARGV[4]) then
-             table.insert(expired, field)
-           end
-         end
-         if #expired > 0 then redis.call('HDEL', ARGV[1], unpack(expired)) end
-         return page[1]`,
-          [this.cacheKey(key), cursor, allowed, String(cutoff)],
-        ),
-      );
-    } while (cursor !== '0');
+    return pruneKvListCache(this.cacheOps, key, owners, cutoff);
   }
 
   async keys(pattern: string): Promise<string[]> {
-    if (pattern.startsWith('cache:') && this.cacheBackend) {
-      return this.cacheBackend.keys(pattern);
-    }
-    try {
-      return await this.kvScanKeys(pattern);
-    } catch (error) {
-      console.error(
-        `${this.clientName} keys error (pattern: ${pattern}):`,
-        error,
-      );
-      return [];
-    }
+    return scanKvKeys(this.cacheOps, pattern);
   }
 
   async clearCacheByPrefix(prefix: string): Promise<number> {
-    if (!prefix) return 0;
-    if (this.cacheBackend) return this.cacheBackend.clearCacheByPrefix(prefix);
-    const keys = await this.kvScanKeys(`cache:${prefix}*`);
-    const batchSize = 500;
-    let removed = 0;
-    for (let offset = 0; offset < keys.length; offset += batchSize) {
-      const batch = keys.slice(offset, offset + batchSize);
-      removed += await this.kvDel(batch);
-    }
-    return removed;
+    return clearKvCacheByPrefix(this.cacheOps, prefix);
   }
 
   // ---------- 老虎机业务结构化能力 ----------
+  private get slotOps(): KvSlotOps {
+    return {
+      kvHGetAll: (key) => this.kvHGetAll(key),
+      kvPipeline: (queue) => this.kvPipeline(queue),
+      kvSMembers: (key) => this.kvSMembers(key),
+      kvZRevRangeWithScores: (key, start, stop) =>
+        this.kvZRevRangeWithScores(key, start, stop),
+      kvEval: (script, args) => this.kvEval(script, args),
+    };
+  }
+
   async getSlotUserData(userName: string): Promise<SlotUserData | null> {
-    const hashData = await this.kvHGetAll(slotUserKey(userName));
-    return hashData && Object.keys(hashData).length > 0
-      ? decodeHashObject(hashData)
-      : null;
+    return getKvSlotUserData(this.slotOps, userName);
   }
 
   async setSlotUserData(
@@ -955,92 +763,18 @@ export abstract class KvStorageBase implements IStorage {
     data: SlotUserData,
     expireSeconds = 86400 * 30,
   ): Promise<void> {
-    // HSET + EXPIRE + SADD + 3×ZADD 合并为一次 pipeline 往返
-    await this.kvPipeline((pipe) => {
-      pipe
-        .hSetObject(slotUserKey(userName), encodeHashObject(data))
-        .expire(slotUserKey(userName), expireSeconds)
-        .sAdd(slotUsersKey(), userName);
-      for (const rankType of SLOT_RANK_TYPES) {
-        pipe.zAdd(
-          slotRankKey(rankType),
-          getSlotRankScore(data, rankType),
-          userName,
-        );
-      }
-    });
-  }
-
-  private async getSlotUsersBatched(
-    userNames: string[],
-  ): Promise<Array<SlotUserData & { username: string }>> {
-    const result: Array<SlotUserData & { username: string }> = [];
-    const expired: string[] = [];
-    for (let i = 0; i < userNames.length; i += SLOT_BATCH_SIZE) {
-      const batch = userNames.slice(i, i + SLOT_BATCH_SIZE);
-      const hashDatas = await this.kvPipeline<Record<string, unknown> | null>(
-        (pipe) => {
-          for (const userName of batch) {
-            pipe.hGetAll(slotUserKey(userName));
-          }
-        },
-      );
-
-      batch.forEach((userName, index) => {
-        const hashData = hashDatas?.[index];
-        if (hashData && Object.keys(hashData).length > 0) {
-          result.push({ username: userName, ...decodeHashObject(hashData) });
-        } else {
-          expired.push(userName);
-        }
-      });
-    }
-    await this.pruneExpiredSlotUsers(expired);
-    return result;
-  }
-
-  private async pruneExpiredSlotUsers(expired: string[]) {
-    for (let i = 0; i < expired.length; i += SLOT_BATCH_SIZE) {
-      try {
-        await this.kvEval(PRUNE_EXPIRED_SLOT_USERS, [
-          slotUserKey(''),
-          slotUsersKey(),
-          JSON.stringify(SLOT_RANK_TYPES.map(slotRankKey)),
-          ...expired.slice(i, i + SLOT_BATCH_SIZE),
-        ]);
-      } catch {
-        // 只读实例或不支持脚本的后端仍可正常返回排行。
-        return;
-      }
-    }
+    return setKvSlotUserData(this.slotOps, userName, data, expireSeconds);
   }
 
   async listSlotUsers(): Promise<Array<SlotUserData & { username: string }>> {
-    const users = await this.kvSMembers(slotUsersKey());
-    return this.getSlotUsersBatched(users);
+    return listKvSlotUsers(this.slotOps);
   }
 
   async getSlotLeaderboard(
     type = 'coins',
     limit = 10,
   ): Promise<Array<SlotUserData & { username: string }>> {
-    const rankType = SLOT_RANK_TYPES.includes(type) ? type : 'coins';
-    const key = slotRankKey(rankType);
-    const count = Math.max(1, limit);
-    // 清理后名次会前移，重新取榜首，避免并发清理时按偏移量翻页漏人。
-    // 逐轮扩大候选范围，脚本不可用时也能跳过失效成员。
-    const maxScanSize = Math.max(count, 2048);
-    for (let size = count; ; size = Math.min(size * 2, maxScanSize)) {
-      const raw = await this.kvZRevRangeWithScores(key, 0, size - 1);
-      const members = parseRankMembers(raw);
-      const result = await this.getSlotUsersBatched(members);
-      if (
-        result.length >= count ||
-        members.length < size ||
-        size >= maxScanSize
-      )
-        return result.slice(0, count);
-    }
+    return getKvSlotLeaderboard(this.slotOps, type, limit);
   }
 
   // ---------- 限流 ----------
@@ -1051,6 +785,8 @@ export abstract class KvStorageBase implements IStorage {
     limit: number,
     windowMs: number,
   ) {
+    const safeLimit = Math.max(1, Math.floor(limit));
+    const safeWindowMs = Math.max(1, Math.floor(windowMs));
     const result = await this.kvEval(
       `local key, action = ARGV[1], ARGV[2]
        local limit, window, now = tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5])
@@ -1058,7 +794,8 @@ export abstract class KvStorageBase implements IStorage {
        redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
        if redis.call('ZCARD', key) >= limit then
          local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
-         return math.max(1, tonumber(oldest[2]) + window - now)
+         local oldestScore = oldest and oldest[2] and tonumber(oldest[2]) or now
+         return math.max(1, oldestScore + window - now)
        end
        if action == 'consume' then
          redis.call('ZADD', key, now, ARGV[6])
@@ -1068,8 +805,8 @@ export abstract class KvStorageBase implements IStorage {
       [
         'rate:window:' + key,
         action,
-        String(limit),
-        String(windowMs),
+        String(safeLimit),
+        String(safeWindowMs),
         String(Date.now()),
         crypto.randomUUID(),
       ],
@@ -1097,37 +834,22 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   // ---------- 播放统计相关 ----------
-  // 用户统计的进程内短缓存（60s，上限 500 条 LRU），写路径主动失效
-  private userStatsCache = new Map<
-    string,
-    { data: UserPlayStat; timestamp: number }
-  >();
-  private static readonly USER_STATS_CACHE_TTL = 60 * 1000;
-  private static readonly USER_STATS_CACHE_MAX_SIZE = 500;
+  private readonly userStatsCache = new UserStatsLruCache();
 
-  private readUserStatsCache(userName: string): UserPlayStat | null {
-    const entry = this.userStatsCache.get(userName);
-    if (!entry) return null;
-    if (Date.now() - entry.timestamp > KvStorageBase.USER_STATS_CACHE_TTL) {
-      this.userStatsCache.delete(userName);
-      return null;
-    }
-    return entry.data;
-  }
-
-  private writeUserStatsCache(userName: string, stat: UserPlayStat): void {
-    if (this.userStatsCache.has(userName)) {
-      this.userStatsCache.delete(userName);
-    }
-    this.userStatsCache.set(userName, {
-      data: stat,
-      timestamp: Date.now(),
-    });
-    while (this.userStatsCache.size > KvStorageBase.USER_STATS_CACHE_MAX_SIZE) {
-      const oldestKey = this.userStatsCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.userStatsCache.delete(oldestKey);
-    }
+  private get statsOps(): KvStatsOps {
+    return {
+      userStatsCache: this.userStatsCache,
+      prHashKey: (user) => this.prHashKey(user),
+      loginStatsKey: (user) => this.loginStatsKey(user),
+      getCache: (key) => this.getCache(key),
+      setCache: (key, data, ttl) => this.setCache(key, data, ttl),
+      deleteCache: (key) => this.deleteCache(key),
+      getAllUsers: () => this.getAllUsers(),
+      getAllPlayRecords: (userName) => this.getAllPlayRecords(userName),
+      kvHGetAll: (key) => this.kvHGetAll(key),
+      kvPipeline: (queue) => this.kvPipeline(queue),
+      parseHashRecords: (entries) => this.parseHashRecords(entries),
+    };
   }
 
   protected invalidateUserStatsCache(userName: string): void {
@@ -1139,105 +861,22 @@ export abstract class KvStorageBase implements IStorage {
   }
 
   async getPlayStats(): Promise<PlayStatsResult> {
-    try {
-      const cached = await this.getCache('play_stats_summary').catch(
-        () => null,
-      );
-      if (cached) {
-        return cached as PlayStatsResult;
-      }
-
-      const allUsers = await this.getAllUsers();
-      const USER_STATS_BATCH_SIZE = 8;
-      const inputs: PlayStatsUserInput[] = [];
-
-      for (let i = 0; i < allUsers.length; i += USER_STATS_BATCH_SIZE) {
-        const batch = allUsers.slice(i, i + USER_STATS_BATCH_SIZE);
-        const rows = await Promise.all(
-          batch.map(async (username) => {
-            const { stat, records } =
-              await this.getUserPlayStatWithRecords(username);
-            return {
-              username,
-              records,
-              loginStats: stat,
-            };
-          }),
-        );
-        inputs.push(...rows);
-      }
-
-      const result = aggregatePlayStats(inputs);
-      await this.setCache('play_stats_summary', result, 1800).catch(
-        () => undefined,
-      );
-      return result;
-    } catch (error) {
-      console.error('获取播放统计失败:', error);
-      throw error;
-    }
+    return getKvPlayStats(this.statsOps);
   }
 
   async getUserPlayStat(userName: string): Promise<UserPlayStat> {
-    const cached = this.readUserStatsCache(userName);
-    if (cached) {
-      return cached;
-    }
-    return (await this.getUserPlayStatWithRecords(userName)).stat;
+    return getKvUserPlayStat(this.statsOps, userName);
   }
 
   // 用户统计 + 全量播放记录组合读取：一次 pipeline 拿齐，供 admin 统计页免双读
   async getUserPlayStatWithRecords(
     userName: string,
   ): Promise<{ stat: UserPlayStat; records: PlayRecord[] }> {
-    try {
-      const [hashRecords, loginStatsStored] = await this.kvPipeline<Record<
-        string,
-        unknown
-      > | null>((pipe) => {
-        pipe.hGetAll(this.prHashKey(userName));
-        pipe.hGetAll(this.loginStatsKey(userName));
-      });
-
-      const playRecords = this.parseHashRecords<PlayRecord>(hashRecords);
-      const records = Object.values(playRecords);
-      const loginStats = normalizeLoginStats(
-        (loginStatsStored ?? {}) as Partial<LoginStats>,
-      );
-
-      const stat = buildUserPlayStatFromRecords(userName, records, loginStats);
-      this.writeUserStatsCache(userName, stat);
-      return { stat, records };
-    } catch (error) {
-      console.error(`获取用户 ${userName} 统计失败:`, error);
-      throw error;
-    }
+    return getKvUserPlayStatWithRecords(this.statsOps, userName);
   }
 
   async getContentStats(limit = 10): Promise<ContentStat[]> {
-    try {
-      const allUsers = await this.getAllUsers();
-      // 分批并行收集所有播放记录（串行逐用户 RTT 在隧道环境下代价高）
-      const PLAY_RECORDS_BATCH_SIZE = 8;
-      const recordsByUsername: Array<[string, Record<string, PlayRecord>]> = [];
-      for (let i = 0; i < allUsers.length; i += PLAY_RECORDS_BATCH_SIZE) {
-        const batch = allUsers.slice(i, i + PLAY_RECORDS_BATCH_SIZE);
-        const batchRecords = await Promise.all(
-          batch.map(
-            async (username): Promise<[string, Record<string, PlayRecord>]> => [
-              username,
-              await this.getAllPlayRecords(username),
-            ],
-          ),
-        );
-        recordsByUsername.push(...batchRecords);
-      }
-
-      return aggregateContentStatsFromRecords(recordsByUsername, limit);
-    } catch (error) {
-      console.error('获取内容统计失败:', error);
-      return [];
-    }
+    return getKvContentStats(this.statsOps, limit);
   }
 
   async updatePlayStatistics(
@@ -1246,11 +885,7 @@ export abstract class KvStorageBase implements IStorage {
     _id: string,
     _watchTime: number,
   ): Promise<void> {
-    try {
-      await this.deleteCache('play_stats_summary');
-    } catch (error) {
-      console.error('更新播放统计失败:', error);
-    }
+    return updateKvPlayStatistics(this.statsOps);
   }
 
   async updateUserLoginStats(
@@ -1258,33 +893,11 @@ export abstract class KvStorageBase implements IStorage {
     loginTime: number,
     isFirstLogin?: boolean,
   ): Promise<void> {
-    try {
-      const loginStatsKey = this.loginStatsKey(userName);
-      const currentRaw = await this.kvHGetAll(loginStatsKey);
-      const currentStats = normalizeLoginStats(
-        (currentRaw ?? {}) as Partial<LoginStats>,
-      );
-      const firstLoginTime =
-        isFirstLogin || !currentStats.firstLoginTime
-          ? loginTime
-          : Math.min(currentStats.firstLoginTime, loginTime);
-      const lastLoginTime = Math.max(
-        currentStats.lastLoginTime || 0,
-        loginTime,
-      );
-
-      // HINCRBY 与 HSET 相互独立，合并为一次 pipeline 往返
-      await this.kvPipeline((pipe) => {
-        pipe.hIncrBy(loginStatsKey, 'loginCount', 1).hSetObject(loginStatsKey, {
-          firstLoginTime: String(firstLoginTime),
-          lastLoginTime: String(lastLoginTime),
-          lastLoginDate: String(lastLoginTime),
-        });
-      });
-      this.invalidateUserStatsCache(userName);
-    } catch (error) {
-      console.error(`更新用户 ${userName} 登入统计失败:`, error);
-      throw error;
-    }
+    return updateKvUserLoginStats(
+      this.statsOps,
+      userName,
+      loginTime,
+      isFirstLogin,
+    );
   }
 }

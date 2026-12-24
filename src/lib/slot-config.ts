@@ -284,14 +284,18 @@ export function getDynamicSymbols(symbols: SlotSymbol[], userCoins: number) {
   });
 }
 
-// 权重随机选择函数
-export function getRandomSymbol(symbols: SlotSymbol[], userCoins: number) {
+// 权重随机选择函数（支持服务端注入密码学安全随机源）
+export function getRandomSymbol(
+  symbols: SlotSymbol[],
+  userCoins: number,
+  rng: () => number = Math.random,
+) {
   const dynamicSymbols = getDynamicSymbols(symbols, userCoins);
   const totalWeight = dynamicSymbols.reduce(
     (sum, symbol) => sum + symbol.weight,
     0,
   );
-  let random = Math.random() * totalWeight;
+  let random = rng() * totalWeight;
 
   for (const symbol of dynamicSymbols) {
     random -= symbol.weight;

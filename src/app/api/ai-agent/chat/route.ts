@@ -7,8 +7,10 @@ import {
 } from '@/lib/ai-agent/dsml';
 import { checkAiRateLimit } from '@/lib/ai-agent/rate-limit.server';
 import {
+  AI_NO_STORE_HEADERS,
   chatCompletionsEndpoint,
   modelParameters,
+  parseUpstreamAiError,
   readAiRequest,
   trimConversation,
   TRUNCATED_NOTICE,
@@ -24,13 +26,13 @@ import type {
   OpenAIToolDefinition,
 } from '@/lib/ai-agent/types';
 import { toDateKey } from '@/lib/date-utils';
+import { readResponseTextWithLimit, safeFetch } from '@/lib/url-safety';
 
-const NO_STORE_HEADERS = {
-  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-  Expires: '0',
-  Pragma: 'no-cache',
-  'Surrogate-Control': 'no-store',
-};
+const NO_STORE_HEADERS = AI_NO_STORE_HEADERS;
+const MAX_ERROR_BODY_BYTES = 128 * 1024;
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_SSE_BUFFER_CHARS = 256 * 1024;
+const MAX_ACCUMULATED_CHARS = 512 * 1024;
 
 const CONNECT_TIMEOUT_MS = 60000;
 const CHUNK_IDLE_TIMEOUT_MS = 45000;
@@ -294,7 +296,9 @@ export async function POST(request: NextRequest) {
 
     let openaiResponse: Response;
     try {
-      openaiResponse = await fetch(endpoint, {
+      openaiResponse = await safeFetch(endpoint, {
+        allowPrivateNetwork: true,
+        maxRedirects: 0,
         method: 'POST',
         headers: upstreamHeaders(
           aiConfig.apiKey,
@@ -337,29 +341,14 @@ export async function POST(request: NextRequest) {
       }
     };
     if (!openaiResponse.ok) {
-      const errorText = await readBody(() => openaiResponse.text()).catch(
-        () => '',
+      const errorText = await readBody(() =>
+        readResponseTextWithLimit(openaiResponse, MAX_ERROR_BODY_BYTES),
+      ).catch(() => '');
+      const { errorMessage, errorDetails } = parseUpstreamAiError(
+        openaiResponse.status,
+        errorText,
+        { badRequestMessage: 'AI 模型不支持当前请求参数或工具调用' },
       );
-      let errorDetails = errorText.slice(0, 240);
-      try {
-        const parsed = JSON.parse(errorText) as {
-          error?: { message?: string };
-        };
-        if (parsed.error?.message) {
-          errorDetails = parsed.error.message;
-        }
-      } catch {
-        // 保留原始截断文本
-      }
-
-      let errorMessage = 'AI 服务暂时不可用，请稍后重试';
-      if (openaiResponse.status === 401) {
-        errorMessage = 'API 密钥无效，请联系管理员检查配置';
-      } else if (openaiResponse.status === 429) {
-        errorMessage = 'API 请求频率受限，请稍后重试';
-      } else if (openaiResponse.status === 400) {
-        errorMessage = 'AI 模型不支持当前请求参数或工具调用';
-      }
 
       console.error('[ai-agent/chat] upstream non-OK:', {
         status: openaiResponse.status,
@@ -380,7 +369,10 @@ export async function POST(request: NextRequest) {
 
     // 某些中转站忽略 stream: true 直接返回 application/json，无缝兼容
     if (!contentType.includes('text/event-stream') || !openaiResponse.body) {
-      const aiResult = (await readBody(() => openaiResponse.json())) as {
+      const rawJson = await readBody(() =>
+        readResponseTextWithLimit(openaiResponse, MAX_JSON_BODY_BYTES),
+      );
+      const aiResult = JSON.parse(rawJson) as {
         model?: string;
         choices?: Array<{
           finish_reason?: string;
@@ -496,7 +488,12 @@ export async function POST(request: NextRequest) {
             typeof delta.reasoning_content === 'string' &&
             delta.reasoning_content.length > 0
           ) {
-            reasoningAcc += delta.reasoning_content;
+            if (reasoningAcc.length < MAX_ACCUMULATED_CHARS) {
+              reasoningAcc += delta.reasoning_content.slice(
+                0,
+                MAX_ACCUMULATED_CHARS - reasoningAcc.length,
+              );
+            }
             if (!thinkingNotified) {
               thinkingNotified = true;
               emit({ type: 'thinking' });
@@ -504,10 +501,14 @@ export async function POST(request: NextRequest) {
           }
 
           if (typeof delta.content === 'string' && delta.content.length > 0) {
-            contentAcc += delta.content;
-            const safeDelta = dsmlFilter.push(delta.content);
-            if (safeDelta) {
-              emit({ type: 'delta', content: safeDelta });
+            const remaining = MAX_ACCUMULATED_CHARS - contentAcc.length;
+            if (remaining > 0) {
+              const clipped = delta.content.slice(0, remaining);
+              contentAcc += clipped;
+              const safeDelta = dsmlFilter.push(clipped);
+              if (safeDelta) {
+                emit({ type: 'delta', content: safeDelta });
+              }
             }
           }
 
@@ -545,6 +546,9 @@ export async function POST(request: NextRequest) {
             resetIdleTimer();
 
             buffer += decoder.decode(value, { stream: true });
+            if (buffer.length > MAX_SSE_BUFFER_CHARS) {
+              throw new Error('上游流式响应单行超过最大限制');
+            }
             const lines = buffer.split(/\r?\n/);
             buffer = lines.pop() ?? '';
 

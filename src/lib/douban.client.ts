@@ -207,7 +207,7 @@ async function fetchWithDoubanProxyFallback<T>(
       markDataProxyFailed(proxyType);
     }
     // 第三方代理/CDN 失败时自动回退服务端接口，避免首屏直接报错
-    return fetchViaServer();
+    return await fetchViaServer();
   }
 }
 
@@ -267,14 +267,6 @@ export async function fetchDoubanCategories(
       throw error;
     }
 
-    // 触发全局错误提示
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('globalError', {
-          detail: { message: '获取豆瓣分类数据失败' },
-        }),
-      );
-    }
     throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`, {
       cause: error,
     });
@@ -286,10 +278,16 @@ async function fetchServerDoubanCategories(
   signal?: AbortSignal,
 ): Promise<DoubanResult> {
   const { kind, category, type, pageLimit = 20, pageStart = 0 } = params;
-  const response = await fetch(
-    `/api/douban/categories?kind=${kind}&category=${category}&type=${type}&limit=${pageLimit}&start=${pageStart}`,
-    { signal },
-  );
+  const query = new URLSearchParams({
+    kind,
+    category,
+    type,
+    limit: String(pageLimit),
+    start: String(pageStart),
+  });
+  const response = await fetch(`/api/douban/categories?${query.toString()}`, {
+    signal,
+  });
   if (response.ok === false) {
     throw new Error(`HTTP error! Status: ${response.status}`);
   }
@@ -344,9 +342,13 @@ async function fetchServerDoubanList(
   params: DoubanListParams,
 ): Promise<DoubanResult> {
   const { tag, type, pageLimit = 20, pageStart = 0 } = params;
-  const response = await fetch(
-    `/api/douban?tag=${tag}&type=${type}&pageSize=${pageLimit}&pageStart=${pageStart}`,
-  );
+  const query = new URLSearchParams({
+    tag,
+    type,
+    pageSize: String(pageLimit),
+    pageStart: String(pageStart),
+  });
+  const response = await fetch(`/api/douban?${query.toString()}`);
   if (response.ok === false) {
     throw new Error(`HTTP error! Status: ${response.status}`);
   }
@@ -404,11 +406,19 @@ export async function fetchDoubanList(
     throw new Error('pageStart 不能小于 0');
   }
 
-  const target = useTencentCDN
-    ? `https://movie.douban.cmliussss.net/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageLimit}&page_start=${pageStart}`
+  const baseUrl = useTencentCDN
+    ? 'https://movie.douban.cmliussss.net/j/search_subjects'
     : useAliCDN
-      ? `https://movie.douban.cmliussss.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageLimit}&page_start=${pageStart}`
-      : `https://movie.douban.com/j/search_subjects?type=${type}&tag=${tag}&sort=recommend&page_limit=${pageLimit}&page_start=${pageStart}`;
+      ? 'https://movie.douban.cmliussss.com/j/search_subjects'
+      : 'https://movie.douban.com/j/search_subjects';
+  const query = new URLSearchParams({
+    type,
+    tag,
+    sort: 'recommend',
+    page_limit: String(pageLimit),
+    page_start: String(pageStart),
+  });
+  const target = `${baseUrl}?${query.toString()}`;
 
   try {
     const doubanData = await fetchJsonWithTimeout<DoubanListApiResponse>(
@@ -416,8 +426,11 @@ export async function fetchDoubanList(
       useTencentCDN || useAliCDN ? '' : proxyUrl,
     );
 
+    const subjects = Array.isArray(doubanData?.subjects)
+      ? doubanData.subjects
+      : [];
     // 转换数据格式
-    const list: DoubanItem[] = doubanData.subjects.map((item) => ({
+    const list: DoubanItem[] = subjects.map((item) => ({
       id: item.id,
       title: item.title,
       poster: item.cover,
@@ -431,15 +444,7 @@ export async function fetchDoubanList(
       list: list,
     };
   } catch (error) {
-    // 触发全局错误提示
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('globalError', {
-          detail: { message: '获取豆瓣列表数据失败' },
-        }),
-      );
-    }
-    throw new Error(`获取豆瓣分类数据失败: ${(error as Error).message}`, {
+    throw new Error(`获取豆瓣列表数据失败: ${(error as Error).message}`, {
       cause: error,
     });
   }
@@ -473,9 +478,20 @@ async function fetchServerDoubanRecommends(
     platform,
     sort,
   } = params;
-  const response = await fetch(
-    `/api/douban/recommends?kind=${kind}&limit=${pageLimit}&start=${pageStart}&category=${category}&format=${format}&region=${region}&year=${year}&platform=${platform}&sort=${sort}&label=${label}`,
-  );
+  const query = new URLSearchParams({
+    kind,
+    limit: String(pageLimit),
+    start: String(pageStart),
+  });
+  if (category) query.set('category', category);
+  if (format) query.set('format', format);
+  if (region) query.set('region', region);
+  if (year) query.set('year', year);
+  if (platform) query.set('platform', platform);
+  if (sort) query.set('sort', sort);
+  if (label) query.set('label', label);
+
+  const response = await fetch(`/api/douban/recommends?${query.toString()}`);
   if (response.ok === false) {
     throw new Error(`HTTP error! Status: ${response.status}`);
   }
@@ -579,7 +595,9 @@ export async function getDoubanDetails(id: string): Promise<{
   }
 
   try {
-    const response = await fetch(`/api/douban/details?id=${id}`);
+    const response = await fetch(
+      `/api/douban/details?${new URLSearchParams({ id }).toString()}`,
+    );
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
@@ -689,7 +707,8 @@ async function fetchDoubanRecommends(
       useTencentCDN || useAliCDN ? '' : proxyUrl,
     );
 
-    const list: DoubanItem[] = doubanData.items
+    const items = Array.isArray(doubanData?.items) ? doubanData.items : [];
+    const list: DoubanItem[] = items
       .filter((item) => item.type == 'movie' || item.type == 'tv')
       .map((item) => ({
         id: item.id,
@@ -784,8 +803,14 @@ export async function getDoubanComments(
     cacheKey,
     async (): Promise<DoubanCommentsResult> => {
       try {
+        const query = new URLSearchParams({
+          id,
+          start: String(start),
+          limit: String(limit),
+          sort,
+        });
         const response = await fetch(
-          `/api/douban/comments?id=${id}&start=${start}&limit=${limit}&sort=${sort}`,
+          `/api/douban/comments?${query.toString()}`,
         );
 
         if (!response.ok) {

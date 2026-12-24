@@ -54,7 +54,7 @@ describe('getDoubanCategories abort propagation', () => {
     ).resolves.toEqual(result);
 
     expect(global.fetch).toHaveBeenCalledWith(
-      '/api/douban/categories?kind=movie&category=热门&type=全部&limit=20&start=0',
+      '/api/douban/categories?kind=movie&category=%E7%83%AD%E9%97%A8&type=%E5%85%A8%E9%83%A8&limit=20&start=0',
       { signal: controller.signal },
     );
   });

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAdminRoleFromRequest, requireAdmin } from '@/lib/admin-auth';
-import { requireUser } from '@/lib/auth';
 import { markRequestScoped } from '@/lib/request-scope';
+import { authenticateSlotUser } from '@/lib/slot-auth.server';
 import {
   createDefaultSlotUserData,
   getUserSlotData,
@@ -10,38 +10,13 @@ import {
   SlotStorageError,
   withSlotUserLock,
 } from '@/lib/slot-storage';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
-
-// 用户认证：复用统一的签名 cookie + 账号状态校验
-async function authenticateUser(
-  req: NextRequest,
-): Promise<{ username: string | null; status?: number; error?: string }> {
-  const auth = await requireUser(req);
-  if (!auth.authInfo) {
-    return { username: null, status: 401, error: '用户未登录' };
-  }
-
-  const guardResult = await ensureUserAccessOrResponse(
-    auth.authInfo.username,
-    auth.authInfo.timestamp,
-  );
-  if ('response' in guardResult) {
-    return {
-      username: null,
-      status: guardResult.response.status,
-      error: '账号不可用或会话已失效',
-    };
-  }
-
-  return { username: auth.authInfo.username };
-}
 
 // 获取用户数据
 export async function GET(req: NextRequest) {
   await markRequestScoped();
   try {
     // 用户认证
-    const auth = await authenticateUser(req);
+    const auth = await authenticateSlotUser(req);
     if (auth.error || !auth.username) {
       return NextResponse.json(
         { error: auth.error || '认证失败' },
@@ -80,7 +55,7 @@ export async function GET(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     // 用户认证
-    const auth = await authenticateUser(req);
+    const auth = await authenticateSlotUser(req);
     if (auth.error || !auth.username) {
       return NextResponse.json(
         { error: auth.error || '认证失败' },

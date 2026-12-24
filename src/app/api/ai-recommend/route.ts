@@ -6,6 +6,7 @@ import {
   aiCacheDigest,
   chatCompletionsEndpoint,
   modelParameters,
+  parseUpstreamAiError,
   readAiRequest,
   trimConversation,
   TRUNCATED_NOTICE,
@@ -271,31 +272,10 @@ ${
         openaiResponse,
         128 * 1024,
       ).catch(() => '');
-      console.error('OpenAI API Error:', errorData);
-
-      // 提供更详细的错误信息
-      let errorMessage = 'AI服务暂时不可用，请稍后重试';
-      let errorDetails = '';
-
-      try {
-        const parsedError = JSON.parse(errorData);
-        if (parsedError.error?.message) {
-          errorDetails = parsedError.error.message;
-        }
-      } catch {
-        errorDetails = errorData.substring(0, 200); // 限制错误信息长度
-      }
-
-      // 根据HTTP状态码提供更具体的错误信息
-      if (openaiResponse.status === 401) {
-        errorMessage = 'API密钥无效，请联系管理员检查配置';
-      } else if (openaiResponse.status === 429) {
-        errorMessage = 'API请求频率限制，请稍后重试';
-      } else if (openaiResponse.status === 400) {
-        errorMessage = '请求参数错误，请检查输入内容';
-      } else if (openaiResponse.status >= 500) {
-        errorMessage = 'AI服务器错误，请稍后重试';
-      }
+      const { errorMessage, errorDetails } = parseUpstreamAiError(
+        openaiResponse.status,
+        errorData,
+      );
 
       // 上游详情仅记录日志，不回传客户端（可能含内部地址/余额等敏感信息）
       console.error('[ai-recommend] upstream non-OK:', {

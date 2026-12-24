@@ -2,11 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { requireAiUser } from '@/lib/ai-agent/access.server';
 import { checkAiRateLimit } from '@/lib/ai-agent/rate-limit.server';
+import { AI_NO_STORE_HEADERS as NO_STORE_HEADERS } from '@/lib/ai-agent/request.server';
 import { performWebSearch } from '@/lib/ai-agent/web-search.server';
-
-const NO_STORE_HEADERS = {
-  'Cache-Control': 'no-store, no-cache, must-revalidate',
-};
 
 export async function POST(request: NextRequest) {
   try {

@@ -100,6 +100,15 @@ describe('url-safety', () => {
     expect(isIpInWhitelist('8.8.8.8', ['*'])).toBe(true);
     expect(isIpInWhitelist('8.8.8.8', ['8.8.8.0/99'])).toBe(false);
     expect(isIpInWhitelist('unknown', ['127.0.0.1'])).toBe(false);
+    // 兼容双栈环境下的 IPv4-mapped IPv6 地址与 IPv4/CIDR 互相匹配
+    expect(isIpInWhitelist('::ffff:127.0.0.1', ['127.0.0.1'])).toBe(true);
+    expect(isIpInWhitelist('::ffff:192.168.1.42', ['192.168.1.0/24'])).toBe(
+      true,
+    );
+    expect(isIpInWhitelist('::ffff:192.168.2.42', ['192.168.1.0/24'])).toBe(
+      false,
+    );
+    expect(isIpInWhitelist('127.0.0.1', ['::ffff:127.0.0.1'])).toBe(true);
   });
 
   test('getRequestOrigin respects x-forwarded-proto and x-forwarded-host without referer', () => {

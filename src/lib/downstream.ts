@@ -77,6 +77,17 @@ function parseVodPlayUrl(vodPlayUrl?: string): {
  */
 let activeSearches = 0;
 const queuedSearches: Array<() => void> = [];
+
+function releaseSearchSlot() {
+  const next = queuedSearches.shift();
+  if (next) {
+    // 直接将槽位移交给队头，避免微任务恢复前被新请求插队导致并发超限
+    next();
+  } else {
+    activeSearches = Math.max(0, activeSearches - 1);
+  }
+}
+
 async function limitedSearch<T>(
   signal: AbortSignal,
   load: (signal: AbortSignal) => Promise<T>,
@@ -100,14 +111,14 @@ async function limitedSearch<T>(
       queuedSearches.push(onWake);
       signal.addEventListener('abort', onAbort, { once: true });
     });
+  } else {
+    activeSearches++;
   }
-  activeSearches++;
   try {
     signal.throwIfAborted();
     return await load(signal);
   } finally {
-    activeSearches--;
-    queuedSearches.shift()?.();
+    releaseSearchSlot();
   }
 }
 async function searchWithCache(
@@ -120,8 +131,18 @@ async function searchWithCache(
   signal?: AbortSignal,
 ): Promise<{ results: SearchResult[]; pageCount?: number }> {
   if (signal?.aborted) throw signal.reason;
+  const isManaged = managed();
+  const writeLocalCache = (
+    status: 'ok' | 'empty' | 'timeout' | 'forbidden',
+    data: SearchResult[],
+    pageCount?: number,
+  ) => {
+    if (!isManaged) {
+      setCachedSearchPage(apiSite.key, query, page, status, data, pageCount);
+    }
+  };
   // 先查内存 LRU 缓存
-  const cached = managed()
+  const cached = isManaged
     ? null
     : getCachedSearchPage(apiSite.key, query, page);
   if (cached) {
@@ -164,7 +185,7 @@ async function searchWithCache(
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
           if (response.status === 403) {
-            setCachedSearchPage(apiSite.key, query, page, 'forbidden', []);
+            writeLocalCache('forbidden', []);
           }
           markSiteSearchFailure(apiSite.key, 'forbidden');
         } else if (response.status >= 500) {
@@ -182,36 +203,50 @@ async function searchWithCache(
         data.list.length === 0
       ) {
         // 上游正常响应但无结果：写入 2 分钟短时 empty 缓存，避免高频重复穿透
-        setCachedSearchPage(apiSite.key, query, page, 'empty', []);
+        writeLocalCache('empty', []);
         return { results: [] };
       }
 
-      // 处理结果数据
-      const allResults = data.list.map((item: ApiSearchItem) => {
-        const { episodes, titles } = parseVodPlayUrl(item.vod_play_url);
+      // 处理结果数据（过滤缺少 vod_id / vod_name 的脏条目，避免单条畸形数据导致整页失败与误熔断）
+      const allResults = data.list
+        .filter(
+          (item: ApiSearchItem | null | undefined): item is ApiSearchItem =>
+            Boolean(
+              item &&
+              item.vod_id !== undefined &&
+              item.vod_id !== null &&
+              typeof item.vod_name === 'string' &&
+              item.vod_name.trim().length > 0,
+            ),
+        )
+        .map((item: ApiSearchItem) => {
+          const { episodes, titles } = parseVodPlayUrl(item.vod_play_url);
 
-        return {
-          id: item.vod_id.toString(),
-          title: item.vod_name.trim().replace(/\s+/g, ' '),
-          poster: item.vod_pic,
-          episodes,
-          episodes_titles: titles,
-          source: apiSite.key,
-          source_name: apiSite.name,
-          class: item.vod_class,
-          year: item.vod_year
-            ? item.vod_year.match(/\d{4}/)?.[0] || ''
-            : 'unknown',
-          desc: cleanHtmlTags(item.vod_content || ''),
-          ...(item.vod_actor ? { actors: cleanHtmlTags(item.vod_actor) } : {}),
-          ...(item.vod_director
-            ? { director: cleanHtmlTags(item.vod_director) }
-            : {}),
-          type_name: item.type_name,
-          douban_id: item.vod_douban_id,
-          remarks: item.vod_remarks, // 传递备注信息（如"已完结"等）
-        };
-      });
+          return {
+            id: String(item.vod_id),
+            title: item.vod_name.trim().replace(/\s+/g, ' '),
+            poster: item.vod_pic,
+            episodes,
+            episodes_titles: titles,
+            source: apiSite.key,
+            source_name: apiSite.name,
+            class: item.vod_class,
+            year:
+              typeof item.vod_year === 'string' && item.vod_year
+                ? item.vod_year.match(/\d{4}/)?.[0] || ''
+                : 'unknown',
+            desc: cleanHtmlTags(item.vod_content || ''),
+            ...(item.vod_actor
+              ? { actors: cleanHtmlTags(item.vod_actor) }
+              : {}),
+            ...(item.vod_director
+              ? { director: cleanHtmlTags(item.vod_director) }
+              : {}),
+            type_name: item.type_name,
+            douban_id: item.vod_douban_id,
+            remarks: item.vod_remarks, // 传递备注信息（如"已完结"等）
+          };
+        });
 
       // 过滤掉集数为 0 的结果
       const playableResults = allResults.filter(
@@ -219,7 +254,7 @@ async function searchWithCache(
       );
 
       if (playableResults.length === 0) {
-        setCachedSearchPage(apiSite.key, query, page, 'empty', []);
+        writeLocalCache('empty', []);
         return { results: [] };
       }
 
@@ -230,7 +265,7 @@ async function searchWithCache(
         query,
       );
       if (sanitized.results.length === 0) {
-        setCachedSearchPage(apiSite.key, query, page, 'empty', []);
+        writeLocalCache('empty', []);
         return { results: [] };
       }
 
@@ -244,15 +279,9 @@ async function searchWithCache(
           )
           .catch(() => undefined);
       }
-      if (!limits)
-        setCachedSearchPage(
-          apiSite.key,
-          query,
-          page,
-          'ok',
-          sanitized.results,
-          pageCount,
-        );
+      if (!limits) {
+        writeLocalCache('ok', sanitized.results, pageCount);
+      }
       return { results: sanitized.results, pageCount };
     } catch (error: any) {
       if (sharedSignal.aborted) throw error;
@@ -263,7 +292,7 @@ async function searchWithCache(
         error?.message?.includes('aborted');
       if (aborted && fast) return { results: [] };
       if (aborted) {
-        setCachedSearchPage(apiSite.key, query, page, 'timeout', []);
+        writeLocalCache('timeout', []);
         markSiteSearchFailure(apiSite.key, 'timeout');
       } else {
         markSiteSearchFailure(apiSite.key, 'network_error');

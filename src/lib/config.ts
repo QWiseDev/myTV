@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { db } from '@/lib/db';
 import { retainBackgroundTask } from '@/lib/request-scope';
 
@@ -9,56 +7,23 @@ import {
   runRestoreVideoSources,
 } from './config-backup';
 import {
+  type ApiSite,
+  configSelfCheck,
+  getInitConfig,
+  refineConfig,
+} from './config-defaults';
+import {
   checkSpecialFeaturePermission,
   filterSitesForUser,
 } from './config-permissions';
 
-export interface ApiSite {
-  key: string;
-  api: string;
-  name: string;
-  detail?: string;
-}
-
-export interface LiveCfg {
-  name: string;
-  url: string;
-  ua?: string;
-  epg?: string; // 节目单
-}
-
-interface ConfigFileStruct {
-  cache_time?: number;
-  api_site?: {
-    [key: string]: ApiSite;
-  };
-  custom_category?: {
-    name?: string;
-    type: 'movie' | 'tv';
-    query: string;
-  }[];
-  lives?: {
-    [key: string]: LiveCfg;
-  };
-}
-
-/**
- * 内置成人源：仅供黄果模块（登录用户可见）使用。
- * 随 refineConfig 幂等合并进 SourceConfig，from 为 'config'（可禁用、不可删除）；
- * 全局搜索/换源/默认片源库均不包含，具体过滤见 getAvailableApiSites / getAdultApiSites。
- */
-export const BUILT_IN_ADULT_SOURCES: {
-  key: string;
-  name: string;
-  api: string;
-  detail?: string;
-}[] = [
-  {
-    key: 'jp98.vip',
-    name: '黄果',
-    api: 'https://jp98.vip/api.php/provide/vod/',
-  },
-];
+export {
+  type ApiSite,
+  BUILT_IN_ADULT_SOURCES,
+  configSelfCheck,
+  type LiveCfg,
+  refineConfig,
+} from './config-defaults';
 
 export const API_CONFIG = {
   search: {
@@ -87,272 +52,6 @@ let cachedConfig: AdminConfig | null = null;
 let cachedConfigLoadedAt = 0;
 let configLoadPromise: Promise<AdminConfig> | null = null;
 let configCacheGeneration = 0;
-
-// 从配置文件补充管理员配置
-export function refineConfig(adminConfig: AdminConfig): AdminConfig {
-  let fileConfig: ConfigFileStruct;
-  try {
-    fileConfig = JSON.parse(adminConfig.ConfigFile) as ConfigFileStruct;
-  } catch (e) {
-    fileConfig = {} as ConfigFileStruct;
-  }
-
-  // 合并文件中的源信息（内置成人源与文件源一同合并，保证黄果模块始终可用）
-  const builtInAdultKeys = new Set(BUILT_IN_ADULT_SOURCES.map((s) => s.key));
-  const apiSitesFromFile: [string, ApiSite][] = [
-    ...Object.entries(fileConfig.api_site || []),
-    ...BUILT_IN_ADULT_SOURCES.map(
-      (s) =>
-        [s.key, { key: s.key, name: s.name, api: s.api, detail: s.detail }] as [
-          string,
-          ApiSite,
-        ],
-    ),
-  ];
-  const currentApiSites = new Map(
-    (adminConfig.SourceConfig || []).map((s) => [s.key, s]),
-  );
-
-  apiSitesFromFile.forEach(([key, site]) => {
-    const existingSource = currentApiSites.get(key);
-    if (existingSource) {
-      // 如果已存在，只覆盖 name、api、detail 和 from
-      existingSource.name = site.name;
-      existingSource.api = site.api;
-      existingSource.detail = site.detail;
-      existingSource.from = 'config';
-      if (builtInAdultKeys.has(key)) {
-        existingSource.adult = true;
-      }
-    } else {
-      // 如果不存在，创建新条目
-      currentApiSites.set(key, {
-        key,
-        name: site.name,
-        api: site.api,
-        detail: site.detail,
-        from: 'config',
-        disabled: false,
-        ...(builtInAdultKeys.has(key) ? { adult: true } : {}),
-      });
-    }
-  });
-
-  // 检查现有源是否在 fileConfig.api_site 中，如果不在则标记为 custom
-  const apiSitesFromFileKey = new Set(apiSitesFromFile.map(([key]) => key));
-  currentApiSites.forEach((source) => {
-    if (!apiSitesFromFileKey.has(source.key)) {
-      source.from = 'custom';
-    }
-  });
-
-  // 将 Map 转换回数组
-  adminConfig.SourceConfig = Array.from(currentApiSites.values());
-
-  // 覆盖 CustomCategories
-  const customCategoriesFromFile = fileConfig.custom_category || [];
-  const currentCustomCategories = new Map(
-    (adminConfig.CustomCategories || []).map((c) => [c.query + c.type, c]),
-  );
-
-  customCategoriesFromFile.forEach((category) => {
-    const key = category.query + category.type;
-    const existedCategory = currentCustomCategories.get(key);
-    if (existedCategory) {
-      existedCategory.name = category.name;
-      existedCategory.query = category.query;
-      existedCategory.type = category.type;
-      existedCategory.from = 'config';
-    } else {
-      currentCustomCategories.set(key, {
-        name: category.name,
-        type: category.type,
-        query: category.query,
-        from: 'config',
-        disabled: false,
-      });
-    }
-  });
-
-  // 检查现有 CustomCategories 是否在 fileConfig.custom_category 中，如果不在则标记为 custom
-  const customCategoriesFromFileKeys = new Set(
-    customCategoriesFromFile.map((c) => c.query + c.type),
-  );
-  currentCustomCategories.forEach((category) => {
-    if (!customCategoriesFromFileKeys.has(category.query + category.type)) {
-      category.from = 'custom';
-    }
-  });
-
-  // 将 Map 转换回数组
-  adminConfig.CustomCategories = Array.from(currentCustomCategories.values());
-
-  const livesFromFile = Object.entries(fileConfig.lives || []);
-  const currentLives = new Map(
-    (adminConfig.LiveConfig || []).map((l) => [l.key, l]),
-  );
-
-  livesFromFile.forEach(([key, site]) => {
-    const existingLive = currentLives.get(key);
-    if (existingLive) {
-      existingLive.name = site.name;
-      existingLive.url = site.url;
-      existingLive.ua = site.ua;
-      existingLive.epg = site.epg;
-    } else {
-      // 如果不存在，创建新条目
-      currentLives.set(key, {
-        key,
-        name: site.name,
-        url: site.url,
-        ua: site.ua,
-        epg: site.epg,
-        channelNumber: 0,
-        from: 'config',
-        disabled: false,
-      });
-    }
-  });
-
-  // 检查现有 LiveConfig 是否在 fileConfig.lives 中，如果不在则标记为 custom
-  const livesFromFileKeys = new Set(livesFromFile.map(([key]) => key));
-  currentLives.forEach((live) => {
-    if (!livesFromFileKeys.has(live.key)) {
-      live.from = 'custom';
-    }
-  });
-
-  // 将 Map 转换回数组
-  adminConfig.LiveConfig = Array.from(currentLives.values());
-
-  return adminConfig;
-}
-
-async function getInitConfig(
-  configFile: string,
-  subConfig: {
-    URL: string;
-    AutoUpdate: boolean;
-    LastCheck: string;
-  } = {
-    URL: '',
-    AutoUpdate: false,
-    LastCheck: '',
-  },
-  prefetchedUsers?: string[],
-): Promise<AdminConfig> {
-  let cfgFile: ConfigFileStruct;
-  try {
-    cfgFile = JSON.parse(configFile) as ConfigFileStruct;
-  } catch (e) {
-    cfgFile = {} as ConfigFileStruct;
-  }
-  const adminConfig: AdminConfig = {
-    ConfigFile: configFile,
-    ConfigSubscribtion: subConfig,
-    SiteConfig: {
-      SiteName: process.env.NEXT_PUBLIC_SITE_NAME || '卡拉米影视',
-      Announcement:
-        process.env.ANNOUNCEMENT ||
-        '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。',
-      SearchDownstreamMaxPage:
-        Number(process.env.NEXT_PUBLIC_SEARCH_MAX_PAGE) || 5,
-      SiteInterfaceCacheTime: cfgFile.cache_time || 7200,
-      DoubanProxyType: process.env.NEXT_PUBLIC_DOUBAN_PROXY_TYPE || 'direct',
-      DoubanProxy: process.env.NEXT_PUBLIC_DOUBAN_PROXY || '',
-      DoubanImageProxyType:
-        process.env.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE || 'direct',
-      DoubanImageProxy: process.env.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY || '',
-      DisableYellowFilter:
-        process.env.NEXT_PUBLIC_DISABLE_YELLOW_FILTER === 'true',
-      FluidSearch: process.env.NEXT_PUBLIC_FLUID_SEARCH !== 'false',
-      CustomAdFilterCode: '',
-      CustomAdFilterVersion: 0,
-      // TMDB配置默认值
-      TMDBApiKey: process.env.TMDB_API_KEY || '',
-      TMDBLanguage: 'zh-CN',
-      EnableTMDBActorSearch: false, // 默认关闭，需要配置API Key后手动开启
-    },
-    DanmuConfig: {
-      apiBaseUrl: '',
-    },
-    GuestConfig: {
-      enabled: true,
-      sources: [],
-    },
-    HeroBannerConfig: [],
-    UserConfig: {
-      AllowRegister: true, // 默认允许注册
-      Users: [],
-    },
-    SourceConfig: [],
-    CustomCategories: [],
-    LiveConfig: [],
-  };
-
-  // 补充用户信息
-  let userNames: string[] = [];
-  try {
-    userNames = prefetchedUsers ?? (await db.getAllUsers());
-  } catch (e) {
-    console.error('获取用户列表失败:', e);
-  }
-  const allUsers = userNames
-    .filter((u) => u !== process.env.USERNAME)
-    .map((u) => ({
-      username: u,
-      role: 'user',
-      banned: false,
-    }));
-  allUsers.unshift({
-    username: process.env.USERNAME!,
-    role: 'owner',
-    banned: false,
-  });
-  adminConfig.UserConfig.Users = allUsers as any;
-
-  // 从配置文件中补充源信息
-  Object.entries(cfgFile.api_site || []).forEach(([key, site]) => {
-    adminConfig.SourceConfig.push({
-      key: key,
-      name: site.name,
-      api: site.api,
-      detail: site.detail,
-      from: 'config',
-      disabled: false,
-    });
-  });
-
-  // 从配置文件中补充自定义分类信息
-  cfgFile.custom_category?.forEach((category) => {
-    adminConfig.CustomCategories.push({
-      name: category.name || category.query,
-      type: category.type,
-      query: category.query,
-      from: 'config',
-      disabled: false,
-    });
-  });
-
-  // 从配置文件中补充直播源信息
-  Object.entries(cfgFile.lives || []).forEach(([key, live]) => {
-    if (!adminConfig.LiveConfig) {
-      adminConfig.LiveConfig = [];
-    }
-    adminConfig.LiveConfig.push({
-      key,
-      name: live.name,
-      url: live.url,
-      ua: live.ua,
-      epg: live.epg,
-      channelNumber: 0,
-      from: 'config',
-      disabled: false,
-    });
-  });
-
-  return adminConfig;
-}
 
 function startConfigRefresh(forceNew = false): Promise<AdminConfig> {
   if (!forceNew && configLoadPromise) {
@@ -431,7 +130,7 @@ function startConfigRefresh(forceNew = false): Promise<AdminConfig> {
       cachedConfigLoadedAt = Date.now();
     }
 
-    return structuredClone(adminConfig);
+    return adminConfig;
   })();
 
   configLoadPromise = loadPromise;
@@ -501,7 +200,7 @@ export async function getConfig(options?: {
   fresh?: boolean;
 }): Promise<AdminConfig> {
   if (options?.fresh) {
-    return startConfigRefresh(true);
+    return structuredClone(await startConfigRefresh(true));
   }
   if (cachedConfig) {
     const age = Date.now() - cachedConfigLoadedAt;
@@ -516,7 +215,8 @@ export async function getConfig(options?: {
     }
   }
 
-  return startConfigRefresh();
+  // 并发冷启动共享同一 loadPromise 时，每个调用方各自获取独立副本
+  return structuredClone(await startConfigRefresh());
 }
 
 // 清除配置缓存，强制重新从数据库读取
@@ -527,254 +227,36 @@ export function clearConfigCache(): void {
   configLoadPromise = null;
 }
 
-export async function configSelfCheck(
-  adminConfig: AdminConfig,
-  restoredUsers?: string[],
-): Promise<AdminConfig> {
-  // 确保必要的属性存在和初始化
-  if (!adminConfig.UserConfig) {
-    adminConfig.UserConfig = { AllowRegister: true, Users: [] };
-  }
-  if (
-    !adminConfig.UserConfig.Users ||
-    !Array.isArray(adminConfig.UserConfig.Users)
-  ) {
-    adminConfig.UserConfig.Users = [];
-  }
-
-  // 🔥 关键修复：每次都从数据库获取最新的用户列表
-  try {
-    const dbUsers = restoredUsers ?? (await db.getAllUsers());
-    const dbUserSet = new Set(dbUsers);
-    const ownerUser = process.env.USERNAME;
-
-    // 保留现有配置中的用户顺序，避免 Redis SMEMBERS 无序返回触发无意义的 admin:config 回写
-    const existingUsers: AdminConfig['UserConfig']['Users'] = [];
-    const seenExisting = new Set<string>();
-    for (const user of adminConfig.UserConfig.Users) {
-      if (dbUserSet.has(user.username) && !seenExisting.has(user.username)) {
-        existingUsers.push(user);
-        seenExisting.add(user.username);
-      }
-    }
-
-    const newUsers = Array.from(dbUserSet)
-      .filter((username) => !seenExisting.has(username))
-      .sort()
-      .map((username) => ({
-        username,
-        role: username === ownerUser ? ('owner' as const) : ('user' as const),
-        banned: false,
-      }));
-
-    // 更新用户列表
-    adminConfig.UserConfig.Users = [...existingUsers, ...newUsers];
-  } catch (e) {
-    console.error('获取最新用户列表失败:', e);
-    // 失败时继续使用现有配置
-  }
-  // 确保 AllowRegister 有默认值
-  if (adminConfig.UserConfig.AllowRegister === undefined) {
-    adminConfig.UserConfig.AllowRegister = true;
-  }
-  if (!adminConfig.SourceConfig || !Array.isArray(adminConfig.SourceConfig)) {
-    adminConfig.SourceConfig = [];
-  }
-  if (
-    !adminConfig.CustomCategories ||
-    !Array.isArray(adminConfig.CustomCategories)
-  ) {
-    adminConfig.CustomCategories = [];
-  }
-  if (!adminConfig.LiveConfig || !Array.isArray(adminConfig.LiveConfig)) {
-    adminConfig.LiveConfig = [];
-  }
-  if (typeof adminConfig.SiteConfig.CustomAdFilterCode !== 'string') {
-    adminConfig.SiteConfig.CustomAdFilterCode = '';
-  }
-  if (typeof adminConfig.SiteConfig.CustomAdFilterVersion !== 'number') {
-    adminConfig.SiteConfig.CustomAdFilterVersion = 0;
-  }
-
-  // 确保网盘搜索配置有默认值
-  if (!adminConfig.NetDiskConfig) {
-    adminConfig.NetDiskConfig = {
-      enabled: true, // 默认启用
-      pansouUrl: 'https://so.252035.xyz', // 默认公益服务
-      timeout: 30, // 默认30秒超时
-      enabledCloudTypes: ['baidu', 'aliyun', 'quark'], // 默认只启用百度、阿里、夸克三大主流网盘
-    };
-  }
-
-  // 确保AI推荐配置有默认值
-  if (!adminConfig.AIRecommendConfig) {
-    adminConfig.AIRecommendConfig = {
-      enabled: false, // 默认关闭
-      apiUrl: 'https://api.openai.com/v1', // 默认OpenAI API
-      apiKey: '', // 默认为空，需要管理员配置
-      model: 'gpt-3.5-turbo', // 默认模型
-      temperature: 0.7, // 默认温度
-      maxTokens: 3000, // 默认最大token数
-    };
-  }
-
-  // 确保YouTube配置有默认值
-  if (!adminConfig.YouTubeConfig) {
-    adminConfig.YouTubeConfig = {
-      enabled: false, // 默认关闭
-      apiKey: '', // 默认为空，需要管理员配置
-      enableDemo: true, // 默认启用演示模式
-      maxResults: 25, // 默认每页25个结果
-      enabledRegions: ['US', 'CN', 'JP', 'KR', 'GB', 'DE', 'FR'], // 默认启用的地区
-      enabledCategories: [
-        'Film & Animation',
-        'Music',
-        'Gaming',
-        'News & Politics',
-        'Entertainment',
-      ], // 默认启用的分类
-    };
-  }
-
-  if (!adminConfig.DanmuConfig) {
-    adminConfig.DanmuConfig = {
-      apiBaseUrl: '',
-    };
-  }
-
-  // 确保访客模式配置有默认值（缺省 = 开启访客访问 + 使用默认访客源集合，与历史行为一致）
-  if (!adminConfig.GuestConfig) {
-    adminConfig.GuestConfig = {
-      enabled: true,
-      sources: [],
-    };
-  }
-  if (typeof adminConfig.GuestConfig.enabled !== 'boolean') {
-    adminConfig.GuestConfig.enabled = true;
-  }
-  if (!Array.isArray(adminConfig.GuestConfig.sources)) {
-    adminConfig.GuestConfig.sources = [];
-  }
-
-  // 仅当存在首页自定义 Banner 配置时做规范化与按 id 去重，避免对缺省旧配置触发无意义回写
-  if (adminConfig.HeroBannerConfig !== undefined) {
-    if (!Array.isArray(adminConfig.HeroBannerConfig)) {
-      adminConfig.HeroBannerConfig = [];
-    } else {
-      const seenBannerIds = new Set<string>();
-      adminConfig.HeroBannerConfig = adminConfig.HeroBannerConfig.filter(
-        (banner) => {
-          if (
-            !banner ||
-            typeof banner.id !== 'string' ||
-            !banner.id.trim() ||
-            typeof banner.title !== 'string' ||
-            !banner.title.trim()
-          ) {
-            return false;
-          }
-          if (seenBannerIds.has(banner.id)) {
-            return false;
-          }
-          seenBannerIds.add(banner.id);
-          return true;
-        },
-      );
-    }
-  }
-
-  // 站长变更自检
-  const ownerUser = process.env.USERNAME;
-
-  // 去重
-  const seenUsernames = new Set<string>();
-  adminConfig.UserConfig.Users = adminConfig.UserConfig.Users.filter((user) => {
-    if (seenUsernames.has(user.username)) {
-      return false;
-    }
-    seenUsernames.add(user.username);
-    return true;
-  });
-  // 过滤站长
-  const originOwnerCfg = adminConfig.UserConfig.Users.find(
-    (u) => u.username === ownerUser,
-  );
-  adminConfig.UserConfig.Users = adminConfig.UserConfig.Users.filter(
-    (user) => user.username !== ownerUser,
-  );
-  // 其他用户不得拥有 owner 权限
-  adminConfig.UserConfig.Users.forEach((user) => {
-    if (user.role === 'owner') {
-      user.role = 'user';
-    }
-  });
-  // 重新添加回站长
-  adminConfig.UserConfig.Users.unshift({
-    username: ownerUser!,
-    role: 'owner',
-    banned: false,
-    enabledApis: originOwnerCfg?.enabledApis || undefined,
-    tags: originOwnerCfg?.tags || undefined,
-  });
-
-  // 采集源去重
-  const seenSourceKeys = new Set<string>();
-  adminConfig.SourceConfig = adminConfig.SourceConfig.filter((source) => {
-    if (seenSourceKeys.has(source.key)) {
-      return false;
-    }
-    seenSourceKeys.add(source.key);
-    return true;
-  });
-
-  // 自定义分类去重
-  const seenCustomCategoryKeys = new Set<string>();
-  adminConfig.CustomCategories = adminConfig.CustomCategories.filter(
-    (category) => {
-      if (seenCustomCategoryKeys.has(category.query + category.type)) {
-        return false;
-      }
-      seenCustomCategoryKeys.add(category.query + category.type);
-      return true;
-    },
-  );
-
-  // 直播源去重
-  const seenLiveKeys = new Set<string>();
-  adminConfig.LiveConfig =
-    adminConfig.LiveConfig?.filter((live) => {
-      if (seenLiveKeys.has(live.key)) {
-        return false;
-      }
-      seenLiveKeys.add(live.key);
-      return true;
-    }) || [];
-
-  return adminConfig;
-}
-
 export async function resetConfig() {
-  let originConfig: AdminConfig | null = null;
-  try {
-    originConfig = await db.getAdminConfig();
-  } catch (e) {
-    console.error('获取管理员配置失败:', e);
-  }
-  if (!originConfig) {
-    originConfig = {} as AdminConfig;
-  }
-  const adminConfig = await getInitConfig(
-    originConfig.ConfigFile,
-    originConfig.ConfigSubscribtion,
-  );
-  configCacheGeneration += 1;
-  cachedConfig = adminConfig;
-  cachedConfigLoadedAt = Date.now();
-  configLoadPromise = null;
-  await db.saveAdminConfig(adminConfig);
-  await db.deleteCache?.('guest-home-rows').catch(() => undefined);
+  const run = async () => {
+    let originConfig: AdminConfig | null = null;
+    try {
+      originConfig = await db.getAdminConfig();
+    } catch (e) {
+      console.error('获取管理员配置失败:', e);
+    }
+    if (!originConfig) {
+      originConfig = {} as AdminConfig;
+    }
+    let adminConfig = await getInitConfig(
+      originConfig.ConfigFile,
+      originConfig.ConfigSubscribtion,
+    );
+    adminConfig = await configSelfCheck(refineConfig(adminConfig));
+    configCacheGeneration += 1;
+    cachedConfig = adminConfig;
+    cachedConfigLoadedAt = Date.now();
+    configLoadPromise = null;
+    await db.saveAdminConfig(adminConfig);
+    await db.deleteCache?.('guest-home-rows').catch(() => undefined);
+  };
 
-  return;
+  const resultPromise = configMutationQueue.then(run, run);
+  configMutationQueue = resultPromise.then(
+    () => undefined,
+    () => undefined,
+  );
+  await resultPromise;
 }
 
 export async function getCacheTime(): Promise<number> {

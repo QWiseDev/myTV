@@ -6,10 +6,7 @@ import {
   performMediaSearch,
 } from '@/lib/ai-agent/media-search.server';
 import { checkAiRateLimit } from '@/lib/ai-agent/rate-limit.server';
-
-const NO_STORE_HEADERS = {
-  'Cache-Control': 'no-store, no-cache, must-revalidate',
-};
+import { AI_NO_STORE_HEADERS as NO_STORE_HEADERS } from '@/lib/ai-agent/request.server';
 
 const VALID_MEDIA_TYPES = new Set(['auto', 'movie', 'tv', 'person']);
 

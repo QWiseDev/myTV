@@ -1,9 +1,9 @@
 import { randomInt } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
-import { requireUser } from '@/lib/auth';
 import { checkSharedRateLimit } from '@/lib/rate-limit.server';
 import { markRequestScoped } from '@/lib/request-scope';
+import { authenticateSlotUser } from '@/lib/slot-auth.server';
 import { checkWin, getRandomSymbol, SLOT_SYMBOLS } from '@/lib/slot-config';
 import {
   getUserSlotData,
@@ -12,7 +12,6 @@ import {
   type UnifiedSlotUserData as SlotUserData,
   withSlotUserLock,
 } from '@/lib/slot-storage';
-import { ensureUserAccessOrResponse } from '@/lib/user-access';
 
 // 强制动态渲染，避免在构建时预生成
 // 速率限制配置（适中）
@@ -205,7 +204,7 @@ function generateSlotResults(
 ): string[] {
   const results = [];
   for (let i = 0; i < 4; i++) {
-    const symbol = getRandomSymbol(SYMBOLS, userData.coins);
+    const symbol = getRandomSymbol(SYMBOLS, userData.coins, secureRandomFloat);
     // 5%概率生成特殊符号
     if (secureRandomFloat() < 0.05 && userData.specialSymbols?.length > 0) {
       const specialIdx = randomInt(0, userData.specialSymbols.length);
@@ -258,7 +257,7 @@ function generateSlotResults(
 
     // 填充剩余位置
     for (let i = selectedPunishment.length; i < 4; i++) {
-      results[i] = getRandomSymbol(SYMBOLS, userData.coins);
+      results[i] = getRandomSymbol(SYMBOLS, userData.coins, secureRandomFloat);
     }
   }
 
@@ -300,36 +299,10 @@ function spinLuckyWheel(betAmount: number): {
   };
 }
 
-// 使用共享的checkWin函数
-
-// 用户认证：复用统一签名校验 + 账号封禁/注销状态校验
-async function authenticateUser(req: NextRequest): Promise<{
-  username: string | null;
-  status?: number;
-  error?: string;
-}> {
-  const auth = await requireUser(req);
-  if (!auth.authInfo) {
-    return { username: null, status: 401, error: '用户未登录' };
-  }
-  const guardResult = await ensureUserAccessOrResponse(
-    auth.authInfo.username,
-    auth.authInfo.timestamp,
-  );
-  if ('response' in guardResult) {
-    return {
-      username: null,
-      status: guardResult.response.status,
-      error: '账号不可用或会话已失效',
-    };
-  }
-  return { username: auth.authInfo.username };
-}
-
 export async function POST(req: NextRequest) {
   try {
     // ===== 用户认证优先 =====
-    const auth = await authenticateUser(req);
+    const auth = await authenticateSlotUser(req);
     if (auth.error || !auth.username) {
       return NextResponse.json(
         { error: auth.error || '认证失败' },
@@ -540,7 +513,7 @@ export async function POST(req: NextRequest) {
         chestEarned = 1;
       }
 
-      // 幸运轮盘：连续3次未中奖触发
+      // 幸运轮盘：连续3次未中奖触发（返还金额封顶 100 且惩罚回合不返还投注，防止小注凑连败+大注零风险套利）
       let luckyWheelReward = null;
       if (result.type === 'win') {
         userData.totalWins++;
@@ -549,14 +522,15 @@ export async function POST(req: NextRequest) {
       } else {
         userData.loseStreak++;
         if (userData.loseStreak >= 3) {
-          luckyWheelReward = spinLuckyWheel(actualBetAmount);
+          const maxBetRefund =
+            result.type === 'punishment' ? 0 : Math.min(actualBetAmount, 100);
+          luckyWheelReward = spinLuckyWheel(maxBetRefund);
           if (luckyWheelReward.type === 'coins') {
             userData.coins += luckyWheelReward.value;
           } else if (luckyWheelReward.type === 'chest') {
             userData.chestCount += luckyWheelReward.value;
           }
-          // 返回当前投注金额作为免费奖励
-          if (luckyWheelReward.betRefund) {
+          if (luckyWheelReward.betRefund && luckyWheelReward.betRefund > 0) {
             userData.coins += luckyWheelReward.betRefund;
           }
           userData.loseStreak = 0;
@@ -628,7 +602,7 @@ export async function GET(req: NextRequest) {
   await markRequestScoped();
   try {
     // ===== 用户认证优先 =====
-    const auth = await authenticateUser(req);
+    const auth = await authenticateSlotUser(req);
     if (auth.error || !auth.username) {
       return NextResponse.json(
         { error: auth.error || '认证失败' },
