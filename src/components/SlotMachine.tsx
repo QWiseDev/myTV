@@ -70,7 +70,6 @@ export default function SlotMachine({
     SYMBOLS[3],
   ]);
   const [spinning, setSpinning] = useState([false, false, false, false]);
-  const [scrollOffsets, setScrollOffsets] = useState([0, 0, 0, 0]);
   const [randomSymbolSequences, setRandomSymbolSequences] = useState<
     string[][]
   >([]);
@@ -93,7 +92,6 @@ export default function SlotMachine({
   const [jackpotReductionAmount, setJackpotReductionAmount] = useState(0);
   const [showXqCard, setShowXqCard] = useState(false);
   const [showUserPanel, setShowUserPanel] = useState(false);
-  const [_loseStreak, setLoseStreak] = useState(0);
   const [chestCount, setChestCount] = useState(0);
   const [showLuckyWheel, setShowLuckyWheel] = useState(false);
   const [luckyWheelReward, setLuckyWheelReward] =
@@ -109,7 +107,6 @@ export default function SlotMachine({
   const [showHouZongVideo, setShowHouZongVideo] = useState(false);
   const [showJackpotDouble, setShowJackpotDouble] = useState(false);
   const [jackpotDoubleAmount, setJackpotDoubleAmount] = useState(0);
-  const [_isHouZongBonus, setIsHouZongBonus] = useState(false);
 
   // 律师函gif播放状态
   const [showLawyerGif, setShowLawyerGif] = useState(false);
@@ -171,13 +168,32 @@ export default function SlotMachine({
     [],
   );
 
-  // 消息提示函数
+  const messageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (messageTimerRef.current) {
+        clearTimeout(messageTimerRef.current);
+        messageTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // 消息提示函数（取消前一个未到期定时，避免连续提示被提前清空）
   const showMessage = useCallback(
     (type: 'success' | 'error' | 'info', text: string) => {
+      if (messageTimerRef.current) {
+        clearTimeout(messageTimerRef.current);
+      }
       setMessage({ type, text });
-      scheduleTimeout(() => setMessage(null), 3000);
+      messageTimerRef.current = setTimeout(() => {
+        messageTimerRef.current = null;
+        if (isMountedRef.current) {
+          setMessage(null);
+        }
+      }, 3000);
     },
-    [scheduleTimeout],
+    [],
   );
 
   // 旋转老虎机 - 调用后端API
@@ -250,7 +266,6 @@ export default function SlotMachine({
       setCoins(data.user.coins);
       setTotalWins(data.user.totalWins);
       setBiggestWin(data.user.biggestWin);
-      setLoseStreak(data.user.loseStreak || 0);
       setChestCount(data.user.chestCount || 0);
 
       // 调试信息：打印金币变化
@@ -435,10 +450,6 @@ export default function SlotMachine({
         const isHouZongBonus = ['fourHz', 'threeHz', 'twoHz'].includes(
           result.name,
         );
-        if (isHouZongBonus) {
-          setIsHouZongBonus(true);
-        }
-
         if (isXqBonus) {
           // 徐棋隐藏卡特效
           setShowJackpot(true);
@@ -666,7 +677,6 @@ export default function SlotMachine({
             setCoins(data.user.coins);
             setTotalWins(data.user.totalWins);
             setBiggestWin(data.user.biggestWin);
-            setLoseStreak(data.user.loseStreak || 0);
             setChestCount(data.user.chestCount || 0);
           }
         }
@@ -727,7 +737,6 @@ export default function SlotMachine({
         setBiggestWin(data.user.biggestWin);
         setSpinHistory([]);
         setWinStreak(0);
-        setLoseStreak(0);
         setChestCount(0);
         setShowUserPanel(false);
 
@@ -785,44 +794,6 @@ export default function SlotMachine({
     console.log('测试结果分布:', testResults.join(', '));
     console.log('==================');
   }, [generateWeightedSymbol, getDebugInfoCallback]);
-
-  // 优化的滚动动画 - 降低帧率以减少CPU使用
-  useEffect(() => {
-    let animationFrameId: number;
-    let lastTime = 0;
-
-    const animate = (currentTime: number) => {
-      if (lastTime === 0) lastTime = currentTime;
-
-      const deltaTime = currentTime - lastTime;
-
-      // 降低帧率到30fps，减少CPU使用率
-      if (deltaTime >= 33) {
-        // 约30fps
-        setScrollOffsets((prev) =>
-          prev.map(
-            (offset, index) =>
-              spinning[index] ? (offset + 20) % (30 * 80) : offset, // 稍微慢一点的滚动速度
-          ),
-        );
-        lastTime = currentTime;
-      }
-
-      if (spinning.some((s) => s)) {
-        animationFrameId = requestAnimationFrame(animate);
-      }
-    };
-
-    if (spinning.some((s) => s)) {
-      animationFrameId = requestAnimationFrame(animate);
-    }
-
-    return () => {
-      if (animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
-      }
-    };
-  }, [spinning]);
 
   if (autoPlay && coins < bet * multiplier) {
     setAutoPlay(false);
@@ -917,7 +888,6 @@ export default function SlotMachine({
               <SlotReels
                 reels={reels}
                 spinning={spinning}
-                scrollOffsets={scrollOffsets}
                 randomSymbolSequences={randomSymbolSequences}
               />
 
@@ -986,7 +956,7 @@ export default function SlotMachine({
             onToggleAutoPlay={() => setAutoPlay(!autoPlay)}
             penaltyStatus={penaltyStatus}
             coins={coins}
-            bet={bet}
+            bet={bet * multiplier}
           />
 
           <div className='grid grid-cols-1 lg:grid-cols-2 gap-4'>

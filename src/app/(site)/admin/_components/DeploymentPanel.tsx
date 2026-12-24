@@ -47,6 +47,9 @@ const section = 'space-y-3 rounded-xl border border-gray-400/25 p-4';
 const format = (time?: number) =>
   time ? new Date(time).toLocaleString() : '暂无';
 async function verify(line: SiteLine) {
+  const targetOrigin = new URL(line.url).origin;
+  const checkUrl = new URL('/api/line-check', line.url);
+  checkUrl.searchParams.set('from', location.origin);
   const ms = await ping(line, 5000);
   const proof = await new Promise<string>((resolve, reject) => {
     const frame = document.createElement('iframe');
@@ -58,7 +61,7 @@ async function verify(line: SiteLine) {
     };
     const receive = (event: MessageEvent) => {
       if (
-        event.origin === line.url &&
+        event.origin === targetOrigin &&
         event.source === frame.contentWindow &&
         event.data?.verified === line.id &&
         typeof event.data.proof === 'string'
@@ -72,8 +75,7 @@ async function verify(line: SiteLine) {
       reject(new Error('反向检测失败，请先登记本站并等待配置同步'));
     }, 7000);
     window.addEventListener('message', receive);
-    frame.src =
-      line.url + '/api/line-check?from=' + encodeURIComponent(location.origin);
+    frame.src = checkUrl.toString();
     document.body.appendChild(frame);
   });
   return { ms, proof };
@@ -200,7 +202,10 @@ export default function DeploymentPanel() {
           kind === 'lines'
             ? config.lines.find((entry) => entry.id === editing)
             : undefined;
-        const proxy = config.proxies.find((entry) => entry.id === editing);
+        const proxy =
+          kind === 'proxies'
+            ? config.proxies.find((entry) => entry.id === editing)
+            : undefined;
         return (
           <section key={kind} className={section}>
             <div className='flex justify-between'>
@@ -217,9 +222,14 @@ export default function DeploymentPanel() {
               .map((entry) => {
                 const id = entry.id;
                 const snapshot = snapshots[id];
-                const site = config.lines.find(
-                  (candidate) => candidate.id === id,
-                );
+                const site =
+                  kind === 'lines'
+                    ? config.lines.find((candidate) => candidate.id === id)
+                    : undefined;
+                const proxyEntry =
+                  kind === 'proxies'
+                    ? config.proxies.find((candidate) => candidate.id === id)
+                    : undefined;
                 const checkKey =
                   site && JSON.stringify([site.id, site.url, site.node]);
                 return (
@@ -250,9 +260,7 @@ export default function DeploymentPanel() {
                               : site.probe
                                 ? '参与测速'
                                 : '仅手动')}{' '}
-                        {config.proxies
-                          .find((p) => p.id === id)
-                          ?.nodes.join('、')}
+                        {proxyEntry?.nodes.join('、')}
                       </p>
                       {checkKey && checks[checkKey] && (
                         <p className='text-xs'>{checks[checkKey]}</p>

@@ -331,21 +331,25 @@ export default function SkipController({
       return tempSegments;
     }
 
-    // 处理现有配置的 remaining 模式
-    return segments.map((seg) => {
+    // 处理现有配置的 remaining 模式（过滤掉短于 remainingTime 的短剧/预告片，避免 start <= 0 误跳整集）
+    return segments.reduce<SkipSegment[]>((acc, seg) => {
       if (
         seg.type === 'ending' &&
         seg.mode === 'remaining' &&
         seg.remainingTime
       ) {
-        return {
-          ...seg,
-          start: duration - seg.remainingTime,
-          end: duration,
-        };
+        if (duration > seg.remainingTime) {
+          acc.push({
+            ...seg,
+            start: duration - seg.remainingTime,
+            end: duration,
+          });
+        }
+        return acc;
       }
-      return seg;
-    });
+      acc.push(seg);
+      return acc;
+    }, []);
   }, [skipConfigLoaded, skipConfig, batchSettings, duration]);
 
   // 检查当前播放时间是否在跳过区间内
@@ -466,8 +470,8 @@ export default function SkipController({
         }
       }
 
-      // 🔥 关键修复：立即调用 onNextEpisode，不使用延迟
-      // onNextEpisode 内部会设置 isSkipControllerTriggeredRef 标志，必须在 video:ended 事件之前设置
+      // 🔥 关键修复：记录切集冷却时间并立即调用 onNextEpisode，防止新集首帧误触发跳过
+      episodeSwitchCooldownRef.current = Date.now();
       onNextEpisode();
       return;
     }
@@ -684,17 +688,21 @@ export default function SkipController({
     prevBatchSyncState.isSettingMode !== isSettingMode
   ) {
     const reopenedSettings = !prevBatchSyncState.isSettingMode && isSettingMode;
-    const configOrDurationChanged =
+    const configChanged =
       prevBatchSyncState.skipConfigLoaded !== skipConfigLoaded ||
-      prevBatchSyncState.skipConfig !== skipConfig ||
-      prevBatchSyncState.duration !== duration;
+      prevBatchSyncState.skipConfig !== skipConfig;
+    const durationChangedWhileClosed =
+      !isSettingMode && prevBatchSyncState.duration !== duration;
     setPrevBatchSyncState({
       skipConfigLoaded,
       skipConfig,
       duration,
       isSettingMode,
     });
-    if (skipConfigLoaded && (configOrDurationChanged || reopenedSettings)) {
+    if (
+      skipConfigLoaded &&
+      (configChanged || durationChangedWhileClosed || reopenedSettings)
+    ) {
       setBatchSettings((prev) => buildBatchSettingsFromConfig(prev));
     }
   }
@@ -789,18 +797,20 @@ export default function SkipController({
       const handleTimeUpdate = () => {
         checkCurrentPlayerTimeRef.current();
       };
+      const handleReady = () => {
+        if (!stopped) checkCurrentPlayerTimeRef.current();
+      };
       player.on('video:timeupdate', handleTimeUpdate);
       detachTimeUpdate = () => {
         player.off?.('video:timeupdate', handleTimeUpdate);
+        player.off?.('ready', handleReady);
       };
 
       // 用播放器 ready 事件触发首次检查，而非轮询/盲调
       if (player.isReady) {
         checkCurrentPlayerTimeRef.current();
       } else {
-        player.once?.('ready', () => {
-          if (!stopped) checkCurrentPlayerTimeRef.current();
-        });
+        player.once?.('ready', handleReady);
       }
     };
 

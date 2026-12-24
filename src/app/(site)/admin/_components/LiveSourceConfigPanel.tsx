@@ -45,6 +45,151 @@ interface LiveDataSource {
   from: 'config' | 'custom';
 }
 
+interface LiveSourceRowProps {
+  liveSource: LiveDataSource;
+  isSpeedTesting: boolean;
+  isToggling: boolean;
+  isEditing: boolean;
+  isDeleting: boolean;
+  onSpeedTest: (key: string, name: string) => void;
+  onToggleEnable: (key: string) => void;
+  onEdit: (liveSource: LiveDataSource) => void;
+  onDelete: (key: string) => void;
+}
+
+const LiveSourceRow = ({
+  liveSource,
+  isSpeedTesting,
+  isToggling,
+  isEditing,
+  isDeleting,
+  onSpeedTest,
+  onToggleEnable,
+  onEdit,
+  onDelete,
+}: LiveSourceRowProps) => {
+  const { attributes, listeners, setNodeRef, transform, transition } =
+    useSortable({ id: liveSource.key });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  } as React.CSSProperties;
+
+  return (
+    <tr
+      ref={setNodeRef}
+      style={style}
+      className='hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors select-none'
+    >
+      <td
+        className='px-2 py-4 cursor-grab text-gray-400'
+        style={{ touchAction: 'none' }}
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical size={16} />
+      </td>
+      <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
+        {liveSource.name}
+      </td>
+      <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
+        {liveSource.key}
+      </td>
+      <td
+        className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[12rem] truncate'
+        title={liveSource.url}
+      >
+        {liveSource.url}
+      </td>
+      <td
+        className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[8rem] truncate'
+        title={liveSource.epg || '-'}
+      >
+        {liveSource.epg || '-'}
+      </td>
+      <td
+        className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[8rem] truncate'
+        title={liveSource.ua || '-'}
+      >
+        {liveSource.ua || '-'}
+      </td>
+      <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 text-center'>
+        {liveSource.channelNumber && liveSource.channelNumber > 0
+          ? liveSource.channelNumber
+          : '-'}
+      </td>
+      <td className='px-6 py-4 whitespace-nowrap max-w-[1rem]'>
+        <div className='flex items-center space-x-1'>
+          <span
+            className={`px-2 py-1 text-xs rounded-full ${
+              !liveSource.disabled
+                ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-300'
+                : 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-300'
+            }`}
+          >
+            {!liveSource.disabled ? '启用中' : '已禁用'}
+          </span>
+          {liveSource.direct && (
+            <span className='px-2 py-1 text-xs rounded-full bg-blue-100 dark:bg-blue-900/20 text-blue-800 dark:text-blue-300'>
+              直连
+            </span>
+          )}
+        </div>
+      </td>
+      <td className='px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2'>
+        <button
+          type='button'
+          onClick={() => onSpeedTest(liveSource.key, liveSource.name)}
+          disabled={isSpeedTesting}
+          className={`${buttonStyles.roundedSecondary} ${
+            isSpeedTesting ? 'opacity-50 cursor-not-allowed' : ''
+          }`}
+          title='测试全部频道速度并剔除死链与慢源'
+        >
+          {isSpeedTesting ? '测速中' : '测速'}
+        </button>
+        <button
+          type='button'
+          onClick={() => onToggleEnable(liveSource.key)}
+          disabled={isToggling}
+          className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium ${
+            !liveSource.disabled
+              ? buttonStyles.roundedDanger
+              : buttonStyles.roundedSuccess
+          } transition-colors ${isToggling ? 'opacity-50 cursor-not-allowed' : ''}`}
+        >
+          {!liveSource.disabled ? '禁用' : '启用'}
+        </button>
+        {liveSource.from !== 'config' && (
+          <>
+            <button
+              type='button'
+              onClick={() => onEdit(liveSource)}
+              disabled={isEditing}
+              className={`${buttonStyles.roundedPrimary} ${
+                isEditing ? 'opacity-50 cursor-not-allowed' : ''
+              }`}
+            >
+              编辑
+            </button>
+            <button
+              type='button'
+              onClick={() => onDelete(liveSource.key)}
+              disabled={isDeleting}
+              className={`${buttonStyles.roundedSecondary} ${
+                isDeleting ? 'opacity-50 cursor-not-allowed' : ''
+              }`}
+            >
+              删除
+            </button>
+          </>
+        )}
+      </td>
+    </tr>
+  );
+};
+
 const LiveSourceConfig = ({
   config,
   refreshConfig,
@@ -200,8 +345,9 @@ const LiveSourceConfig = ({
         timer: 8000,
       });
       await refreshConfig();
-    }).catch(() => {
-      console.error('测速失败', 'speedtest', key);
+    }).catch((err) => {
+      console.error('测速失败', 'speedtest', key, err);
+      showError(err instanceof Error ? err.message : '测速失败', showAlert);
     });
   };
 
@@ -232,7 +378,6 @@ const LiveSourceConfig = ({
         });
       } catch (err) {
         showError(err instanceof Error ? err.message : '刷新失败', showAlert);
-        throw err;
       } finally {
         setIsRefreshing(false);
       }
@@ -295,6 +440,7 @@ const LiveSourceConfig = ({
     if (!over || active.id === over.id) return;
     const oldIndex = liveSources.findIndex((s) => s.key === active.id);
     const newIndex = liveSources.findIndex((s) => s.key === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
     setLiveSources((prev) => arrayMove(prev, oldIndex, newIndex));
     setOrderChanged(true);
   };
@@ -310,136 +456,6 @@ const LiveSourceConfig = ({
       .catch(() => {
         console.error('操作失败', 'sort', order);
       });
-  };
-
-  // 可拖拽行封装 (dnd-kit)
-  const DraggableRow = ({ liveSource }: { liveSource: LiveDataSource }) => {
-    const { attributes, listeners, setNodeRef, transform, transition } =
-      useSortable({ id: liveSource.key });
-
-    const style = {
-      transform: CSS.Transform.toString(transform),
-      transition,
-    } as React.CSSProperties;
-
-    return (
-      <tr
-        ref={setNodeRef}
-        style={style}
-        className='hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors select-none'
-      >
-        <td
-          className='px-2 py-4 cursor-grab text-gray-400'
-          style={{ touchAction: 'none' }}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical size={16} />
-        </td>
-        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
-          {liveSource.name}
-        </td>
-        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100'>
-          {liveSource.key}
-        </td>
-        <td
-          className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[12rem] truncate'
-          title={liveSource.url}
-        >
-          {liveSource.url}
-        </td>
-        <td
-          className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[8rem] truncate'
-          title={liveSource.epg || '-'}
-        >
-          {liveSource.epg || '-'}
-        </td>
-        <td
-          className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 max-w-[8rem] truncate'
-          title={liveSource.ua || '-'}
-        >
-          {liveSource.ua || '-'}
-        </td>
-        <td className='px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 text-center'>
-          {liveSource.channelNumber && liveSource.channelNumber > 0
-            ? liveSource.channelNumber
-            : '-'}
-        </td>
-        <td className='px-6 py-4 whitespace-nowrap max-w-[1rem]'>
-          <div className='flex items-center space-x-1'>
-            <span
-              className={`px-2 py-1 text-xs rounded-full ${
-                !liveSource.disabled
-                  ? 'bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-300'
-                  : 'bg-red-100 dark:bg-red-900/20 text-red-800 dark:text-red-300'
-              }`}
-            >
-              {!liveSource.disabled ? '启用中' : '已禁用'}
-            </span>
-            {liveSource.direct && (
-              <span className='px-2 py-1 text-xs rounded-full bg-blue-100 dark:bg-blue-900/20 text-blue-800 dark:text-blue-300'>
-                直连
-              </span>
-            )}
-          </div>
-        </td>
-        <td className='px-6 py-4 whitespace-nowrap text-right text-sm font-medium space-x-2'>
-          <button
-            onClick={() => handleSpeedTest(liveSource.key, liveSource.name)}
-            disabled={isLoading(`speedtest_${liveSource.key}`)}
-            className={`${buttonStyles.roundedSecondary} ${
-              isLoading(`speedtest_${liveSource.key}`)
-                ? 'opacity-50 cursor-not-allowed'
-                : ''
-            }`}
-            title='测试全部频道速度并剔除死链与慢源'
-          >
-            {isLoading(`speedtest_${liveSource.key}`) ? '测速中' : '测速'}
-          </button>
-          <button
-            onClick={() => handleToggleEnable(liveSource.key)}
-            disabled={isLoading(`toggleLiveSource_${liveSource.key}`)}
-            className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-medium ${
-              !liveSource.disabled
-                ? buttonStyles.roundedDanger
-                : buttonStyles.roundedSuccess
-            } transition-colors ${
-              isLoading(`toggleLiveSource_${liveSource.key}`)
-                ? 'opacity-50 cursor-not-allowed'
-                : ''
-            }`}
-          >
-            {!liveSource.disabled ? '禁用' : '启用'}
-          </button>
-          {liveSource.from !== 'config' && (
-            <>
-              <button
-                onClick={() => setEditingLiveSource(liveSource)}
-                disabled={isLoading(`editLiveSource_${liveSource.key}`)}
-                className={`${buttonStyles.roundedPrimary} ${
-                  isLoading(`editLiveSource_${liveSource.key}`)
-                    ? 'opacity-50 cursor-not-allowed'
-                    : ''
-                }`}
-              >
-                编辑
-              </button>
-              <button
-                onClick={() => handleDelete(liveSource.key)}
-                disabled={isLoading(`deleteLiveSource_${liveSource.key}`)}
-                className={`${buttonStyles.roundedSecondary} ${
-                  isLoading(`deleteLiveSource_${liveSource.key}`)
-                    ? 'opacity-50 cursor-not-allowed'
-                    : ''
-                }`}
-              >
-                删除
-              </button>
-            </>
-          )}
-        </td>
-      </tr>
-    );
   };
 
   if (!config) {
@@ -516,7 +532,8 @@ const LiveSourceConfig = ({
             className='px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm'
           />
           <input
-            type='text'
+            type='password'
+            autoComplete='off'
             placeholder='代理 Token（与服务端 PROXY_TOKEN 一致）'
             value={proxyToken}
             onChange={(e) => setProxyToken(e.target.value)}
@@ -793,7 +810,18 @@ const LiveSourceConfig = ({
               </thead>
               <tbody className='divide-y divide-gray-200 dark:divide-gray-700'>
                 {liveSources.map((liveSource) => (
-                  <DraggableRow key={liveSource.key} liveSource={liveSource} />
+                  <LiveSourceRow
+                    key={liveSource.key}
+                    liveSource={liveSource}
+                    isSpeedTesting={isLoading(`speedtest_${liveSource.key}`)}
+                    isToggling={isLoading(`toggleLiveSource_${liveSource.key}`)}
+                    isEditing={isLoading('editLiveSource')}
+                    isDeleting={isLoading(`deleteLiveSource_${liveSource.key}`)}
+                    onSpeedTest={handleSpeedTest}
+                    onToggleEnable={handleToggleEnable}
+                    onEdit={setEditingLiveSource}
+                    onDelete={handleDelete}
+                  />
                 ))}
               </tbody>
             </table>
@@ -831,7 +859,5 @@ const LiveSourceConfig = ({
     </div>
   );
 };
-
-// 网盘搜索配置组件
 
 export default LiveSourceConfig;

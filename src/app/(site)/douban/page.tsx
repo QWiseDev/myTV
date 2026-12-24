@@ -1,5 +1,3 @@
-/* eslint-disable react-hooks/exhaustive-deps */
-
 'use client';
 
 import { ChevronUp } from 'lucide-react';
@@ -86,19 +84,11 @@ function DoubanPageClient({ channel }: { channel: string }) {
   const [hasMore, setHasMore] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const requestIdRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
   // 返回顶部按钮显示状态
   const [showBackToTop, setShowBackToTop] = useState(false);
   const { scrollToTop } = useBackToTopController({ setShowBackToTop });
-
-  // 用于存储最新参数值的 refs
-  const currentParamsRef = useRef({
-    type: '',
-    primarySelection: '',
-    secondarySelection: '',
-    multiLevelSelection: {} as Record<string, string>,
-    selectedWeekday: '',
-    currentPage: 0,
-  });
 
   // 获取 runtimeConfig 中的自定义分类数据
   const customCategories = useSyncExternalStore(
@@ -145,25 +135,6 @@ function DoubanPageClient({ channel }: { channel: string }) {
     setMultiLevelValues({ ...DEFAULT_MULTI_LEVEL_VALUES });
   }
 
-  // 同步最新参数值到 ref
-  useEffect(() => {
-    currentParamsRef.current = {
-      type,
-      primarySelection,
-      secondarySelection,
-      multiLevelSelection: multiLevelValues,
-      selectedWeekday,
-      currentPage,
-    };
-  }, [
-    type,
-    primarySelection,
-    secondarySelection,
-    multiLevelValues,
-    selectedWeekday,
-    currentPage,
-  ]);
-
   // 生成API请求参数的辅助函数
   const getRequestParams = useCallback(
     (pageStart: number) => {
@@ -190,316 +161,198 @@ function DoubanPageClient({ channel }: { channel: string }) {
     [type, primarySelection, secondarySelection],
   );
 
-  // 防抖的数据加载函数
-  const loadInitialData = useCallback(async () => {
-    // 创建当前参数的快照
-    const requestSnapshot = {
+  // 首屏与分页共用统一的 5 分支数据获取函数，消除重复分发逻辑
+  const fetchDoubanPage = useCallback(
+    async (pageStart: number, signal?: AbortSignal): Promise<DoubanResult> => {
+      if (type === 'custom') {
+        const selectedCategory = customCategories.find(
+          (cat) =>
+            cat.type === primarySelection && cat.query === secondarySelection,
+        );
+        if (!selectedCategory) {
+          throw new Error('没有找到对应的分类');
+        }
+        return getDoubanList({
+          tag: selectedCategory.query,
+          type: selectedCategory.type,
+          pageLimit: 25,
+          pageStart,
+        });
+      }
+
+      if (type === 'anime' && primarySelection === '每日放送') {
+        if (pageStart > 0) {
+          return { code: 200, message: 'success', list: [] };
+        }
+        const calendarData = await GetBangumiCalendarData();
+        const weekdayData = calendarData.find(
+          (item) => item.weekday.en === selectedWeekday,
+        );
+        if (!weekdayData) {
+          throw new Error('没有找到对应的日期');
+        }
+        return {
+          code: 200,
+          message: 'success',
+          list: weekdayData.items.map((item) => ({
+            id: item.id?.toString() || '',
+            title: item.name_cn || item.name,
+            poster:
+              item.images?.large ||
+              item.images?.common ||
+              item.images?.medium ||
+              item.images?.small ||
+              item.images?.grid ||
+              '/poster-fallback.webp',
+            rate: item.rating?.score?.toFixed(1) || '',
+            year: item.air_date?.split('-')?.[0] || '',
+          })),
+        };
+      }
+
+      if (type === 'anime') {
+        return getDoubanRecommends({
+          kind: primarySelection === '番剧' ? 'tv' : 'movie',
+          pageLimit: 25,
+          pageStart,
+          category: '动画',
+          format: primarySelection === '番剧' ? '电视剧' : '',
+          region: multiLevelValues.region || '',
+          year: multiLevelValues.year || '',
+          platform: multiLevelValues.platform || '',
+          sort: multiLevelValues.sort || '',
+          label: multiLevelValues.label || '',
+        });
+      }
+
+      if (primarySelection === '全部') {
+        return getDoubanRecommends({
+          kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
+          pageLimit: 25,
+          pageStart,
+          category: multiLevelValues.type || '',
+          format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
+          region: multiLevelValues.region || '',
+          year: multiLevelValues.year || '',
+          platform: multiLevelValues.platform || '',
+          sort: multiLevelValues.sort || '',
+          label: multiLevelValues.label || '',
+        });
+      }
+
+      return getDoubanCategories(getRequestParams(pageStart), signal);
+    },
+    [
       type,
       primarySelection,
       secondarySelection,
-      multiLevelSelection: multiLevelValues,
+      multiLevelValues,
       selectedWeekday,
-      currentPage: 0,
-    };
+      customCategories,
+      getRequestParams,
+    ],
+  );
+
+  // 防抖的首屏数据加载（使用单调递增 requestId 与 AbortController 彻底防止并发竞态）
+  const loadInitialData = useCallback(async () => {
+    // 每日放送等待星期选择器初始化就绪后再发请求，避免首屏空值报错闪空态
+    if (
+      type === 'anime' &&
+      primarySelection === '每日放送' &&
+      !selectedWeekday
+    ) {
+      return;
+    }
+
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const requestId = ++requestIdRef.current;
 
     try {
       setLoading(true);
-      // 确保在加载初始数据时重置页面状态
       setDoubanData([]);
       setCurrentPage(0);
       setHasMore(true);
       setIsLoadingMore(false);
 
-      let data: DoubanResult;
-
-      if (type === 'custom') {
-        // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
-        const selectedCategory = customCategories.find(
-          (cat) =>
-            cat.type === primarySelection && cat.query === secondarySelection,
-        );
-
-        if (selectedCategory) {
-          data = await getDoubanList({
-            tag: selectedCategory.query,
-            type: selectedCategory.type,
-            pageLimit: 25,
-            pageStart: 0,
-          });
-        } else {
-          throw new Error('没有找到对应的分类');
-        }
-      } else if (type === 'anime' && primarySelection === '每日放送') {
-        const calendarData = await GetBangumiCalendarData();
-        const weekdayData = calendarData.find(
-          (item) => item.weekday.en === selectedWeekday,
-        );
-        if (weekdayData) {
-          data = {
-            code: 200,
-            message: 'success',
-            list: weekdayData.items.map((item) => ({
-              id: item.id?.toString() || '',
-              title: item.name_cn || item.name,
-              poster:
-                item.images?.large ||
-                item.images?.common ||
-                item.images?.medium ||
-                item.images?.small ||
-                item.images?.grid ||
-                '/poster-fallback.webp',
-              rate: item.rating?.score?.toFixed(1) || '',
-              year: item.air_date?.split('-')?.[0] || '',
-            })),
-          };
-        } else {
-          throw new Error('没有找到对应的日期');
-        }
-      } else if (type === 'anime') {
-        data = await getDoubanRecommends({
-          kind: primarySelection === '番剧' ? 'tv' : 'movie',
-          pageLimit: 25,
-          pageStart: 0,
-          category: '动画',
-          format: primarySelection === '番剧' ? '电视剧' : '',
-          region: multiLevelValues.region
-            ? (multiLevelValues.region as string)
-            : '',
-          year: multiLevelValues.year ? (multiLevelValues.year as string) : '',
-          platform: multiLevelValues.platform
-            ? (multiLevelValues.platform as string)
-            : '',
-          sort: multiLevelValues.sort ? (multiLevelValues.sort as string) : '',
-          label: multiLevelValues.label
-            ? (multiLevelValues.label as string)
-            : '',
-        });
-      } else if (primarySelection === '全部') {
-        data = await getDoubanRecommends({
-          kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
-          pageLimit: 25,
-          pageStart: 0, // 初始数据加载始终从第一页开始
-          category: multiLevelValues.type
-            ? (multiLevelValues.type as string)
-            : '',
-          format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
-          region: multiLevelValues.region
-            ? (multiLevelValues.region as string)
-            : '',
-          year: multiLevelValues.year ? (multiLevelValues.year as string) : '',
-          platform: multiLevelValues.platform
-            ? (multiLevelValues.platform as string)
-            : '',
-          sort: multiLevelValues.sort ? (multiLevelValues.sort as string) : '',
-          label: multiLevelValues.label
-            ? (multiLevelValues.label as string)
-            : '',
-        });
-      } else {
-        data = await getDoubanCategories(getRequestParams(0));
+      const data = await fetchDoubanPage(0, controller.signal);
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return;
       }
 
       if (data.code === 200) {
-        // 更宽松的参数检查：只检查关键参数，忽略currentPage的差异
-        const currentSnapshot = { ...currentParamsRef.current };
-        const keyParamsMatch =
-          requestSnapshot.type === currentSnapshot.type &&
-          requestSnapshot.primarySelection ===
-            currentSnapshot.primarySelection &&
-          requestSnapshot.secondarySelection ===
-            currentSnapshot.secondarySelection &&
-          requestSnapshot.selectedWeekday === currentSnapshot.selectedWeekday &&
-          JSON.stringify(requestSnapshot.multiLevelSelection) ===
-            JSON.stringify(currentSnapshot.multiLevelSelection);
-
-        if (keyParamsMatch) {
-          setDoubanData(data.list);
-          setHasMore(data.list.length !== 0);
-          setLoading(false);
-        }
-        // 如果参数不一致，不执行任何操作，避免设置过期数据
+        setDoubanData(data.list);
+        setHasMore(data.list.length !== 0);
+        setLoading(false);
       } else {
         throw new Error(data.message || '获取数据失败');
       }
     } catch (err) {
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return;
+      }
       console.error(err);
-      setLoading(false); // 发生错误时总是停止loading状态
+      setLoading(false);
     }
-  }, [
-    type,
-    primarySelection,
-    secondarySelection,
-    multiLevelValues,
-    selectedWeekday,
-    getRequestParams,
-    customCategories,
-  ]);
+  }, [type, primarySelection, selectedWeekday, fetchDoubanPage]);
 
   // 使用防抖机制加载数据，避免连续状态更新触发多次请求
   useEffect(() => {
-    // 清除之前的防抖定时器
     if (debounceTimeoutRef.current) {
       clearTimeout(debounceTimeoutRef.current);
     }
 
     debounceTimeoutRef.current = setTimeout(() => {
-      loadInitialData();
-    }, 100); // 100ms 防抖延迟
+      void loadInitialData();
+    }, 100);
 
-    // 清理函数
     return () => {
       if (debounceTimeoutRef.current) {
         clearTimeout(debounceTimeoutRef.current);
       }
+      activeAbortRef.current?.abort();
     };
-  }, [
-    type,
-    primarySelection,
-    secondarySelection,
-    multiLevelValues,
-    selectedWeekday,
-    loadInitialData,
-  ]);
+  }, [loadInitialData]);
 
   // 单独处理 currentPage 变化（加载更多）
   useEffect(() => {
-    if (currentPage > 0) {
-      const fetchMoreData = async () => {
-        // 创建当前参数的快照
-        const requestSnapshot = {
-          type,
-          primarySelection,
-          secondarySelection,
-          multiLevelSelection: multiLevelValues,
-          selectedWeekday,
-          currentPage,
-        };
+    if (currentPage <= 0) return;
 
-        // 立即更新currentParamsRef，避免异步更新导致的一致性检查失败
-        currentParamsRef.current = requestSnapshot;
+    const controller = new AbortController();
+    const requestId = ++requestIdRef.current;
 
-        try {
-          setIsLoadingMore(true);
+    const fetchMoreData = async () => {
+      try {
+        setIsLoadingMore(true);
+        const data = await fetchDoubanPage(currentPage * 25, controller.signal);
+        if (requestId !== requestIdRef.current || controller.signal.aborted) {
+          return;
+        }
 
-          let data: DoubanResult;
-          if (type === 'custom') {
-            // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
-            const selectedCategory = customCategories.find(
-              (cat) =>
-                cat.type === primarySelection &&
-                cat.query === secondarySelection,
-            );
-
-            if (selectedCategory) {
-              data = await getDoubanList({
-                tag: selectedCategory.query,
-                type: selectedCategory.type,
-                pageLimit: 25,
-                pageStart: currentPage * 25,
-              });
-            } else {
-              throw new Error('没有找到对应的分类');
-            }
-          } else if (type === 'anime' && primarySelection === '每日放送') {
-            // 每日放送模式下，不进行数据请求，返回空数据
-            data = {
-              code: 200,
-              message: 'success',
-              list: [],
-            };
-          } else if (type === 'anime') {
-            data = await getDoubanRecommends({
-              kind: primarySelection === '番剧' ? 'tv' : 'movie',
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-              category: '动画',
-              format: primarySelection === '番剧' ? '电视剧' : '',
-              region: multiLevelValues.region
-                ? (multiLevelValues.region as string)
-                : '',
-              year: multiLevelValues.year
-                ? (multiLevelValues.year as string)
-                : '',
-              platform: multiLevelValues.platform
-                ? (multiLevelValues.platform as string)
-                : '',
-              sort: multiLevelValues.sort
-                ? (multiLevelValues.sort as string)
-                : '',
-              label: multiLevelValues.label
-                ? (multiLevelValues.label as string)
-                : '',
-            });
-          } else if (primarySelection === '全部') {
-            data = await getDoubanRecommends({
-              kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-              category: multiLevelValues.type
-                ? (multiLevelValues.type as string)
-                : '',
-              format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
-              region: multiLevelValues.region
-                ? (multiLevelValues.region as string)
-                : '',
-              year: multiLevelValues.year
-                ? (multiLevelValues.year as string)
-                : '',
-              platform: multiLevelValues.platform
-                ? (multiLevelValues.platform as string)
-                : '',
-              sort: multiLevelValues.sort
-                ? (multiLevelValues.sort as string)
-                : '',
-              label: multiLevelValues.label
-                ? (multiLevelValues.label as string)
-                : '',
-            });
-          } else {
-            data = await getDoubanCategories(
-              getRequestParams(currentPage * 25),
-            );
-          }
-
-          if (data.code === 200) {
-            // 更宽松的参数检查：只检查关键参数，忽略currentPage的差异
-            const currentSnapshot = { ...currentParamsRef.current };
-            const keyParamsMatch =
-              requestSnapshot.type === currentSnapshot.type &&
-              requestSnapshot.primarySelection ===
-                currentSnapshot.primarySelection &&
-              requestSnapshot.secondarySelection ===
-                currentSnapshot.secondarySelection &&
-              requestSnapshot.selectedWeekday ===
-                currentSnapshot.selectedWeekday &&
-              JSON.stringify(requestSnapshot.multiLevelSelection) ===
-                JSON.stringify(currentSnapshot.multiLevelSelection);
-
-            if (keyParamsMatch) {
-              setDoubanData((prev) => [...prev, ...data.list]);
-              setHasMore(data.list.length !== 0);
-            }
-          } else {
-            throw new Error(data.message || '获取数据失败');
-          }
-        } catch (err) {
-          console.error(err);
-        } finally {
+        if (data.code === 200) {
+          setDoubanData((prev) => [...prev, ...data.list]);
+          setHasMore(data.list.length !== 0);
+        } else {
+          throw new Error(data.message || '获取数据失败');
+        }
+      } catch (err) {
+        if (requestId !== requestIdRef.current || controller.signal.aborted) {
+          return;
+        }
+        console.error(err);
+      } finally {
+        if (requestId === requestIdRef.current) {
           setIsLoadingMore(false);
         }
-      };
+      }
+    };
 
-      fetchMoreData();
-    }
-  }, [
-    currentPage,
-    type,
-    primarySelection,
-    secondarySelection,
-    customCategories,
-    multiLevelValues,
-    selectedWeekday,
-  ]);
+    void fetchMoreData();
+    return () => {
+      controller.abort();
+    };
+  }, [currentPage, fetchDoubanPage]);
 
   // 处理选择器变化
   const handlePrimaryChange = useCallback(
@@ -600,9 +453,19 @@ function DoubanPageClient({ channel }: { channel: string }) {
     [multiLevelValues],
   );
 
-  const handleWeekdayChange = useCallback((weekday: string) => {
-    setSelectedWeekday(weekday);
-  }, []);
+  const handleWeekdayChange = useCallback(
+    (weekday: string) => {
+      if (weekday !== selectedWeekday) {
+        setLoading(true);
+        setCurrentPage(0);
+        setDoubanData([]);
+        setHasMore(true);
+        setIsLoadingMore(false);
+        setSelectedWeekday(weekday);
+      }
+    },
+    [selectedWeekday],
+  );
 
   // 处理虚拟化组件的加载更多请求
   const handleVirtualLoadMore = useCallback(() => {

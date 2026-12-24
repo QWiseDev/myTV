@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { runWithConcurrency } from '@/lib/concurrency';
 import {
   type ApiSite,
   autoTestVideoPlayback,
@@ -64,12 +65,20 @@ export default function SourceTestModule() {
   const [autoPlayTest, setAutoPlayTest] = useState(false); // 是否自动进行播放测试
   const isMountedRef = useRef(true);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const testAllRunIdRef = useRef(0);
+  const isAutoTestingRef = useRef(false);
+  const drawerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     const timers = timersRef.current;
     return () => {
       isMountedRef.current = false;
+      testAllRunIdRef.current += 1;
+      if (drawerTimerRef.current) {
+        clearTimeout(drawerTimerRef.current);
+        drawerTimerRef.current = null;
+      }
       timers.forEach((timerId) => clearTimeout(timerId));
       timers.clear();
     };
@@ -158,8 +167,11 @@ export default function SourceTestModule() {
       return;
     }
 
+    const runId = ++testAllRunIdRef.current;
+    const isActiveRun = () =>
+      isMountedRef.current && testAllRunIdRef.current === runId;
+
     setIsTestingAll(true);
-    setTestResults(new Map());
 
     // 初始化所有源的状态
     const initialResults = new Map<string, SourceTestResult>();
@@ -175,8 +187,11 @@ export default function SourceTestModule() {
     });
     setTestResults(initialResults);
 
-    // 测试范围内的源
-    const testPromises = scope.map(async (source) => {
+    const collectedResults: SourceTestResult[] = [];
+
+    // 受限并发测试范围内的源，避免一次性打满浏览器连接池
+    await runWithConcurrency(scope, 8, async (source) => {
+      if (!isActiveRun()) return;
       // 更新状态为测试中
       setTestResults((prev) => {
         const next = new Map(prev);
@@ -193,33 +208,51 @@ export default function SourceTestModule() {
         return next;
       });
 
-      const result = await testSource(source.key, searchKeyword);
-      result.sourceName = source.name;
-      result.disabled = source.disabled;
+      try {
+        const result = await testSource(source.key, searchKeyword);
+        result.sourceName = source.name;
+        result.disabled = source.disabled;
+        if (!isActiveRun()) return;
+        collectedResults.push(result);
 
-      // 更新单个结果
-      setTestResults((prev) => new Map(prev.set(source.key, result)));
-
-      return result;
+        // 不可变更新 Map，避免 StrictMode 下原地修改 prev 状态
+        setTestResults((prev) => {
+          const next = new Map(prev);
+          next.set(source.key, result);
+          return next;
+        });
+      } catch (error) {
+        if (!isActiveRun()) return;
+        const failedResult: SourceTestResult = {
+          source: source.key,
+          sourceName: source.name,
+          status: 'error',
+          error: error instanceof Error ? error.message : '测试失败',
+          results: [],
+          disabled: source.disabled,
+        };
+        setTestResults((prev) => {
+          const next = new Map(prev);
+          next.set(source.key, failedResult);
+          return next;
+        });
+      }
     });
 
-    const settled = await Promise.allSettled(testPromises);
+    if (!isActiveRun()) return;
     setIsTestingAll(false);
 
-    // 自动播放测试：直接用本轮 Promise 结果判断，读 state 会拿到闭包旧值
+    // 自动播放测试：直接用本轮结果判断，读 state 会拿到闭包旧值
     if (autoPlayTest) {
-      const successfulResults = settled.flatMap((item) =>
-        item.status === 'fulfilled' &&
-        item.value.status === 'success' &&
-        item.value.results.length > 0
-          ? [[item.value.source, item.value] as [string, SourceTestResult]]
-          : [],
-      );
+      const successfulResults = collectedResults
+        .filter((item) => item.status === 'success' && item.results.length > 0)
+        .map((item) => [item.source, item] as [string, SourceTestResult]);
 
-      if (successfulResults.length > 0 && isMountedRef.current) {
-        // 确保在下一个事件循环中执行，避免状态更新冲突
+      if (successfulResults.length > 0 && isActiveRun()) {
         scheduleTimeout(() => {
-          handleAutoTestVideos(false, successfulResults); // 传入 false 表示不显示提示
+          if (isActiveRun()) {
+            void handleAutoTestVideos(false, successfulResults);
+          }
         }, 100);
       }
     }
@@ -231,6 +264,7 @@ export default function SourceTestModule() {
     showAlert = true,
     presetResults?: Array<[string, SourceTestResult]>,
   ) => {
+    if (isAutoTestingRef.current) return;
     if (!searchKeyword.trim()) {
       if (showAlert) alert('请输入搜索关键词');
       return;
@@ -250,6 +284,7 @@ export default function SourceTestModule() {
       return;
     }
 
+    isAutoTestingRef.current = true;
     setIsAutoTestingVideos(true);
 
     try {
@@ -291,6 +326,7 @@ export default function SourceTestModule() {
     } catch (error) {
       console.error('自动视频测试过程中发生错误:', error);
     } finally {
+      isAutoTestingRef.current = false;
       if (isMountedRef.current) {
         setIsAutoTestingVideos(false);
 
@@ -303,17 +339,31 @@ export default function SourceTestModule() {
 
   // 查看详细结果
   const handleViewResults = (results: SearchResult[]) => {
+    if (drawerTimerRef.current) {
+      clearTimeout(drawerTimerRef.current);
+      drawerTimerRef.current = null;
+    }
     setSelectedResults(results);
     setShowResultsModal(true);
     // 延迟触发动画，确保元素已渲染
-    scheduleTimeout(() => setIsDrawerAnimating(true), 10);
+    drawerTimerRef.current = setTimeout(() => {
+      drawerTimerRef.current = null;
+      if (isMountedRef.current) setIsDrawerAnimating(true);
+    }, 10);
   };
 
   // 关闭抽屉
   const handleCloseDrawer = () => {
+    if (drawerTimerRef.current) {
+      clearTimeout(drawerTimerRef.current);
+      drawerTimerRef.current = null;
+    }
     setIsDrawerAnimating(false);
     // 等待动画完成后再隐藏
-    scheduleTimeout(() => setShowResultsModal(false), 300);
+    drawerTimerRef.current = setTimeout(() => {
+      drawerTimerRef.current = null;
+      if (isMountedRef.current) setShowResultsModal(false);
+    }, 300);
   };
 
   // 防止滚动穿透

@@ -49,7 +49,7 @@ const SiteConfigComponent = ({
             config.SiteConfig.DoubanImageProxyType || 'direct',
           DoubanImageProxy: config.SiteConfig.DoubanImageProxy || '',
           DisableYellowFilter: config.SiteConfig.DisableYellowFilter || false,
-          FluidSearch: config.SiteConfig.FluidSearch || true,
+          FluidSearch: config.SiteConfig.FluidSearch ?? true,
           TMDBApiKey: config.SiteConfig.TMDBApiKey || '',
           TMDBLanguage: config.SiteConfig.TMDBLanguage || 'zh-CN',
           EnableTMDBActorSearch:
@@ -128,7 +128,7 @@ const SiteConfigComponent = ({
           config.SiteConfig.DoubanImageProxyType || 'direct',
         DoubanImageProxy: config.SiteConfig.DoubanImageProxy || '',
         DisableYellowFilter: config.SiteConfig.DisableYellowFilter || false,
-        FluidSearch: config.SiteConfig.FluidSearch || true,
+        FluidSearch: config.SiteConfig.FluidSearch ?? true,
         // TMDB配置
         TMDBApiKey: config.SiteConfig.TMDBApiKey || '',
         TMDBLanguage: config.SiteConfig.TMDBLanguage || 'zh-CN',
@@ -686,7 +686,5 @@ const SiteConfigComponent = ({
     </div>
   );
 };
-
-// 直播源配置组件
 
 export default SiteConfigComponent;

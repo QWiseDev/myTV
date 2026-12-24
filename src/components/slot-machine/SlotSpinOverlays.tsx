@@ -9,20 +9,201 @@
 
 import { AnimatePresence, m } from 'framer-motion';
 import { X } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { useEffect } from 'react';
 
 import { HOUZONG_VIDEO_PATH } from '@/lib/slot-config';
 import type { PenaltyStatus } from '@/lib/slot-machine-utils';
 import { formatCoins } from '@/lib/slot-machine-utils';
 
 const LAWYER_LETTER_PARTICLES = Array.from({ length: 8 }, (_, i) => ({
-  initialXRatio: ((i * 37 + 11) % 100) / 100,
+  initialXPercent: (i * 37 + 11) % 90,
   initialRotate: (i * 53 + 17) % 360,
   scale: 0.5 + ((i * 29 + 7) % 50) / 100,
   targetRotate: 180 + ((i * 89 + 41) % 540),
-  targetXRatio: ((i * 61 + 23) % 100) / 100 - 0.5,
+  targetXOffsetVw: ((i * 61 + 23) % 80) - 40,
   duration: 4 + ((i * 19 + 5) % 20) / 10,
   delay: ((i * 17 + 3) % 20) / 10,
 }));
+
+interface SlotJackpotToastProps {
+  visible: boolean;
+  toastKey: string;
+  emoji: string;
+  title: string;
+  amountText: string;
+  variant: 'reduction' | 'double';
+}
+
+function SlotJackpotToast({
+  visible,
+  toastKey,
+  emoji,
+  title,
+  amountText,
+  variant,
+}: SlotJackpotToastProps) {
+  const isDouble = variant === 'double';
+  return (
+    <AnimatePresence>
+      {visible && (
+        <m.div
+          key={toastKey}
+          initial={
+            isDouble
+              ? { opacity: 0, scale: 0.5, rotate: -180 }
+              : { opacity: 0, y: -50, scale: 0.5 }
+          }
+          animate={
+            isDouble
+              ? {
+                  opacity: 1,
+                  scale: [0.5, 1.3, 1.1, 1],
+                  rotate: [0, 10, -10, 0],
+                }
+              : { opacity: 1, y: 0, scale: [0.5, 1.1, 1] }
+          }
+          exit={
+            isDouble
+              ? { opacity: 0, scale: 0.5, rotate: 180 }
+              : { opacity: 0, y: 50, scale: 0.5 }
+          }
+          className='fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 pointer-events-none'
+        >
+          <div
+            className={`text-white px-8 py-4 rounded-2xl shadow-2xl border-4 ${
+              isDouble
+                ? 'bg-gradient-to-r from-yellow-600 via-yellow-500 to-yellow-600 border-yellow-400'
+                : 'bg-gradient-to-r from-red-600 via-red-500 to-red-600 border-red-400'
+            }`}
+          >
+            <div className='flex flex-col items-center gap-2'>
+              <m.div
+                animate={
+                  isDouble ? { rotate: [0, 360] } : { rotate: [0, -10, 10, 0] }
+                }
+                transition={
+                  isDouble
+                    ? { duration: 2, repeat: 1, ease: 'linear' }
+                    : { duration: 0.5, repeat: 2 }
+                }
+              >
+                <span className='text-4xl'>{emoji}</span>
+              </m.div>
+              <div className='text-2xl font-bold text-center'>{title}</div>
+              <m.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ delay: 0.2, type: 'spring', stiffness: 200 }}
+                className='text-3xl font-extrabold text-yellow-300'
+              >
+                {amountText}
+              </m.div>
+              <div
+                className={`text-sm ${isDouble ? 'text-yellow-100' : 'text-red-100'}`}
+              >
+                金币
+              </div>
+            </div>
+          </div>
+        </m.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+interface SlotMediaModalProps {
+  visible: boolean;
+  modalKey: string;
+  onClose: () => void;
+  title: string;
+  footerTitle: string;
+  footerSubtitle: string;
+  borderClass: string;
+  titleClass: string;
+  closeBtnClass: string;
+  footerBgClass: string;
+  footerSubtitleClass: string;
+  initialRotate?: number;
+  children: ReactNode;
+}
+
+function SlotMediaModal({
+  visible,
+  modalKey,
+  onClose,
+  title,
+  footerTitle,
+  footerSubtitle,
+  borderClass,
+  titleClass,
+  closeBtnClass,
+  footerBgClass,
+  footerSubtitleClass,
+  initialRotate = 10,
+  children,
+}: SlotMediaModalProps) {
+  useEffect(() => {
+    if (!visible) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [visible, onClose]);
+
+  return (
+    <AnimatePresence>
+      {visible && (
+        <m.div
+          key={modalKey}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className='fixed inset-0 bg-black/90 flex items-center justify-center z-50'
+        >
+          <m.div
+            initial={{ scale: 0.5, rotate: initialRotate }}
+            animate={{ scale: 1, rotate: 0 }}
+            exit={{ scale: 0.5, rotate: -initialRotate }}
+            className={`relative bg-black rounded-2xl overflow-hidden shadow-2xl border-4 ${borderClass}`}
+            style={{ maxWidth: '90vw', maxHeight: '90vh' }}
+          >
+            <div className='relative'>
+              {children}
+
+              <div className='absolute top-0 left-0 right-0 bg-gradient-to-b from-black/80 to-transparent p-4 pointer-events-none'>
+                <h3 className={`text-2xl font-bold text-center ${titleClass}`}>
+                  {title}
+                </h3>
+              </div>
+
+              <button
+                type='button'
+                aria-label='关闭弹窗'
+                onClick={onClose}
+                className={`absolute top-2 right-2 text-white rounded-full p-2 transition-colors z-10 ${closeBtnClass}`}
+              >
+                <X className='w-6 h-6' />
+              </button>
+            </div>
+
+            <div className={`p-4 text-center ${footerBgClass}`}>
+              <div className='text-xl font-bold text-white mb-2'>
+                {footerTitle}
+              </div>
+              <div className={`text-lg ${footerSubtitleClass}`}>
+                {footerSubtitle}
+              </div>
+            </div>
+          </m.div>
+        </m.div>
+      )}
+    </AnimatePresence>
+  );
+}
 
 interface SlotSpinOverlaysProps {
   showJackpotReduction: boolean;
@@ -71,47 +252,27 @@ export function SlotSpinOverlays({
   bet,
   multiplier,
 }: SlotSpinOverlaysProps) {
+  useEffect(() => {
+    if (!showSuperPenaltyMode) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCloseSuperPenaltyMode();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showSuperPenaltyMode, onCloseSuperPenaltyMode]);
+
   return (
     <>
-      {/* 累积大奖减少提示 */}
-      <AnimatePresence>
-        {showJackpotReduction && (
-          <m.div
-            key='jackpot-reduction'
-            initial={{ opacity: 0, y: -50, scale: 0.5 }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              scale: [0.5, 1.1, 1],
-            }}
-            exit={{ opacity: 0, y: 50, scale: 0.5 }}
-            className='fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 pointer-events-none'
-          >
-            <div className='bg-gradient-to-r from-red-600 via-red-500 to-red-600 text-white px-8 py-4 rounded-2xl shadow-2xl border-4 border-red-400'>
-              <div className='flex flex-col items-center gap-2'>
-                <m.div
-                  animate={{ rotate: [0, -10, 10, 0] }}
-                  transition={{ duration: 0.5, repeat: 2 }}
-                >
-                  <span className='text-4xl'>💸</span>
-                </m.div>
-                <div className='text-2xl font-bold text-center'>
-                  累积大奖减少
-                </div>
-                <m.div
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ delay: 0.2, type: 'spring', stiffness: 200 }}
-                  className='text-3xl font-extrabold text-yellow-300'
-                >
-                  -{formatCoins(jackpotReductionAmount)}
-                </m.div>
-                <div className='text-sm text-red-100'>金币</div>
-              </div>
-            </div>
-          </m.div>
-        )}
-      </AnimatePresence>
+      <SlotJackpotToast
+        visible={showJackpotReduction}
+        toastKey='jackpot-reduction'
+        emoji='💸'
+        title='累积大奖减少'
+        amountText={`-${formatCoins(jackpotReductionAmount)}`}
+        variant='reduction'
+      />
 
       {/* 惩罚警告提示 */}
       <AnimatePresence>
@@ -123,18 +284,17 @@ export function SlotSpinOverlays({
               opacity: 1,
               scale: 1,
               y: 0,
-              x: [0, -10, 10, -10, 10, 0], // 左右晃动效果
+              x: [0, -10, 10, -10, 10, 0],
             }}
             exit={{ opacity: 0, scale: 0.5, y: -100 }}
             transition={{
               scale: { type: 'spring', stiffness: 300, damping: 15 },
-              x: { duration: 0.5, repeat: 3 }, // 重复晃动3次
+              x: { duration: 0.5, repeat: 3 },
             }}
             className='fixed top-1/4 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 pointer-events-none'
           >
             <div className='bg-gradient-to-r from-red-600 via-red-500 to-orange-600 text-white px-8 py-6 rounded-2xl shadow-2xl border-4 border-red-400 max-w-md'>
               <div className='flex flex-col items-center gap-3'>
-                {/* 警告图标 */}
                 <m.div
                   animate={{ scale: [1, 1.2, 1] }}
                   transition={{
@@ -147,12 +307,10 @@ export function SlotSpinOverlays({
                   ⚠️
                 </m.div>
 
-                {/* 标题 */}
                 <div className='text-2xl font-bold text-center'>
                   惩罚已激活！
                 </div>
 
-                {/* 惩罚信息 */}
                 <div className='text-center space-y-2'>
                   <div className='text-lg font-semibold text-yellow-200'>
                     {penaltyWarningMessage}
@@ -164,7 +322,6 @@ export function SlotSpinOverlays({
                   )}
                 </div>
 
-                {/* 律师函图标 */}
                 <div className='flex gap-2 justify-center'>
                   {[...Array(Math.min(penaltyStatus.violationCount, 4))].map(
                     (_, i) => (
@@ -181,7 +338,6 @@ export function SlotSpinOverlays({
                   )}
                 </div>
 
-                {/* 提示文字 */}
                 <div className='text-sm text-red-100 text-center'>
                   律师函出现概率大幅增加！
                   <br />
@@ -193,324 +349,124 @@ export function SlotSpinOverlays({
         )}
       </AnimatePresence>
 
-      {/* 侯总奖池翻倍提示 */}
-      <AnimatePresence>
-        {showJackpotDouble && (
-          <m.div
-            key='jackpot-double'
-            initial={{ opacity: 0, scale: 0.5, rotate: -180 }}
-            animate={{
-              opacity: 1,
-              scale: [0.5, 1.3, 1.1, 1],
-              rotate: [0, 10, -10, 0],
-            }}
-            exit={{ opacity: 0, scale: 0.5, rotate: 180 }}
-            className='fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-50 pointer-events-none'
-          >
-            <div className='bg-gradient-to-r from-yellow-600 via-yellow-500 to-yellow-600 text-white px-8 py-4 rounded-2xl shadow-2xl border-4 border-yellow-400'>
-              <div className='flex flex-col items-center gap-2'>
-                <m.div
-                  animate={{ rotate: [0, 360] }}
-                  transition={{ duration: 2, repeat: 1, ease: 'linear' }}
-                >
-                  <span className='text-4xl'>🎯</span>
-                </m.div>
-                <div className='text-2xl font-bold text-center'>
-                  侯总祝福！奖池翻倍！
-                </div>
-                <m.div
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ delay: 0.2, type: 'spring', stiffness: 200 }}
-                  className='text-3xl font-extrabold text-yellow-300'
-                >
-                  +{formatCoins(jackpotDoubleAmount)}
-                </m.div>
-                <div className='text-sm text-yellow-100'>金币</div>
-              </div>
-            </div>
-          </m.div>
-        )}
-      </AnimatePresence>
+      <SlotJackpotToast
+        visible={showJackpotDouble}
+        toastKey='jackpot-double'
+        emoji='🎯'
+        title='侯总祝福！奖池翻倍！'
+        amountText={`+${formatCoins(jackpotDoubleAmount)}`}
+        variant='double'
+      />
 
-      {/* 侯总视频弹窗 */}
-      <AnimatePresence>
-        {showHouZongVideo && (
-          <m.div
-            key='houzong-video'
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className='fixed inset-0 bg-black/90 flex items-center justify-center z-50'
-          >
-            <m.div
-              initial={{ scale: 0.5, rotate: -10 }}
-              animate={{ scale: 1, rotate: 0 }}
-              exit={{ scale: 0.5, rotate: 10 }}
-              className='relative bg-black rounded-2xl overflow-hidden shadow-2xl border-4 border-yellow-500'
-              style={{ maxWidth: '90vw', maxHeight: '90vh' }}
-            >
-              <div className='relative'>
-                <video
-                  autoPlay
-                  muted={false}
-                  controls={false}
-                  className='max-w-full max-h-[70vh]'
-                  style={{ maxHeight: '70vh' }}
-                >
-                  <source src={HOUZONG_VIDEO_PATH} type='video/mp4' />
-                  您的浏览器不支持视频播放
-                </video>
+      <SlotMediaModal
+        visible={showHouZongVideo}
+        modalKey='houzong-video'
+        onClose={onCloseHouZongVideo}
+        title='🎯 侯总降临！奖池翻倍！'
+        footerTitle='恭喜触发侯总特殊奖励！'
+        footerSubtitle='奖池已翻倍，奖励已翻倍！继续游戏赢取更多金币！'
+        borderClass='border-yellow-500'
+        titleClass='text-yellow-400'
+        closeBtnClass='bg-red-600 hover:bg-red-500'
+        footerBgClass='bg-gradient-to-r from-yellow-600 to-yellow-500'
+        footerSubtitleClass='text-yellow-100'
+        initialRotate={-10}
+      >
+        <video
+          autoPlay
+          playsInline
+          controls
+          className='max-w-full max-h-[70vh]'
+          style={{ maxHeight: '70vh' }}
+        >
+          <source src={HOUZONG_VIDEO_PATH} type='video/mp4' />
+          您的浏览器不支持视频播放
+        </video>
+      </SlotMediaModal>
 
-                {/* 视频标题 */}
-                <div className='absolute top-0 left-0 right-0 bg-gradient-to-b from-black/80 to-transparent p-4'>
-                  <h3 className='text-2xl font-bold text-yellow-400 text-center'>
-                    🎯 侯总降临！奖池翻倍！
-                  </h3>
-                </div>
+      <SlotMediaModal
+        visible={showLawyerGif}
+        modalKey='lawyer-gif'
+        onClose={onCloseLawyerGif}
+        title='⚖️ 三张律师函！奖池减少！'
+        footerTitle='哎呀！触发律师函惩罚！'
+        footerSubtitle='累积大奖已被减少，下次好运！'
+        borderClass='border-red-500'
+        titleClass='text-red-400'
+        closeBtnClass='bg-red-600 hover:bg-red-500'
+        footerBgClass='bg-gradient-to-r from-red-600 to-red-500'
+        footerSubtitleClass='text-red-100'
+      >
+        <img
+          src='/slot-symbols/gifs/regret.gif'
+          alt='律师函警告'
+          className='max-w-full max-h-[70vh]'
+          style={{ maxHeight: '70vh' }}
+        />
+      </SlotMediaModal>
 
-                {/* 关闭按钮 */}
-                <button
-                  onClick={onCloseHouZongVideo}
-                  className='absolute top-2 right-2 bg-red-600 hover:bg-red-500 text-white rounded-full p-2 transition-colors z-10'
-                >
-                  <X className='w-6 h-6' />
-                </button>
-              </div>
+      <SlotMediaModal
+        visible={showMiCarGif}
+        modalKey='mi-car-gif'
+        onClose={onCloseMiCarGif}
+        title='🚗 三张小米汽车！奖池减少！'
+        footerTitle='哎呀！触发小米汽车惩罚！'
+        footerSubtitle='累积大奖已被减少，下次好运！'
+        borderClass='border-orange-500'
+        titleClass='text-orange-400'
+        closeBtnClass='bg-orange-600 hover:bg-orange-500'
+        footerBgClass='bg-gradient-to-r from-orange-600 to-orange-500'
+        footerSubtitleClass='text-orange-100'
+      >
+        <img
+          src='/slot-symbols/mi/小米弹窗.png'
+          alt='小米汽车警告'
+          className='max-w-full max-h-[70vh]'
+          style={{ maxHeight: '70vh' }}
+        />
+      </SlotMediaModal>
 
-              {/* 底部提示 */}
-              <div className='bg-gradient-to-r from-yellow-600 to-yellow-500 p-4 text-center'>
-                <div className='text-xl font-bold text-white mb-2'>
-                  恭喜触发侯总特殊奖励！
-                </div>
-                <div className='text-lg text-yellow-100'>
-                  奖池已翻倍，奖励已翻倍！继续游戏赢取更多金币！
-                </div>
-              </div>
-            </m.div>
-          </m.div>
-        )}
-      </AnimatePresence>
+      <SlotMediaModal
+        visible={showTwoPunishmentGif}
+        modalKey='two-punishment-gif'
+        onClose={onCloseTwoPunishmentGif}
+        title='⚠️ 两张惩罚牌！小心谨慎！'
+        footerTitle='警告！出现两张惩罚牌！'
+        footerSubtitle='请谨慎游戏，避免更多惩罚！'
+        borderClass='border-purple-500'
+        titleClass='text-purple-400'
+        closeBtnClass='bg-purple-600 hover:bg-purple-500'
+        footerBgClass='bg-gradient-to-r from-purple-600 to-purple-500'
+        footerSubtitleClass='text-purple-100'
+      >
+        <img
+          src='/slot-symbols/mi/小米弹窗2.png'
+          alt='两张惩罚牌警告'
+          className='max-w-full max-h-[70vh]'
+          style={{ maxHeight: '70vh' }}
+        />
+      </SlotMediaModal>
 
-      {/* 律师函gif弹窗 */}
-      <AnimatePresence>
-        {showLawyerGif && (
-          <m.div
-            key='lawyer-gif'
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className='fixed inset-0 bg-black/90 flex items-center justify-center z-50'
-          >
-            <m.div
-              initial={{ scale: 0.5, rotate: 10 }}
-              animate={{ scale: 1, rotate: 0 }}
-              exit={{ scale: 0.5, rotate: -10 }}
-              className='relative bg-black rounded-2xl overflow-hidden shadow-2xl border-4 border-red-500'
-              style={{ maxWidth: '90vw', maxHeight: '90vh' }}
-            >
-              <div className='relative'>
-                <img
-                  src='/slot-symbols/gifs/regret.gif'
-                  alt='律师函警告'
-                  className='max-w-full max-h-[70vh]'
-                  style={{ maxHeight: '70vh' }}
-                />
-
-                {/* gif标题 */}
-                <div className='absolute top-0 left-0 right-0 bg-gradient-to-b from-black/80 to-transparent p-4'>
-                  <h3 className='text-2xl font-bold text-red-400 text-center'>
-                    ⚖️ 三张律师函！奖池减少！
-                  </h3>
-                </div>
-
-                {/* 关闭按钮 */}
-                <button
-                  onClick={onCloseLawyerGif}
-                  className='absolute top-2 right-2 bg-red-600 hover:bg-red-500 text-white rounded-full p-2 transition-colors z-10'
-                >
-                  <X className='w-6 h-6' />
-                </button>
-              </div>
-
-              {/* 底部提示 */}
-              <div className='bg-gradient-to-r from-red-600 to-red-500 p-4 text-center'>
-                <div className='text-xl font-bold text-white mb-2'>
-                  哎呀！触发律师函惩罚！
-                </div>
-                <div className='text-lg text-red-100'>
-                  累积大奖已被减少，下次好运！
-                </div>
-              </div>
-            </m.div>
-          </m.div>
-        )}
-      </AnimatePresence>
-
-      {/* 小米汽车gif弹窗 */}
-      <AnimatePresence>
-        {showMiCarGif && (
-          <m.div
-            key='mi-car-gif'
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className='fixed inset-0 bg-black/90 flex items-center justify-center z-50'
-          >
-            <m.div
-              initial={{ scale: 0.5, rotate: 10 }}
-              animate={{ scale: 1, rotate: 0 }}
-              exit={{ scale: 0.5, rotate: -10 }}
-              className='relative bg-black rounded-2xl overflow-hidden shadow-2xl border-4 border-orange-500'
-              style={{ maxWidth: '90vw', maxHeight: '90vh' }}
-            >
-              <div className='relative'>
-                <img
-                  src='/slot-symbols/mi/小米弹窗.png'
-                  alt='小米汽车警告'
-                  className='max-w-full max-h-[70vh]'
-                  style={{ maxHeight: '70vh' }}
-                />
-
-                {/* gif标题 */}
-                <div className='absolute top-0 left-0 right-0 bg-gradient-to-b from-black/80 to-transparent p-4'>
-                  <h3 className='text-2xl font-bold text-orange-400 text-center'>
-                    🚗 三张小米汽车！奖池减少！
-                  </h3>
-                </div>
-
-                {/* 关闭按钮 */}
-                <button
-                  onClick={onCloseMiCarGif}
-                  className='absolute top-2 right-2 bg-orange-600 hover:bg-orange-500 text-white rounded-full p-2 transition-colors z-10'
-                >
-                  <X className='w-6 h-6' />
-                </button>
-              </div>
-
-              {/* 底部提示 */}
-              <div className='bg-gradient-to-r from-orange-600 to-orange-500 p-4 text-center'>
-                <div className='text-xl font-bold text-white mb-2'>
-                  哎呀！触发小米汽车惩罚！
-                </div>
-                <div className='text-lg text-orange-100'>
-                  累积大奖已被减少，下次好运！
-                </div>
-              </div>
-            </m.div>
-          </m.div>
-        )}
-      </AnimatePresence>
-
-      {/* 两张惩罚牌弹窗 */}
-      <AnimatePresence>
-        {showTwoPunishmentGif && (
-          <m.div
-            key='two-punishment-gif'
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className='fixed inset-0 bg-black/90 flex items-center justify-center z-50'
-          >
-            <m.div
-              initial={{ scale: 0.5, rotate: 10 }}
-              animate={{ scale: 1, rotate: 0 }}
-              exit={{ scale: 0.5, rotate: -10 }}
-              className='relative bg-black rounded-2xl overflow-hidden shadow-2xl border-4 border-purple-500'
-              style={{ maxWidth: '90vw', maxHeight: '90vh' }}
-            >
-              <div className='relative'>
-                <img
-                  src='/slot-symbols/mi/小米弹窗2.png'
-                  alt='两张惩罚牌警告'
-                  className='max-w-full max-h-[70vh]'
-                  style={{ maxHeight: '70vh' }}
-                />
-
-                {/* gif标题 */}
-                <div className='absolute top-0 left-0 right-0 bg-gradient-to-b from-black/80 to-transparent p-4'>
-                  <h3 className='text-2xl font-bold text-purple-400 text-center'>
-                    ⚠️ 两张惩罚牌！小心谨慎！
-                  </h3>
-                </div>
-
-                {/* 关闭按钮 */}
-                <button
-                  onClick={onCloseTwoPunishmentGif}
-                  className='absolute top-2 right-2 bg-purple-600 hover:bg-purple-500 text-white rounded-full p-2 transition-colors z-10'
-                >
-                  <X className='w-6 h-6' />
-                </button>
-              </div>
-
-              {/* 底部提示 */}
-              <div className='bg-gradient-to-r from-purple-600 to-purple-500 p-4 text-center'>
-                <div className='text-xl font-bold text-white mb-2'>
-                  警告！出现两张惩罚牌！
-                </div>
-                <div className='text-lg text-purple-100'>
-                  请谨慎游戏，避免更多惩罚！
-                </div>
-              </div>
-            </m.div>
-          </m.div>
-        )}
-      </AnimatePresence>
-
-      {/* 法务部出动弹窗 */}
-      <AnimatePresence>
-        {showLegalDepartmentGif && (
-          <m.div
-            key='legal-department-gif'
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className='fixed inset-0 bg-black/90 flex items-center justify-center z-50'
-          >
-            <m.div
-              initial={{ scale: 0.5, rotate: 10 }}
-              animate={{ scale: 1, rotate: 0 }}
-              exit={{ scale: 0.5, rotate: -10 }}
-              className='relative bg-black rounded-2xl overflow-hidden shadow-2xl border-4 border-red-700'
-              style={{ maxWidth: '90vw', maxHeight: '90vh' }}
-            >
-              <div className='relative'>
-                <img
-                  src='/slot-symbols/mi/法务部出动.png'
-                  alt='法务部出动警告'
-                  className='max-w-full max-h-[70vh]'
-                  style={{ maxHeight: '70vh' }}
-                />
-
-                {/* gif标题 */}
-                <div className='absolute top-0 left-0 right-0 bg-gradient-to-b from-black/80 to-transparent p-4'>
-                  <h3 className='text-2xl font-bold text-red-500 text-center'>
-                    ⚠️ 法务部出动！
-                  </h3>
-                </div>
-
-                {/* 关闭按钮 */}
-                <button
-                  onClick={onCloseLegalDepartmentGif}
-                  className='absolute top-2 right-2 bg-red-700 hover:bg-red-600 text-white rounded-full p-2 transition-colors z-10'
-                >
-                  <X className='w-6 h-6' />
-                </button>
-              </div>
-
-              {/* 底部提示 */}
-              <div className='bg-gradient-to-r from-red-700 to-red-600 p-4 text-center'>
-                <div className='text-xl font-bold text-white mb-2'>
-                  警告！法务部出动！
-                </div>
-                <div className='text-lg text-red-100'>
-                  请谨言慎行，避免更多惩罚！
-                </div>
-              </div>
-            </m.div>
-          </m.div>
-        )}
-      </AnimatePresence>
+      <SlotMediaModal
+        visible={showLegalDepartmentGif}
+        modalKey='legal-department-gif'
+        onClose={onCloseLegalDepartmentGif}
+        title='⚠️ 法务部出动！'
+        footerTitle='警告！法务部出动！'
+        footerSubtitle='请谨言慎行，避免更多惩罚！'
+        borderClass='border-red-700'
+        titleClass='text-red-500'
+        closeBtnClass='bg-red-700 hover:bg-red-600'
+        footerBgClass='bg-gradient-to-r from-red-700 to-red-600'
+        footerSubtitleClass='text-red-100'
+      >
+        <img
+          src='/slot-symbols/mi/法务部出动.png'
+          alt='法务部出动警告'
+          className='max-w-full max-h-[70vh]'
+          style={{ maxHeight: '70vh' }}
+        />
+      </SlotMediaModal>
 
       {/* 超级惩罚模式弹窗 */}
       <AnimatePresence>
@@ -520,36 +476,28 @@ export function SlotSpinOverlays({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className='fixed inset-0 bg-black/95 flex items-center justify-center z-50'
+            className='fixed inset-0 bg-black/95 flex items-center justify-center z-50 overflow-hidden'
           >
-            {/* 全屏飘动的律师函动画 - 优化版本 */}
+            {/* 全屏飘动的律师函动画（使用视口相对单位，避免渲染期读 window 尺寸） */}
             {LAWYER_LETTER_PARTICLES.map((particle, i) => (
               <m.div
                 key={`lawyer-${i}`}
-                className='absolute pointer-events-none'
+                className='absolute top-0 pointer-events-none'
+                style={{ left: `${particle.initialXPercent}%` }}
                 initial={{
-                  x:
-                    typeof window !== 'undefined'
-                      ? particle.initialXRatio * window.innerWidth
-                      : 0,
                   y: -100,
                   rotate: particle.initialRotate,
                   scale: particle.scale,
+                  x: 0,
                 }}
                 animate={{
-                  y:
-                    typeof window !== 'undefined'
-                      ? window.innerHeight + 100
-                      : 1000,
+                  y: '110vh',
                   rotate: particle.targetRotate,
-                  x:
-                    typeof window !== 'undefined'
-                      ? particle.targetXRatio * window.innerWidth
-                      : 0,
+                  x: `${particle.targetXOffsetVw}vw`,
                 }}
                 transition={{
-                  duration: particle.duration, // 稍微慢一点
-                  repeat: 3, // 限制重复次数而不是无限
+                  duration: particle.duration,
+                  repeat: 3,
                   delay: particle.delay,
                   ease: 'linear',
                 }}
@@ -557,12 +505,12 @@ export function SlotSpinOverlays({
                 <img
                   src='/slot-symbols/lsh.png'
                   alt='律师函'
-                  className='w-12 h-12 md:w-16 md:h-16 opacity-60' // 稍微小一点
+                  className='w-12 h-12 md:w-16 md:h-16 opacity-60'
                 />
               </m.div>
             ))}
 
-            {/* 惩罚恶魔动画 - 优化版本 */}
+            {/* 惩罚恶魔动画 */}
             <m.div
               className='absolute inset-0 flex items-center justify-center pointer-events-none'
               initial={{ scale: 0, rotate: 0 }}
@@ -570,11 +518,9 @@ export function SlotSpinOverlays({
               transition={{ duration: 1, repeat: 2, repeatType: 'reverse' }}
             >
               <m.div
-                animate={{
-                  scale: [1, 1.1, 1],
-                }}
-                transition={{ duration: 2, repeat: 4 }} // 限制重复次数
-                className='text-6xl md:text-8xl' // 稍微小一点
+                animate={{ scale: [1, 1.1, 1] }}
+                transition={{ duration: 2, repeat: 4 }}
+                className='text-6xl md:text-8xl'
               >
                 😈
               </m.div>
@@ -589,7 +535,6 @@ export function SlotSpinOverlays({
               style={{ maxWidth: '95vw', maxHeight: '95vh', zIndex: 10 }}
             >
               <div className='relative p-8 md:p-12'>
-                {/* 背景火焰效果 - 优化版本 */}
                 <div className='absolute inset-0 opacity-20'>
                   {[...Array(3)].map((_, i) => (
                     <m.div
@@ -602,19 +547,18 @@ export function SlotSpinOverlays({
                         height: '80px',
                       }}
                       animate={{
-                        height: ['80px', '120px', '80px'],
+                        scaleY: [1, 1.5, 1],
                         opacity: [0.2, 0.5, 0.2],
                       }}
                       transition={{
                         duration: 1.5 + i * 0.3,
-                        repeat: 5, // 限制重复次数
+                        repeat: 5,
                         delay: i * 0.2,
                       }}
                     />
                   ))}
                 </div>
 
-                {/* 标题 */}
                 <m.div
                   initial={{ y: -50, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
@@ -622,29 +566,21 @@ export function SlotSpinOverlays({
                   className='relative text-center mb-6'
                 >
                   <m.h1
-                    animate={{
-                      textShadow: [
-                        '0 0 10px #ff0000',
-                        '0 0 20px #ff0000',
-                        '0 0 30px #ff0000',
-                        '0 0 40px #ff0000',
-                      ],
-                    }}
-                    transition={{ duration: 1, repeat: Infinity }}
-                    className='text-4xl md:text-6xl font-black text-red-500 mb-4'
+                    animate={{ scale: [1, 1.04, 1], opacity: [0.85, 1, 0.85] }}
+                    transition={{ duration: 1, repeat: 6 }}
+                    className='text-4xl md:text-6xl font-black text-red-500 mb-4 drop-shadow-[0_0_20px_rgba(255,0,0,0.85)]'
                   >
                     ⚠️ 超级惩罚！！！ ⚠️
                   </m.h1>
                   <m.div
                     animate={{ scale: [1, 1.05, 1] }}
-                    transition={{ duration: 0.5, repeat: Infinity }}
+                    transition={{ duration: 0.5, repeat: 8 }}
                     className='text-2xl md:text-3xl font-bold text-orange-400'
                   >
                     雷总憔悴，小米报案！！
                   </m.div>
                 </m.div>
 
-                {/* 惩罚详情 */}
                 <m.div
                   initial={{ scale: 0, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
@@ -654,14 +590,14 @@ export function SlotSpinOverlays({
                   <div className='text-center space-y-4'>
                     <m.div
                       animate={{ x: [-10, 10, -10] }}
-                      transition={{ duration: 0.5, repeat: Infinity }}
+                      transition={{ duration: 0.5, repeat: 8 }}
                       className='text-xl md:text-2xl font-bold text-red-300'
                     >
                       💣 20倍投注扣除 💣
                     </m.div>
                     <m.div
                       animate={{ opacity: [0.5, 1, 0.5] }}
-                      transition={{ duration: 1, repeat: Infinity }}
+                      transition={{ duration: 1, repeat: 6 }}
                       className='text-lg md:text-xl text-orange-300'
                     >
                       累积大奖池已清空！！！
@@ -672,7 +608,6 @@ export function SlotSpinOverlays({
                   </div>
                 </m.div>
 
-                {/* 恶魔笑声文字 */}
                 <m.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -684,7 +619,7 @@ export function SlotSpinOverlays({
                       scale: [1, 1.1, 1],
                       rotate: [-2, 2, -2],
                     }}
-                    transition={{ duration: 0.3, repeat: Infinity }}
+                    transition={{ duration: 0.3, repeat: 10 }}
                     className='text-3xl md:text-4xl font-black text-red-600'
                   >
                     哈哈哈哈！！！
@@ -694,8 +629,9 @@ export function SlotSpinOverlays({
                   </div>
                 </m.div>
 
-                {/* 关闭按钮 */}
                 <m.button
+                  type='button'
+                  aria-label='关闭超级惩罚弹窗'
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
                   transition={{ delay: 1.5 }}
@@ -706,11 +642,10 @@ export function SlotSpinOverlays({
                 </m.button>
               </div>
 
-              {/* 底部惩罚提示 */}
               <div className='bg-gradient-to-r from-red-800 via-orange-700 to-red-800 p-4 text-center'>
                 <m.div
                   animate={{ y: [0, -5, 0] }}
-                  transition={{ duration: 1, repeat: Infinity }}
+                  transition={{ duration: 1, repeat: 6 }}
                   className='text-xl font-bold text-white'
                 >
                   ⚖️ 法务部全面出击 ⚖️

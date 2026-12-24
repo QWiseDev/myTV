@@ -228,20 +228,46 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     [selectedEpisodeIndex],
   );
 
-  // 读取本地"优选和测速"开关，与 UserMenuSettings / PlayPage 保持一致默认关闭
-  const [optimizationEnabled] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('enableOptimization');
-      if (saved !== null) {
-        try {
-          return JSON.parse(saved);
-        } catch {
-          /* ignore */
+  // 读取本地"优选和测速"开关，并响应用户菜单中的实时切换
+  const [optimizationEnabled, setOptimizationEnabled] = useState<boolean>(
+    () => {
+      if (typeof window !== 'undefined') {
+        const saved = localStorage.getItem('enableOptimization');
+        if (saved !== null) {
+          try {
+            return Boolean(JSON.parse(saved));
+          } catch {
+            /* ignore */
+          }
         }
       }
-    }
-    return buildDefaultUserMenuSettings().enableOptimization;
-  });
+      return buildDefaultUserMenuSettings().enableOptimization;
+    },
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOptimization = () => {
+      const saved = localStorage.getItem('enableOptimization');
+      if (saved === null) {
+        setOptimizationEnabled(
+          buildDefaultUserMenuSettings().enableOptimization,
+        );
+        return;
+      }
+      try {
+        setOptimizationEnabled(Boolean(JSON.parse(saved)));
+      } catch {
+        // ignore invalid storage payload
+      }
+    };
+    window.addEventListener('storage', syncOptimization);
+    window.addEventListener('localStorageChanged', syncOptimization);
+    return () => {
+      window.removeEventListener('storage', syncOptimization);
+      window.removeEventListener('localStorageChanged', syncOptimization);
+    };
+  }, []);
 
   // 当切换到换源tab并且有源数据时，异步获取视频信息
   // 并发数按网络状况动态调整（与播放源优选同策略），避免与正在播放的视频抢带宽
@@ -361,7 +387,15 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   useEffect(() => {
     return () => {
-      cancelEpisodeCheck();
+      episodeCheckRunIdRef.current += 1;
+      if (episodeCheckAbortRef.current) {
+        try {
+          episodeCheckAbortRef.current.abort();
+        } catch {
+          // ignore
+        }
+        episodeCheckAbortRef.current = null;
+      }
       if (autoProbeAbortRef.current) {
         try {
           autoProbeAbortRef.current.abort();
@@ -371,7 +405,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         autoProbeAbortRef.current = null;
       }
     };
-  }, [cancelEpisodeCheck]);
+  }, []);
 
   const startEpisodeCheck = useCallback(
     async (options?: { force?: boolean }) => {
@@ -552,8 +586,14 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     return categoriesAsc.map(({ start, end }) => `${start}-${end}`);
   }, [categoriesAsc, descending]);
 
-  // 🔥 修复：当totalEpisodes变化时，确保tab状态合理（避免循环依赖）
-  if (!disableSourceSwitch && totalEpisodes <= 1 && activeTab === 'episodes') {
+  // 🔥 修复：当 totalEpisodes 或 disableSourceSwitch 变化时，确保 tab 状态合理
+  if (disableSourceSwitch && activeTab === 'sources') {
+    setActiveTab('episodes');
+  } else if (
+    !disableSourceSwitch &&
+    totalEpisodes <= 1 &&
+    activeTab === 'episodes'
+  ) {
     // 如果只有1集且当前在选集tab，自动切换到换源tab
     setActiveTab('sources');
   }
@@ -860,7 +900,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                           : 'border-transparent bg-gray-200/70 text-gray-700 hover:bg-gray-300/70 dark:bg-[#292c33] dark:text-gray-100 dark:hover:bg-[#333]'
                       }`.trim()}
                   >
-                    <span className='relative z-10 max-w-full truncate group-hover:opacity-0'>
+                    <span
+                      className={`relative z-10 max-w-full truncate ${
+                        display.length > 4 ? 'group-hover:opacity-0' : ''
+                      }`}
+                    >
                       {display}
                     </span>
                   </button>

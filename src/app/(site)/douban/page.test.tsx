@@ -26,13 +26,16 @@ it('短剧直接加载原分类，翻页沿用短剧分类，切回剧集从综�
   expect(screen.getByRole('heading', { name: '短剧' })).toBeInTheDocument();
   const expectPage = (type: string, pageStart: number) =>
     waitFor(() =>
-      expect(getDoubanCategories).toHaveBeenLastCalledWith({
-        kind: 'tv',
-        category: 'tv',
-        type,
-        pageLimit: 25,
-        pageStart,
-      }),
+      expect(getDoubanCategories).toHaveBeenLastCalledWith(
+        {
+          kind: 'tv',
+          category: 'tv',
+          type,
+          pageLimit: 25,
+          pageStart,
+        },
+        expect.any(AbortSignal),
+      ),
     );
   await expectPage('tv_short_drama', 0);
   fireEvent.click(screen.getByRole('button', { name: '加载更多' }));

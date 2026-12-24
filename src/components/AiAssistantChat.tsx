@@ -30,7 +30,9 @@ import type {
 import { processImageUrl } from '@/lib/utils';
 import { useFrontendAgent } from '@/hooks/useFrontendAgent';
 
-import SimpleMarkdown from '@/components/play/SimpleMarkdown';
+import SimpleMarkdown, {
+  isSafeExternalUrl,
+} from '@/components/play/SimpleMarkdown';
 
 interface SiteSearchVideoCard {
   title: string;
@@ -393,11 +395,18 @@ export default function AiAssistantChat({
     sessionKey,
   });
 
+  const stickToBottomRef = useRef(true);
+  const prevMessageCountRef = useRef(messages.length);
+
   useEffect(() => {
     if (!visible) return;
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    const messageCountChanged = messages.length !== prevMessageCountRef.current;
+    prevMessageCountRef.current = messages.length;
+    if (messageCountChanged || stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [visible, messages, liveTraces, streamingContent, isThinking, isRunning]);
 
   useEffect(() => {
@@ -491,6 +500,11 @@ export default function AiAssistantChat({
       {/* 对话区域 */}
       <div
         ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickToBottomRef.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        }}
         className={`flex-1 overflow-y-auto ${
           isModal ? 'space-y-3.5 px-4 py-4' : 'space-y-3 px-3.5 py-3'
         }`}
@@ -615,19 +629,28 @@ export default function AiAssistantChat({
                         联网参考来源
                       </p>
                       <ul className='space-y-1'>
-                        {msg.citations.slice(0, 5).map((cite) => (
-                          <li key={cite.url}>
-                            <a
-                              href={cite.url}
-                              target='_blank'
-                              rel='noopener noreferrer'
-                              className='flex items-center gap-1 text-[11px] text-[#009940] hover:underline dark:text-[#57e07a]'
-                            >
-                              <ExternalLink className='h-2.5 w-2.5 shrink-0' />
-                              <span className='truncate'>{cite.title}</span>
-                            </a>
-                          </li>
-                        ))}
+                        {msg.citations.slice(0, 5).map((cite, citeIndex) => {
+                          const safeHref = isSafeExternalUrl(cite.url);
+                          return (
+                            <li key={`${cite.url}-${citeIndex}`}>
+                              {safeHref ? (
+                                <a
+                                  href={cite.url}
+                                  target='_blank'
+                                  rel='noopener noreferrer'
+                                  className='flex items-center gap-1 text-[11px] text-[#009940] hover:underline dark:text-[#57e07a]'
+                                >
+                                  <ExternalLink className='h-2.5 w-2.5 shrink-0' />
+                                  <span className='truncate'>{cite.title}</span>
+                                </a>
+                              ) : (
+                                <span className='flex items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400'>
+                                  <span className='truncate'>{cite.title}</span>
+                                </span>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   )}

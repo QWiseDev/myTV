@@ -1,18 +1,12 @@
 'use client';
 
-import { ChevronUp } from 'lucide-react';
-import Image from 'next/image';
-
 import { PlayRecord, UserPlayStat } from '@/lib/types';
 import { WatchingUpdate } from '@/lib/watching-updates';
 
-import VideoCard from '@/components/VideoCard';
-
 import {
-  formatDateTime,
-  formatTime,
-  getProgressPercentage,
-} from './playStatsShared';
+  PersonalWatchHistorySection,
+  PlayStatsBackToTopButton,
+} from './PersonalWatchHistorySection';
 import { PersonalOverview } from './StatsOverview';
 import UpcomingReleasesCard from './UpcomingReleasesCard';
 
@@ -39,6 +33,13 @@ const PersonalStatsPanel = ({
   showBackToTop,
   scrollToTop,
 }: PersonalStatsPanelProps) => {
+  const recentTitle =
+    watchingUpdates &&
+    (watchingUpdates.updatedCount > 0 ||
+      watchingUpdates.continueWatchingCount > 0)
+      ? '历史观看'
+      : '观看记录';
+
   return (
     <>
       <div className='max-w-7xl mx-auto px-2 py-5 sm:px-5 sm:py-8'>
@@ -54,6 +55,7 @@ const PersonalStatsPanel = ({
           </div>
           <div className='shrink-0'>
             <button
+              type='button'
               onClick={onRefresh}
               disabled={loading}
               className='px-4 py-2 bg-[#90ef38] hover:bg-[#a4f76a] disabled:opacity-60 text-[#13200e] font-semibold text-sm rounded-full transition-colors flex items-center space-x-2'
@@ -111,336 +113,15 @@ const PersonalStatsPanel = ({
 
         <UpcomingReleasesCard revision={revision} />
 
-        {/* 有新集数的剧集 */}
-        {watchingUpdates &&
-          watchingUpdates.updatedSeries.filter((series) => series.hasNewEpisode)
-            .length > 0 && (
-            <div className='mb-8'>
-              <div className='flex items-center gap-2 mb-4'>
-                <h2 className='text-xl font-semibold text-gray-900 dark:text-white'>
-                  有新集数
-                </h2>
-                <div className='flex items-center gap-1'>
-                  <div className='w-2 h-2 bg-[#90ef38] rounded-full'></div>
-                  <span className='text-sm text-[#90ef38] font-medium'>
-                    {
-                      watchingUpdates.updatedSeries.filter(
-                        (series) => series.hasNewEpisode,
-                      ).length
-                    }
-                    部剧集有更新
-                  </span>
-                </div>
-              </div>
-
-              {/* 移动端网格布局 */}
-              <div className='sm:hidden'>
-                <div className='grid grid-cols-2 gap-x-4 gap-y-8 pt-4 pb-6'>
-                  {watchingUpdates.updatedSeries
-                    .filter((series) => series.hasNewEpisode)
-                    .map((series, index) => (
-                      <div
-                        key={`new-${series.title}_${series.year}_${index}`}
-                        className='relative w-full'
-                      >
-                        <div className='relative'>
-                          <VideoCard
-                            title={series.title}
-                            poster={series.cover || ''}
-                            year={series.year}
-                            douban_id={series.douban_id}
-                            from='playrecord'
-                            progress={0}
-                            currentEpisode={series.currentEpisode}
-                            episodes={series.totalEpisodes}
-                            source_name={series.source_name}
-                            source={series.source_name}
-                            id={`${series.title}_${series.year}`}
-                            onDelete={undefined}
-                            remarks={series.remarks}
-                          />
-                          {/* 新集数提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69]/50 animate-pulse pointer-events-none z-[501]'></div>
-                        </div>
-                        {/* 新集数徽章 */}
-                        <div className='absolute -top-2 -right-2 bg-[#a4ef69] text-[#152212] text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
-                          +{series.newEpisodes}集
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-
-              {/* 桌面端网格布局 */}
-              <div className='hidden sm:block'>
-                <div className='grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-6 gap-y-10 pt-6 pb-8'>
-                  {watchingUpdates.updatedSeries
-                    .filter((series) => series.hasNewEpisode)
-                    .map((series, index) => (
-                      <div
-                        key={`new-${series.title}_${series.year}_${index}`}
-                        className='relative w-full'
-                      >
-                        <div className='relative'>
-                          <VideoCard
-                            title={series.title}
-                            poster={series.cover || ''}
-                            year={series.year}
-                            douban_id={series.douban_id}
-                            from='playrecord'
-                            progress={0}
-                            currentEpisode={series.currentEpisode}
-                            episodes={series.totalEpisodes}
-                            source_name={series.source_name}
-                            source={series.source_name}
-                            id={`${series.title}_${series.year}`}
-                            onDelete={undefined}
-                            remarks={series.remarks}
-                          />
-                          {/* 新集数提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#a4ef69]/50 animate-pulse pointer-events-none z-[501]'></div>
-                        </div>
-                        {/* 新集数徽章 */}
-                        <div className='absolute -top-2 -right-2 bg-[#a4ef69] text-[#152212] text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
-                          +{series.newEpisodes}集
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-        {/* 继续观看的剧集 */}
-        {watchingUpdates &&
-          watchingUpdates.updatedSeries.filter(
-            (series) => series.hasContinueWatching && !series.hasNewEpisode,
-          ).length > 0 && (
-            <div className='mb-8'>
-              <div className='flex items-center gap-2 mb-4'>
-                <h2 className='text-xl font-semibold text-gray-900 dark:text-white'>
-                  继续观看
-                </h2>
-                <div className='flex items-center gap-1'>
-                  <div className='w-2 h-2 bg-[#00b84d] rounded-full animate-pulse'></div>
-                  <span className='text-sm text-[#57e07a] font-medium'>
-                    {
-                      watchingUpdates.updatedSeries.filter(
-                        (series) =>
-                          series.hasContinueWatching && !series.hasNewEpisode,
-                      ).length
-                    }
-                    部剧集待续看
-                  </span>
-                </div>
-              </div>
-
-              {/* 移动端网格布局 */}
-              <div className='sm:hidden'>
-                <div className='grid grid-cols-2 gap-x-4 gap-y-8 pt-4 pb-6'>
-                  {watchingUpdates.updatedSeries
-                    .filter(
-                      (series) =>
-                        series.hasContinueWatching && !series.hasNewEpisode,
-                    )
-                    .map((series, index) => (
-                      <div
-                        key={`continue-${series.title}_${series.year}_${index}`}
-                        className='relative w-full'
-                      >
-                        <div className='relative'>
-                          <VideoCard
-                            title={series.title}
-                            poster={series.cover || ''}
-                            year={series.year}
-                            douban_id={series.douban_id}
-                            from='playrecord'
-                            progress={0}
-                            currentEpisode={series.currentEpisode}
-                            episodes={series.totalEpisodes}
-                            source_name={series.source_name}
-                            source={series.source_name}
-                            id={`${series.title}_${series.year}`}
-                            onDelete={undefined}
-                            remarks={series.remarks}
-                          />
-                          {/* 继续观看提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a]/50 animate-pulse pointer-events-none z-[501]'></div>
-                        </div>
-                        {/* 继续观看标识 */}
-                        <div className='absolute -top-2 -right-2 bg-[#24432c] text-white text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
-                          继续观看
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-
-              {/* 桌面端网格布局 */}
-              <div className='hidden sm:block'>
-                <div className='grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-6 gap-y-10 pt-6 pb-8'>
-                  {watchingUpdates.updatedSeries
-                    .filter(
-                      (series) =>
-                        series.hasContinueWatching && !series.hasNewEpisode,
-                    )
-                    .map((series, index) => (
-                      <div
-                        key={`continue-${series.title}_${series.year}_${index}`}
-                        className='relative w-full'
-                      >
-                        <div className='relative'>
-                          <VideoCard
-                            title={series.title}
-                            poster={series.cover || ''}
-                            year={series.year}
-                            douban_id={series.douban_id}
-                            from='playrecord'
-                            progress={0}
-                            currentEpisode={series.currentEpisode}
-                            episodes={series.totalEpisodes}
-                            source_name={series.source_name}
-                            source={series.source_name}
-                            id={`${series.title}_${series.year}`}
-                            onDelete={undefined}
-                            remarks={series.remarks}
-                          />
-                          {/* 继续观看提示光环效果 */}
-                          <div className='absolute inset-0 rounded-lg ring-2 ring-[#57e07a]/50 animate-pulse pointer-events-none z-[501]'></div>
-                        </div>
-                        {/* 继续观看标识 */}
-                        <div className='absolute -top-2 -right-2 bg-[#24432c] text-white text-xs px-2 py-1 rounded-full shadow-lg z-[502]'>
-                          继续观看
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-        {/* 历史观看记录 */}
-        <div>
-          <h3 className='text-xl font-semibold text-gray-900 dark:text-white mb-6'>
-            {watchingUpdates &&
-            (watchingUpdates.updatedCount > 0 ||
-              watchingUpdates.continueWatchingCount > 0)
-              ? '历史观看'
-              : '观看记录'}
-          </h3>
-          {userStats.recentRecords && userStats.recentRecords.length > 0 ? (
-            <div className='grid grid-cols-1 lg:grid-cols-2 gap-4'>
-              {userStats.recentRecords.map((record: PlayRecord) => (
-                <div
-                  key={record.title + record.save_time}
-                  className='flex items-center space-x-4 p-4 bg-white dark:bg-[#191b1e] rounded-lg border border-gray-200 dark:border-[#303337] cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors'
-                  onClick={() => handlePlayRecord(record)}
-                >
-                  <div className='flex-shrink-0 w-16 h-20 bg-gray-200 dark:bg-gray-700 rounded overflow-hidden'>
-                    {record.cover ? (
-                      <Image
-                        src={record.cover}
-                        alt={record.title}
-                        width={64}
-                        height={80}
-                        className='w-full h-full object-cover'
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).style.display = 'none';
-                        }}
-                      />
-                    ) : (
-                      <div className='w-full h-full flex items-center justify-center text-gray-400 dark:text-gray-500'>
-                        <svg
-                          className='w-8 h-8'
-                          fill='none'
-                          stroke='currentColor'
-                          viewBox='0 0 24 24'
-                        >
-                          <path
-                            strokeLinecap='round'
-                            strokeLinejoin='round'
-                            strokeWidth='2'
-                            d='M7 4V2a1 1 0 011-1h8a1 1 0 011 1v2m0 0V1a1 1 0 011-1h2a1 1 0 011 1v18a1 1 0 01-1 1H4a1 1 0 01-1-1V1a1 1 0 011-1h2a1 1 0 011 1v3'
-                          />
-                        </svg>
-                      </div>
-                    )}
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h6 className='text-sm font-medium text-gray-900 dark:text-gray-100 truncate mb-1'>
-                      {record.title}
-                    </h6>
-                    <p className='text-xs text-gray-500 dark:text-gray-400 mb-2'>
-                      来源: {record.source_name} | 年份: {record.year}
-                    </p>
-                    <p className='text-xs text-gray-500 dark:text-gray-400 mb-2'>
-                      第 {record.index} 集 / 共 {record.total_episodes} 集
-                    </p>
-                    <div className='mt-2'>
-                      <div className='flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 mb-1'>
-                        <span>播放进度</span>
-                        <span>
-                          {formatTime(record.play_time)} /{' '}
-                          {formatTime(record.total_time)} (
-                          {getProgressPercentage(
-                            record.play_time,
-                            record.total_time,
-                          )}
-                          %)
-                        </span>
-                      </div>
-                      <div className='w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5'>
-                        <div
-                          className='bg-[#00b84d] h-1.5 rounded-full transition-all duration-300'
-                          style={{
-                            width: `${getProgressPercentage(
-                              record.play_time,
-                              record.total_time,
-                            )}%`,
-                          }}
-                        ></div>
-                      </div>
-                    </div>
-                    <div className='text-xs text-gray-500 dark:text-gray-400 mt-2'>
-                      {formatDateTime(record.save_time || 0)}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className='text-center py-12 text-gray-500 dark:text-gray-400'>
-              <svg
-                className='w-16 h-16 mx-auto mb-4 text-gray-300 dark:text-gray-600'
-                fill='none'
-                stroke='currentColor'
-                viewBox='0 0 24 24'
-              >
-                <path
-                  strokeLinecap='round'
-                  strokeLinejoin='round'
-                  strokeWidth='2'
-                  d='M9.172 16.172a4 4 0 015.656 0M9 12h6m-6-4h6m2 5.291A7.962 7.962 0 0012 15c-2.239 0-4.236.18-6.101.532C4.294 15.661 4 16.28 4 16.917V19a2 2 0 002 2h12a2 2 0 002-2v-2.083c0-.636-.293-1.256-.899-1.385A7.962 7.962 0 0012 15z'
-                />
-              </svg>
-              <p>暂无播放记录</p>
-            </div>
-          )}
-        </div>
+        <PersonalWatchHistorySection
+          watchingUpdates={watchingUpdates}
+          recentRecords={userStats.recentRecords}
+          recentTitle={recentTitle}
+          onPlayRecord={handlePlayRecord}
+        />
       </div>
 
-      {/* 返回顶部悬浮按钮 */}
-      <button
-        onClick={scrollToTop}
-        className={`fixed bottom-20 md:bottom-6 right-6 z-[500] w-12 h-12 bg-green-500/90 hover:bg-green-500 text-white rounded-full shadow-lg backdrop-blur-sm transition-all duration-300 ease-in-out flex items-center justify-center group ${
-          showBackToTop
-            ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 translate-y-4 pointer-events-none'
-        }`}
-        aria-label='返回顶部'
-      >
-        <ChevronUp className='w-6 h-6 transition-transform group-hover:scale-110' />
-      </button>
+      <PlayStatsBackToTopButton visible={showBackToTop} onClick={scrollToTop} />
     </>
   );
 };
