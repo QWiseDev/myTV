@@ -16,12 +16,20 @@ jest.mock('./douban-proxy-detector', () => ({
 }));
 
 let getDoubanCategories: typeof import('./douban.client').getDoubanCategories;
+let getDoubanDetails: typeof import('./douban.client').getDoubanDetails;
+let getDoubanRecommends: typeof import('./douban.client').getDoubanRecommends;
+let fetchDoubanList: typeof import('./douban.client').fetchDoubanList;
 
 describe('getDoubanCategories abort propagation', () => {
   let originalFetch: typeof global.fetch;
 
   beforeAll(async () => {
-    ({ getDoubanCategories } = await import('./douban.client'));
+    ({
+      getDoubanCategories,
+      getDoubanDetails,
+      getDoubanRecommends,
+      fetchDoubanList,
+    } = await import('./douban.client'));
   });
 
   beforeEach(() => {
@@ -169,6 +177,57 @@ describe('getDoubanCategories abort propagation', () => {
       '/api/douban/categories?kind=tv&category=show&type=show&limit=20&start=0',
       { signal: undefined },
     );
+  });
+
+  it('deduplicates concurrent getDoubanDetails calls for the same id', async () => {
+    const payload = {
+      code: 200,
+      message: 'ok',
+      data: {
+        id: '123',
+        title: '测试影片',
+        poster: 'https://img.example/1.jpg',
+        rate: '8.5',
+        year: '2026',
+      },
+    };
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: jest.fn().mockResolvedValue(payload),
+    });
+
+    const [a, b] = await Promise.all([
+      getDoubanDetails('123'),
+      getDoubanDetails('123'),
+    ]);
+
+    expect(a).toEqual(payload);
+    expect(b).toEqual(payload);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards AbortSignal in getDoubanRecommends and validates fetchDoubanList pagination', async () => {
+    const controller = new AbortController();
+    const fallback = { code: 200, message: 'ok', list: [] };
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: jest.fn().mockResolvedValue(fallback),
+    });
+
+    await expect(
+      getDoubanRecommends({ kind: 'movie', pageLimit: 10 }, controller.signal),
+    ).resolves.toEqual(fallback);
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/douban/recommends?kind=movie&limit=10&start=0',
+      { signal: controller.signal },
+    );
+
+    await expect(
+      fetchDoubanList({ tag: '热门', type: 'movie', pageLimit: 0 }, ''),
+    ).rejects.toThrow('pageLimit 必须在 1-100 之间');
+    await expect(
+      fetchDoubanList({ tag: '热门', type: 'movie', pageStart: -1 }, ''),
+    ).rejects.toThrow('pageStart 不能小于 0');
   });
 });
 
