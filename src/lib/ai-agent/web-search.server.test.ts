@@ -388,4 +388,44 @@ describe('ai-agent web-search.server', () => {
     });
     expect(items[0].snippet).toContain('主演:雷佳音/岳云鹏');
   });
+
+  it('cancels non-ok response body and falls back safely on oversized HTML response', async () => {
+    const cancel = jest.fn(async () => undefined);
+    mockedSafeFetch
+      // so360: 500 -> cancelBody
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        headers: new Headers(),
+        body: { cancel },
+      } as unknown as Response)
+      // duckduckgo: 5MB HTML -> readResponseTextWithLimit cancels and throws PayloadTooLargeError
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': String(5 * 1024 * 1024) }),
+        body: { cancel, getReader: jest.fn() },
+      } as unknown as Response)
+      // baike: 空卡片继续降级
+      .mockResolvedValueOnce(Response.json({}))
+      // wikipedia: 成功兜底
+      .mockResolvedValueOnce(
+        Response.json({
+          query: {
+            search: [{ title: '正常兜底', snippet: '三体 电视剧简介' }],
+          },
+        }),
+      );
+
+    const warn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+    try {
+      const response = await performWebSearch('三体', 3);
+      expect(response.engine).toBe('wikipedia');
+      expect(cancel).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

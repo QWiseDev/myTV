@@ -204,4 +204,35 @@ describe('ai-agent media-search.server', () => {
     });
     expect(result.results.map((r) => r.source)).toEqual(['douban', 'tmdb']);
   });
+
+  it('floors floating-point episodeNumber when querying TMDB episode details', async () => {
+    mockedDoubanFetch.mockResolvedValue(new Response(null, { status: 404 }));
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/search/multi')) {
+        return Response.json({
+          results: [{ id: 42, media_type: 'tv', name: '测试剧集' }],
+        });
+      }
+      if (url.includes('/season/1')) {
+        return Response.json({
+          season_number: 1,
+          episodes: [
+            { episode_number: 2, name: '第二集', overview: '规范化后命中' },
+          ],
+        });
+      }
+      return Response.json({ id: 42, name: '测试剧集' });
+    }) as unknown as typeof fetch;
+
+    const result = await performMediaSearch({
+      query: '测试剧集',
+      episodeNumber: 2.8,
+    });
+    expect(result.tmdb.episodeDetail).toMatchObject({
+      seasonNumber: 1,
+      episodeNumber: 2,
+      name: '第二集',
+    });
+  });
 });
