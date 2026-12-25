@@ -394,4 +394,38 @@ describe('SkipController', () => {
     expect(player.pause).not.toHaveBeenCalled();
     expect(player.currentTime).toBe(2600);
   });
+
+  test('stale in-flight getSkipConfig cannot overwrite a newer save', async () => {
+    const initialLoad = createDeferred<EpisodeSkipConfig | null>();
+    mockGetSkipConfig.mockReturnValue(initialLoad.promise);
+    mockSaveSkipConfig.mockResolvedValue(undefined);
+
+    render(
+      <SkipController
+        source='source-race'
+        id='id-race'
+        title='竞态测试'
+        duration={1200}
+        artPlayerRef={createPlayerRef()}
+        isSettingMode
+      />,
+    );
+
+    openAdvancedSettings();
+    fireEvent.change(getEndingInputs()[0], { target: { value: '3:00' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await waitFor(() => expect(mockSaveSkipConfig).toHaveBeenCalledTimes(1));
+
+    // 旧的初始加载请求晚于保存返回，不得覆盖刚刚保存的新配置（剩余 3:00）
+    await act(async () => {
+      initialLoad.resolve(
+        createAbsoluteConfig('source-race', 'id-race', 100, 200),
+      );
+    });
+
+    await waitFor(() => {
+      expect(getEndingInputs()[0].value).toBe('3:00');
+    });
+    expect(getEndingInputs()[1].value).toBe('');
+  });
 });

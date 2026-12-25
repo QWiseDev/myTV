@@ -4,6 +4,25 @@ import { safeJsonParse } from '@/lib/safe-storage';
 import { secondsToTime, timeToSeconds } from './skipTimeFormat';
 import type { SkipBatchSettings } from './types';
 
+/** 未保存单剧跳过配置时，仅对正片时长达标的剧集启用默认临时片头/片尾跳过，避免吞噬微短剧或短视频 */
+export const MIN_DEFAULT_SKIP_DURATION_SECONDS = 360;
+
+export function createDefaultBatchSettings(flags?: {
+  autoSkip: boolean;
+  autoNextEpisode: boolean;
+}): SkipBatchSettings {
+  const { autoSkip, autoNextEpisode } = flags ?? readAutoSkipFlags();
+  return {
+    openingStart: '0:00',
+    openingEnd: '1:30',
+    endingMode: 'remaining',
+    endingStart: '2:00',
+    endingEnd: '',
+    autoSkip,
+    autoNextEpisode,
+  };
+}
+
 export function getEndingBatchTimeValues(
   endingSegment: SkipSegment | undefined,
   duration: number,
@@ -179,4 +198,86 @@ export function mapSkipConfigToBatchSettings(
         : '',
     endingMode: endingValues?.mode || 'remaining',
   };
+}
+
+/** 计算当前播放实际生效的跳过片段列表（含未配置自定义规则时的默认片头/片尾） */
+export function resolveEffectiveSkipSegments({
+  skipConfigLoaded,
+  skipConfig,
+  batchSettings,
+  duration,
+}: {
+  skipConfigLoaded: boolean;
+  skipConfig: EpisodeSkipConfig | null;
+  batchSettings: SkipBatchSettings;
+  duration: number;
+}): SkipSegment[] {
+  if (!skipConfigLoaded) return [];
+
+  const segments = skipConfig?.segments;
+
+  if (!segments || segments.length === 0) {
+    // 未配置单剧自定义跳过规则且视频总时长不足正片阈值（如微短剧/预告片/时长未就绪）时，
+    // 不套用全局默认 90s 片头 / 120s 片尾规则，避免起播即把整集误判为片尾跳过。
+    if (duration < MIN_DEFAULT_SKIP_DURATION_SECONDS) {
+      return [];
+    }
+
+    const tempSegments: SkipSegment[] = [];
+
+    const openingStart = timeToSeconds(batchSettings.openingStart);
+    const openingEnd = timeToSeconds(batchSettings.openingEnd);
+    if (openingStart < openingEnd && openingEnd < duration) {
+      tempSegments.push({
+        type: 'opening',
+        start: openingStart,
+        end: openingEnd,
+        autoSkip: batchSettings.autoSkip,
+      });
+    }
+
+    if (batchSettings.endingStart) {
+      const endingStartSeconds = timeToSeconds(batchSettings.endingStart);
+      const endingStart =
+        batchSettings.endingMode === 'remaining'
+          ? duration - endingStartSeconds
+          : endingStartSeconds;
+
+      if (endingStart > Math.max(0, openingEnd) && endingStart < duration) {
+        tempSegments.push({
+          type: 'ending',
+          start: endingStart,
+          end: duration,
+          autoSkip: batchSettings.autoSkip,
+          autoNextEpisode: batchSettings.autoNextEpisode,
+          mode: batchSettings.endingMode,
+          remainingTime:
+            batchSettings.endingMode === 'remaining'
+              ? endingStartSeconds
+              : undefined,
+        });
+      }
+    }
+    return tempSegments;
+  }
+
+  // 处理现有配置的 remaining 模式（过滤掉短于 remainingTime 的短剧/预告片，避免 start <= 0 误跳整集）
+  return segments.reduce<SkipSegment[]>((acc, seg) => {
+    if (
+      seg.type === 'ending' &&
+      seg.mode === 'remaining' &&
+      seg.remainingTime
+    ) {
+      if (duration > seg.remainingTime) {
+        acc.push({
+          ...seg,
+          start: duration - seg.remainingTime,
+          end: duration,
+        });
+      }
+      return acc;
+    }
+    acc.push(seg);
+    return acc;
+  }, []);
 }

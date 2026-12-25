@@ -364,4 +364,31 @@ describe('EpisodeSelector', () => {
     expect(await screen.findByText('未测速 1080p')).not.toBeNull();
     expect(screen.queryByText('可播 1080p')).toBeNull();
   });
+
+  test('allows retrying onLoadSources after a rejected request without unhandled rejection', async () => {
+    const onLoadSources = jest
+      .fn<Promise<boolean>, []>()
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce(true);
+
+    render(
+      <EpisodeSelector
+        totalEpisodes={10}
+        episodes_titles={[]}
+        value={1}
+        currentSource='source-a'
+        currentId='a'
+        videoTitle='测试剧'
+        onLoadSources={onLoadSources}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('换源'));
+    await waitFor(() => expect(onLoadSources).toHaveBeenCalledTimes(1));
+
+    // reject 后 requestKey 已复位，重新切换回换源 tab 可以重试
+    fireEvent.click(screen.getByText('选集'));
+    fireEvent.click(screen.getByText('换源'));
+    await waitFor(() => expect(onLoadSources).toHaveBeenCalledTimes(2));
+  });
 });
