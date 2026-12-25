@@ -266,14 +266,18 @@ function filterAdsFromM3U8(type, m3u8Content) {
 
   test('keeps long foreign-directory islands (>45s) to avoid false positives', () => {
     // 目录不一致但岛太长（>45s）：可能是正片第二部分（如片尾/多段合成），不删
+    // 正片分片数需大于异目录长段，确保多数派基线归属正片目录 /videos/main/
+    const mainSegments = Array.from({ length: 16 }, (_, i) => [
+      '#EXTINF:4.800000,',
+      `/videos/main/ep1-${i}.ts`,
+    ]).flat();
     const segments = [];
     for (let i = 0; i < 15; i++) {
       segments.push('#EXTINF:4.000000,', `/stream/other-path/part-${i}.ts`);
     }
     const manifest = [
       '#EXTM3U',
-      '#EXTINF:4.800000,',
-      '/videos/main/ep1.ts',
+      ...mainSegments,
       '#EXT-X-DISCONTINUITY',
       ...segments,
       '#EXT-X-ENDLIST',
@@ -691,5 +695,274 @@ function filterAdsFromM3U8(type, m3u8Content) {
     const elapsed = Date.now() - start;
     expect(elapsed).toBeLessThan(200);
     expect(output).toContain('seg1.ts');
+  });
+
+  test('drops pre-roll, mid-roll, and post-roll ads while preserving headers (ikunzy real sample)', () => {
+    // 线上真实样本（后会友期 第20261224期上，ikunzy.com / bfikuncdn.com）：
+    // 第 0 秒前置贴片无前导 #EXT-X-DISCONTINUITY，仅在贴片后以 #EXT-X-DISCONTINUITY 衔接正片。
+    const baseUrl =
+      'https://bfikuncdn.com/20261224/dGPYLvbQ/2112kb/hls/index.m3u8';
+    const adBlock = [
+      '#EXT-X-KEY:METHOD=NONE',
+      '#EXTINF:3,',
+      '/20261119/VD50zTBF/10069kb/hls/9xUWg2jV.ts',
+      '#EXTINF:3,',
+      '/20261119/VD50zTBF/10069kb/hls/OUef8xUK.ts',
+      '#EXTINF:5,',
+      '/20261119/VD50zTBF/10069kb/hls/Qp6kFo8D.ts',
+      '#EXTINF:3,',
+      '/20261119/VD50zTBF/10069kb/hls/ooXnv0U0.ts',
+      '#EXTINF:3,',
+      '/20261119/VD50zTBF/10069kb/hls/6ZBEHjNb.ts',
+      '#EXTINF:0.64,',
+      '/20261119/VD50zTBF/10069kb/hls/hBBHVOQm.ts',
+    ];
+    const makeMain = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => [
+        '#EXTINF:3,',
+        `https://kkzycdn.com:65/20261224/dGPYLvbQ/2112kb/hls/${prefix}-${i}.ts`,
+      ]).flat();
+
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:6',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      ...adBlock,
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:5.16,',
+      'https://kkzycdn.com:65/20261224/dGPYLvbQ/2112kb/hls/fFPm2zMO.ts',
+      ...makeMain('part1', 10),
+      '#EXT-X-DISCONTINUITY',
+      ...adBlock,
+      '#EXT-X-DISCONTINUITY',
+      ...makeMain('part2', 10),
+      '#EXT-X-DISCONTINUITY',
+      ...adBlock,
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+
+    const filtered = filterAdsFromM3U8(manifest, { baseUrl });
+    expect(filtered).not.toContain('VD50zTBF');
+    expect(filtered).not.toContain('#EXT-X-KEY:METHOD=NONE');
+    const filteredLines = filtered.split('\n');
+    expect(filteredLines.slice(0, 7)).toEqual([
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:6',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      '#EXTINF:5.16,',
+      'https://kkzycdn.com:65/20261224/dGPYLvbQ/2112kb/hls/fFPm2zMO.ts',
+    ]);
+    expect(filtered.match(/#EXT-X-DISCONTINUITY/g)).toHaveLength(1);
+    expect(filtered.trimEnd().endsWith('#EXT-X-ENDLIST')).toBe(true);
+  });
+
+  test('drops pre-roll ads with explicit markers, ad keywords, or repeated pre/post duration fingerprints', () => {
+    // 1. 首段含显式 #EXT-X-CUE-OUT 与广告关键词，头部完整保留且无前导 DISCONTINUITY
+    const cueOutPreRoll = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:10',
+      '#EXT-X-CUE-OUT:DURATION=10',
+      '#EXTINF:10,',
+      'https://cdn.example.com/preroll/ad-0.ts',
+      '#EXT-X-CUE-IN',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:10,',
+      'main-0.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(cueOutPreRoll)).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-TARGETDURATION:10',
+        '#EXTINF:10,',
+        'main-0.ts',
+        '#EXT-X-ENDLIST',
+      ].join('\n'),
+    );
+
+    // 2. 即使首段无 #EXT-X-CUE-OUT 且仅靠广告路径词命中，也不污染目录基线
+    const keywordPreRoll = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXTINF:5,',
+      'https://cdn.example.com/ads/pre-1.ts',
+      '#EXTINF:5,',
+      'https://cdn.example.com/ads/pre-2.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:10,',
+      'https://cdn.example.com/video/main-1.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(keywordPreRoll)).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXTINF:10,',
+        'https://cdn.example.com/video/main-1.ts',
+        '#EXT-X-ENDLIST',
+      ].join('\n'),
+    );
+
+    // 3. 同目录、同帧率下「首段贴片 + 片尾贴片」共享相同非均匀小数时长指纹
+    const mainDurations = ['4.000000', '5.160000', '3.520000', '2.640000'];
+    const sameFpsAd = (prefix: string) => [
+      '#EXTINF:5.120000,',
+      `${prefix}-1.ts`,
+      '#EXTINF:2.840000,',
+      `${prefix}-2.ts`,
+      '#EXTINF:6.160000,',
+      `${prefix}-3.ts`,
+    ];
+    const mainSegs = Array.from({ length: 12 }, (_, i) => [
+      `#EXTINF:${mainDurations[i % mainDurations.length]},`,
+      `main-${i}.ts`,
+    ]).flat();
+    const prePostRepeat = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      ...sameFpsAd('pre-ad'),
+      '#EXT-X-DISCONTINUITY',
+      ...mainSegs,
+      '#EXT-X-DISCONTINUITY',
+      ...sameFpsAd('post-ad'),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    const filteredRepeat = filterAdsFromM3U8(prePostRepeat);
+    expect(filteredRepeat).not.toContain('pre-ad-');
+    expect(filteredRepeat).not.toContain('post-ad-');
+    expect(filteredRepeat).not.toContain('#EXT-X-DISCONTINUITY');
+    expect(filteredRepeat).toContain('main-0.ts');
+    expect(filteredRepeat.trimEnd().endsWith('#EXT-X-ENDLIST')).toBe(true);
+  });
+
+  test('carries sticky #EXT-X-KEY and #EXT-X-MAP across dropped pre-roll/mid-roll sections without leaking ad keys', () => {
+    // 1. 首段声明的共享 AES-128 密钥与 #EXT-X-MAP 需下沉到正片首段前
+    const sharedKeyManifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:7',
+      '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/shared.key"',
+      '#EXT-X-MAP:URI="init.mp4"',
+      '#EXTINF:5,',
+      'https://cdn.example.com/preroll/ad-1.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:10,',
+      'https://cdn.example.com/main/seg-1.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(sharedKeyManifest)).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:7',
+        '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/shared.key"',
+        '#EXT-X-MAP:URI="init.mp4"',
+        '#EXTINF:10,',
+        'https://cdn.example.com/main/seg-1.ts',
+        '#EXT-X-ENDLIST',
+      ].join('\n'),
+    );
+
+    // 2. 首段贴片使用独立密钥且正片自带 #EXT-X-KEY 时，不泄露已删贴片密钥
+    const adKeyManifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-KEY:METHOD=AES-128,URI="https://ads.example.com/ad.key"',
+      '#EXTINF:5,',
+      'https://ads.example.com/preroll/ad-1.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/main.key"',
+      '#EXTINF:10,',
+      'https://cdn.example.com/main/seg-1.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    const filteredAdKey = filterAdsFromM3U8(adKeyManifest);
+    expect(filteredAdKey).not.toContain('ad.key');
+    expect(filteredAdKey).toContain('main.key');
+
+    // 3. 中插被删广告将密钥切换为 METHOD=NONE 后，后续未再声明密钥的正片段需保留 METHOD=NONE
+    const keyResetManifest = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/main.key"',
+      '#EXTINF:10,',
+      'https://cdn.example.com/main/seg-1.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXT-X-KEY:METHOD=NONE',
+      '#EXTINF:5,',
+      'https://ads.example.com/ads/ad-1.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:10,',
+      'https://cdn.example.com/main/seg-2.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(keyResetManifest)).toBe(
+      [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/main.key"',
+        '#EXTINF:10,',
+        'https://cdn.example.com/main/seg-1.ts',
+        '#EXT-X-DISCONTINUITY',
+        '#EXT-X-KEY:METHOD=NONE',
+        '#EXTINF:10,',
+        'https://cdn.example.com/main/seg-2.ts',
+        '#EXT-X-ENDLIST',
+      ].join('\n'),
+    );
+  });
+
+  test('guards against emptying playlists and preserves legitimate short cold-open sections', () => {
+    // 1. 单一媒体分段清单即使命中广告特征或带孤立 DISCONTINUITY，也不删空
+    const singleSection = [
+      '#EXTM3U',
+      '#EXT-X-DISCONTINUITY',
+      '#EXTINF:10,',
+      'https://cdn.example.com/ads/only.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(singleSection)).toBe(singleSection);
+
+    // 2. 所有媒体分段均命中显式广告标记时，原样返回避免空播放列表
+    const allMarkedAds = [
+      '#EXTM3U',
+      '#EXT-X-CUE-OUT:DURATION=10',
+      '#EXTINF:10,',
+      'a.ts',
+      '#EXT-X-DISCONTINUITY',
+      '#EXT-X-CUE-OUT:DURATION=10',
+      '#EXTINF:10,',
+      'b.ts',
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(allMarkedAds)).toBe(allMarkedAds);
+
+    // 3. 同目录、同帧率且时长指纹不重复的合法短片头保留
+    const mainDurations = [
+      '5.160000',
+      '4.880000',
+      '2.640000',
+      '3.520000',
+      '1.720000',
+      '4.000000',
+    ];
+    const coldOpen = [
+      '#EXTM3U',
+      '#EXTINF:4.480000,',
+      'cold-open-1.ts',
+      '#EXTINF:3.760000,',
+      'cold-open-2.ts',
+      '#EXT-X-DISCONTINUITY',
+      ...Array.from({ length: 20 }, (_, i) => [
+        `#EXTINF:${mainDurations[i % mainDurations.length]},`,
+        `main-${i}.ts`,
+      ]).flat(),
+      '#EXT-X-ENDLIST',
+    ].join('\n');
+    expect(filterAdsFromM3U8(coldOpen)).toBe(coldOpen);
   });
 });

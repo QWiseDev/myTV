@@ -56,6 +56,49 @@ const DATERANGE_AD_KEYWORDS = [
   'VMAP',
 ] as const;
 
+const PLAYLIST_HEADER_TAGS = [
+  '#EXTM3U',
+  '#EXT-X-VERSION',
+  '#EXT-X-TARGETDURATION',
+  '#EXT-X-MEDIA-SEQUENCE',
+  '#EXT-X-DISCONTINUITY-SEQUENCE',
+  '#EXT-X-PLAYLIST-TYPE',
+  '#EXT-X-INDEPENDENT-SEGMENTS',
+  '#EXT-X-I-FRAMES-ONLY',
+  '#EXT-X-START',
+  '#EXT-X-ALLOW-CACHE',
+  '#EXT-X-SERVER-CONTROL',
+  '#EXT-X-PART-INF',
+  '#EXT-X-DEFINE',
+  '#EXT-X-SESSION-DATA',
+  '#EXT-X-SESSION-KEY',
+  '#EXT-X-CONTENT-STEERING',
+] as const;
+
+function isPlaylistHeaderTag(trimmedLine: string): boolean {
+  const upper = trimmedLine.toUpperCase();
+  return PLAYLIST_HEADER_TAGS.some(
+    (tag) =>
+      upper === tag ||
+      upper.startsWith(`${tag}:`) ||
+      (tag === '#EXTM3U' && upper.startsWith('#EXTM3U ')),
+  );
+}
+
+function isKeyNoneTag(trimmedLine: string): boolean {
+  return /\bMETHOD="?NONE"?(?:\s*,|\s*$)/i.test(trimmedLine);
+}
+
+function hasTagBeforeFirstSegment(lines: string[], tagPrefix: string): boolean {
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (!trimmed.startsWith('#')) return false;
+    if (trimmed.toUpperCase().startsWith(tagPrefix)) return true;
+  }
+  return false;
+}
+
 function splitM3u8ByDiscontinuity(lines: string[]): M3u8Section[] {
   const sections: M3u8Section[] = [
     {
@@ -147,6 +190,7 @@ function getMajorityDirectoryKey(
     section.lines.forEach((line) => {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) return;
+      if (AD_URI_PATTERN.test(trimmed)) return;
       const key = getSegmentDirectoryKey(trimmed, baseUrl);
       if (!key) return;
       counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -225,12 +269,24 @@ function getM3u8SectionStats(
   };
 }
 
-function isShortDiscontinuityIsland(
+function hasDiscontinuityBoundary(
   section: M3u8Section,
-  stats: M3u8SectionStats,
+  index: number,
+  totalSections: number,
+  mediaSectionCount: number,
 ): boolean {
   return (
-    section.leadingDiscontinuity !== null &&
+    mediaSectionCount >= 2 &&
+    (section.leadingDiscontinuity !== null || index + 1 < totalSections)
+  );
+}
+
+function isShortDiscontinuityIsland(
+  stats: M3u8SectionStats,
+  hasBoundary: boolean,
+): boolean {
+  return (
+    hasBoundary &&
     stats.totalDuration > 0 &&
     stats.totalDuration <= MAX_SHORT_ISLAND_DURATION_SEC &&
     stats.segmentCount <= MAX_SHORT_ISLAND_SEGMENTS &&
@@ -268,6 +324,7 @@ function getDurationFingerprint(durations: number[]): string | null {
 function getRepeatedShortIslandDurationFingerprints(
   sections: M3u8Section[],
   statsList: M3u8SectionStats[],
+  mediaSectionCount: number,
 ): Set<string> {
   const counts = new Map<string, number>();
   const segmentSums = new Map<string, number>();
@@ -278,7 +335,13 @@ function getRepeatedShortIslandDurationFingerprints(
     if (stats.hasExplicitAdMarker || stats.segmentCount === 0) return;
     totalNonMarkedSegments += stats.segmentCount;
 
-    if (!isShortDiscontinuityIsland(section, stats)) return;
+    const hasBoundary = hasDiscontinuityBoundary(
+      section,
+      index,
+      sections.length,
+      mediaSectionCount,
+    );
+    if (!isShortDiscontinuityIsland(stats, hasBoundary)) return;
     const fingerprint = getDurationFingerprint(stats.segmentDurations);
     if (!fingerprint) return;
     counts.set(fingerprint, (counts.get(fingerprint) ?? 0) + 1);
@@ -313,6 +376,7 @@ function fitsFrameRateGrid(duration: number, fps: number): boolean {
 function getBaselineFrameRateGrids(
   sections: M3u8Section[],
   statsList: M3u8SectionStats[],
+  mediaSectionCount: number,
 ): number[] {
   const baselineDurations: number[] = [];
   let fractionalCount = 0;
@@ -320,7 +384,13 @@ function getBaselineFrameRateGrids(
   sections.forEach((section, index) => {
     const stats = statsList[index];
     if (stats.hasExplicitAdMarker || stats.segmentCount === 0) return;
-    if (isShortDiscontinuityIsland(section, stats)) return;
+    const hasBoundary = hasDiscontinuityBoundary(
+      section,
+      index,
+      sections.length,
+      mediaSectionCount,
+    );
+    if (isShortDiscontinuityIsland(stats, hasBoundary)) return;
 
     stats.segmentDurations.forEach((duration) => {
       if (!Number.isFinite(duration) || duration <= 0) return;
@@ -395,8 +465,8 @@ function hasForeignFrameRateCadence(
 }
 
 function shouldDropM3u8Section(
-  section: M3u8Section,
   stats: M3u8SectionStats,
+  hasBoundary: boolean,
   context: ManifestAdContext,
 ): boolean {
   if (stats.segmentCount === 0) return false;
@@ -405,7 +475,7 @@ function shouldDropM3u8Section(
     return true;
   }
 
-  if (!isShortDiscontinuityIsland(section, stats)) {
+  if (!isShortDiscontinuityIsland(stats, hasBoundary)) {
     return false;
   }
 
@@ -447,37 +517,125 @@ export function filterAdsFromM3U8Default(
   const statsList = sections.map((section) =>
     getM3u8SectionStats(section.lines, baselineDirectoryKey, baseUrl),
   );
+  const mediaSectionCount = statsList.filter(
+    (stats) => stats.segmentCount > 0,
+  ).length;
   const context: ManifestAdContext = {
     baselineDirectoryKey,
     repeatedDurationFingerprints: getRepeatedShortIslandDurationFingerprints(
       sections,
       statsList,
+      mediaSectionCount,
     ),
-    baselineFrameRateGrids: getBaselineFrameRateGrids(sections, statsList),
+    baselineFrameRateGrids: getBaselineFrameRateGrids(
+      sections,
+      statsList,
+      mediaSectionCount,
+    ),
   };
   let droppedAnySection = false;
   let droppedEndlistLine: string | null = null;
+  let keptMediaSections = 0;
+  // 按 HLS RFC 8216，#EXT-X-DISCONTINUITY 不会重置 #EXT-X-KEY 与 #EXT-X-MAP
+  let activeKeyLine: string | null = null;
+  let lastKeyNoneLine: string | null = null;
+  let emittedKeyLine: string | null = null;
+  let activeMapLine: string | null = null;
+  let emittedMapLine: string | null = null;
 
   const filteredLines: string[] = [];
   sections.forEach((section, index) => {
-    if (shouldDropM3u8Section(section, statsList[index], context)) {
+    const stats = statsList[index];
+    const hasBoundary = hasDiscontinuityBoundary(
+      section,
+      index,
+      sections.length,
+      mediaSectionCount,
+    );
+    if (shouldDropM3u8Section(stats, hasBoundary, context)) {
       droppedAnySection = true;
-      const endlistLine = section.lines.find(
-        (line) => line.trim().toUpperCase() === '#EXT-X-ENDLIST',
-      );
-      if (endlistLine) {
-        droppedEndlistLine = endlistLine;
-      }
+      section.lines.forEach((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        const upper = trimmed.toUpperCase();
+        if (upper === '#EXT-X-ENDLIST') {
+          droppedEndlistLine = line;
+          return;
+        }
+        if (isPlaylistHeaderTag(trimmed)) {
+          filteredLines.push(line);
+          return;
+        }
+        if (upper.startsWith('#EXT-X-KEY:')) {
+          if (isKeyNoneTag(trimmed)) {
+            activeKeyLine = null;
+            lastKeyNoneLine = line;
+          } else {
+            activeKeyLine = line;
+          }
+          return;
+        }
+        if (upper.startsWith('#EXT-X-MAP:')) {
+          activeMapLine = line;
+        }
+      });
       return;
     }
 
-    if (section.leadingDiscontinuity !== null) {
+    if (
+      section.leadingDiscontinuity !== null &&
+      !(keptMediaSections === 0 && droppedAnySection)
+    ) {
       filteredLines.push(section.leadingDiscontinuity);
     }
-    filteredLines.push(...section.lines);
+
+    if (stats.segmentCount > 0) {
+      if (
+        !hasTagBeforeFirstSegment(section.lines, '#EXT-X-KEY:') &&
+        (activeKeyLine?.trim() ?? null) !== (emittedKeyLine?.trim() ?? null)
+      ) {
+        filteredLines.push(
+          activeKeyLine ?? lastKeyNoneLine ?? '#EXT-X-KEY:METHOD=NONE',
+        );
+        emittedKeyLine = activeKeyLine;
+      }
+      if (
+        !hasTagBeforeFirstSegment(section.lines, '#EXT-X-MAP:') &&
+        activeMapLine !== null &&
+        activeMapLine.trim() !== (emittedMapLine?.trim() ?? null)
+      ) {
+        filteredLines.push(activeMapLine);
+        emittedMapLine = activeMapLine;
+      }
+    }
+
+    section.lines.forEach((line) => {
+      const trimmed = line.trim();
+      if (trimmed) {
+        const upper = trimmed.toUpperCase();
+        if (upper.startsWith('#EXT-X-KEY:')) {
+          if (isKeyNoneTag(trimmed)) {
+            activeKeyLine = null;
+            lastKeyNoneLine = line;
+            emittedKeyLine = null;
+          } else {
+            activeKeyLine = line;
+            emittedKeyLine = line;
+          }
+        } else if (upper.startsWith('#EXT-X-MAP:')) {
+          activeMapLine = line;
+          emittedMapLine = line;
+        }
+      }
+      filteredLines.push(line);
+    });
+
+    if (stats.segmentCount > 0) {
+      keptMediaSections += 1;
+    }
   });
 
-  if (!droppedAnySection) {
+  if (!droppedAnySection || keptMediaSections === 0) {
     return m3u8Content;
   }
 
