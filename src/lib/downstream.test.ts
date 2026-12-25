@@ -114,6 +114,28 @@ describe('getDetailFromApi', () => {
       'https://mtzy.me/index.php/vod/detail/id/131288.html',
     );
   });
+
+  test('handles numeric vod_year and missing vod_content without throwing', async () => {
+    const fetchMock = global.fetch as jest.MockedFunction<typeof fetch>;
+    fetchMock.mockReturnValueOnce(
+      mockJsonResponse({
+        list: [
+          {
+            vod_id: 200,
+            vod_name: '数字年份测试',
+            vod_pic: 'https://example.com/poster.jpg',
+            vod_year: 2025,
+            vod_play_url: '第01集$https://example.com/ep1/index.m3u8',
+          },
+        ],
+      }),
+    );
+
+    const result = await getDetailFromApi(apiSite, '200');
+    expect(result.year).toBe('2025');
+    expect(result.desc).toBe('');
+    expect(result.episodes).toEqual(['https://example.com/ep1/index.m3u8']);
+  });
 });
 
 describe('searchFromApi 变体优化与分页修复', () => {
