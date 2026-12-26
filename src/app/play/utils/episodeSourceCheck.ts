@@ -13,7 +13,6 @@ import {
   readLocalAdFilterSettings,
   type SegmentSpeedMeasurement,
 } from '@/lib/media/m3u8-probe';
-import type { SearchResult } from '@/lib/types';
 
 import {
   attachHlsProbeSession,
@@ -24,123 +23,53 @@ import {
   runIsolatedSegmentSpeedProbe,
   teardownOffscreenProbeVideo,
 } from './episodeProbeRuntime';
-import { parseSpeedToKBps } from './helpers';
+import {
+  buildEpisodeProbeCacheKey,
+  buildEpisodeSourceKey,
+  classifyEpisodeProbeSpeed,
+  EPISODE_PROBE_CACHE_TTL_MS,
+  type EpisodeProbeSpeedTier,
+  type EpisodeSourceCheckPlanItem,
+  type EpisodeSourceCheckResult,
+  type EpisodeSourceCheckStatus,
+  EpisodeSourceProbeError,
+  isEpisodeProbeResultFresh,
+  isFinalEpisodeProbeStatus,
+  planEpisodeSourceChecks,
+  runEpisodeSourceChecks,
+  SLOW_SOURCE_SPEED_KBPS,
+  UNPLAYABLE_SLOW_SPEED_KBPS,
+} from './episodeSourceCheckPlan';
 
 export {
+  buildEpisodeProbeCacheKey,
+  buildEpisodeSourceKey,
+  classifyEpisodeProbeSpeed,
+  EPISODE_PROBE_CACHE_TTL_MS,
+  type EpisodeProbeSpeedTier,
+  type EpisodeSourceCheckPlanItem,
+  type EpisodeSourceCheckResult,
+  type EpisodeSourceCheckStatus,
+  EpisodeSourceProbeError,
   followManifestToSegment,
   formatSpeed,
   getOptimalProbeConcurrency,
+  isEpisodeProbeResultFresh,
+  isFinalEpisodeProbeStatus,
   isLikelyHlsUrl,
   measurePingTimeMs,
   measureSegmentLoadSpeed,
   measureSegmentLoadSpeedDetailed,
   pickDeclaredResolutionHeight,
   pickFirstMediaSegment,
+  planEpisodeSourceChecks,
   qualityFromHeight,
   readLocalAdFilterSettings,
+  runEpisodeSourceChecks,
   type SegmentSpeedMeasurement,
+  SLOW_SOURCE_SPEED_KBPS,
+  UNPLAYABLE_SLOW_SPEED_KBPS,
 };
-
-/** 低于该速度（KB/s）的分片在 10s 起播窗口内极易超时失败，探测阶段直接判慢源异常 */
-export const UNPLAYABLE_SLOW_SPEED_KBPS = 50;
-/** 低于该速度（KB/s）的可播源在列表里标记为「较慢」（琥珀色），不误标为绿色流畅源 */
-export const SLOW_SOURCE_SPEED_KBPS = 180;
-
-export type EpisodeProbeSpeedTier = 'normal' | 'slow' | 'unknown';
-
-export function classifyEpisodeProbeSpeed(
-  loadSpeed?: string,
-  slow?: boolean,
-): EpisodeProbeSpeedTier {
-  if (slow) return 'slow';
-  if (!loadSpeed || loadSpeed === '未知') return 'unknown';
-  const kbps = parseSpeedToKBps(loadSpeed);
-  if (kbps <= 0) return 'unknown';
-  return kbps < SLOW_SOURCE_SPEED_KBPS ? 'slow' : 'normal';
-}
-
-export type EpisodeSourceCheckStatus =
-  | 'pending'
-  | 'checking'
-  | 'success'
-  | 'error'
-  | 'skipped'
-  | 'cancelled';
-
-export interface EpisodeSourceCheckResult {
-  sourceKey: string;
-  episodeIndex: number;
-  status: EpisodeSourceCheckStatus;
-  url?: string;
-  quality?: string;
-  loadSpeed?: string;
-  /** 首字节延迟（ms），0 表示未知 */
-  pingTimeMs?: number;
-  /** 虽可播但实测速度偏慢，UI 降级展示避免误导 */
-  slow?: boolean;
-  message?: string;
-  details?: string;
-  checkedAt?: number;
-}
-
-export interface EpisodeSourceCheckPlanItem {
-  source: SearchResult;
-  sourceKey: string;
-  episodeIndex: number;
-  episodeData?: string;
-  skippedReason?: string;
-}
-
-export function buildEpisodeSourceKey(
-  source: Pick<SearchResult, 'source' | 'id'>,
-): string {
-  return `${String(source.source)}-${String(source.id)}`;
-}
-
-export function buildEpisodeProbeCacheKey(
-  sourceKey: string,
-  episodeIndex: number,
-): string {
-  return `${sourceKey}::episode-${episodeIndex}`;
-}
-
-/** 探测结果复用有效期：自动测速与手动检查在 TTL 内共用结果，避免重复下载 */
-export const EPISODE_PROBE_CACHE_TTL_MS = 5 * 60 * 1000;
-
-export function isFinalEpisodeProbeStatus(
-  status: EpisodeSourceCheckStatus,
-): boolean {
-  return status === 'success' || status === 'error' || status === 'skipped';
-}
-
-/**
- * 判断探测结果是否仍可复用：
- * - 仅终态结果可复用（checking/cancelled 不算）
- * - checkedAt 为 0 的占位结果（如首屏预计算数据）不参与复用
- * - 播放地址变化（如详情补全后替换了 episodes）视为过期
- */
-export function isEpisodeProbeResultFresh(
-  result: EpisodeSourceCheckResult | undefined,
-  currentUrl?: string,
-  now: number = Date.now(),
-): boolean {
-  if (!result) return false;
-  if (!isFinalEpisodeProbeStatus(result.status)) return false;
-  if (!result.checkedAt) return false;
-  if (now - result.checkedAt > EPISODE_PROBE_CACHE_TTL_MS) return false;
-  if (currentUrl && result.url && result.url !== currentUrl) return false;
-  return true;
-}
-
-export class EpisodeSourceProbeError extends Error {
-  details?: string;
-
-  constructor(message: string, details?: string) {
-    super(message);
-    this.name = 'EpisodeSourceProbeError';
-    this.details = details;
-  }
-}
 
 function getHlsErrorReason(data: unknown): string {
   if (!data || typeof data !== 'object') return '未知 HLS 错误';
@@ -468,205 +397,4 @@ export async function probePlayableMediaUrl(
       reject(new EpisodeSourceProbeError(message));
     });
   });
-}
-
-export function planEpisodeSourceChecks(params: {
-  sources: SearchResult[];
-  episodeIndex: number;
-  currentSource?: string;
-  currentId?: string;
-}): EpisodeSourceCheckPlanItem[] {
-  const { sources, episodeIndex, currentSource, currentId } = params;
-  const sorted = [...sources].sort((a, b) => {
-    const aIsCurrent =
-      a.source?.toString() === currentSource?.toString() &&
-      a.id?.toString() === currentId?.toString();
-    const bIsCurrent =
-      b.source?.toString() === currentSource?.toString() &&
-      b.id?.toString() === currentId?.toString();
-    if (aIsCurrent && !bIsCurrent) return -1;
-    if (!aIsCurrent && bIsCurrent) return 1;
-    return 0;
-  });
-
-  return sorted.map((source) => {
-    const sourceKey = buildEpisodeSourceKey(source);
-    const episodes = source.episodes || [];
-    if (!Array.isArray(episodes) || episodes.length === 0) {
-      return {
-        source,
-        sourceKey,
-        episodeIndex,
-        skippedReason: '无播放地址',
-      };
-    }
-    if (episodeIndex < 0 || episodeIndex >= episodes.length) {
-      return {
-        source,
-        sourceKey,
-        episodeIndex,
-        skippedReason: '无此集',
-      };
-    }
-    const episodeData = (episodes[episodeIndex] || '').trim();
-    if (!episodeData) {
-      return {
-        source,
-        sourceKey,
-        episodeIndex,
-        skippedReason: '播放地址为空',
-      };
-    }
-    return {
-      source,
-      sourceKey,
-      episodeIndex,
-      episodeData,
-    };
-  });
-}
-
-export async function runEpisodeSourceChecks(params: {
-  plan: EpisodeSourceCheckPlanItem[];
-  signal: AbortSignal;
-  resolveUrl: (
-    item: EpisodeSourceCheckPlanItem,
-    signal: AbortSignal,
-  ) => Promise<{ url?: string; skippedReason?: string }>;
-  probeUrl: (
-    url: string,
-    signal: AbortSignal,
-    item: EpisodeSourceCheckPlanItem,
-  ) => Promise<{
-    quality: string;
-    loadSpeed: string;
-    pingTimeMs: number;
-    slow?: boolean;
-  }>;
-  /** 命中未过期结果时直接复用，跳过真实探测（保留原始 checkedAt） */
-  resolveCache?: (
-    item: EpisodeSourceCheckPlanItem,
-  ) => EpisodeSourceCheckResult | null;
-  /** 最大探测并发数（默认 1 串行，保证测速不受互抢带宽影响） */
-  concurrency?: number;
-  onUpdate: (next: EpisodeSourceCheckResult) => void;
-}): Promise<void> {
-  const {
-    plan,
-    signal,
-    resolveUrl,
-    probeUrl,
-    resolveCache,
-    concurrency: rawConcurrency,
-    onUpdate,
-  } = params;
-
-  const emit = (patch: Omit<EpisodeSourceCheckResult, 'checkedAt'>) => {
-    onUpdate({ ...patch, checkedAt: Date.now() });
-  };
-
-  const concurrency = Math.max(1, Math.floor(rawConcurrency ?? 1));
-  let cursor = 0;
-
-  const worker = async (): Promise<void> => {
-    while (cursor < plan.length) {
-      if (signal.aborted) {
-        while (cursor < plan.length) {
-          const cancelledItem = plan[cursor];
-          cursor += 1;
-          emit({
-            sourceKey: cancelledItem.sourceKey,
-            episodeIndex: cancelledItem.episodeIndex,
-            status: 'cancelled',
-            message: '已取消',
-          });
-        }
-        return;
-      }
-
-      const item = plan[cursor];
-      cursor += 1;
-
-      if (item.skippedReason) {
-        emit({
-          sourceKey: item.sourceKey,
-          episodeIndex: item.episodeIndex,
-          status: 'skipped',
-          message: item.skippedReason,
-        });
-        continue;
-      }
-
-      if (resolveCache) {
-        const cached = resolveCache(item);
-        if (cached && isFinalEpisodeProbeStatus(cached.status)) {
-          onUpdate(cached);
-          continue;
-        }
-      }
-
-      emit({
-        sourceKey: item.sourceKey,
-        episodeIndex: item.episodeIndex,
-        status: 'checking',
-        message: '检测中',
-      });
-
-      try {
-        const resolved = await resolveUrl(item, signal);
-        if (resolved.skippedReason) {
-          emit({
-            sourceKey: item.sourceKey,
-            episodeIndex: item.episodeIndex,
-            status: 'skipped',
-            message: resolved.skippedReason,
-          });
-          continue;
-        }
-
-        const url = (resolved.url || '').trim();
-        if (!url) {
-          emit({
-            sourceKey: item.sourceKey,
-            episodeIndex: item.episodeIndex,
-            status: 'error',
-            message: '解析后播放地址为空',
-          });
-          continue;
-        }
-
-        const metrics = await probeUrl(url, signal, item);
-        emit({
-          sourceKey: item.sourceKey,
-          episodeIndex: item.episodeIndex,
-          status: 'success',
-          url,
-          quality: metrics.quality,
-          loadSpeed: metrics.loadSpeed,
-          pingTimeMs: metrics.pingTimeMs,
-          slow: metrics.slow,
-          message: metrics.slow ? '速度偏慢' : '可播放',
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : '检测失败';
-        const details =
-          err instanceof EpisodeSourceProbeError ? err.details : undefined;
-
-        emit({
-          sourceKey: item.sourceKey,
-          episodeIndex: item.episodeIndex,
-          status: signal.aborted ? 'cancelled' : 'error',
-          message: signal.aborted ? '已取消' : message,
-          details,
-        });
-      }
-    }
-  };
-
-  await Promise.all(
-    Array.from(
-      { length: Math.min(concurrency, Math.max(1, plan.length)) },
-      () => worker(),
-    ),
-  );
 }

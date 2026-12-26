@@ -1,4 +1,13 @@
+jest.mock('@/lib/utils', () => {
+  const actual = jest.requireActual('@/lib/utils');
+  return {
+    ...actual,
+    getVideoResolutionFromM3u8: jest.fn(actual.getVideoResolutionFromM3u8),
+  };
+});
+
 import type { SearchResult } from '@/lib/types';
+import { getVideoResolutionFromM3u8 } from '@/lib/utils';
 
 import {
   lightweightPreference,
@@ -456,5 +465,82 @@ describe('sourcePreference', () => {
       'other-src',
       'dyttzyapi.com',
     ]);
+  });
+
+  test('probeReachableCandidatesForBest isolates a throwing candidate instead of aborting preference', async () => {
+    const mockedProbe = getVideoResolutionFromM3u8 as jest.MockedFunction<
+      typeof getVideoResolutionFromM3u8
+    >;
+    mockedProbe
+      .mockClear()
+      .mockRejectedValueOnce(new Error('probe boom'))
+      .mockResolvedValueOnce({
+        success: true,
+        quality: '1080p',
+        loadSpeed: '2.00 MB/s',
+        pingTime: 120,
+      });
+    const warn = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => undefined);
+
+    try {
+      const { probeReachableCandidatesForBest } =
+        await import('./sourcePreferenceProbes');
+      const srcA = createSource('source-a', 'https://a.example/1.m3u8');
+      const srcB = createSource('source-b', 'https://b.example/1.m3u8');
+      const best = await probeReachableCandidatesForBest(
+        [
+          { source: srcA, pingTime: 50 },
+          { source: srcB, pingTime: 80 },
+        ],
+        0,
+        srcA,
+      );
+      expect(best.source).toBe('source-b');
+      expect(mockedProbe).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+      const actual = jest.requireActual('@/lib/utils');
+      mockedProbe
+        .mockReset()
+        .mockImplementation(actual.getVideoResolutionFromM3u8);
+    }
+  });
+
+  test('calculateIPadScore and hasFastClearSource behave consistently', async () => {
+    const { calculateIPadScore, hasFastClearSource } =
+      await import('./sourcePreferenceScoring');
+    const preferred = createSource('dyttzyapi.com', 'https://p.example/1.m3u8');
+    const normal = createSource('other', 'https://o.example/1.m3u8');
+    expect(calculateIPadScore(preferred, 50)).toBeGreaterThan(
+      calculateIPadScore(normal, 50),
+    );
+    expect(
+      hasFastClearSource([
+        {
+          source: preferred,
+          testResult: {
+            success: true,
+            quality: '1080p',
+            loadSpeed: '3.00 MB/s',
+            pingTime: 60,
+          },
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      hasFastClearSource([
+        {
+          source: preferred,
+          testResult: {
+            success: true,
+            quality: '未知',
+            loadSpeed: '3.00 MB/s',
+            pingTime: 60,
+          },
+        },
+      ]),
+    ).toBe(false);
   });
 });

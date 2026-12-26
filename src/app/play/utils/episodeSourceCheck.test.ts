@@ -820,5 +820,51 @@ describe('episodeSourceCheck', () => {
       expect(res.bytes).toBe(0);
       expect(res.speed).toBe('未知');
     });
+
+    test('runEpisodeSourceChecks emits cancelled instead of success when aborted mid-resolve or mid-probe', async () => {
+      const controller = new AbortController();
+      const updates: Array<{ sourceKey: string; status: string }> = [];
+      const probeUrl = jest.fn(async () => ({
+        quality: '1080p',
+        loadSpeed: '2.00 MB/s',
+        pingTimeMs: 50,
+      }));
+      const plan = [
+        {
+          source: {
+            id: '1',
+            source: 's1',
+            source_name: 'S1',
+            title: 'T',
+            poster: '',
+            episodes: ['https://s1.example/1.m3u8'],
+            episodes_titles: [],
+            year: '2026',
+          },
+          sourceKey: 's1-1',
+          episodeIndex: 0,
+          episodeData: 'https://s1.example/1.m3u8',
+        },
+      ];
+
+      await runEpisodeSourceChecks({
+        plan,
+        signal: controller.signal,
+        resolveUrl: async (item) => {
+          controller.abort();
+          return { url: item.episodeData };
+        },
+        probeUrl,
+        onUpdate: (next) => {
+          updates.push({ sourceKey: next.sourceKey, status: next.status });
+        },
+      });
+
+      expect(probeUrl).not.toHaveBeenCalled();
+      expect(updates[updates.length - 1]).toEqual({
+        sourceKey: 's1-1',
+        status: 'cancelled',
+      });
+    });
   });
 });
