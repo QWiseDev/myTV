@@ -410,10 +410,12 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
 
   it('deleteUser 清理全部用户键与扫描到的分集跳过键', async () => {
     const upstashMock = createUpstashMock();
-    upstashMock.client.scan.mockResolvedValue([
-      '0',
-      ['u:alice:episodeskip:src+1'],
-    ]);
+    upstashMock.client.scan
+      .mockResolvedValueOnce(['0', ['u:alice:episodeskip:src+1']])
+      .mockResolvedValueOnce([
+        '0',
+        ['dm:msgs:alice:bob', 'dm:msgs:bob:charlie'],
+      ]);
     Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
 
     await new UpstashRedisStorage().deleteUser('alice');
@@ -435,6 +437,7 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     expect(upstashMock.pipeline.del).toHaveBeenCalledWith(
       'u:alice:episodeskip:src+1',
     );
+    expect(upstashMock.pipeline.del).toHaveBeenCalledWith('dm:msgs:alice:bob');
     expect(upstashMock.pipeline.srem).toHaveBeenCalledWith(
       'slot:users',
       'alice',
@@ -576,7 +579,7 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
       replyTo: { id: 'm1', from: 'bob', content: '第一条' },
     };
 
-    // Redis 字符串形态 + 打开 bob 会话按需清零 bob 未读（不再在 multi 中盲目 HDEL）
+    // Redis 字符串形态 + 打开 bob 会话在原子事务中清零 bob 未读
     const redisMock = createRedisMock();
     redisMock.multi.exec.mockResolvedValue([
       1,
@@ -595,6 +598,7 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
         bob: '3',
         charlie: '2',
       },
+      1,
     ]);
     // LPUSH 存储：最新在前
     redisMock.client.lRange.mockResolvedValue([
@@ -609,10 +613,7 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
       now,
       bannedUsers: new Set(['bannedUser']),
     });
-    expect(redisMock.client.hDel).toHaveBeenCalledWith(
-      'dm:unread:alice',
-      'bob',
-    );
+    expect(redisMock.multi.hDel).toHaveBeenCalledWith('dm:unread:alice', 'bob');
     expect(redisInbox.onlineUsers).toEqual([
       { username: 'bob', lastSeen: now - 5_000 },
     ]);
@@ -632,8 +633,9 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
       { alice: String(now), bob: String(now - 5_000) },
       { bob: JSON.stringify(threadBob) },
       { bob: '0' },
+      1,
     ]);
-    redisMock.client.hDel.mockClear();
+    redisMock.multi.hDel.mockClear();
     await new RedisStorage().syncDirectMessageInbox({
       username: 'alice',
       peer: 'bob',
@@ -641,7 +643,7 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     });
     expect(redisMock.multi.hSet).not.toHaveBeenCalled();
     expect(redisMock.multi.expire).not.toHaveBeenCalled();
-    expect(redisMock.client.hDel).not.toHaveBeenCalled();
+    expect(redisMock.multi.hDel).toHaveBeenCalledWith('dm:unread:alice', 'bob');
 
     // Upstash 自动反序列化对象/数值形态 + 无 peer 拉取收件箱（重置节流以验证完整写路径）
     resetDirectMessagePresenceThrottle();

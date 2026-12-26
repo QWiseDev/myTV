@@ -410,6 +410,14 @@ export abstract class KvStorageBase implements IStorage {
     const episodeSkipKeys = await this.kvScanKeys(
       `u:${userName}:episodeskip:*`,
     );
+    // 私信消息列表由双方共享，删除用户时一并清理包含该用户的消息键，避免对端继续读取已删除账户的内容。
+    const encodedUserName = encodeURIComponent(userName);
+    const directMessageKeys = (await this.kvScanKeys('dm:msgs:*')).filter(
+      (key) => {
+        const parts = key.slice('dm:msgs:'.length).split(':');
+        return parts.length === 2 && parts.includes(encodedUserName);
+      },
+    );
 
     await this.kvPipeline((pipe) => {
       pipe
@@ -432,6 +440,9 @@ export abstract class KvStorageBase implements IStorage {
         pipe.zRem(slotRankKey(rankType), userName);
       }
       for (const key of episodeSkipKeys) {
+        pipe.del(key);
+      }
+      for (const key of directMessageKeys) {
         pipe.del(key);
       }
     });
@@ -923,6 +934,7 @@ export abstract class KvStorageBase implements IStorage {
       kvHGetAll: (key) => this.kvHGetAll(key),
       kvLRange: (key, start, stop) => this.kvLRange(key, start, stop),
       kvPipeline: (queue) => this.kvPipeline(queue),
+      kvTransaction: (queue) => this.kvTransaction(queue),
       parseStoredObject: (value) => this.parseStoredObject(value),
     };
   }

@@ -821,7 +821,7 @@ describe('episodeSourceCheck', () => {
       expect(res.speed).toBe('未知');
     });
 
-    test('runEpisodeSourceChecks emits cancelled instead of success when aborted mid-resolve or mid-probe', async () => {
+    test('runEpisodeSourceChecks emits cancelled when aborted during URL resolution', async () => {
       const controller = new AbortController();
       const updates: Array<{ sourceKey: string; status: string }> = [];
       const probeUrl = jest.fn(async () => ({

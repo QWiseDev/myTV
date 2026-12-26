@@ -92,6 +92,9 @@ export interface KvDirectMessageOps {
   kvHGetAll: (key: string) => Promise<Record<string, unknown> | null>;
   kvLRange: (key: string, start: number, stop: number) => Promise<unknown[]>;
   kvPipeline: <T = unknown>(queue: (pipe: KvPipeline) => void) => Promise<T[]>;
+  kvTransaction: <T = unknown>(
+    queue: (pipe: KvPipeline) => void,
+  ) => Promise<T[]>;
   parseStoredObject: <T>(value: unknown) => T | null;
 }
 
@@ -241,7 +244,11 @@ export async function syncKvDirectMessageInbox(
     };
   }
 
-  const pipelinePromise = ops.kvPipeline<unknown>((pipe) => {
+  // 打开具体会话时使用原子事务，把读取未读数与清零放在同一事务中。
+  // 这样并发发送只能发生在事务之前或之后，不能在读和 HDEL 之间插入。
+  const readPromise = (
+    activePeer ? ops.kvTransaction : ops.kvPipeline
+  )<unknown>((pipe) => {
     if (writePresence) {
       pipe.hSet(DM_PRESENCE_KEY, username, String(now));
       if (expirePresence) {
@@ -249,6 +256,9 @@ export async function syncKvDirectMessageInbox(
       }
     }
     pipe.hGetAll(DM_PRESENCE_KEY).hGetAll(threadsKey).hGetAll(unreadKey);
+    if (activePeer) {
+      pipe.hDel(unreadKey, activePeer);
+    }
   });
 
   const messagesPromise = activePeer
@@ -260,27 +270,16 @@ export async function syncKvDirectMessageInbox(
     : Promise.resolve(undefined);
 
   const [results, rawMessages] = await Promise.all([
-    pipelinePromise,
+    readPromise,
     messagesPromise,
   ]);
   commitPresenceTouch(username, now, writePresence, expirePresence);
 
-  // 严格对应 pipeline 顺序：[hSet], [expire], hGetAll(presence), hGetAll(threads), hGetAll(unread)
+  // 严格对应读取事务顺序：[hSet], [expire], hGetAll(presence), hGetAll(threads), hGetAll(unread), [hDel activePeer]
   const offset = presenceCommandCount;
   const rawPresence = asHashRecord(results?.[offset]);
   const rawThreads = asHashRecord(results?.[offset + 1]);
   const rawUnread = asHashRecord(results?.[offset + 2]);
-
-  // 仅当打开的会话确实存在未读数时才发 HDEL，避免聊天轮询空烧写命令
-  if (activePeer) {
-    const activeUnread = Math.max(
-      0,
-      Math.floor(Number(decodeHashValue(rawUnread[activePeer])) || 0),
-    );
-    if (activeUnread > 0) {
-      await ops.kvHDel(unreadKey, activePeer);
-    }
-  }
 
   const presenceMap = new Map<string, number>();
   const stalePresenceFields: string[] = [];
