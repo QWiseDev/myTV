@@ -29,11 +29,13 @@ jest.mock('@/lib/db', () => ({
 describe('/api/guest/watching', () => {
   let POST: typeof import('./route').POST;
   let DELETE: typeof import('./route').DELETE;
+  let resetGuestWatchingCleanupThrottleForTests: typeof import('./route').resetGuestWatchingCleanupThrottleForTests;
   let NextRequest: typeof import('next/server').NextRequest;
 
   beforeAll(async () => {
     ({ NextRequest } = await import('next/server'));
-    ({ POST, DELETE } = await import('./route'));
+    ({ POST, DELETE, resetGuestWatchingCleanupThrottleForTests } =
+      await import('./route'));
   });
 
   beforeEach(() => {
@@ -42,6 +44,7 @@ describe('/api/guest/watching', () => {
     mockGetCacheHash.mockReset().mockResolvedValue({});
     mockSetCacheHashField.mockReset().mockResolvedValue(undefined);
     mockDeleteCacheHashField.mockReset().mockResolvedValue(undefined);
+    resetGuestWatchingCleanupThrottleForTests();
   });
 
   it('访客心跳以服务端 IP 与时间戳写入 cache:guest_watching', async () => {
@@ -73,6 +76,33 @@ describe('/api/guest/watching', () => {
     expect(entry.index).toBe(5);
     expect(typeof entry.saveTime).toBe('number');
     expect(ttl).toBe(25 * 60 * 60);
+  });
+
+  it('连续心跳在清理间隔内跳过整 Hash 扫描', async () => {
+    const request = (ip: string) =>
+      new NextRequest('http://localhost:3000/api/guest/watching', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': ip,
+        },
+        body: JSON.stringify({
+          visitorId: 'abc123456789',
+          title: '三体',
+          sourceName: '奶茶',
+          index: 5,
+          totalEpisodes: 30,
+          playTime: 610,
+          totalTime: 2700,
+        }),
+      });
+
+    await POST(request('203.0.113.11'));
+    mockGetCacheHash.mockClear();
+    await POST(request('203.0.113.12'));
+
+    expect(mockGetCacheHash).not.toHaveBeenCalled();
+    expect(mockSetCacheHashField).toHaveBeenCalledTimes(2);
   });
 
   it('已登录用户上报直接跳过，不写入访客表', async () => {

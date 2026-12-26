@@ -218,9 +218,9 @@ describe('HeaderDirectMessages', () => {
     );
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
-    // 下一轮轻量轮询（45s）收到新私信
+    // 下一轮轻量轮询（90s）收到新私信
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(45_000);
+      await jest.advanceTimersByTimeAsync(90_000);
     });
     expect(
       await screen.findByRole('button', { name: '私信（1 条未读）' }),

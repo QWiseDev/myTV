@@ -10,8 +10,10 @@ import type {
   OnlineUserPresence,
 } from '@/lib/direct-messages';
 
-const CLOSED_POLL_INTERVAL_MS = 45_000;
-const OPEN_POLL_INTERVAL_MS = 6_000;
+// 私信轮询只用于提醒和在线状态，不需要按播放器级别的频率访问核心库。
+// 关闭弹窗时进一步放宽间隔，打开弹窗时保留可接受的消息延迟。
+const CLOSED_POLL_INTERVAL_MS = 90_000;
+const OPEN_POLL_INTERVAL_MS = 15_000;
 const INITIAL_SYNC_DELAY_MS = 600;
 const USER_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const TOAST_AUTO_DISMISS_MS = 8_000;
