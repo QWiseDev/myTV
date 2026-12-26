@@ -16,6 +16,7 @@ import type { NavMenuItem } from '@/hooks/useNavMenus';
 import AIRecommendButton from './AIRecommendButton';
 import { HeaderSearchBar } from './header/HeaderSearchBar';
 import { HeaderTheaterNav } from './header/HeaderTheaterNav';
+import HeaderDirectMessages from './HeaderDirectMessages';
 import HeaderHistoryPanel from './HeaderHistoryPanel';
 import LineSelector from './LineSelector';
 import Logo from './Logo';
@@ -236,6 +237,13 @@ const Header = ({
                   >
                     <Search className='h-4 w-4' />
                   </button>
+
+                  <div>
+                    <HeaderDirectMessages
+                      variant={historyVariant}
+                      showLabel={theater}
+                    />
+                  </div>
 
                   <div>
                     <UserMenu />

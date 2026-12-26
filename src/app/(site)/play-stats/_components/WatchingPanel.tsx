@@ -1,7 +1,10 @@
 'use client';
 
-import { Activity, RefreshCw } from 'lucide-react';
+import { Activity, MessageSquare, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+
+import { openDirectMessageModal } from '@/lib/direct-messages';
+import { useBrowserAuthInfo } from '@/hooks/useAuthState';
 
 interface WatchingHeartbeat {
   entryId?: string;
@@ -62,6 +65,7 @@ function formatAgo(saveTime: number, now: number): string {
 }
 
 const WatchingPanel = () => {
+  const authInfo = useBrowserAuthInfo();
   const [watching, setWatching] = useState<WatchingHeartbeat[]>([]);
   const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('all');
   const [loading, setLoading] = useState(true);
@@ -263,7 +267,22 @@ const WatchingPanel = () => {
                           )}
                         </span>
                       ) : (
-                        item.username
+                        <span className='inline-flex items-center gap-2'>
+                          <span>{item.username}</span>
+                          {item.username !== authInfo?.username && (
+                            <button
+                              type='button'
+                              onClick={() =>
+                                openDirectMessageModal(item.username)
+                              }
+                              aria-label={`给 ${item.username} 发送私信`}
+                              className='inline-flex items-center gap-1 rounded-md border border-[#00b84d]/30 bg-[#00b84d]/10 px-1.5 py-0.5 text-[11px] font-medium text-[#009940] transition-colors hover:bg-[#00b84d]/20 dark:text-[#57e07a]'
+                            >
+                              <MessageSquare size={12} />
+                              私信
+                            </button>
+                          )}
+                        </span>
                       )}
                     </td>
                     <td className='px-3 py-2.5 font-mono text-xs text-gray-600 dark:text-gray-400'>

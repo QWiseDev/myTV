@@ -564,6 +564,34 @@ export class DbManager {
     const storage = await this.getStorage();
     await storage.updateUserLoginStats(userName, loginTime, isFirstLogin);
   }
+
+  // ---------- 站内私信与在线状态（强制走核心存储，避免快照缓存池切换丢数据） ----------
+  async syncDirectMessageInbox(
+    params: Parameters<KvStorageBase['syncDirectMessageInbox']>[0],
+  ) {
+    return this.coreStorage().syncDirectMessageInbox(params);
+  }
+
+  async sendDirectMessage(
+    params: Parameters<KvStorageBase['sendDirectMessage']>[0],
+  ) {
+    return this.coreStorage().sendDirectMessage(params);
+  }
+
+  async markDirectMessagesRead(username: string, peer?: string): Promise<void> {
+    return this.coreStorage().markDirectMessagesRead(username, peer);
+  }
+
+  async deleteDirectMessageThread(
+    username: string,
+    peer: string,
+  ): Promise<void> {
+    return this.coreStorage().deleteDirectMessageThread(username, peer);
+  }
+
+  async removeDirectMessagePresence(username: string): Promise<void> {
+    return this.coreStorage().removeDirectMessagePresence(username);
+  }
 }
 
 export const db = new DbManager();

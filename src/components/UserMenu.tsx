@@ -6,6 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import { debug } from '@/lib/debug';
+import { openDirectMessageModal } from '@/lib/direct-messages';
 import { openLoginModal } from '@/lib/login-modal';
 import { useBrowserAuthInfo } from '@/hooks/useAuthState';
 import { useScrollLock } from '@/hooks/useScrollLock';
@@ -172,6 +173,9 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
 
   const handleLogout = async () => {
     try {
+      await fetch('/api/messages?presence=1', {
+        method: 'DELETE',
+      }).catch(() => undefined);
       await fetch('/api/logout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -381,6 +385,10 @@ export const UserMenu: React.FC<UserMenuProps> = ({ guest = false }) => {
             onChangePassword={handleChangePassword}
             onClose={handleCloseMenu}
             onContinueWatching={handleContinueWatching}
+            onDirectMessages={() => {
+              setIsOpen(false);
+              openDirectMessageModal();
+            }}
             onFavorites={handleFavorites}
             onLogout={handleLogout}
             onPlayStats={handlePlayStats}

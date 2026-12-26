@@ -5,6 +5,7 @@ import {
   Heart,
   KeyRound,
   LogOut,
+  MessageSquare,
   PlayCircle,
   Search,
   Settings,
@@ -23,6 +24,7 @@ interface UserMenuDropdownPanelProps {
   onChangePassword: () => void;
   onClose: () => void;
   onContinueWatching: () => void;
+  onDirectMessages?: () => void;
   onFavorites: () => void;
   onLogout: () => void;
   onPlayStats: () => void;
@@ -73,6 +75,7 @@ export function UserMenuDropdownPanel({
   onChangePassword,
   onClose,
   onContinueWatching,
+  onDirectMessages,
   onFavorites,
   onLogout,
   onPlayStats,
@@ -148,6 +151,16 @@ export function UserMenuDropdownPanel({
                   </span>
                 </div>
               )}
+            </button>
+          )}
+
+          {showWatchingUpdates && onDirectMessages && (
+            <button
+              onClick={onDirectMessages}
+              className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm relative'
+            >
+              <MessageSquare className='w-4 h-4 text-gray-500 dark:text-gray-400' />
+              <span className='font-medium'>站内私信</span>
             </button>
           )}
 

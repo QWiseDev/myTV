@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { resetDirectMessagePresenceThrottle } from './kv-storage/direct-messages';
 import { RedisStorage } from './redis.db';
 import { UserAlreadyExistsError } from './storage-shared';
 import type { EpisodeSkipConfig, PlayRecord } from './types';
@@ -123,6 +124,7 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
   afterEach(() => {
     Reflect.deleteProperty(globalThis, REDIS_SYMBOL);
     Reflect.deleteProperty(globalThis, UPSTASH_SYMBOL);
+    resetDirectMessagePresenceThrottle();
     jest.restoreAllMocks();
   });
 
@@ -422,7 +424,13 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
       'u:alice:favh',
       'u:alice:skiph',
       'user_login_stats:alice',
+      'dm:threads:alice',
+      'dm:unread:alice',
       'slot:user:alice',
+    );
+    expect(upstashMock.pipeline.hdel).toHaveBeenCalledWith(
+      'dm:presence',
+      'alice',
     );
     expect(upstashMock.pipeline.del).toHaveBeenCalledWith(
       'u:alice:episodeskip:src+1',
@@ -536,5 +544,232 @@ describe('KvStorageBase 双后端驱动兼容性', () => {
     const records = await new RedisStorage().getAllPlayRecords('alice');
     expect(records).toEqual({ 'src+ok': validRecord });
     expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('syncDirectMessageInbox 在 Redis 与 Upstash 下正确过滤在线用户、计算未读数并按时间升序返回消息', async () => {
+    const now = 1_700_000_100_000;
+    const threadBob = {
+      peer: 'bob',
+      lastMessage: '你好',
+      lastSender: 'bob',
+      updatedAt: now - 5_000,
+    };
+    const threadChar = {
+      peer: 'charlie',
+      lastMessage: '明天见',
+      lastSender: 'charlie',
+      updatedAt: now - 10_000,
+    };
+    const msg1 = {
+      id: 'm1',
+      from: 'bob',
+      to: 'alice',
+      content: '第一条',
+      createdAt: now - 10_000,
+    };
+    const msg2 = {
+      id: 'm2',
+      from: 'alice',
+      to: 'bob',
+      content: '收到',
+      createdAt: now - 5_000,
+      replyTo: { id: 'm1', from: 'bob', content: '第一条' },
+    };
+
+    // Redis 字符串形态 + 打开 bob 会话按需清零 bob 未读（不再在 multi 中盲目 HDEL）
+    const redisMock = createRedisMock();
+    redisMock.multi.exec.mockResolvedValue([
+      1,
+      1,
+      {
+        alice: String(now),
+        bob: String(now - 5_000),
+        bannedUser: String(now - 2_000),
+        staleUser: String(now - 10 * 60 * 1000),
+      },
+      {
+        bob: JSON.stringify(threadBob),
+        charlie: JSON.stringify(threadChar),
+      },
+      {
+        bob: '3',
+        charlie: '2',
+      },
+    ]);
+    // LPUSH 存储：最新在前
+    redisMock.client.lRange.mockResolvedValue([
+      JSON.stringify(msg2),
+      JSON.stringify(msg1),
+    ]);
+    Reflect.set(globalThis, REDIS_SYMBOL, redisMock.client);
+
+    const redisInbox = await new RedisStorage().syncDirectMessageInbox({
+      username: 'alice',
+      peer: 'bob',
+      now,
+      bannedUsers: new Set(['bannedUser']),
+    });
+    expect(redisMock.client.hDel).toHaveBeenCalledWith(
+      'dm:unread:alice',
+      'bob',
+    );
+    expect(redisInbox.onlineUsers).toEqual([
+      { username: 'bob', lastSeen: now - 5_000 },
+    ]);
+    expect(redisInbox.unreadTotal).toBe(2);
+    expect(
+      redisInbox.threads.map((t) => [t.peer, t.unreadCount, t.online]),
+    ).toEqual([
+      ['bob', 0, true],
+      ['charlie', 2, false],
+    ]);
+    expect(redisInbox.messages).toEqual([msg1, msg2]);
+
+    // 2 分钟内重复同步同用户不再写 dm:presence（跳过 hSet / expire，仅 3 条 hGetAll）
+    redisMock.multi.hSet.mockClear();
+    redisMock.multi.expire.mockClear();
+    redisMock.multi.exec.mockResolvedValue([
+      { alice: String(now), bob: String(now - 5_000) },
+      { bob: JSON.stringify(threadBob) },
+      { bob: '0' },
+    ]);
+    redisMock.client.hDel.mockClear();
+    await new RedisStorage().syncDirectMessageInbox({
+      username: 'alice',
+      peer: 'bob',
+      now: now + 30_000,
+    });
+    expect(redisMock.multi.hSet).not.toHaveBeenCalled();
+    expect(redisMock.multi.expire).not.toHaveBeenCalled();
+    expect(redisMock.client.hDel).not.toHaveBeenCalled();
+
+    // Upstash 自动反序列化对象/数值形态 + 无 peer 拉取收件箱（重置节流以验证完整写路径）
+    resetDirectMessagePresenceThrottle();
+    const upstashMock = createUpstashMock();
+    upstashMock.pipeline.exec.mockResolvedValue([
+      1,
+      1,
+      { alice: now, bob: now - 1_000 },
+      { bob: threadBob },
+      { bob: 4 },
+    ]);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const upstashInbox = await new UpstashRedisStorage().syncDirectMessageInbox(
+      {
+        username: 'alice',
+        now,
+      },
+    );
+    expect(upstashInbox.onlineUsers).toEqual([
+      { username: 'bob', lastSeen: now - 1_000 },
+    ]);
+    expect(upstashInbox.unreadTotal).toBe(4);
+    expect(upstashInbox.messages).toBeUndefined();
+  });
+
+  it('lite 模式无未读时跳过在线表和会话表，心跳节流期内仅 1 次 hgetall', async () => {
+    const now = 1_700_000_300_000;
+    const upstashMock = createUpstashMock();
+    upstashMock.pipeline.exec.mockResolvedValueOnce([1, 1, {}]);
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const storage = new UpstashRedisStorage();
+    const first = await storage.syncDirectMessageInbox({
+      username: 'alice',
+      now,
+      lite: true,
+    });
+    expect(first).toEqual({
+      me: 'alice',
+      unreadTotal: 0,
+      onlineUsers: [],
+      threads: [],
+      lite: true,
+    });
+    expect(upstashMock.pipeline.hgetall).toHaveBeenCalledTimes(1);
+    expect(upstashMock.pipeline.hgetall).toHaveBeenCalledWith(
+      'dm:unread:alice',
+    );
+
+    // 45 秒后再次轮询：无心跳写入，仅执行单次 hgetall
+    upstashMock.pipeline.exec.mockClear();
+    upstashMock.client.hgetall.mockResolvedValueOnce({});
+    const second = await storage.syncDirectMessageInbox({
+      username: 'alice',
+      now: now + 45_000,
+      lite: true,
+    });
+    expect(second.unreadTotal).toBe(0);
+    expect(upstashMock.client.pipeline).toHaveBeenCalledTimes(1);
+    expect(upstashMock.client.hgetall).toHaveBeenCalledWith('dm:unread:alice');
+
+    // 收到未读后：仅补读 dm:threads:alice 返回提醒摘要，不读 dm:presence
+    upstashMock.client.hgetall
+      .mockResolvedValueOnce({ bob: 2 })
+      .mockResolvedValueOnce({
+        bob: {
+          peer: 'bob',
+          lastMessage: '在吗？',
+          lastSender: 'bob',
+          updatedAt: now + 90_000,
+        },
+      });
+    const third = await storage.syncDirectMessageInbox({
+      username: 'alice',
+      now: now + 90_000,
+      lite: true,
+    });
+    expect(third.unreadTotal).toBe(2);
+    expect(third.threads).toHaveLength(1);
+    expect(third.threads[0]).toMatchObject({
+      peer: 'bob',
+      lastMessage: '在吗？',
+      unreadCount: 2,
+    });
+    expect(upstashMock.client.hgetall).toHaveBeenLastCalledWith(
+      'dm:threads:alice',
+    );
+  });
+
+  it('sendDirectMessage 通过单次 pipeline 原子写入消息、双方会话、未读数与在线心跳', async () => {
+    const now = 1_700_000_200_000;
+    const upstashMock = createUpstashMock();
+    Reflect.set(globalThis, UPSTASH_SYMBOL, upstashMock.client);
+
+    const message = await new UpstashRedisStorage().sendDirectMessage({
+      from: 'bob',
+      to: 'alice',
+      content: '晚上一起看片吗',
+      replyTo: { id: 'm0', from: 'alice', content: '片荒了' },
+      now,
+    });
+
+    expect(message).toMatchObject({
+      from: 'bob',
+      to: 'alice',
+      content: '晚上一起看片吗',
+      createdAt: now,
+      replyTo: { id: 'm0', from: 'alice', content: '片荒了' },
+    });
+    expect(upstashMock.client.pipeline).toHaveBeenCalledTimes(1);
+    expect(upstashMock.pipeline.lpush).toHaveBeenCalledWith(
+      'dm:msgs:alice:bob',
+      JSON.stringify(message),
+    );
+    expect(upstashMock.pipeline.ltrim).toHaveBeenCalledWith(
+      'dm:msgs:alice:bob',
+      0,
+      99,
+    );
+    expect(upstashMock.pipeline.hincrby).toHaveBeenCalledWith(
+      'dm:unread:alice',
+      'bob',
+      1,
+    );
+    expect(upstashMock.pipeline.hdel).toHaveBeenCalledWith(
+      'dm:unread:bob',
+      'alice',
+    );
   });
 });

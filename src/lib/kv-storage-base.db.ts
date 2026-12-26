@@ -23,6 +23,17 @@ import {
   writeDeploymentField as writeKvDeploymentField,
 } from './kv-storage/deployment';
 import {
+  deleteKvDirectMessageThread,
+  DM_PRESENCE_KEY,
+  dmThreadsKey,
+  dmUnreadKey,
+  type KvDirectMessageOps,
+  markKvDirectMessagesRead,
+  removeKvDirectMessagePresence,
+  sendKvDirectMessage,
+  syncKvDirectMessageInbox,
+} from './kv-storage/direct-messages';
+import {
   getKvSlotLeaderboard,
   getKvSlotUserData,
   type KvSlotOps,
@@ -409,9 +420,12 @@ export abstract class KvStorageBase implements IStorage {
           this.favHashKey(userName),
           this.skipHashKey(userName),
           this.loginStatsKey(userName),
+          dmThreadsKey(userName),
+          dmUnreadKey(userName),
           // 老虎机数据（确保排行榜与用户集合不残留）
           slotUserKey(userName),
         ])
+        .hDel(DM_PRESENCE_KEY, userName)
         .sRem(slotUsersKey(), userName)
         .sRem(this.usersSetKey(), userName);
       for (const rankType of SLOT_RANK_TYPES) {
@@ -899,5 +913,42 @@ export abstract class KvStorageBase implements IStorage {
       loginTime,
       isFirstLogin,
     );
+  }
+
+  // ---------- 站内私信与在线状态 ----------
+  private get directMessageOps(): KvDirectMessageOps {
+    return {
+      kvDel: (keys) => this.kvDel(keys),
+      kvHDel: (key, field) => this.kvHDel(key, field),
+      kvHGetAll: (key) => this.kvHGetAll(key),
+      kvLRange: (key, start, stop) => this.kvLRange(key, start, stop),
+      kvPipeline: (queue) => this.kvPipeline(queue),
+      parseStoredObject: (value) => this.parseStoredObject(value),
+    };
+  }
+
+  async syncDirectMessageInbox(
+    params: Parameters<typeof syncKvDirectMessageInbox>[1],
+  ) {
+    return syncKvDirectMessageInbox(this.directMessageOps, params);
+  }
+
+  async sendDirectMessage(params: Parameters<typeof sendKvDirectMessage>[1]) {
+    return sendKvDirectMessage(this.directMessageOps, params);
+  }
+
+  async markDirectMessagesRead(username: string, peer?: string): Promise<void> {
+    return markKvDirectMessagesRead(this.directMessageOps, username, peer);
+  }
+
+  async deleteDirectMessageThread(
+    username: string,
+    peer: string,
+  ): Promise<void> {
+    return deleteKvDirectMessageThread(this.directMessageOps, username, peer);
+  }
+
+  async removeDirectMessagePresence(username: string): Promise<void> {
+    return removeKvDirectMessagePresence(this.directMessageOps, username);
   }
 }
