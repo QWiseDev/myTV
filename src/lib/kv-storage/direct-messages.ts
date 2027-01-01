@@ -30,6 +30,10 @@ export function dmThreadMessagesKey(u1: string, u2: string): string {
   return `dm:msgs:${encodeURIComponent(a)}:${encodeURIComponent(b)}`;
 }
 
+export function dmUserMessageKeysKey(username: string): string {
+  return `dm:msgkeys:${encodeURIComponent(username)}`;
+}
+
 interface StoredThreadSummary {
   peer: string;
   lastMessage: string;
@@ -90,6 +94,7 @@ export interface KvDirectMessageOps {
   kvDel: (keys: string | string[]) => Promise<number>;
   kvHDel: (key: string, field: string) => Promise<void>;
   kvHGetAll: (key: string) => Promise<Record<string, unknown> | null>;
+  kvSMembers: (key: string) => Promise<string[]>;
   kvLRange: (key: string, start: number, stop: number) => Promise<unknown[]>;
   kvPipeline: <T = unknown>(queue: (pipe: KvPipeline) => void) => Promise<T[]>;
   kvTransaction: <T = unknown>(
@@ -436,6 +441,8 @@ export async function sendKvDirectMessage(
   const recipientThreadsKey = dmThreadsKey(to);
   const senderUnreadKey = dmUnreadKey(from);
   const recipientUnreadKey = dmUnreadKey(to);
+  const senderMessageKeysKey = dmUserMessageKeysKey(from);
+  const recipientMessageKeysKey = dmUserMessageKeysKey(to);
 
   const { writePresence, expirePresence } = planPresenceTouch(from, now);
 
@@ -444,6 +451,10 @@ export async function sendKvDirectMessage(
       .lPush(msgKey, JSON.stringify(message))
       .lTrim(msgKey, 0, DM_MAX_MESSAGES_PER_THREAD - 1)
       .expire(msgKey, DM_TTL_SECONDS)
+      .sAdd(senderMessageKeysKey, msgKey)
+      .expire(senderMessageKeysKey, DM_TTL_SECONDS)
+      .sAdd(recipientMessageKeysKey, msgKey)
+      .expire(recipientMessageKeysKey, DM_TTL_SECONDS)
       .hSet(senderThreadsKey, to, JSON.stringify(senderSummary))
       .expire(senderThreadsKey, DM_TTL_SECONDS)
       .hSet(recipientThreadsKey, from, JSON.stringify(recipientSummary))

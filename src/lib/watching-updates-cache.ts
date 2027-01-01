@@ -398,6 +398,7 @@ function getWatchingUpdatesRefreshThrottleKey(username: string): string {
 }
 
 const inFlightRefreshSlotUsers = new Set<string>();
+const refreshSlotOwners = new Map<string, string>();
 
 /**
  * 主动刷新节流：同一用户 30 分钟内只放行一次重建。
@@ -412,11 +413,21 @@ export async function tryAcquireWatchingUpdatesRefreshSlot(
   inFlightRefreshSlotUsers.add(username);
   try {
     const throttleKey = getWatchingUpdatesRefreshThrottleKey(username);
-    const lastRefreshAt = await db.getCache(throttleKey);
-    if (lastRefreshAt) {
-      return false;
+    const ownerToken = crypto.randomUUID();
+    if (typeof db.setCacheIfAbsent === 'function') {
+      const acquired = await db.setCacheIfAbsent(
+        throttleKey,
+        ownerToken,
+        WATCHING_UPDATES_REFRESH_THROTTLE_SECONDS,
+      );
+      if (acquired) {
+        refreshSlotOwners.set(username, ownerToken);
+      }
+      return acquired;
     }
 
+    const lastRefreshAt = await db.getCache(throttleKey);
+    if (lastRefreshAt) return false;
     await db.setCache(
       throttleKey,
       Date.now(),
@@ -432,7 +443,13 @@ export async function tryAcquireWatchingUpdatesRefreshSlot(
 export function releaseWatchingUpdatesRefreshSlot(
   username: string,
 ): Promise<void> {
-  return db.deleteCache(getWatchingUpdatesRefreshThrottleKey(username));
+  const key = getWatchingUpdatesRefreshThrottleKey(username);
+  const ownerToken = refreshSlotOwners.get(username);
+  refreshSlotOwners.delete(username);
+  if (ownerToken && typeof db.deleteCacheIfValue === 'function') {
+    return db.deleteCacheIfValue(key, ownerToken).then(() => undefined);
+  }
+  return db.deleteCache(key);
 }
 
 /**

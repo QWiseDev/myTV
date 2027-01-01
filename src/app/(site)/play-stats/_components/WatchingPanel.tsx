@@ -1,7 +1,7 @@
 'use client';
 
 import { Activity, MessageSquare, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { openDirectMessageModal } from '@/lib/direct-messages';
 import { useBrowserAuthInfo } from '@/hooks/useAuthState';
@@ -71,6 +71,7 @@ const WatchingPanel = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const requestInFlight = useRef(false);
 
   const requestWatching = useCallback(async () => {
     const response = await fetch('/api/admin/watching', {
@@ -86,6 +87,8 @@ const WatchingPanel = () => {
   }, []);
 
   const fetchWatching = useCallback(async () => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     try {
       const list = await requestWatching();
       setWatching(list);
@@ -93,6 +96,7 @@ const WatchingPanel = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载失败');
     } finally {
+      requestInFlight.current = false;
       setLoading(false);
       setNow(Date.now());
     }
@@ -101,6 +105,8 @@ const WatchingPanel = () => {
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
+      if (requestInFlight.current) return;
+      requestInFlight.current = true;
       try {
         const list = await requestWatching();
         if (cancelled) return;
@@ -110,6 +116,7 @@ const WatchingPanel = () => {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : '加载失败');
       } finally {
+        requestInFlight.current = false;
         if (!cancelled) {
           setLoading(false);
           setNow(Date.now());

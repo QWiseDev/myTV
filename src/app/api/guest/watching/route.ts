@@ -146,63 +146,79 @@ export async function POST(request: NextRequest) {
 
     // 单 IP 会话数上限 & 全站总条数上限清理。
     // 心跳写入本身不依赖整表扫描，整个进程每分钟最多扫描一次；管理端读取时仍会清理过期条目。
-    if (shouldCleanupGuestWatching(now)) {
-      try {
-        const existing = await db.getCacheHash(GUEST_WATCHING_HASH_KEY);
-        const validEntries: Array<[string, GuestWatchingRecord]> = [];
-        const toDelete: string[] = [];
+    if (typeof db.upsertGuestWatching === 'function') {
+      await db.upsertGuestWatching(
+        GUEST_WATCHING_HASH_KEY,
+        field,
+        entry,
+        GUEST_WATCHING_TTL_SECONDS,
+        now,
+        WATCHING_WINDOW_MS,
+        MAX_GUEST_WATCHING_PER_IP,
+        MAX_GUEST_WATCHING_TOTAL,
+      );
+    } else {
+      if (shouldCleanupGuestWatching(now)) {
+        try {
+          const existing = await db.getCacheHash(GUEST_WATCHING_HASH_KEY);
+          const validEntries: Array<[string, GuestWatchingRecord]> = [];
+          const toDelete: string[] = [];
 
-        for (const [k, v] of Object.entries(existing)) {
-          if (k === field) continue;
-          if (
-            !isValidGuestWatchingRecord(v) ||
-            now - v.saveTime > WATCHING_WINDOW_MS
-          ) {
-            toDelete.push(k);
-            continue;
+          for (const [k, v] of Object.entries(existing)) {
+            if (k === field) continue;
+            if (
+              !isValidGuestWatchingRecord(v) ||
+              now - v.saveTime > WATCHING_WINDOW_MS
+            ) {
+              toDelete.push(k);
+              continue;
+            }
+            validEntries.push([k, v]);
           }
-          validEntries.push([k, v]);
-        }
 
-        // 同 IP 超过上限时淘汰最旧会话
-        const sameIp = validEntries
-          .filter(([, v]) => v.ip === ip)
-          .sort((a, b) => b[1].saveTime - a[1].saveTime);
-        if (sameIp.length >= MAX_GUEST_WATCHING_PER_IP) {
-          for (const [k] of sameIp.slice(MAX_GUEST_WATCHING_PER_IP - 1)) {
-            toDelete.push(k);
+          // 同 IP 超过上限时淘汰最旧会话
+          const sameIp = validEntries
+            .filter(([, v]) => v.ip === ip)
+            .sort((a, b) => b[1].saveTime - a[1].saveTime);
+          if (sameIp.length >= MAX_GUEST_WATCHING_PER_IP) {
+            for (const [k] of sameIp.slice(MAX_GUEST_WATCHING_PER_IP - 1)) {
+              toDelete.push(k);
+            }
           }
-        }
 
-        // 全站总条数上限保护
-        const deletedSet = new Set(toDelete);
-        const remaining = validEntries
-          .filter(([k]) => !deletedSet.has(k))
-          .sort((a, b) => b[1].saveTime - a[1].saveTime);
-        if (remaining.length >= MAX_GUEST_WATCHING_TOTAL) {
-          for (const [k] of remaining.slice(MAX_GUEST_WATCHING_TOTAL - 1)) {
-            toDelete.push(k);
+          // 全站总条数上限保护
+          const deletedSet = new Set(toDelete);
+          const remaining = validEntries
+            .filter(([k]) => !deletedSet.has(k))
+            .sort((a, b) => b[1].saveTime - a[1].saveTime);
+          if (remaining.length >= MAX_GUEST_WATCHING_TOTAL) {
+            for (const [k] of remaining.slice(MAX_GUEST_WATCHING_TOTAL - 1)) {
+              toDelete.push(k);
+            }
           }
-        }
 
-        if (toDelete.length > 0) {
-          await Promise.allSettled(
-            toDelete.map((k) =>
-              db.deleteCacheHashField(GUEST_WATCHING_HASH_KEY, k),
-            ),
-          );
+          if (toDelete.length > 0) {
+            if (typeof db.deleteCacheHashFields === 'function') {
+              await db.deleteCacheHashFields(GUEST_WATCHING_HASH_KEY, toDelete);
+            } else {
+              await Promise.all(
+                toDelete.map((item) =>
+                  db.deleteCacheHashField(GUEST_WATCHING_HASH_KEY, item),
+                ),
+              );
+            }
+          }
+        } catch (cleanupErr) {
+          console.warn('清理访客实时观看过期条目失败:', cleanupErr);
         }
-      } catch (cleanupErr) {
-        console.warn('清理访客实时观看过期条目失败:', cleanupErr);
       }
+      await db.setCacheHashField(
+        GUEST_WATCHING_HASH_KEY,
+        field,
+        entry,
+        GUEST_WATCHING_TTL_SECONDS,
+      );
     }
-
-    await db.setCacheHashField(
-      GUEST_WATCHING_HASH_KEY,
-      field,
-      entry,
-      GUEST_WATCHING_TTL_SECONDS,
-    );
 
     return NextResponse.json(
       { ok: true },

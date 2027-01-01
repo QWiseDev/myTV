@@ -239,6 +239,151 @@ export async function deleteKvCacheHashField(
   await ops.kvHDel(ops.cacheKey(key), field);
 }
 
+export async function deleteKvCacheHashFields(
+  ops: KvCacheOps,
+  key: string,
+  fields: string[],
+): Promise<void> {
+  const uniqueFields = Array.from(new Set(fields.filter(Boolean)));
+  if (uniqueFields.length === 0) return;
+  if (ops.cacheBackend) {
+    if (ops.cacheBackend.deleteCacheHashFields) {
+      await ops.cacheBackend.deleteCacheHashFields(key, uniqueFields);
+      return;
+    }
+    await Promise.all(
+      uniqueFields.map((field) =>
+        ops.cacheBackend?.deleteCacheHashField?.(key, field),
+      ),
+    );
+    return;
+  }
+  await ops.kvPipeline((pipe) => {
+    pipe.hDel(ops.cacheKey(key), uniqueFields);
+  });
+}
+
+const SET_CACHE_IF_ABSENT_SCRIPT = `
+local result = redis.call('SET', ARGV[1], ARGV[2], 'NX', 'EX', ARGV[3])
+return result and 1 or 0`;
+
+const DELETE_CACHE_IF_VALUE_SCRIPT = `
+if redis.call('GET', ARGV[1]) == ARGV[2] then
+  return redis.call('DEL', ARGV[1])
+end
+return 0`;
+
+const UPSERT_GUEST_WATCHING_SCRIPT = `
+local key = ARGV[1]
+local field = ARGV[2]
+local payload = ARGV[3]
+local now = tonumber(ARGV[4])
+local window = tonumber(ARGV[5])
+local maxPerIp = tonumber(ARGV[6])
+local maxTotal = tonumber(ARGV[7])
+local ttl = tonumber(ARGV[8])
+redis.call('HSET', key, field, payload)
+redis.call('EXPIRE', key, ttl)
+local entries = redis.call('HGETALL', key)
+local valid = {}
+local byIp = {}
+for i = 1, #entries, 2 do
+  local name = entries[i]
+  local ok, item = pcall(cjson.decode, entries[i + 1])
+  local saveTime = ok and type(item) == 'table' and tonumber(item.saveTime)
+  local ip = ok and type(item) == 'table' and item.ip
+  if not saveTime or type(ip) ~= 'string' or now - saveTime > window or saveTime - now > 60000 then
+    redis.call('HDEL', key, name)
+  else
+    local entry = { field = name, saveTime = saveTime, ip = ip }
+    table.insert(valid, entry)
+    byIp[ip] = byIp[ip] or {}
+    table.insert(byIp[ip], entry)
+  end
+end
+local function removeOldest(list, limit)
+  table.sort(list, function(a, b) return a.saveTime < b.saveTime end)
+  for i = 1, math.max(0, #list - limit) do
+    redis.call('HDEL', key, list[i].field)
+  end
+end
+for _, list in pairs(byIp) do removeOldest(list, maxPerIp) end
+local remaining = {}
+for _, entry in ipairs(valid) do
+  if redis.call('HEXISTS', key, entry.field) == 1 then table.insert(remaining, entry) end
+end
+removeOldest(remaining, maxTotal)
+redis.call('EXPIRE', key, ttl)
+return 1`;
+
+export async function setKvCacheIfAbsent(
+  ops: KvCacheOps,
+  key: string,
+  data: unknown,
+  expireSeconds: number,
+): Promise<boolean> {
+  if (ops.cacheBackend?.setCacheIfAbsent) {
+    return ops.cacheBackend.setCacheIfAbsent(key, data, expireSeconds);
+  }
+  const result = await ops.kvEval(SET_CACHE_IF_ABSENT_SCRIPT, [
+    ops.cacheKey(key),
+    typeof data === 'string' ? data : JSON.stringify(data),
+    String(Math.max(1, Math.ceil(expireSeconds))),
+  ]);
+  return Number(result) === 1;
+}
+
+export async function deleteKvCacheIfValue(
+  ops: KvCacheOps,
+  key: string,
+  value: string,
+): Promise<boolean> {
+  if (ops.cacheBackend?.deleteCacheIfValue) {
+    return ops.cacheBackend.deleteCacheIfValue(key, value);
+  }
+  const result = await ops.kvEval(DELETE_CACHE_IF_VALUE_SCRIPT, [
+    ops.cacheKey(key),
+    value,
+  ]);
+  return Number(result) === 1;
+}
+
+export async function upsertKvGuestWatching(
+  ops: KvCacheOps,
+  key: string,
+  field: string,
+  data: unknown,
+  expireSeconds: number,
+  now: number,
+  windowMs: number,
+  maxPerIp: number,
+  maxTotal: number,
+): Promise<void> {
+  if (ops.cacheBackend?.upsertGuestWatching) {
+    await ops.cacheBackend.upsertGuestWatching(
+      key,
+      field,
+      data,
+      expireSeconds,
+      now,
+      windowMs,
+      maxPerIp,
+      maxTotal,
+    );
+    return;
+  }
+  await ops.kvEval(UPSERT_GUEST_WATCHING_SCRIPT, [
+    ops.cacheKey(key),
+    field,
+    JSON.stringify(data),
+    String(now),
+    String(windowMs),
+    String(maxPerIp),
+    String(maxTotal),
+    String(Math.max(1, Math.ceil(expireSeconds))),
+  ]);
+}
+
 // 每页只返回键名和数据长度，避免后台统计下载整份列表与直播节目单。
 export async function sampleKvCacheSizes(
   ops: KvCacheOps,

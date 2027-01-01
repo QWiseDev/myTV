@@ -156,6 +156,13 @@ export interface IStorage {
   getCache(key: string): Promise<any | null>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 载荷类型因后端而异，保持 any 以免改动禁区内实现
   setCache(key: string, data: any, expireSeconds?: number): Promise<void>;
+  setCacheIfAbsent?(
+    key: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 缂撳瓨 payload 鐨勬ā鎬佺敱璋冪敤鏂规柟鍐冲畾
+    data: any,
+    expireSeconds: number,
+  ): Promise<boolean>;
+  deleteCacheIfValue?(key: string, value: string): Promise<boolean>;
   deleteCache(key: string): Promise<void>;
   clearCacheByPrefix(prefix: string): Promise<number>;
   keys(pattern: string): Promise<string[]>;
@@ -175,6 +182,18 @@ export interface IStorage {
     expireSeconds?: number,
   ): Promise<void>;
   deleteCacheHashField?(key: string, field: string): Promise<void>;
+  deleteCacheHashFields?(key: string, fields: string[]): Promise<void>;
+  upsertGuestWatching?(
+    key: string,
+    field: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 缂撳瓨 payload 鐨勬ā鎬佺敱璋冪敤鏂规柟鍐冲畾
+    data: any,
+    expireSeconds: number,
+    now: number,
+    windowMs: number,
+    maxPerIp: number,
+    maxTotal: number,
+  ): Promise<void>;
 
   // 老虎机相关
   getSlotUserData(userName: string): Promise<SlotUserData | null>;

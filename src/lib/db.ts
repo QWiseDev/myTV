@@ -427,6 +427,20 @@ export class DbManager {
     );
   }
 
+  async setCacheIfAbsent(
+    key: string,
+    data: any,
+    expireSeconds: number,
+  ): Promise<boolean> {
+    return this.useCache((storage) =>
+      storage.setCacheIfAbsent(key, data, expireSeconds),
+    );
+  }
+
+  async deleteCacheIfValue(key: string, value: string): Promise<boolean> {
+    return this.useCache((storage) => storage.deleteCacheIfValue(key, value));
+  }
+
   async sampleCacheSizes() {
     return this.useCache((storage) => storage.sampleCacheSizes());
   }
@@ -483,6 +497,36 @@ export class DbManager {
 
   async deleteCacheHashField(key: string, field: string): Promise<void> {
     return this.useCache((storage) => storage.deleteCacheHashField(key, field));
+  }
+
+  async deleteCacheHashFields(key: string, fields: string[]): Promise<void> {
+    return this.useCache((storage) =>
+      storage.deleteCacheHashFields(key, fields),
+    );
+  }
+
+  async upsertGuestWatching(
+    key: string,
+    field: string,
+    data: any,
+    expireSeconds: number,
+    now: number,
+    windowMs: number,
+    maxPerIp: number,
+    maxTotal: number,
+  ): Promise<void> {
+    return this.useCache((storage) =>
+      storage.upsertGuestWatching(
+        key,
+        field,
+        data,
+        expireSeconds,
+        now,
+        windowMs,
+        maxPerIp,
+        maxTotal,
+      ),
+    );
   }
 
   async getSlotUserData(userName: string): Promise<any | null> {

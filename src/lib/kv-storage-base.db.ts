@@ -3,6 +3,8 @@ import {
   clearKvCacheByPrefix,
   deleteKvCache,
   deleteKvCacheHashField,
+  deleteKvCacheHashFields,
+  deleteKvCacheIfValue,
   getKvCache,
   getKvCacheHash,
   getKvCacheHashField,
@@ -12,6 +14,8 @@ import {
   scanKvKeys,
   setKvCache,
   setKvCacheHashField,
+  setKvCacheIfAbsent,
+  upsertKvGuestWatching,
 } from './kv-storage/cache';
 import {
   commitDeploymentSnapshot,
@@ -27,6 +31,7 @@ import {
   DM_PRESENCE_KEY,
   dmThreadsKey,
   dmUnreadKey,
+  dmUserMessageKeysKey,
   type KvDirectMessageOps,
   markKvDirectMessagesRead,
   removeKvDirectMessagePresence,
@@ -298,6 +303,14 @@ export abstract class KvStorageBase implements IStorage {
     } else {
       await this.kvHSet(hash, key, serialized);
     }
+    try {
+      await this.setCacheHashField('watching:latest', userName, {
+        key,
+        record,
+      });
+    } catch (error) {
+      console.warn('更新实时观看索引失败:', error);
+    }
     this.invalidateUserStatsCache(userName);
   }
 
@@ -310,6 +323,18 @@ export abstract class KvStorageBase implements IStorage {
 
   async deletePlayRecord(userName: string, key: string): Promise<void> {
     await this.kvHDel(this.prHashKey(userName), key);
+    try {
+      const latest = await this.getCacheHashField('watching:latest', userName);
+      if (
+        latest &&
+        typeof latest === 'object' &&
+        (latest as { key?: string }).key === key
+      ) {
+        await this.deleteCacheHashField('watching:latest', userName);
+      }
+    } catch (error) {
+      console.warn('清理实时观看索引失败:', error);
+    }
     this.invalidateUserStatsCache(userName);
   }
 
@@ -325,11 +350,28 @@ export abstract class KvStorageBase implements IStorage {
         pipe.hDel(hash, uniqueKeys);
       });
     }
+    try {
+      const latest = await this.getCacheHashField('watching:latest', userName);
+      if (
+        latest &&
+        typeof latest === 'object' &&
+        uniqueKeys.includes((latest as { key?: string }).key || '')
+      ) {
+        await this.deleteCacheHashField('watching:latest', userName);
+      }
+    } catch (error) {
+      console.warn('清理实时观看索引失败:', error);
+    }
     this.invalidateUserStatsCache(userName);
   }
 
   async clearAllPlayRecords(userName: string): Promise<void> {
     await this.kvDel(this.prHashKey(userName));
+    try {
+      await this.deleteCacheHashField('watching:latest', userName);
+    } catch (error) {
+      console.warn('清理实时观看索引失败:', error);
+    }
     this.invalidateUserStatsCache(userName);
   }
 
@@ -411,13 +453,17 @@ export abstract class KvStorageBase implements IStorage {
       `u:${userName}:episodeskip:*`,
     );
     // 私信消息列表由双方共享，删除用户时一并清理包含该用户的消息键，避免对端继续读取已删除账户的内容。
-    const encodedUserName = encodeURIComponent(userName);
-    const directMessageKeys = (await this.kvScanKeys('dm:msgs:*')).filter(
-      (key) => {
-        const parts = key.slice('dm:msgs:'.length).split(':');
-        return parts.length === 2 && parts.includes(encodedUserName);
-      },
-    );
+    const messageKeysIndex = dmUserMessageKeysKey(userName);
+    const indexedMessageKeys = (await this.kvSMembers(messageKeysIndex)) || [];
+    const directMessageKeys =
+      indexedMessageKeys.length > 0
+        ? indexedMessageKeys
+        : (await this.kvScanKeys('dm:msgs:*')).filter((key) => {
+            const parts = key.slice('dm:msgs:'.length).split(':');
+            return (
+              parts.length === 2 && parts.includes(encodeURIComponent(userName))
+            );
+          });
 
     await this.kvPipeline((pipe) => {
       pipe
@@ -439,6 +485,7 @@ export abstract class KvStorageBase implements IStorage {
       for (const rankType of SLOT_RANK_TYPES) {
         pipe.zRem(slotRankKey(rankType), userName);
       }
+      pipe.del(messageKeysIndex);
       for (const key of episodeSkipKeys) {
         pipe.del(key);
       }
@@ -446,6 +493,12 @@ export abstract class KvStorageBase implements IStorage {
         pipe.del(key);
       }
     });
+    try {
+      await this.deleteCacheHashFields('watching:latest', [userName]);
+      await this.deleteCacheHashFields('watching:latest-ip', [userName]);
+    } catch (error) {
+      console.warn('清理实时观看索引失败:', error);
+    }
     this.invalidateUserStatsCache(userName);
   }
 
@@ -751,6 +804,45 @@ export abstract class KvStorageBase implements IStorage {
     return deleteKvCacheHashField(this.cacheOps, key, field);
   }
 
+  async deleteCacheHashFields(key: string, fields: string[]): Promise<void> {
+    return deleteKvCacheHashFields(this.cacheOps, key, fields);
+  }
+
+  async setCacheIfAbsent(
+    key: string,
+    data: unknown,
+    expireSeconds: number,
+  ): Promise<boolean> {
+    return setKvCacheIfAbsent(this.cacheOps, key, data, expireSeconds);
+  }
+
+  async deleteCacheIfValue(key: string, value: string): Promise<boolean> {
+    return deleteKvCacheIfValue(this.cacheOps, key, value);
+  }
+
+  async upsertGuestWatching(
+    key: string,
+    field: string,
+    data: unknown,
+    expireSeconds: number,
+    now: number,
+    windowMs: number,
+    maxPerIp: number,
+    maxTotal: number,
+  ): Promise<void> {
+    return upsertKvGuestWatching(
+      this.cacheOps,
+      key,
+      field,
+      data,
+      expireSeconds,
+      now,
+      windowMs,
+      maxPerIp,
+      maxTotal,
+    );
+  }
+
   async sampleCacheSizes() {
     return sampleKvCacheSizes(this.cacheOps);
   }
@@ -932,6 +1024,7 @@ export abstract class KvStorageBase implements IStorage {
       kvDel: (keys) => this.kvDel(keys),
       kvHDel: (key, field) => this.kvHDel(key, field),
       kvHGetAll: (key) => this.kvHGetAll(key),
+      kvSMembers: (key) => this.kvSMembers(key),
       kvLRange: (key, start, stop) => this.kvLRange(key, start, stop),
       kvPipeline: (queue) => this.kvPipeline(queue),
       kvTransaction: (queue) => this.kvTransaction(queue),

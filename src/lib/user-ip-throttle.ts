@@ -32,6 +32,18 @@ export async function recordUserIpThrottled(
 
   // 写入失败不影响主流程，仅记录节流状态于写入成功后
   await db.setCache(`user_ip:${username}`, ip, USER_IP_TTL_SECONDS);
+  if (typeof db.setCacheHashField === 'function') {
+    try {
+      await db.setCacheHashField(
+        'watching:latest-ip',
+        username,
+        ip,
+        USER_IP_TTL_SECONDS,
+      );
+    } catch (error) {
+      console.warn('更新实时观看 IP 索引失败:', error);
+    }
+  }
 
   if (recentUserIpWrites.has(username)) {
     recentUserIpWrites.delete(username);
